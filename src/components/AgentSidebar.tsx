@@ -37,7 +37,8 @@ import { useAgentOwnMenu } from "./agentOwnMenu.ts";
 import { agentTabMenuItems, agentTabMoveItems } from "./agentTabMenu.ts";
 import { moveDestinations } from "../lib/layoutTargets.ts";
 import { RowMenu, type RowMenuItem } from "./RowMenu.tsx";
-import { BackgroundBadge, compactWorktreeName, ContextBadge, displayPaneTitle, onRowContextMenu, PlanBadge, StatusBadge } from "./Sidebar.tsx";
+import { MachineContext } from "../lib/machineContext.tsx";
+import { BackgroundBadge, compactWorktreeName, ContextBadge, displayPaneTitle, onRowContextMenu, PlanBadge, PrBadge, StatusBadge } from "./Sidebar.tsx";
 import "./AgentSidebar.css";
 
 interface AgentRowBodyProps {
@@ -602,6 +603,8 @@ export function AgentSidebar({ machines, selectedMachineId, selectedPaneId, stat
         {missingContext && <span className="visually-hidden">{missingContext} · </span>}
         <AgentRowBody mark={mark} markKind={markKind} title={title} name={name} context={context} tokens={tokens} backgroundTasks={online ? pane.background_tasks : 0} plan={online ? pane.plan : undefined} paneContext={online && settings.sidebarContext ? pane.context : undefined} status={status} note={filterContext && selected ? t("Selected") : null} muted={muted?.includes(paneMuteKey(machine.id, pane.pane_id)) === true} locked={locked.has(pinKey)} blockedNote={blocked} blockedLabel={blockedShort} progress={online ? pane.agent_progress : undefined} helper={depth > 0} since={since} held={online && pane.acp_hold !== undefined} />
       </button>
+      {/* the workspace's pull request, asked of the row's own PC */}
+      {online && <MachineContext.Provider value={machine.id}><PrBadge workspace={entry.workspace} compact /></MachineContext.Provider>}
       <div className="agent-actions">
         <button type="button" className="sidebar-row-action row-menu-toggle" aria-label={t("More for {title}", { title })} aria-haspopup={sheet ? "dialog" : "menu"} aria-expanded={menuOpen} onClick={(event) => toggleMenu(event.currentTarget)}>
           <Ellipsis aria-hidden="true" />

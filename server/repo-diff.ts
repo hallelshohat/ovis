@@ -82,7 +82,7 @@ export function contextOf(options: RepoDiffOptions): Context {
   };
 }
 
-const gitEnvironment = (noLazyFetch: boolean): Record<string, string> => buildGitEnvironment({ noLazyFetch });
+export const gitEnvironment = (noLazyFetch: boolean): Record<string, string> => buildGitEnvironment({ noLazyFetch });
 
 /** One git process in `cwd`: stdout up to `maxBytes`, killed at the deadline or once it prints more. */
 export async function runGit(context: Context, cwd: string, args: string[], maxBytes: number): Promise<GitRun> {
