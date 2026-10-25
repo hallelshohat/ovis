@@ -1,5 +1,4 @@
 import { describe, expect, it } from "bun:test";
-import { trimPatchContext } from "@pierre/diffs";
 
 import { contentsMatchPatch, diffChanges, diffFindLines } from "./repoDiffFind.ts";
 
