@@ -104,4 +104,11 @@ export const SIDEBAR_KO: Record<string, string> = {
   "Background agents": "백그라운드 에이전트",
   "Selected": "선택됨",
   "Drag to resize · double-click to reset": "끌어서 크기 조절 · 두 번 클릭하면 초기화",
+  "Pull request #{number}, open": "풀 리퀘스트 #{number}, 열림",
+  "Pull request #{number}, draft": "풀 리퀘스트 #{number}, 초안",
+  "Pull request #{number}, merged": "풀 리퀘스트 #{number}, 병합됨",
+  "Pull request #{number}, closed": "풀 리퀘스트 #{number}, 닫힘",
+  "Draft": "초안",
+  "Merged": "병합됨",
+  "Closed": "닫힘",
 };
