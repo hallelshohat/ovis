@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
-import { ArrowDown, ArrowUp, Check, Columns2, Copy, CopySlash, FileText, FoldVertical, MessageSquarePlus, Rows3, Search, TriangleAlert, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Columns2, Copy, CopySlash, FileText, FoldVertical, MessageSquarePlus, Rows3, Search, TriangleAlert, X } from "lucide-react";
 
 import { RenderBoundary } from "./RenderBoundary.tsx";
 import { Skeleton } from "./Skeleton.tsx";
@@ -9,7 +9,8 @@ import { segmentedClasses } from "./ui/segmented.ts";
 import { UiDialog } from "./ui/Dialog.tsx";
 
 import { paneStorageId } from "../../../../packages/protocol/machines.ts";
-import type { RepoDiffFilePatch } from "../../../../packages/protocol/protocol.ts";
+import "./RepoDiffViewer.css";
+import type { RepoDiffFile, RepoDiffFilePatch } from "../../../../packages/protocol/protocol.ts";
 import { ApiError } from "@ovis/sdk/host";
 import { copyText } from "../lib/clipboard.ts";
 import { composerDrafts } from "../lib/composerDraft.ts";
@@ -19,9 +20,9 @@ import { pathParts } from "../lib/filePaths.ts";
 import { canHighlight, languageForPath } from "../lib/highlight.ts";
 import { useT, type Translate } from "../lib/i18n.ts";
 import { useMachineApi } from "../lib/machineContext.tsx";
-import { comparisonChangedWord, comparisonWord, diffColorable, diffErrorMessage, diffStyleFor, repositoryFilePath, sameComparison, statusWord, unavailableMessage, type RepoDiffTarget } from "../lib/repoDiff.ts";
+import { comparisonChangedWord, comparisonWord, diffColorable, diffErrorMessage, diffStyleFor, repositoryFilePath, sameComparison, STATUS_MARK, statusWord, unavailableMessage, type RepoDiffTarget } from "../lib/repoDiff.ts";
 import { diffReviewScopeKey, useDiffFileViewed } from "../lib/repoDiffReview.ts";
-import { DIFF_FIND_MAX_QUERY, diffFindLines, findInDiff, stepMatch, type DiffFindLine } from "../lib/repoDiffFind.ts";
+import { DIFF_FIND_MAX_QUERY, diffChanges, diffFindLines, findInDiff, stepMatch, type DiffFindLine } from "../lib/repoDiffFind.ts";
 import { useSettings } from "../lib/settings.ts";
 import { SHEET_QUERY } from "../lib/sheets.ts";
 import { skeletonRows } from "../lib/skeleton.ts";
@@ -36,6 +37,16 @@ export interface RepoDiffViewerProps {
   onOpenFile: (path: string) => void;
   keyboardActive?: boolean;
   note?: { machine: string; blocked: string | null };
+  /** another changed file of the same comparison, picked in the file column or stepped to */
+  onSwitchFile: (file: RepoDiffFile) => void;
+}
+
+/** The file column beside the rows: from this width, as VS Code's changes list beside its diff; narrower, a stepper in the header. */
+const FILE_COLUMN_QUERY = "(min-width: 901px)";
+
+/** Whether a key press belongs to a text field, where arrows and function keys keep their own meaning. */
+function typing(target: EventTarget | null): boolean {
+  return target instanceof HTMLElement && (target.isContentEditable || target.closest("input, textarea, select") !== null);
 }
 
 interface Writing { line: DiffFindLine; quote: string }
@@ -195,12 +206,22 @@ function DiffSkeleton({ label }: { label: string }) {
   </div>;
 }
 
-export function RepoDiffViewer({ target, onClose, onOpenFile, keyboardActive = true, note }: RepoDiffViewerProps) {
+
+export function RepoDiffViewer({ target, onClose, onOpenFile, keyboardActive = true, note, onSwitchFile }: RepoDiffViewerProps) {
   const t = useT();
   const { settings, update, resolvedEntry } = useSettings();
-  const { fetchRepoDiffFile } = useMachineApi();
+  const { fetchRepoDiffFile, fetchRepoDiffFiles, fetchRepoDiffContents } = useMachineApi();
   const surface = useRef<HTMLDivElement>(null);
   const narrow = useMediaQuery(SHEET_QUERY);
+  const columned = useMediaQuery(FILE_COLUMN_QUERY);
+  // the comparison's other files, for the column and the stepper: read by the viewer itself, so a reload that restores it has them too
+  const [siblings, setSiblings] = useState<RepoDiffFile[] | null>(null);
+  // the change brought into view by Previous/Next change; none until the reader steps
+  const [changeIndex, setChangeIndex] = useState<number | null>(null);
+  // the whole files read for expanding no longer match the patch shown: it stays as it was read
+  const [staleContents, setStaleContents] = useState(false);
+  const markStale = useCallback(() => setStaleContents(true), []);
+  const filesRef = useRef<HTMLUListElement>(null);
   const [load, setLoad] = useState<Load>(PENDING);
   const [folded, setFolded] = useState(false);
   const [shown, setShown] = useState<Shown | null>(null);
@@ -249,11 +270,26 @@ export function RepoDiffViewer({ target, onClose, onOpenFile, keyboardActive = t
     return () => { live = false; };
   }, [fetchRepoDiffFile, paneId, directory, scope, base, head, comparison, path, oldPath]);
 
+  useEffect(() => {
+    let live = true;
+    setSiblings(null);
+    // a list names its base, never the pinned identity; one that answers for another identity (HEAD moved) is not this comparison's
+    fetchRepoDiffFiles({ paneId, directory, scope, base: comparison?.base_oid ?? base, head, comparison: null }).then(
+      (list) => { if (live && sameComparison(list.comparison ?? null, comparison)) setSiblings(list.files); },
+      () => undefined,
+    );
+    return () => { live = false; };
+  }, [fetchRepoDiffFiles, paneId, directory, scope, base, head, comparison]);
+
+  const loadContents = useCallback(() => fetchRepoDiffContents({ paneId, directory, scope, base, head, comparison }, path, oldPath), [fetchRepoDiffContents, paneId, directory, scope, base, head, comparison, path, oldPath]);
+
   const patchText = load.status === "ready" ? load.answer.patch : null;
   useEffect(() => {
     setQuery("");
     setActiveIndex(null);
     setCursor(null);
+    setChangeIndex(null);
+    setStaleContents(false);
   }, [patchText]);
 
   const openFind = useCallback((): void => {
@@ -281,12 +317,20 @@ export function RepoDiffViewer({ target, onClose, onOpenFile, keyboardActive = t
       if (event.isComposing || event.keyCode === 229 || nativeModalOver(surface.current) || focusInOtherModal(surface.current)) return;
       // Ctrl/Cmd+F is this dialog's: the browser's own find cannot reach the rows not mounted
       if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "f") {
-        const focused = document.activeElement;
-        const owner = focused instanceof Element && surface.current?.contains(focused) !== true ? focused.closest("dialog, [aria-modal='true']") : null;
-        if (owner !== null && surface.current !== null && !owner.contains(surface.current)) return;
         event.preventDefault();
         if (patchText !== null || findingRef.current) openFind();
         return;
+      }
+      // VS Code's F7 / Shift+F7 and Alt+Down / Alt+Up step the changes; Alt+Shift+Down / Up steps the files
+      if (!event.ctrlKey && !event.metaKey && !typing(event.target)) {
+        const down = event.key === "ArrowDown";
+        const step = event.key === "F7" && !event.altKey ? (event.shiftKey ? -1 : 1) : event.altKey && (down || event.key === "ArrowUp") ? (down ? 1 : -1) : null;
+        if (step !== null) {
+          event.preventDefault();
+          if (event.altKey && event.shiftKey) stepsRef.current.file(step);
+          else stepsRef.current.change(step);
+          return;
+        }
       }
       if (event.key !== "Escape") return;
       const inFind = document.activeElement instanceof Element && document.activeElement.closest(".repo-diff-find") !== null;
@@ -318,6 +362,7 @@ export function RepoDiffViewer({ target, onClose, onOpenFile, keyboardActive = t
   const notes = [
     wantsColor && patch !== null && !colored ? t("Too long to highlight") : null,
     narrow && settings.diffStyle === "split" ? t("Split view needs a wider screen; showing one column.") : null,
+    staleContents ? t("The file changed since this diff was read; reopen it to show unchanged lines.") : null,
   ].filter((note): note is string => note !== null);
   const { stem, extension } = pathParts(path);
   const { folder } = pathParts(path);
@@ -382,6 +427,7 @@ export function RepoDiffViewer({ target, onClose, onOpenFile, keyboardActive = t
   const onLine = useCallback((side: "deletions" | "additions", lineNumber: number, open: boolean): void => {
     const line = lineAtRow(findLines, side, lineNumber);
     if (line === null) return;
+    setChangeIndex(null);
     setCursor({ index: findLines.indexOf(line), quiet: true });
     setNoteAdded(false);
     if (open) beginNoteRef.current(line);
@@ -392,7 +438,8 @@ export function RepoDiffViewer({ target, onClose, onOpenFile, keyboardActive = t
       event.preventDefault();
       const from = pointed === null ? -1 : indexOf(pointed);
       const index = from < 0 ? (event.key === "ArrowDown" ? 0 : findLines.length - 1) : Math.min(Math.max(from + (event.key === "ArrowDown" ? 1 : -1), 0), findLines.length - 1);
-      setCursor({ index, quiet: false });
+      setChangeIndex(null);
+    setCursor({ index, quiet: false });
       setNoteAdded(false);
     } else if (event.key === "Enter" && pointed !== null) {
       event.preventDefault();
@@ -400,6 +447,26 @@ export function RepoDiffViewer({ target, onClose, onOpenFile, keyboardActive = t
     }
   };
   const mark = finding && cursor === null ? activeMatch : cursorLine === null || cursor === null ? null : { side: cursorLine.side, line: cursorLine.line, start: 0, end: 0, quiet: cursor.quiet };
+  const changes = useMemo(() => diffChanges(findLines), [findLines]);
+  const currentChange = changeIndex !== null && changeIndex < changes.length ? changeIndex : null;
+  const changeLine = finding || currentChange === null ? null : changes[currentChange] ?? null;
+  // a change's row is ringed and brought to the middle as a match's is, with no text painted
+  const changeMark = useMemo(() => (changeLine === null ? null : { side: changeLine.side, line: changeLine.line, start: 0, end: 0 }), [changeLine]);
+  const fileIndex = siblings?.findIndex((file) => file.path === path) ?? -1;
+  const neighbour = (direction: 1 | -1): RepoDiffFile | null => (siblings === null || fileIndex < 0 ? null : siblings[fileIndex + direction] ?? null);
+  const stepChange = (direction: 1 | -1): void => {
+    // Find's match holds the ring while its bar is open: a change step hands it back to the changes
+    if (finding) closeFind();
+    setCursor(null);
+    setChangeIndex(stepMatch(currentChange, changes.length, direction));
+  };
+  const stepFile = (direction: 1 | -1): void => {
+    const file = neighbour(direction);
+    if (file !== null) onSwitchFile(file);
+  };
+  const stepsRef = useRef({ change: stepChange, file: stepFile });
+  stepsRef.current = { change: stepChange, file: stepFile };
+  const changeCount = currentChange === null ? "" : t("Change {current} of {total}", { current: (currentChange + 1).toLocaleString(), total: changes.length.toLocaleString() });
   const unfold = useCallback(() => setFolded(false), []);
   const findCount = query === "" ? "" : current !== null ? t("{current} of {total}", { current: current + 1, total: matches.length }) : matches.length === 0 ? t("No matches") : "";
   const reviewScopeKey = answer === null ? null : diffReviewScopeKey(machineId, answer.repository.root, target);
@@ -417,8 +484,8 @@ export function RepoDiffViewer({ target, onClose, onOpenFile, keyboardActive = t
     if (unavailable !== null || patch === null) return <p className={NOTE_CLASS}>{unavailable ?? t("No lines changed.")}</p>;
     return <RenderBoundary resetKey={patch} fallback={() => <p className={NOTE_CLASS} role="alert">{t("This change can't be shown.")}</p>}>
       <Suspense fallback={<DiffSkeleton label={t("Opening…")} />}>
-        <RepoDiff patch={patch} style={style} folded={folded} wrap={settings.wrapCode} theme={resolvedEntry.mode} colored={colored} active={mark} onUnfold={unfold}
-          onLine={note === undefined ? undefined : onLine} noteBlocked={blocked} />
+        <RepoDiff patch={patch} style={style} folded={folded} wrap={settings.wrapCode} theme={resolvedEntry.mode} colored={colored} active={mark ?? changeMark} onUnfold={unfold}
+          onLine={note === undefined ? undefined : onLine} noteBlocked={blocked} loadContents={loadContents} onStaleContents={markStale} />
       </Suspense>
     </RenderBoundary>;
   })();
@@ -483,6 +550,16 @@ export function RepoDiffViewer({ target, onClose, onOpenFile, keyboardActive = t
             <button type="button" aria-pressed={style === "unified"} title={t("Unified")} onClick={() => update({ diffStyle: "unified" })}><Rows3 aria-hidden="true" /><span className="repo-diff-style-word [@media(max-width:600px)]:sr-only">{t("Unified")}</span></button>
             <button type="button" aria-pressed={style === "split"} disabled={narrow} title={narrow ? t("Split view needs a wider screen") : t("Split")} onClick={() => update({ diffStyle: "split" })}><Columns2 aria-hidden="true" /><span className="repo-diff-style-word [@media(max-width:600px)]:sr-only">{t("Split")}</span></button>
           </div>
+            <div className="repo-diff-changes" role="group" aria-label={t("Changes")}>
+              <button type="button" className={ACTION_CLASS} aria-label={t("Previous change")} title={`${t("Previous change")} (Shift+F7)`} disabled={changes.length === 0} onClick={() => stepChange(-1)}><ChevronUp aria-hidden="true" /></button>
+              <button type="button" className={ACTION_CLASS} aria-label={t("Next change")} title={`${t("Next change")} (F7)`} disabled={changes.length === 0} onClick={() => stepChange(1)}><ChevronDown aria-hidden="true" /></button>
+              <span className="repo-diff-change-count" role="status">{changeCount}</span>
+            </div>
+            {!columned && siblings !== null && siblings.length > 1 && fileIndex >= 0 && <div className="repo-diff-stepper" role="group" aria-label={t("Changed files")}>
+              <button type="button" className={ACTION_CLASS} aria-label={t("Previous file")} title={t("Previous file")} disabled={neighbour(-1) === null} onClick={() => stepFile(-1)}><ChevronLeft aria-hidden="true" /></button>
+              <span className="repo-diff-file-count"><span aria-hidden="true">{(fileIndex + 1).toLocaleString()}/{siblings.length.toLocaleString()}</span><span className="visually-hidden">{t("File {current} of {total}", { current: (fileIndex + 1).toLocaleString(), total: siblings.length.toLocaleString() })}</span></span>
+              <button type="button" className={ACTION_CLASS} aria-label={t("Next file")} title={t("Next file")} disabled={neighbour(1) === null} onClick={() => stepFile(1)}><ChevronRight aria-hidden="true" /></button>
+            </div>}
           <div className="repo-diff-group flex items-center gap-1 [@media(max-width:380px)]:[&.repo-diff-group]:gap-0">
             <button ref={findButton} type="button" className={ACTION_CLASS} aria-pressed={finding} aria-label={t("Find in diff")} title={patch === null && !finding ? t("There is no loaded patch to search.") : t("Find in diff")} disabled={patch === null && !finding} onClick={() => (finding ? closeFind() : openFind())}><Search aria-hidden="true" /></button>
             <button type="button" className={ACTION_CLASS} aria-pressed={folded} aria-label={t("Fold context")} title={folded ? t("Showing one line around each change") : t("Fold context")} disabled={patch === null} onClick={() => setFolded((value) => !value)}><FoldVertical aria-hidden="true" /></button>
@@ -517,6 +594,39 @@ export function RepoDiffViewer({ target, onClose, onOpenFile, keyboardActive = t
         </div>
         <p className="find-bar-hint mt-[var(--space-1)] mb-0 text-text-dim text-md [@media(max-width:600px)]:text-chat">{patch === null ? t("There is no loaded patch to search.") : t("Searches this loaded patch, including context. Content outside the patch is not searched.")}</p>
       </form>}
+        <div className="repo-diff-panes">
+          {columned && siblings !== null && siblings.length > 1 && <nav className="repo-diff-files" aria-label={t("Changed files")}>
+            <ul ref={filesRef} onKeyDown={(event) => {
+              // the column is one stop for Tab; Up and Down move between its files, Enter or a tap opens one
+              if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+              if (event.altKey || event.ctrlKey || event.metaKey) return;
+              const buttons = [...(filesRef.current?.querySelectorAll<HTMLButtonElement>("button") ?? [])];
+              const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
+              const next = buttons[Math.min(buttons.length - 1, Math.max(0, at + (event.key === "ArrowDown" ? 1 : -1)))];
+              if (next === undefined) return;
+              event.preventDefault();
+              next.focus();
+            }}>
+              {siblings.map((file) => {
+                const parts = pathParts(file.path);
+                const current = file.path === path;
+                return <li key={file.path}>
+                  <button type="button" className="repo-diff-pick" aria-current={current ? "page" : undefined} tabIndex={current || (fileIndex < 0 && file === siblings[0]) ? 0 : -1} title={file.old_path === null ? file.path : t("Renamed from {path}", { path: file.old_path })} onClick={() => { if (!current) onSwitchFile(file); }}>
+                    <span className="repo-change-mark" data-status={file.status} aria-hidden="true">{STATUS_MARK[file.status]}</span>
+                    <span className="visually-hidden">{statusWord(t, file.status)}</span>
+                    <span className="repo-diff-pick-name">{parts.stem}{parts.extension}</span>
+                    {parts.folder !== "" && <span className="repo-diff-pick-folder" dir="ltr">{parts.folder}</span>}
+                    {file.binary === true
+                      ? <span className="repo-diff-pick-counts">{t("Binary")}</span>
+                      : file.additions !== null && file.deletions !== null && <span className="repo-diff-pick-counts">
+                        <span className="repo-diff-added">+{file.additions.toLocaleString()}</span>
+                        <span className="repo-diff-deleted">−{file.deletions.toLocaleString()}</span>
+                      </span>}
+                  </button>
+                </li>;
+              })}
+            </ul>
+          </nav>}
       <div className="repo-diff-body flex-auto min-w-0 min-h-0 flex flex-col overflow-hidden p-3 bg-bg focus-visible:[outline:var(--ring)] focus-visible:outline-offset-[calc(var(--ring-offset)*-1)]" ref={bodyRef} onKeyDown={moveCursor}
         {...(note !== undefined && patch !== null && shown === null ? { tabIndex: 0, "aria-label": t("Diff lines: the arrow keys pick a line, Enter adds a note on it") } : {})}>{body}</div>
       {note !== undefined && patch !== null && shown === null && writing === null && <div className="repo-diff-line-bar flex-none flex items-center gap-3 min-w-0 py-2 px-3 border-t border-border bg-elevated">
@@ -533,6 +643,7 @@ export function RepoDiffViewer({ target, onClose, onOpenFile, keyboardActive = t
       </div>}
       {writing !== null && <DiffNoteForm writing={writing} path={path} text={noteText} error={noteError ?? blocked} disabled={blocked !== null}
         onText={updateNoteText} onSave={saveNote} onCancel={closeNote} />}
+      </div>
     </UiDialog>
   );
 }
