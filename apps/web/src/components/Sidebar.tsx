@@ -421,6 +421,34 @@ export function Sidebar({ snapshot, online, selectedPaneId, actions, watching = 
     return moveDestinations(snapshot.workspaces, pane, pane.workspace_id);
   };
 
+  // the herdr-projects board's tasks (server/board-routes.ts), read again each time a row menu opens
+  // and after each action: a row that is a task's space gets the board's actions. A PC without the
+  // board answers 404, and its menus stay as they were
+  const [boardTasks, setBoardTasks] = useState<BoardTask[] | null>(null);
+  const [boardNote, setBoardNote] = useState<BoardNote | null>(null);
+  const refreshBoard = useCallback(() => fetchBoardTasks().then(setBoardTasks, () => setBoardTasks(null)), [fetchBoardTasks]);
+  const menuWorkspaceId = menu?.workspace.workspace_id;
+  useEffect(() => { if (menuWorkspaceId !== undefined && !watching) void refreshBoard(); }, [menuWorkspaceId, watching, refreshBoard]);
+  useEffect(() => {
+    if (boardNote === null || boardNote.failed) return;
+    const timer = window.setTimeout(() => setBoardNote(null), BOARD_NOTE_MS);
+    return () => window.clearTimeout(timer);
+  }, [boardNote]);
+  /** the board does it and says so; a refusal throws, for a confirmation's dialog to show */
+  const boardDo = async (request: BoardActionRequest, undo?: BoardActionRequest): Promise<void> => {
+    try {
+      const { message } = await boardAction(request);
+      setBoardNote({ message, failed: false, undo: undo && (() => boardRun(undo)) });
+    } finally {
+      void refreshBoard();
+    }
+  };
+  /** an action without a question: its refusal shows in the note */
+  const boardRun = (request: BoardActionRequest, undo?: BoardActionRequest): void => {
+    setBoardNote(null);
+    boardDo(request, undo).catch((error: unknown) => setBoardNote({ message: error instanceof ApiError ? error.detail : userErrorMessage(error).message, failed: true }));
+  };
+
   // A close takes the workspace with it, so it asks first, as herdr's ui.confirm_close does.
   const leave = async (close: () => Promise<void>): Promise<void> => {
     await close();
@@ -979,6 +1007,13 @@ export function Sidebar({ snapshot, online, selectedPaneId, actions, watching = 
           </>}
           {inlineError && inlineError.workspaceId === undefined && (
             <p className={INLINE_ERROR_CLASS} role="alert">{inlineError.message}{inlineError.detail !== null && <><br /><code>{inlineError.detail}</code></>}</p>
+          )}
+          {boardNote && (
+            <p className={`sidebar-board-note${boardNote.failed ? " is-failed" : ""}`} role={boardNote.failed ? "alert" : "status"}>
+              <span className="sidebar-board-note-text">{boardNote.message}</span>
+              {boardNote.undo && <button type="button" className="btn btn-ghost sidebar-board-note-action" onClick={boardNote.undo}>{t("Undo")}</button>}
+              <button type="button" className="sidebar-board-note-dismiss" aria-label={t("Dismiss")} onClick={() => setBoardNote(null)}><X aria-hidden="true" /></button>
+            </p>
           )}
         </>
       </nav>
