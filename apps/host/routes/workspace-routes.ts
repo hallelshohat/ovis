@@ -1,3 +1,4 @@
+import { remoteWebUrl } from "../../../packages/protocol/pr-status.ts";
 /**
  * The workspace routes: a folder's listing and a new folder, a repository's changes, and the
  * workspaces, tabs and worktrees herdr makes, renames, moves and closes. They answer from herdr
@@ -8,7 +9,7 @@ import { isAbsolute, resolve } from "node:path";
 import { MAX_LABEL_CHARS } from "../../../packages/protocol/labels.ts";
 import { MAX_INVENTORY_WORKSPACES, type WorktreeInventoryEntry } from "../../../packages/protocol/workspace-lifecycle.ts";
 import { hasNoControlCharacters, firstMessageFault } from "../../../packages/protocol/launch-rules.ts";
-import type { DirectoryCreated, TabMoved, TabMovedToWorkspace, WorkspaceMoved } from "../../../packages/protocol/protocol.ts";
+import type { DirectoryCreated, TabMoved, TabMovedToWorkspace, WorkspaceMoved, WorktreeRemote } from "../../../packages/protocol/protocol.ts";
 import { FirstMessageInterrupted, type AgentLaunch } from "../core/index.ts";
 import type { MoveReceipt } from "../platform/order-sequence.ts";
 import { agentFault, type AgentPayload } from "../panes/agent-launch.ts";
@@ -22,8 +23,19 @@ import { paneContext } from "../agents/common/pane-context.ts";
 import { GitStartError, cloneRepository, fetchRefInRepo, listOpenPullRequests, resolveGitTarget, type OpenWorkspaceContext } from "../services/files/git-start.ts";
 import { readWorkspaceSessionPrRefs, type SessionConversationReader } from "../services/files/session-prs.ts";
 import { PullRequestError, isValidPullRequestRepo, mergeInputOf, mergePullRequest, pullRequestLog, pullRequestView } from "../services/files/pull-request.ts";
-import { repoDiffResponse } from "../services/files/repo-diff.ts";
+import { gitEnvironment, repoDiffResponse } from "../services/files/repo-diff.ts";
 import { repoLogResponse } from "../services/files/repo-log.ts";
+/** `git remote get-url origin` in `cwd`; null when git has none or cannot answer */
+async function originRemote(cwd: string): Promise<string | null> {
+  try {
+    const proc = Bun.spawn(["git", "-C", cwd, "remote", "get-url", "origin"], { stdin: "ignore", stdout: "pipe", stderr: "ignore", env: gitEnvironment(true), timeout: 5_000 });
+    const [out, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
+    return code === 0 ? out.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
 
 async function routeFolder(paneId: string | null, directory: string): Promise<string | Response> {
   if (!paneId && directory === "") return badRequest("missing_directory", "pane_id or directory query parameter is required");
@@ -336,6 +348,22 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
     try {
       const listing = await worktreeList(workspaceId);
       return jsonResponse({ source: listing.source, worktrees: listing.worktrees });
+    } catch (error) {
+      return errorResponse(error);
+    }
+  }
+
+  // the web page of the workspace's repository, from its `origin`, for a link to the pull request
+  // the PR plugin names in the workspace's tokens (shared/pr-status.ts)
+  if (pathname === "/api/worktree/remote") {
+    setRequestRoute(pathname);
+    if (request.method !== "GET") return badRequest("method_not_allowed", "use GET");
+    const workspaceId = url.searchParams.get("workspace_id") ?? "";
+    if (workspaceId === "") return badRequest("missing_workspace_id", "workspace_id is required");
+    try {
+      const listing = await worktreeList(workspaceId);
+      const remote = await originRemote(listing.source.source_checkout_path);
+      return jsonResponse({ url: remote === null ? null : remoteWebUrl(remote) } satisfies WorktreeRemote);
     } catch (error) {
       return errorResponse(error);
     }
