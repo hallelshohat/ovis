@@ -87,4 +87,11 @@ export const SIDEBAR_ZH: Record<string, string> = {
   "{n} workspace closes with them, as its last pane goes.": "最后一个窗格关闭的 {n} 个工作区也会一同关闭。",
   "{n} workspaces close with them, as their last panes go.": "最后一个窗格关闭的 {n} 个工作区也会一同关闭。",
   "Some agents were not closed. Try again.": "部分代理未能关闭。请重试。",
+  "Pull request #{number}, open": "拉取请求 #{number}，开放中",
+  "Pull request #{number}, draft": "拉取请求 #{number}，草稿",
+  "Pull request #{number}, merged": "拉取请求 #{number}，已合并",
+  "Pull request #{number}, closed": "拉取请求 #{number}，已关闭",
+  "Draft": "草稿",
+  "Merged": "已合并",
+  "Closed": "已关闭",
 };

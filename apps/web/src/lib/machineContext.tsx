@@ -69,6 +69,7 @@ export function useMachineApi() {
     readWorktreeInventory: (workspaces: readonly string[]) => host.workspaces.readWorktreeInventory(workspaces, id),
     openWorktree: (request: OpenWorktreeRequest) => host.workspaces.openWorktree(request, id),
     removeWorktree: (request: RemoveWorktreeRequest) => host.workspaces.removeWorktree(request, id),
+    worktreeRemote: (workspace: string) => api.worktreeRemote(workspace, id),
     renamePane: (pane: string, label: string) => api.renamePane(pane, label, id),
     renameAgent: (pane: string, name: string | null) => api.renameAgent(pane, name, id),
     splitPane: (pane: string, direction: SplitPaneDirection, focus = false) => api.splitPane(pane, direction, focus, id),

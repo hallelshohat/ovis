@@ -87,4 +87,11 @@ export const SIDEBAR_JA: Record<string, string> = {
   "{n} workspace closes with them, as its last pane goes.": "最後のペインが閉じるワークスペース {n} 件も一緒に閉じます。",
   "{n} workspaces close with them, as their last panes go.": "最後のペインが閉じるワークスペース {n} 件も一緒に閉じます。",
   "Some agents were not closed. Try again.": "一部のエージェントを閉じられませんでした。もう一度お試しください。",
+  "Pull request #{number}, open": "プルリクエスト #{number}、オープン",
+  "Pull request #{number}, draft": "プルリクエスト #{number}、下書き",
+  "Pull request #{number}, merged": "プルリクエスト #{number}、マージ済み",
+  "Pull request #{number}, closed": "プルリクエスト #{number}、クローズ済み",
+  "Draft": "下書き",
+  "Merged": "マージ済み",
+  "Closed": "クローズ済み",
 };
