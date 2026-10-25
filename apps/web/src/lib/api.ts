@@ -1,3 +1,4 @@
+import type { WorktreeRemote } from "../../../../packages/protocol/workspace-lifecycle.ts";
 import { beginSessionMove, currentCodexTarget, namesSession, paneKey, sessionNow } from "./liveSessions.ts";
 import type { SeenFinish, SeenPresentation } from "../../../../packages/protocol/seen.ts";
 import { resumeConnectionTraces } from "./connectionTrace.ts";
@@ -410,4 +411,9 @@ export async function fetchTelemetry() {
 
 export async function changeTelemetry(change: TelemetryChange, options?: { keepalive?: boolean }) {
   return toldTelemetryStatus(await host.settings.changeTelemetry(change, options));
+}
+
+/** GET /api/worktree/remote: the web page of the workspace's repository, from its `origin`. */
+export function worktreeRemote(workspaceId: string, machineId = "local"): Promise<WorktreeRemote> {
+  return getJson<WorktreeRemote>(`${machinePath(machineId, "worktree/remote")}?workspace_id=${encodeURIComponent(workspaceId)}`);
 }

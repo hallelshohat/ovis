@@ -100,4 +100,11 @@ export const SIDEBAR_JA: Record<string, string> = {
   "Open #{number} on GitHub": "GitHub で #{number} を開く",
   "Pull requests on this worktree": "このワークツリーのプルリクエスト",
   "Back to pull requests": "プルリクエスト一覧に戻る",
+  "Pull request #{number}, open": "プルリクエスト #{number}、オープン",
+  "Pull request #{number}, draft": "プルリクエスト #{number}、下書き",
+  "Pull request #{number}, merged": "プルリクエスト #{number}、マージ済み",
+  "Pull request #{number}, closed": "プルリクエスト #{number}、クローズ済み",
+  "Draft": "下書き",
+  "Merged": "マージ済み",
+  "Closed": "クローズ済み",
 };
