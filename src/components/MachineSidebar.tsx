@@ -11,6 +11,7 @@ import type { AppActions } from "../lib/actions.ts";
 import { Sidebar } from "./Sidebar.tsx";
 import { MachineHeader, useMachineFold } from "./MachineHeader.tsx";
 import { logoutWarningText, machineLogoutWarning } from "./MachineLogoutMark.tsx";
+import { BoardTasksButton } from "./BoardTasks.tsx";
 import { AgentSidebar } from "./AgentSidebar.tsx";
 import { useAgentOwnMenu } from "./agentOwnMenu.ts";
 import { SidebarSplit } from "./SidebarSplit.tsx";
@@ -633,7 +634,9 @@ function MachineGroup({ machine, headerless = false, offlineFolded = false, canH
     {!headerless && <MachineHeader machine={machine} folded={folded} onToggle={toggle} compact={compact || machine.own_window_drives === true} current={current} name={renameField} tail={tail} titleRef={titleButton}
       agents={online && agentCount > 0 ? { count: agentCount, words: agentCount === 1 ? t("1 agent") : t("{n} agents", { n: agentCount }) } : null}
       dot={online || resting || lostWords !== null ? null : { state: machineDotState(machine), title: quiet ? dotWords : stateWords }}
-      actions={lostWords !== null ? <button type="button" className="sidebar-row-action machine-lost" aria-label={lostWords.word} title={lostWords.word} aria-haspopup={sheet ? "dialog" : "menu"} aria-expanded={lostMenu !== null} onClick={(event) => setLostMenu(lostMenu === null ? event.currentTarget : null)}><span className="machine-dot is-error" aria-hidden="true" /></button> : null}
+      actions={<>{lostWords !== null ? <button type="button" className="sidebar-row-action machine-lost" aria-label={lostWords.word} title={lostWords.word} aria-haspopup={sheet ? "dialog" : "menu"} aria-expanded={lostMenu !== null} onClick={(event) => setLostMenu(lostMenu === null ? event.currentTarget : null)}><span className="machine-dot is-error" aria-hidden="true" /></button> : null}
+        <MachineContext.Provider value={machine.id}><BoardTasksButton machineName={machine.name} enabled={online && !props.watching} /></MachineContext.Provider>
+      </>}
       menu={{ handlers: pressMenu, open: menu !== null, sheet, onOpen: (anchor) => setMenu({ anchor, point: undefined }) }}
       onNew={renameField === undefined ? newHere : undefined} />}
     {noticed && <MachineActionNotice machine={machine} onSetup={props.onSetup} />}

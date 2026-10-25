@@ -1,13 +1,13 @@
 import { tally, usageCounters } from "../lib/usageCounters.ts";
 import { Fragment, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type AnimationEvent, type DragEvent, type KeyboardEvent, type MouseEvent } from "react";
-import { Bot, Archive, Check, ChevronDown, ChevronRight, Ellipsis, Folder, FolderOpen, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, History, Layers, ListChecks, Pencil, Pin, PinOff, Plus, Square, Terminal, Trash2, TriangleAlert, X } from "lucide-react";
+import { Bot, ChevronDown, ChevronRight, Ellipsis, Folder, FolderOpen, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, History, Layers, ListChecks, Pencil, Pin, PinOff, Plus, Terminal, Trash2, TriangleAlert, X } from "lucide-react";
 
 import "./Sidebar.css";
 
 import type { AgentStatus, HerdrWorkspaceWorktree, PaneContext, PaneInfo, PlanSummary, SessionSnapshot, WorkspaceInfo } from "../../shared/protocol.ts";
 import { paneTitle } from "../../shared/notify-policy.ts";
 import { prStatus } from "../../shared/pr-status.ts";
-import { boardTaskOf, boardTaskRepo, type BoardActionRequest, type BoardTask } from "../../shared/board-tasks.ts";
+import { boardTaskOf } from "../../shared/board-tasks.ts";
 import { MAX_LABEL_CHARS } from "../../shared/labels.ts";
 import { moveDestinations, renamesWorkspace } from "../lib/layoutTargets.ts";
 import { useAppLayout, useMachineApi, useMachineId, useReorderCoordinator } from "../lib/machineContext.tsx";
@@ -19,6 +19,7 @@ import { AgentMark } from "./AgentMark.tsx";
 import { WorkspaceFavicon } from "./WorkspaceFavicon.tsx";
 import { ConfirmDialog } from "./ConfirmDialog.tsx";
 import { agentTabMenuItems, agentTabMoveItems } from "./agentTabMenu.ts";
+import { BoardNoteView, boardTaskItems, useBoard } from "./BoardTasks.tsx";
 import { RowMenu, type RowMenuItem } from "./RowMenu.tsx";
 import { WorktreeDialog, type WorktreeDialogMode } from "./WorktreeDialog.tsx";
 import { focusWorkspaceListToggle } from "../lib/focus.ts";
@@ -48,8 +49,6 @@ import { publishWorkspaceRows, workspaceRows } from "../lib/adjacentTarget.ts";
 import { currentSidebarPins, pinnedGroupIds, pinnedWorkspaceIds, pruneWorkspacePins, reorderWorkspacePins, setSidebarPins, splitPinnedGroups, subscribeSidebarPins, toggleSidebarPin, workspacePinKey, type WorkspaceGroup } from "../lib/sidebarPins.ts";
 
 const ERROR_NOTE_MS = 5000;
-/** long enough to reach Undo */
-const BOARD_NOTE_MS = 10000;
 
 const worktreeCollapsedKey = (machineId: string, repoKey: string) => `ovis:worktree-group-collapsed:${machineId}:${repoKey}`;
 export function storedWorktreeCollapsed(machineId: string, repoKeys: string[]): Set<string> {
@@ -283,9 +282,6 @@ interface InlineError {
   detail: string | null;
 }
 
-/** the board's own words after an action, with Undo after an archive; a refusal stays until dismissed */
-interface BoardNote { message: string; failed: boolean; undo?: () => void }
-
 export function onRowContextMenu(event: MouseEvent<HTMLElement>, toggle: (anchor: HTMLElement, point?: { x: number; y: number }, previousFocus?: HTMLElement | null) => void): void {
   if ((event.target as HTMLElement).closest("input")) return;
   // Chrome and Safari say what pressed; Firefox does not, so there the device's main pointer decides
@@ -345,7 +341,7 @@ export function Sidebar({ snapshot, online, selectedPaneId, actions, watching = 
   // renames and reorders them only where Ovis keeps its layout
   const { rename: renameOffered, move: moveOffered, arrange, worktrees: worktreesOffered } = useAppLayout();
   const activity = useSidebarActivity();
-  const { boardAction, closeWorkspace, fetchBoardTasks, listWorktrees, moveWorkspace, removeWorktree, renameWorkspace } = useMachineApi();
+  const { closeWorkspace, listWorktrees, moveWorkspace, removeWorktree, renameWorkspace } = useMachineApi();
   // the row menu's Earlier sessions needs the PC's bridge to list them (lib/useSessionHistoryOffered.ts)
   const historyOffered = useSessionHistoryOffered(online);
   const loadingWords = useAnnouncedText(snapshot ? null : t("Loading workspaces…"));
@@ -611,33 +607,14 @@ export function Sidebar({ snapshot, online, selectedPaneId, actions, watching = 
     return moveDestinations(snapshot.workspaces, pane, pane.workspace_id);
   };
 
-  // the herdr-projects board's tasks (server/board-routes.ts), read again each time a row menu opens
-  // and after each action: a row that is a task's space gets the board's actions. A PC without the
+  // the herdr-projects board's tasks (components/BoardTasks.tsx), read again each time a row menu opens
+  // and after each action: a row on a task's own checkout gets the board's actions. A PC without the
   // board answers 404, and its menus stay as they were
-  const [boardTasks, setBoardTasks] = useState<BoardTask[] | null>(null);
-  const [boardNote, setBoardNote] = useState<BoardNote | null>(null);
-  const refreshBoard = useCallback(() => fetchBoardTasks().then(setBoardTasks, () => setBoardTasks(null)), [fetchBoardTasks]);
+  const board = useBoard();
+  const { refresh: refreshBoard } = board;
   const menuWorkspaceId = menu?.workspace.workspace_id;
   useEffect(() => { if (menuWorkspaceId !== undefined && !watching) void refreshBoard(); }, [menuWorkspaceId, watching, refreshBoard]);
-  useEffect(() => {
-    if (boardNote === null || boardNote.failed) return;
-    const timer = window.setTimeout(() => setBoardNote(null), BOARD_NOTE_MS);
-    return () => window.clearTimeout(timer);
-  }, [boardNote]);
-  /** the board does it and says so; a refusal throws, for a confirmation's dialog to show */
-  const boardDo = async (request: BoardActionRequest, undo?: BoardActionRequest): Promise<void> => {
-    try {
-      const { message } = await boardAction(request);
-      setBoardNote({ message, failed: false, undo: undo && (() => boardRun(undo)) });
-    } finally {
-      void refreshBoard();
-    }
-  };
-  /** an action without a question: its refusal shows in the note */
-  const boardRun = (request: BoardActionRequest, undo?: BoardActionRequest): void => {
-    setBoardNote(null);
-    boardDo(request, undo).catch((error: unknown) => setBoardNote({ message: error instanceof ApiError ? error.detail : userErrorMessage(error).message, failed: true }));
-  };
+
 
   // A close takes the workspace with it, so it asks first, as herdr's ui.confirm_close does.
   const leave = async (close: () => Promise<void>): Promise<void> => {
@@ -698,33 +675,9 @@ export function Sidebar({ snapshot, online, selectedPaneId, actions, watching = 
     const rowWorktrees = [...visibleGroups.pinned, ...visibleGroups.rest].find((group) => group.workspace.workspace_id === workspace.workspace_id)?.children ?? [];
     const repoFold = repoKey !== undefined && rowWorktrees.length > 0;
     const folded = repoFold && worktreesFolded(repoKey, rowWorktrees);
-    // the board's actions on a task's space, and on a repository's row its done tasks at once
-    const task = boardTasks && !watching ? boardTaskOf(workspace, boardTasks) : null;
-    const taskName = task ? `${task.id} “${task.title}”` : "";
-    const boardItems: RowMenuItem[] = task ? [
-      { id: "board-archive", label: t("Archive task"), icon: Archive, divider: true, run: () => boardRun({ action: "archive", id: task.id }, { action: "restore", id: task.id }) },
-      ...(task.state === "working" ? [{ id: "board-stop", label: t("Stop agent"), icon: Square, run: () => boardRun({ action: "stop", id: task.id }) }] : []),
-      ...(task.stage === "plan" ? [{ id: "board-approve-plan", label: t("Approve plan"), icon: Check, run: () => boardRun({ action: "approve", id: task.id }) }] : []),
-      ...(task.stage === "approval" ? [{ id: "board-approve", label: t("Approve and merge…"), icon: GitMerge, run: () => setConfirm({
-        title: t("Merge {task}?", { task: taskName }),
-        body: t("The board merges the task's finished work into its main branch, and closes its space."),
-        action: t("Merge"),
-        run: () => leave(() => boardDo({ action: "approve", id: task.id })),
-      }) }] : []),
-      { id: "board-clear", label: t("Remove task…"), icon: Trash2, danger: true, run: () => setConfirm({
-        title: t("Remove task {task}?", { task: taskName }),
-        body: t("The task leaves the board with its description and reviews, and its worktree is removed. Work in it that is not saved or not merged is kept."),
-        action: t("Remove"),
-        run: () => leave(() => boardDo({ action: "clear", id: task.id })),
-      }) },
-    ] : [];
-    const headRepo = !linked && !watching ? workspace.worktree?.repo_name : undefined;
-    const done = headRepo !== undefined ? (boardTasks ?? []).filter((candidate) => candidate.state === "done") : [];
-    const doneHere = done.filter((candidate) => boardTaskRepo(candidate) === headRepo).length;
-    const archiveDoneItems: RowMenuItem[] = [
-      ...(doneHere > 0 ? [{ id: "board-archive-done", label: t("Archive done tasks ({n})", { n: doneHere }), icon: Archive, divider: true, run: () => boardRun({ action: "archive-done", repo: headRepo }) }] : []),
-      ...(done.length > doneHere ? [{ id: "board-archive-all-done", label: t("Archive done tasks in every repo ({n})", { n: done.length }), icon: Archive, divider: doneHere === 0, run: () => boardRun({ action: "archive-done" }) }] : []),
-    ];
+    // the board's actions on a task's space; every task, the done ones at once too, in the PC's Board tasks
+    const task = board.tasks && !watching ? boardTaskOf(workspace, board.tasks) : null;
+    const boardItems = task ? boardTaskItems(task, board, setConfirm, t, leave) : [];
     const ownAgents = agentTree ? agentRows.filter((entry) => entry.pane.workspace_id === workspace.workspace_id && (filtered === null || filtered.panes.has(entry.pane.pane_id))) : [];
     const agentsAway = ownAgents.length > 0 && agentsFolded(workspace.workspace_id, ownAgents);
     const pinned = pinnedIds.includes(workspace.workspace_id);
@@ -747,7 +700,7 @@ export function Sidebar({ snapshot, online, selectedPaneId, actions, watching = 
       ...worktreeItems, ...deleteItems,
       ...(repoFold ? [{ id: "fold", label: t(folded ? "Expand" : "Collapse"), icon: folded ? ChevronRight : ChevronDown, run: () => toggleWorktrees(repoKey, folded) }] : []),
       ...(!repoFold && ownAgents.length > 0 ? [{ id: "fold", label: t(agentsAway ? "Expand" : "Collapse"), icon: agentsAway ? ChevronRight : ChevronDown, run: () => toggleAgents(workspace.workspace_id, agentsAway) }] : []),
-      ...boardItems, ...archiveDoneItems,
+      ...boardItems,
     ];
   };
 
@@ -1019,8 +972,11 @@ export function Sidebar({ snapshot, online, selectedPaneId, actions, watching = 
     const face = <WorkspaceFavicon root={workspace.worktree?.checkout_path ?? pane.cwd ?? null} fallback={<span className="sidebar-mark workspace-folder" aria-hidden="true">{unfolded ? <FolderOpen /> : <Folder />}</span>} />;
     const toggleMenu = (anchor: HTMLElement, point?: { x: number; y: number }, previousFocus?: HTMLElement | null): void => setMenu(menuOpen ? null : { anchor, point, previousFocus, workspace, title: rowTitle, place: [branchNote, ...paths].filter(Boolean).join(" · ") || workspace.label });
     const tabDrop = online && !watching && tabDropWorkspaceId === workspace.workspace_id;
+    // a task's space the board is working on (an archive, a remove): greyed and inert until it answers
+    const boardPending = workspace.worktree?.is_linked_worktree ? [...board.pendingAll.entries()].find(([key, entry]) => key.startsWith(`${machineId}\n`) && entry.worktree === workspace.worktree!.checkout_path)?.[1] : undefined;
     return <li
-      className={`workspace workspace-group pane-item${selected ? " is-selected" : ""}${workerSelected ? " has-selected-agent" : ""}${collapsed ? " is-collapsed" : ""}${context ? " is-filter-context" : ""}${dragWorkspaceId === workspace.workspace_id ? " is-dragging" : ""}${touchDrag?.source === workspace.workspace_id ? " is-lifted" : ""}${tabDrop ? " is-tab-drop" : ""}`}
+      aria-busy={boardPending ? true : undefined}
+      className={`workspace workspace-group pane-item${boardPending ? " is-board-pending" : ""}${selected ? " is-selected" : ""}${workerSelected ? " has-selected-agent" : ""}${collapsed ? " is-collapsed" : ""}${context ? " is-filter-context" : ""}${dragWorkspaceId === workspace.workspace_id ? " is-dragging" : ""}${touchDrag?.source === workspace.workspace_id ? " is-lifted" : ""}${tabDrop ? " is-tab-drop" : ""}`}
       key={workspace.workspace_id}
       data-workspace={workspace.workspace_id}
       data-branch={branchTitle ?? undefined}
@@ -1028,7 +984,7 @@ export function Sidebar({ snapshot, online, selectedPaneId, actions, watching = 
       onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = "move"; }}
       onDrop={(event) => onDrop(event, workspace.workspace_id)}
     >
-      <div className="workspace-header"
+      <div className="workspace-header" inert={boardPending !== undefined}
         onMouseDownCapture={(event) => { if ((event.button === 2 || (event.button === 0 && event.ctrlKey)) && !(event.target as HTMLElement).closest("input")) event.preventDefault(); }}
         onContextMenu={(event) => onRowContextMenu(event, toggleMenu)}>
         {/* a workspace leads with its own face, the project's icon or else a folder; when linked
@@ -1070,57 +1026,58 @@ export function Sidebar({ snapshot, online, selectedPaneId, actions, watching = 
               return;
             }
             if (event.key !== "Enter" && event.key !== " ") return;
-            event.preventDefault();
-            if (foldable) toggleFold(); else actions.selectPane(pane.pane_id);
+          event.preventDefault();
+          if (foldable) toggleFold(); else actions.selectPane(pane.pane_id);
+        }}
+      >
+        {/* a compact top-level row keeps its face alone; a worktree, which has none, keeps its mark */}
+        {(!compact || nested) && rowMark(pane, workspace.worktree?.is_linked_worktree === true)}
+        {editingWorkspace ? <input
+          className="input workspace-rename-input"
+          aria-label={t("Workspace name")}
+          autoFocus
+          maxLength={MAX_LABEL_CHARS}
+          value={workspaceLabel}
+          onClick={(event) => event.stopPropagation()}
+          onChange={(event) => setWorkspaceLabel(event.target.value)}
+          onBlur={() => setEditingWorkspaceId(null)}
+          onKeyDown={(event) => {
+            event.stopPropagation();
+            if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+            if (event.key === "Enter") saveWorkspaceRename(workspace.workspace_id);
+            if (event.key === "Escape") setEditingWorkspaceId(null);
           }}
-        >
-          {/* a compact top-level row keeps its face alone; a worktree, which has none, keeps its mark */}
-          {(!compact || nested) && rowMark(pane, workspace.worktree?.is_linked_worktree === true)}
-          {editingWorkspace ? <input
-            className="input workspace-rename-input"
-            aria-label={t("Workspace name")}
-            autoFocus
-            maxLength={MAX_LABEL_CHARS}
-            value={workspaceLabel}
-            onClick={(event) => event.stopPropagation()}
-            onChange={(event) => setWorkspaceLabel(event.target.value)}
-            onBlur={() => setEditingWorkspaceId(null)}
-            onKeyDown={(event) => {
-              event.stopPropagation();
-              if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-              if (event.key === "Enter") saveWorkspaceRename(workspace.workspace_id);
-              if (event.key === "Escape") setEditingWorkspaceId(null);
-            }}
-          /> : place !== null ? <span className="workspace-copy is-two-line">
-            <span className="workspace-line">
-              <span className="workspace-name">{rowTitle}</span>
-              {foldedCount > 0 && <span className="workspace-fold-count" aria-hidden="true">+{foldedCount}</span>}
-              {filterNote}
-            </span>
-            {place && <span className="workspace-place">{place}</span>}
-          </span> : <span className="workspace-copy">
-            <span className="workspace-name">{shownTitle}</span>
-            {!compact && secondaryBranch && <span className="worktree-workspace-label">{secondaryBranch}</span>}
-            {branchTail && <span className="workspace-branch-tail">{branchTail}</span>}
+        /> : place !== null ? <span className="workspace-copy is-two-line">
+          <span className="workspace-line">
+            <span className="workspace-name">{rowTitle}</span>
             {foldedCount > 0 && <span className="workspace-fold-count" aria-hidden="true">+{foldedCount}</span>}
             {filterNote}
-          </span>}
-          <span className="sidebar-pane-meta">
-            <span className="visually-hidden">{markName(pane)}</span>
-            {online && pane.restore_error ? <RestoreErrorBadge reason={pane.restore_error} /> : <StatusBadge compact status={status} />}
           </span>
-        </div>
-        <div className="workspace-actions">
-          <button type="button" className="sidebar-row-action row-menu-toggle" aria-label={t("More for {title}", { title: rowTitle })} aria-haspopup={sheet ? "dialog" : "menu"} aria-expanded={menuOpen} onClick={(event) => toggleMenu(event.currentTarget)}>
-            <Ellipsis aria-hidden="true" />
-          </button>
-        </div>
+          {place && <span className="workspace-place">{place}</span>}
+        </span> : <span className="workspace-copy">
+          <span className="workspace-name">{shownTitle}</span>
+          {!compact && secondaryBranch && <span className="worktree-workspace-label">{secondaryBranch}</span>}
+          {branchTail && <span className="workspace-branch-tail">{branchTail}</span>}
+          {foldedCount > 0 && <span className="workspace-fold-count" aria-hidden="true">+{foldedCount}</span>}
+          {filterNote}
+        </span>}
+        <span className="sidebar-pane-meta">
+          <span className="visually-hidden">{markName(pane)}</span>
+          {online && pane.restore_error ? <RestoreErrorBadge reason={pane.restore_error} /> : <StatusBadge compact status={status} />}
+        </span>
       </div>
-      <PrBadge workspace={workspace} />
-      {inlineError?.workspaceId === workspace.workspace_id && <p className="sidebar-inline-error" role="alert">{inlineError.message}{inlineError.detail !== null && <><br /><code>{inlineError.detail}</code></>}</p>}
-      {/* the worktrees drawn under it go on from the same branch: the last agent is a tee, not an elbow */}
-      {workers.length > 0 && <ul className="workspace-agents" aria-label={t("Agents in {name}", { name: rowTitle })} data-more={children.some((child) => !collapsed || roster.some((candidate) => candidate.workspace_id === child.workspace_id && candidate.pane_id === selectedPaneId)) ? "" : undefined}>{workers.map(renderAgentRow)}</ul>}
-    </li>;
+      <div className="workspace-actions">
+        <button type="button" className="sidebar-row-action row-menu-toggle" aria-label={t("More for {title}", { title: rowTitle })} aria-haspopup={sheet ? "dialog" : "menu"} aria-expanded={menuOpen} onClick={(event) => toggleMenu(event.currentTarget)}>
+          <Ellipsis aria-hidden="true" />
+        </button>
+      </div>
+    </div>
+    <PrBadge workspace={workspace} />
+    {boardPending && <p className="workspace-board-pending" role="status">{boardPending.word}</p>}
+    {inlineError?.workspaceId === workspace.workspace_id && <p className="sidebar-inline-error" role="alert">{inlineError.message}{inlineError.detail !== null && <><br /><code>{inlineError.detail}</code></>}</p>}
+    {/* the worktrees drawn under it go on from the same branch: the last agent is a tee, not an elbow */}
+    {workers.length > 0 && <ul className="workspace-agents" aria-label={t("Agents in {name}", { name: rowTitle })} data-more={children.some((child) => !collapsed || roster.some((candidate) => candidate.workspace_id === child.workspace_id && candidate.pane_id === selectedPaneId)) ? "" : undefined}>{workers.map(renderAgentRow)}</ul>}
+  </li>;
   };
 
   const renderGroup = ({ workspace, children }: WorkspaceGroup<WorkspaceInfo>) => {
@@ -1168,13 +1125,7 @@ export function Sidebar({ snapshot, online, selectedPaneId, actions, watching = 
           {inlineError && inlineError.workspaceId === undefined && (
             <p className="sidebar-inline-error" role="alert">{inlineError.message}{inlineError.detail !== null && <><br /><code>{inlineError.detail}</code></>}</p>
           )}
-          {boardNote && (
-            <p className={`sidebar-board-note${boardNote.failed ? " is-failed" : ""}`} role={boardNote.failed ? "alert" : "status"}>
-              <span className="sidebar-board-note-text">{boardNote.message}</span>
-              {boardNote.undo && <button type="button" className="btn btn-ghost sidebar-board-note-action" onClick={boardNote.undo}>{t("Undo")}</button>}
-              <button type="button" className="sidebar-board-note-dismiss" aria-label={t("Dismiss")} onClick={() => setBoardNote(null)}><X aria-hidden="true" /></button>
-            </p>
-          )}
+          <BoardNoteView board={board} />
         </>
       </nav>
       {/* the menu names the workspace it is for above its items (G-022): the popover covers the row */}
