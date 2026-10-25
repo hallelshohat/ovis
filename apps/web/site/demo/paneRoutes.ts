@@ -1,6 +1,6 @@
 /** The demo's routes on panes, tabs, workspaces and their repositories: paneRoute() answers what route() in pcRoutes.ts does not. */
 import type { PaneBackgroundAgentDetail, PaneDirection, PaneFindMatch, PaneFindRequest, PaneMoved, PanePlan, PaneResized, PaneSplit, PaneSwapped, PaneZoomed, PluginActionResult, PluginActions, SideQuestionAnswer, TabMoved, TabMovedToWorkspace, WorkspaceCreated, WorkspaceInfo } from "../../../../packages/protocol/protocol.ts";
-import type { RepoBranchComparison, RepoDiffFileList, RepoDiffFilePatch, RepoDiffRefs, RepoDiffRepository, RepoDiffScope } from "../../../../packages/protocol/protocol.ts";
+import type { RepoBranchComparison, RepoDiffFileList, RepoDiffFileContents, RepoDiffFilePatch, RepoDiffRefs, RepoDiffRepository, RepoDiffScope } from "../../../../packages/protocol/protocol.ts";
 import type { PullRequestCheckLog, PullRequestView } from "../../../../packages/protocol/pull-request.ts";
 import { isAgentName } from "../../../../packages/protocol/agent-name.ts";
 import { firstMessageFault } from "../../../../packages/protocol/launch-rules.ts";
@@ -14,7 +14,7 @@ import { agentSkillRows, resumedSession, SIDE_QUESTION_ANSWER } from "./fixtures
 import { error, json, noStore, bodyOf, demoOk, layoutBodyOf } from "./respond.ts";
 import { snapshot, takeWorkspaceNumber, type Pane, addAgent, worktreeMetadata, repositoryAt, addDemoLayout, keyOfPane, chats, conversationChanged, replying, forgetHeldReceipts, sockets, repositories, agentOf, planSteps, promptId, paneOf, histories, redrawHistory, demoGrid, BACKGROUND_TASKS, BACKGROUND_EVENTS, BACKGROUND_MORE, BACKGROUND_PROMPT, structureChanged, relabelAutoTabs, focusDemoPane, moveDemoPaneInto, autoTabs, orderControl, note, local, orderOf } from "./state.ts";
 import { finishDemoTurn, promptOpen, answerPrompt, queueFirstMessage } from "./turns.ts";
-import { DEMO_FILES, DEMO_HEAD, DEMO_REFS, DEMO_DIFF_LIMITS, DEMO_MAIN, DEMO_BRANCH_COMPARISON, DEMO_DIFF, DEMO_BRANCH_DIFF, DEMO_PR_LOG, DEMO_PR } from "./repoFixtures.ts";
+import { DEMO_CONTENTS, DEMO_FILES, DEMO_HEAD, DEMO_REFS, DEMO_DIFF_LIMITS, DEMO_MAIN, DEMO_BRANCH_COMPARISON, DEMO_DIFF, DEMO_BRANCH_DIFF, DEMO_PR_LOG, DEMO_PR } from "./repoFixtures.ts";
 
 let backgroundReads = 0;
 
@@ -629,7 +629,7 @@ export async function paneRoute(url: URL, method: string, init: RequestInit | un
     if (typeof body["first_message"] !== "string") return json(made);
     return json({ ...made, first_message: agent !== null ? { id: queueFirstMessage(pane.pane_id, body["first_message"], body["first_message_connection"]).id } : null });
   }
-  if (path === "/api/workspace/diff/files" || path === "/api/workspace/diff/file" || path === "/api/workspace/diff/refs") {
+  if (path === "/api/workspace/diff/files" || path === "/api/workspace/diff/file" || path === "/api/workspace/diff/contents" || path === "/api/workspace/diff/refs") {
     const { root, branch } = demoRepoContext(paneId, query);
     const repository: RepoDiffRepository = { root, branch, head: DEMO_HEAD, detached: false, unborn: false };
     if (path === "/api/workspace/diff/refs") return json({ repository, refs: DEMO_REFS, truncated: false, limits: { max_refs: 200, max_list_bytes: DEMO_DIFF_LIMITS.max_list_bytes } } satisfies RepoDiffRefs);
@@ -647,7 +647,7 @@ export async function paneRoute(url: URL, method: string, init: RequestInit | un
         if (identity.repository_root !== root) return error("comparison_changed", "the repository or its HEAD is no longer the one this comparison was made on; refresh the list", 409);
       } else {
         const base = query.get("base") ?? "";
-        if (path === "/api/workspace/diff/file") return error("invalid_comparison", "a branch patch needs the comparison its list answered with", 400);
+        if (path !== "/api/workspace/diff/files") return error("invalid_comparison", "a branch patch needs the comparison its list answered with", 400);
         if (base === "") return error("invalid_revision", "scope=branch needs a base branch or commit", 400);
         if (!/^[A-Za-z0-9][A-Za-z0-9._/~^@{}-]{0,199}$/.test(base) || base.includes("..")) return error("invalid_revision", "base must name one commit", 400);
         if (!["main", "origin/main", "refs/heads/main", "refs/remotes/origin/main", DEMO_MAIN].includes(base)) return error("revision_not_found", "base names no commit in this repository", 404);
@@ -662,6 +662,10 @@ export async function paneRoute(url: URL, method: string, init: RequestInit | un
     }
     const entry = changed.find((candidate) => candidate.file.path === query.get("path"));
     if (!entry) return error("not_found", "nothing changed at that path in this comparison", 404);
+    if (path === "/api/workspace/diff/contents") {
+      const contents = DEMO_CONTENTS[entry.file.path];
+      return json({ repository, scope: compared, comparison, file: entry.file, old: contents?.old ?? null, new: contents?.new ?? null, unavailable: contents ? null : entry.patch === null ? "binary" : "unsupported", limits: { max_bytes: DEMO_DIFF_LIMITS.max_patch_bytes } } satisfies RepoDiffFileContents);
+    }
     return json({ ...shared, file: entry.file, patch: entry.patch, unavailable: entry.patch === null ? "binary" : null, truncated: false, limits: { max_patch_bytes: DEMO_DIFF_LIMITS.max_patch_bytes, context_lines: DEMO_DIFF_LIMITS.context_lines } } satisfies RepoDiffFilePatch);
   }
   if (path === "/api/workspace/pr" || path === "/api/workspace/pr/log" || path === "/api/workspace/pr/merge") {
