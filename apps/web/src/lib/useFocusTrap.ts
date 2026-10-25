@@ -68,7 +68,7 @@ export function controlAfter(anchor: Element): HTMLElement | null {
 }
 
 export function tabStops(surface: HTMLElement, leading: readonly HTMLElement[] = []): HTMLElement[] {
-  return [...leading, ...surface.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(reachable);
+  return [...leading, ...focusables(surface)].filter(reachable);
 }
 
 /**
@@ -107,6 +107,28 @@ export function tabTarget(stops: readonly HTMLElement[], active: Element | null,
   return back
     ? (at <= 0 ? stops[stops.length - 1] : stops[at - 1])
     : (at === stops.length - 1 ? stops[0] : stops[at + 1]);
+}
+
+/**
+ * The focusable elements under `root` in tab order, including those inside open shadow roots
+ * (the diff's rows draw their expand controls there), each at its host's place.
+ */
+function focusables(root: Element | ShadowRoot): HTMLElement[] {
+  const found: HTMLElement[] = [];
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+    if (!(node instanceof HTMLElement)) continue;
+    if (node.matches(FOCUSABLE)) found.push(node);
+    if (node.shadowRoot !== null) found.push(...focusables(node.shadowRoot));
+  }
+  return found;
+}
+
+/** The element that holds the focus, through the shadow roots it sits in. */
+function deepActive(): Element | null {
+  let active = document.activeElement;
+  while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
+  return active;
 }
 
 /**
@@ -158,8 +180,9 @@ export function useTabTrap(surface: RefObject<HTMLElement | null>, active: boole
         if (openTraps.at(-1) !== trap) return;
         if (holder !== null && overlayOf(holder) === undefined && holder.closest('[role="dialog"], [role="alertdialog"], [role="menu"]') !== null) return;
       }
-      const stop = tabTarget([...tabStops(node, leading.current?.()), ...overlayStops()], holder, event.shiftKey);
-      const next = stop ? overlayEntry(stop, holder) : node;
+      const focused = deepActive();
+      const stop = tabTarget([...tabStops(node, leading.current?.()), ...overlayStops()], focused, event.shiftKey);
+      const next = stop ? overlayEntry(stop, focused) : node;
       event.preventDefault();
       next.focus({ preventScroll: true });
       // several waiting prompts in a short window scroll: the one Tab lands in is brought into view, its

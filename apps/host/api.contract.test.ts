@@ -2131,7 +2131,7 @@ describe("workspace and discovery endpoints", () => {
 
   it("creates a worktree of an owned repository as a grouped workspace, lists it, and opens it again", async () => {
     // a repository with one commit: a worktree needs a branch to start from
-    const { repo } = committedRepo("ovis-worktree-");
+    const { repo, git } = committedRepo("ovis-worktree-");
     const parent = await workspaceCreate({ cwd: repo, label: "ovis-test-worktree-parent" });
     const owned = [parent.workspace.workspace_id];
     const checkouts = `${repo}-checkouts`;
