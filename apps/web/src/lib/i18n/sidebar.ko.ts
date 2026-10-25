@@ -102,4 +102,11 @@ export const SIDEBAR_KO: Record<string, string> = {
   "Back to pull requests": "풀 리퀘스트 목록으로 돌아가기",
   "Background agents": "백그라운드 에이전트",
   "Selected": "선택됨",
+  "Pull request #{number}, open": "풀 리퀘스트 #{number}, 열림",
+  "Pull request #{number}, draft": "풀 리퀘스트 #{number}, 초안",
+  "Pull request #{number}, merged": "풀 리퀘스트 #{number}, 병합됨",
+  "Pull request #{number}, closed": "풀 리퀘스트 #{number}, 닫힘",
+  "Draft": "초안",
+  "Merged": "병합됨",
+  "Closed": "닫힘",
 };
