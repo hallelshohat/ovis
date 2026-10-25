@@ -154,6 +154,7 @@ const BASE: Record<string, string> = {
   "Recent folders": "最近的文件夹",
   "Stop agent": "停止 Agent",
   "Remove": "移除",
+  "Stopping…": "正在停止…",
   "Dismiss": "关闭",
   "Restore": "恢复",
   "OK": "确定",
