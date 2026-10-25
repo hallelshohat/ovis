@@ -104,4 +104,11 @@ export const SIDEBAR_JA: Record<string, string> = {
   "Background agents": "バックグラウンドのエージェント",
   "Selected": "選択中",
   "Drag to resize · double-click to reset": "ドラッグでサイズ変更 · ダブルクリックでリセット",
+  "Pull request #{number}, open": "プルリクエスト #{number}、オープン",
+  "Pull request #{number}, draft": "プルリクエスト #{number}、下書き",
+  "Pull request #{number}, merged": "プルリクエスト #{number}、マージ済み",
+  "Pull request #{number}, closed": "プルリクエスト #{number}、クローズ済み",
+  "Draft": "下書き",
+  "Merged": "マージ済み",
+  "Closed": "クローズ済み",
 };
