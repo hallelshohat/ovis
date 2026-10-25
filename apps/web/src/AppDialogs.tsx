@@ -221,7 +221,7 @@ export function AppDialogs({
       {viewing !== null && !fileDocked && <MachineContext.Provider value={viewing.machineId}><LazySurface mode="modal" onClose={closeFile} resetKey={fileViewerKey(viewing)}>
         <FileViewer key={fileViewerKey(viewing)} path={viewing.path} paneId={viewing.paneId} onClose={closeFile} onOpen={(path) => openFile({ ...viewing, path, presentation })} onKind={reportFileKind} onTogglePresentation={toggleFilePresentation} keyboardActive={!settingsOpen} editable={fileEditable} />
       </LazySurface></MachineContext.Provider>}
-      {worktreeFor && <WorktreeRequestDialog request={worktreeFor} onClose={() => setWorktreeFor(null)} onOpenPane={(paneId) => { setWorktreeFor(null); selectTarget(worktreeFor.machineId, paneId); }} onOpened={(opened) => {
+      {worktreeFor && <WorktreeRequestDialog workspaces={machines.find((machine) => machine.id === worktreeFor.machineId)?.snapshot?.workspaces ?? []} request={worktreeFor} onClose={() => setWorktreeFor(null)} onOpenPane={(paneId) => { setWorktreeFor(null); selectTarget(worktreeFor.machineId, paneId); }} onOpened={(opened) => {
         const machineId = worktreeFor.machineId;
         setWorktreeFor(null);
         if (opened.agent_started === true) actions.agentStarted(machineId, opened.pane_id);
