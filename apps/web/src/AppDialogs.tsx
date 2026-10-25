@@ -69,6 +69,7 @@ export interface AppDialogsProps {
   viewing: ReturnType<typeof useFilePanels>["viewing"];
   openFile: ReturnType<typeof useFilePanels>["openFile"];
   closeFile: ReturnType<typeof useFilePanels>["closeFile"];
+  openDiff: ReturnType<typeof useFilePanels>["openDiff"];
   diffViewing: ReturnType<typeof useFilePanels>["diffViewing"];
   closeDiff: ReturnType<typeof useFilePanels>["closeDiff"];
   releaseDiff: ReturnType<typeof useFilePanels>["releaseDiff"];
@@ -124,7 +125,7 @@ export interface AppDialogsProps {
 export function AppDialogs({
   settings, hiddenMachines, auth, security, readBridgeHealth, machineSessions, machines, selectedMachineId, selectedMachine, snapshot, machinesRef, updateRemote,
   machineDialog, addPcPreset, closeMachineDialog, newSessionMachineId, viewOnly, health, shownHealth, readLocalHealth, updates, selectedPaneId, terminalPeek,
-  filePanelAvailable, paletteOpen, paletteQuery, setPaletteOpen, filesOpen, setFilesOpen, filesDocked, viewing, openFile, closeFile, diffViewing, closeDiff, releaseDiff,
+  filePanelAvailable, paletteOpen, paletteQuery, setPaletteOpen, filesOpen, setFilesOpen, filesDocked, viewing, openFile, closeFile, diffViewing, openDiff, closeDiff, releaseDiff,
   presentation, fileDocked, webPage, openDiffFile, reportFileKind, toggleFilePresentation, diffPaneObserving, settingsOpen, settingsLinkPage, settingsLinkSection,
   settingsSection, closeSettings, onSettingsPage, newSessionOpen, newPrefill, setNewFields, newSessionPending, newTab, sessionHistory, worktreeFor, setWorktreeFor,
   settingsSaveError, settingsSavePaused, settingsSaveRetrying, retrySettingsSave, fileEditable, load, afterTabCreate, enableNotifications, selectTarget, selectTargetRef, selectedPane,
@@ -189,7 +190,7 @@ export function AppDialogs({
       {settingsOpen && <LazySurface mode="modal" onClose={closeSettings} resetKey={settingsOpen}><SettingsDialog opensAll={() => ownWindowHere(health?.auth) && machineSessions.peek("local")?.socket?.accountOpensAll() === true} withdrawn={() => machineSessions.peek("local")?.socket?.accountReleaseWithdrawn() === true} machines={machines} auth={auth} picturesByDefault={picturesByDefault} herdrVersion={shownHealth?.herdr?.version ?? null} herdrRuntime={shownHealth?.herdr ? shownHealth.herdr.runtime ?? "herdr" : null} herdrCore={shownHealth?.herdr_core ?? null} herdrRuntimeFacts={shownHealth?.herdr_runtime ?? null} herdrRestoreScreen={shownHealth?.herdr?.restore_screen === true} bootId={shownHealth?.web_ui?.boot_id ?? null} onServerRestarted={() => { void readLocalHealth(); void readBridgeHealth(); void load(); }} security={security} open={settingsOpen} section={settingsSection} linkPage={settingsLinkPage} linkSection={settingsLinkSection} onPage={onSettingsPage} onClose={closeSettings} onUsageLogin={(paneId) => { closeSettings(); selectTarget("local", paneId, "terminal"); void load(); }} onOpenPane={(machineId, paneId) => { closeSettings(); selectTarget(machineId, paneId, "terminal"); void load(); }} actions={actions} updates={updates} onEnableNotifications={enableNotifications} saveError={settingsSaveError} savePaused={settingsSavePaused} saveRetrying={settingsSaveRetrying} onRetrySave={retrySettingsSave} overPreview={(viewing !== null && !fileDocked) || diffViewing !== null || (webPage !== null && !filePanelAvailable)} /></LazySurface>}
       {filesOpen && !filesDocked && filesDialog(false)}
       {diffViewing !== null && <MachineContext.Provider value={diffViewing.machineId}><LazySurface mode="modal" onClose={closeDiff} resetKey={`${diffViewing.scope}:${diffViewing.path}`}>
-        <RepoDiffViewer key={`${diffViewing.scope}:${diffViewing.path}`} target={diffViewing} onClose={closeDiff} onOpenFile={(path) => void (async () => {
+        <RepoDiffViewer key={diffViewing.scope} onSwitchFile={(file) => openDiff({ ...diffViewing, path: file.path, oldPath: file.old_path })} target={diffViewing} onClose={closeDiff} onOpenFile={(path) => void (async () => {
           try {
             if (await openDiffFile({ path, paneId: diffViewing.paneId, machineId: diffViewing.machineId })) { if (!filesDocked) setFilesOpen(false); return; }
           } catch {

@@ -2,7 +2,7 @@ import { filePath } from "./resource-requests.ts";
 import type { PullRequestCheckLog, PullRequestMergeRequest, PullRequestView } from "../protocol/pull-request.ts";
 import type { EditableText, TextSaved, TextSaveRequest } from "../protocol/files.ts";
 import { machinePath } from "../protocol/machines.ts";
-import type { DirectoryCreated, DirectoryListing, FileInfo, RepoBranchComparison, RepoDiffFileList, RepoDiffFilePatch, RepoDiffRefs, RepoDiffScope, ProjectFavicon } from "../protocol/protocol.ts";
+import type { DirectoryCreated, DirectoryListing, FileInfo, RepoBranchComparison, RepoDiffFileList, RepoDiffFilePatch, RepoDiffFileContents, RepoDiffRefs, RepoDiffScope, ProjectFavicon } from "../protocol/protocol.ts";
 import type { HostHttp } from "./host-http.ts";
 
 export interface RepoDiffQuery {
@@ -87,6 +87,13 @@ export function createFilesRequests(http: HostHttp) {
     return getJson<RepoDiffFilePatch>(machinePath(machineId, `workspace/diff/file?${params.toString()}`));
   }
 
+  async function fetchRepoDiffContents(query: RepoDiffQuery, path: string, oldPath: string | null, machineId = "local"): Promise<RepoDiffFileContents> {
+    const params = repoDiffQuery(query);
+    params.set("path", path);
+    if (oldPath !== null) params.set("old_path", oldPath);
+    return getJson<RepoDiffFileContents>(machinePath(machineId, `workspace/diff/contents?${params.toString()}`));
+  }
+
   function pullRequestParams(target: PullRequestTarget): URLSearchParams {
     return new URLSearchParams({ ...(target.paneId ? { pane_id: target.paneId } : {}), ...(target.directory ? { directory: target.directory } : {}) });
   }
@@ -109,7 +116,7 @@ export function createFilesRequests(http: HostHttp) {
 
   return {
     fetchDirectories, createDirectory, fetchFileInfo, fetchEditableText, saveEditableText, fetchProjectFavicon,
-    projectFaviconUrl, fileUrl, fetchRepoDiffRefs, fetchRepoDiffFiles, fetchRepoDiffFile, fetchPullRequest,
+    projectFaviconUrl, fileUrl, fetchRepoDiffRefs, fetchRepoDiffFiles, fetchRepoDiffFile, fetchRepoDiffContents, fetchPullRequest,
     fetchPullRequestLog, mergePullRequest,
   };
 }

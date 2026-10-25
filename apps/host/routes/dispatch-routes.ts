@@ -62,7 +62,7 @@ export const DISPATCH_READS: ReadonlySet<string> = new Set([
   "pane/read", "pane/scroll", "pane/selection", "pane/commands", "pane/files", "pane/docs",
   "pane/conversation", "pane/conversation/search", "pane/conversation/image", "pane/conversation/tool-output",
   "pane/summary", "pane/omo-tasks", "pane/background-agent", "pane/plan", "pane/artifacts", "pane/btw", "pane/prompt", "pane/model",
-  "workspace/directories", "workspace/diff/files", "workspace/diff/file", "workspace/diff/refs",
+  "workspace/directories", "workspace/diff/files", "workspace/diff/file", "workspace/diff/contents", "workspace/diff/refs",
   "workspace/git/log", "workspace/git/branches", "workspace/git/show", "workspace/pr", "workspace/pr/log",
-  "worktree/list", "worktree/inventory", "fs/stat", "fs/file", "fs/favicon", "fs/text",
+  "worktree/list", "worktree/remote", "worktree/inventory", "fs/stat", "fs/file", "fs/favicon", "fs/text",
 ].map(path => `/api/${path}`));
