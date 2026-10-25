@@ -1738,6 +1738,7 @@ describe("demo transport", () => {
     "/api/bridge": "a remote PC's bridge endpoint, asked by another server, never by the browser",
     "/api/usage/peer": `a server-to-server route connected PCs use to share newer usage snapshots (${host}/usage-peer.ts), never asked by the browser`,
     "/api/runtime": "switching the runtime: only demo_runtime=both offers a Switch, and its check cancels the confirmation, so the route is never asked",
+    "/api/worktree/remote": "asked only by a pull request badge, and the demo's workspaces carry no PR plugin tokens",
     "/api/event": "OpenCode v2's own service's event stream, read by this server (opencode-service.ts), never by the browser",
     "/api/info": "OpenCode v2's own service's identity, checked by this server (opencode-service.ts), never by the browser",
     "/api/devices/pair": "pairing a device: the demo is never locked, so the pairing form does not run",
