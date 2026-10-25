@@ -8,6 +8,7 @@ import type { AppActions } from "../lib/actions.ts";
 import { Sidebar } from "./Sidebar.tsx";
 import { MachineHeader, useMachineFold } from "./MachineHeader.tsx";
 import { logoutWarningText, machineLogoutWarning } from "./MachineLogoutMark.tsx";
+import { BoardTasksButton } from "./BoardTasks.tsx";
 import { AgentSidebar } from "./AgentSidebar.tsx";
 import { useAgentOwnMenu } from "./agentOwnMenu.ts";
 import { SidebarSplit } from "./SidebarSplit.tsx";
