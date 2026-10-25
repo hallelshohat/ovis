@@ -25,6 +25,7 @@ import { useSettings } from "../lib/settings.ts";
 import { usePaneLocked } from "../lib/paneLocks.ts";
 import { tabsToBulkClose, type TabCloseScope } from "../lib/tabBulkClose.ts";
 import { AgentMark } from "./AgentMark.tsx";
+import { PrBadge } from "./Sidebar.tsx";
 import { displayPaneTitle, StatusBadge } from "./SidebarParts.tsx";
 import { useSettingsPages } from "../lib/settingsPages.ts";
 import { folderName, taskTitle, unsaidLine } from "../lib/paneName.ts";
@@ -808,6 +809,11 @@ export function CommandPalette({ open, initialQuery = "", onClose, machines: lis
                   <span className="palette-section-name flex-[0_1_auto] min-w-0 truncate">{section.heading}</span>
                 </div>
               ) : drawn !== null && <div className={HEADING_CLS} aria-hidden="true"><span className="min-w-0 truncate">{drawn}</span></div>}
+              {section.workspaceId !== undefined && (
+                <MachineContext.Provider value={section.machineId ?? machineId}>
+                  <PrBadge workspace={machines.find((machine) => machine.id === section.machineId)?.snapshot?.workspaces.find((workspace) => workspace.workspace_id === section.workspaceId)} />
+                </MachineContext.Provider>
+              )}
               {section.rows.map((row) => {
                 const index = rowIndex;
                 rowIndex += 1;
@@ -851,6 +857,7 @@ export function CommandPalette({ open, initialQuery = "", onClose, machines: lis
                   <button key={targetKey(row)} data-machine={row.machineId} data-pane={pane.pane_id} id={`palette-item-${index}`} type="button" role="option" className={menuItemClasses("palette-pane")} aria-selected={activeIndex === index} aria-current={selected ? "true" : undefined} title={title} onFocus={() => select(index)} onMouseMove={() => select(index)} onClick={() => runPane(row)}>
                     <span className="palette-mark inline-flex flex-none items-center justify-center w-[var(--icon-size-md)] text-text-dim"><AgentMark agent={pane.agent ?? "shell"} /></span>
                     <RowText title={title} detail={place} />
+                    <MachineContext.Provider value={row.machineId}><PrBadge nested compact workspace={workspace} /></MachineContext.Provider>
                     <StatusBadge status={statusOf(row.machineId, pane)} />
                     {selected && <span className="palette-selected flex-none font-normal text-text-dim text-meta">{t("Current")}</span>}
                   </button>

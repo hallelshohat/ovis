@@ -450,3 +450,10 @@
   .pr-badge:not(.is-compact) { min-height: calc(var(--chip-h) * 1.5); }
 }
 
+
+/* an open checkout's pull request (Sidebar.tsx PrBadge): its own link under the row, aligned
+   with the branch, so the row's button keeps opening the checkout */
+.worktree-list .pr-badge {
+  margin: var(--space-1) var(--space-3) 0 calc(var(--space-3) * 2 + 16px);
+}
+
