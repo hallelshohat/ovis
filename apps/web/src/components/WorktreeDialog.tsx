@@ -18,6 +18,7 @@ import {
   UiDialogHeader,
   UiDialogTitle,
 } from "./ui/Dialog.tsx";
+import { PrBadge } from "./Sidebar.tsx";
 import { MachineContext, useMachineApi, useMachineId } from "../lib/machineContext.tsx";
 import { useT } from "../lib/i18n.ts";
 import { homeRelative } from "../lib/paletteFolders.ts";
@@ -42,6 +43,7 @@ export type WorktreeDialogMode = "create" | "open";
 interface Props {
   mode: WorktreeDialogMode;
   workspace: WorkspaceInfo;
+  workspaces: readonly WorkspaceInfo[];
   machineName?: string | undefined;
   onClose: () => void;
   onOpened: (opened: WorktreeOpened) => void;
@@ -89,13 +91,14 @@ const said = (reason: unknown): string => reason instanceof ApiError ? reason.de
 
 export interface WorktreeRequest { machineId: string; machineName?: string; workspace: WorkspaceInfo; mode: WorktreeDialogMode }
 
-export function WorktreeRequestDialog({ request, onClose, onOpened, onOpenPane }: { request: WorktreeRequest; onClose: () => void; onOpened: (opened: WorktreeOpened) => void; onOpenPane: (paneId: string) => void }) {
+
+export function WorktreeRequestDialog({ request, workspaces, onClose, onOpened, onOpenPane }: { request: WorktreeRequest; workspaces: readonly WorkspaceInfo[]; onClose: () => void; onOpened: (opened: WorktreeOpened) => void; onOpenPane: (paneId: string) => void }) {
   return <MachineContext.Provider value={request.machineId}>
-    <WorktreeDialog key={`${request.machineId}\n${request.workspace.workspace_id}\n${request.mode}`} mode={request.mode} workspace={request.workspace} machineName={request.machineName} onClose={onClose} onOpened={onOpened} onOpenPane={onOpenPane} />
+    <WorktreeDialog key={`${request.machineId}\n${request.workspace.workspace_id}\n${request.mode}`} mode={request.mode} workspace={request.workspace} workspaces={workspaces} machineName={request.machineName} onClose={onClose} onOpened={onOpened} onOpenPane={onOpenPane} />
   </MachineContext.Provider>;
 }
 
-export function WorktreeDialog({ mode, workspace, machineName, onClose, onOpened, onOpenPane }: Props) {
+export function WorktreeDialog({ mode, workspace, workspaces, machineName, onClose, onOpened, onOpenPane }: Props) {
   const t = useT();
   const { settings } = useSettings();
   const id = useId();
@@ -336,6 +339,7 @@ export function WorktreeDialog({ mode, workspace, machineName, onClose, onOpened
                     </span>
                     {entry.open_workspace_id ? <span className="pill inline-flex flex-none items-center h-[var(--chip-h)] px-[var(--space-2)] border [border-width:var(--hairline)] border-border rounded-pill font-mono text-xs [font-variant-numeric:var(--font-numeric)] text-text-dim whitespace-nowrap">{t("Already open")}</span> : entry.is_prunable && <span className="pill inline-flex flex-none items-center h-[var(--chip-h)] px-[var(--space-2)] border [border-width:var(--hairline)] border-border rounded-pill font-mono text-xs [font-variant-numeric:var(--font-numeric)] text-text-dim whitespace-nowrap">{t("Checkout missing")}</span>}
                   </button>
+                  <PrBadge workspace={workspaces.find((candidate) => candidate.workspace_id === entry.open_workspace_id)} />
                 </li>
               );
             })}
