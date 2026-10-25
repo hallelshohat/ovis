@@ -36,3 +36,16 @@
 @keyframes palette-spin {
   to { transform: rotate(360deg); }
 }
+
+.palette-section > .pr-badge {
+  margin: 0 var(--space-2) var(--space-1);
+}
+
+.palette-pane .pr-badge[data-href] {
+  cursor: pointer;
+}
+
+.palette-pane .pr-badge[data-href]:hover .pr-badge-mark {
+  text-decoration: underline;
+}
+
