@@ -72,7 +72,7 @@ describe("WorktreeDialog", () => {
     await page.render(
       <SettingsProvider>
         <MachineContext.Provider value="local">
-          <WorktreeDialog
+          <WorktreeDialog workspaces={[]}
             mode="create"
             workspace={workspace}
             machineName="devbox"
@@ -121,7 +121,7 @@ describe("WorktreeDialog", () => {
     await page.render(
       <SettingsProvider>
         <MachineContext.Provider value="local">
-          <WorktreeDialog
+          <WorktreeDialog workspaces={[]}
             mode="open"
             workspace={workspace}
             machineName="devbox"
