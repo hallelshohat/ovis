@@ -34,7 +34,7 @@ export const DEMO_DIFF: { file: RepoDiffFile; patch: string | null }[] = [
     "index 3f1c2aa..9b7d410 100644",
     "--- a/src/money.ts",
     "+++ b/src/money.ts",
-    "@@ -1,5 +1,8 @@",
+    "@@ -1,8 +1,11 @@",
     " export type Cents = number;",
     " ",
     "+/** Rounds half away from zero, so 10.075 is 1008 cents and not 1007. */",
@@ -44,9 +44,60 @@ export const DEMO_DIFF: { file: RepoDiffFile; patch: string | null }[] = [
     "+  const rounded = Math.round(scaled + Number.EPSILON * scaled);",
     "+  return Math.sign(amount) * rounded;",
     " }",
+    " ",
+    " export function fromCents(cents: Cents): number {",
+    "   return cents / 100;",
     "",
   ].join("\n") },
 ];
+
+/** What follows the hunk in both sides of the demo's money.ts: the lines a separator expands into. */
+const DEMO_MONEY_TAIL = [
+  "export function fromCents(cents: Cents): number {",
+  "  return cents / 100;",
+  "}",
+  "",
+  "export function formatCents(cents: Cents, currency = \"USD\"): string {",
+  "  return new Intl.NumberFormat(\"en-US\", { style: \"currency\", currency }).format(fromCents(cents));",
+  "}",
+  "",
+  "export function sum(values: readonly Cents[]): Cents {",
+  "  return values.reduce((total, value) => total + value, 0);",
+  "}",
+  "",
+];
+/** The routes' leading lines, above the branch's hunk at line 12. */
+const DEMO_PAYMENTS_HEAD = [
+  "import { charge } from \"../billing.ts\";",
+  "import { lookup, remember } from \"../lib/idempotency.ts\";",
+  "import type { Payment, PaymentRequest } from \"../types.ts\";",
+  "",
+  "/**",
+  " * POST /payments. A client that retries with the same Idempotency-Key",
+  " * gets the first response back, never a second charge.",
+  " */",
+  "",
+  "",
+  "export async function createPayment(request: PaymentRequest): Promise<Payment> {",
+];
+const DEMO_PAYMENTS_TAIL = ["export async function refund(id: string): Promise<void> {", "  await charge({ refund: id });", "}", ""];
+
+/**
+ * Both whole sides of the demo files a separator can expand (GET /api/workspace/diff/contents), each
+ * the patch's own lines with what lies around its hunk.
+ */
+export const DEMO_CONTENTS: Record<string, { old: string; new: string }> = {
+  "src/money.ts": {
+    old: ["export type Cents = number;", "", "export function toCents(amount: number): Cents {", "  return amount * 100;", "}", "", ...DEMO_MONEY_TAIL].join("\n"),
+    new: ["export type Cents = number;", "", "/** Rounds half away from zero, so 10.075 is 1008 cents and not 1007. */", "export function toCents(amount: number): Cents {", "  const scaled = Math.abs(amount) * 100;", "  const rounded = Math.round(scaled + Number.EPSILON * scaled);", "  return Math.sign(amount) * rounded;", "}", "", ...DEMO_MONEY_TAIL].join("\n"),
+  },
+  "src/routes/payments.ts": {
+    old: [...DEMO_PAYMENTS_HEAD, "  const key = request.headers.get(\"idempotency-key\");", "  return charge(request.body);", "}", "", ...DEMO_PAYMENTS_TAIL].join("\n"),
+    new: [...DEMO_PAYMENTS_HEAD, "  const key = request.headers.get(\"idempotency-key\");", "  if (key === null) return charge(request.body);", "  const earlier = await lookup(key);", "  return earlier ?? remember(key, await charge(request.body));", "}", "", ...DEMO_PAYMENTS_TAIL].join("\n"),
+  },
+};
+
+
 
 export const DEMO_HEAD = "4f2a9c1d7e3b5a8c6d0e1f2a3b4c5d6e7f8a9b0c";
 export const DEMO_MAIN = "7a3e5c19b2d84f06a1c3e5b7d9f1a3c5e7b9d1f3";

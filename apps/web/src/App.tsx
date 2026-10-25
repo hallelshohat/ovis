@@ -938,7 +938,7 @@ export function App() {
         newSessionMachineId={newSessionMachineId} viewOnly={viewOnly} health={health} shownHealth={shownHealth} readLocalHealth={readLocalHealth} updates={updates}
         selectedPaneId={selectedPaneId} terminalPeek={terminalPeek} paletteOpen={paletteOpen} paletteQuery={paletteQuery}
         setPaletteOpen={setPaletteOpen} setFilesOpen={setFilesOpen} viewing={viewing} openFromPopup={openFromPopup}
-        closeFile={closeFile} diffViewing={diffViewing} closeDiff={closeDiff}
+        closeFile={closeFile} diffViewing={diffViewing} openDiff={openDiff} closeDiff={closeDiff}
         webPage={webPage} openFilePopup={openFilePopup} reportFileKind={reportFileKind} showFileBeside={showFileBeside}
         diffPaneObserving={diffPaneObserving} settingsOpen={settingsOpen} settingsLinkPage={settingsLinkPage} settingsLinkSection={settingsLinkSection}
         settingsSection={settingsSection} closeSettings={closeSettings} leaveSettings={leaveSettings} openGuide={openGuide} leaveFor={leaveFor} onSettingsPage={onSettingsPage} newSessionOpen={newSessionOpen} newPrefill={newPrefill}

@@ -109,6 +109,7 @@ export function useMachineApi() {
     closeTab: (tab: string) => host.workspaces.closeTab(tab, id),
     moveTab: (tab: string, index: number) => host.workspaces.moveTab(tab, index, id),
     moveTabToWorkspace: (tab: string, workspace: string) => host.workspaces.moveTabToWorkspace(tab, workspace, id),
+    fetchRepoDiffContents: (query: RepoDiffQuery, path: string, oldPath: string | null) => host.files.fetchRepoDiffContents(query, path, oldPath, id),
     fetchPluginActions: () => api.fetchPluginActions(id),
     runPluginAction: (request: PluginActionRequest) => api.runPluginAction(request, id),
     fetchPluginActionStatus: (pluginId: string, logId: string) => api.fetchPluginActionStatus(pluginId, logId, id),
