@@ -1,6 +1,7 @@
+import { prStatus } from "../../../../packages/protocol/pr-status.ts";
 import { tally, usageCounters } from "../lib/usageCounters.ts";
 import { Fragment, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type KeyboardEvent } from "react";
-import { Bot, ChevronDown, ChevronRight, Ellipsis, Folder, FolderOpen, GitBranch, History, Pencil, Pin, PinOff, Plus, Terminal, Trash2, X } from "lucide-react";
+import { Bot, ChevronDown, ChevronRight, Ellipsis, Folder, FolderOpen, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, History, Pencil, Pin, PinOff, Plus, Terminal, Trash2, X } from "lucide-react";
 
 import "./Sidebar.css";
 
@@ -992,6 +993,7 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
           </button>
         </div>
       </div>
+      <PrBadge workspace={workspace} />
       {inlineError?.workspaceId === workspace.workspace_id && <p className={INLINE_ERROR_CLASS} role="alert">{inlineError.message}{inlineError.detail !== null && <><br /><code>{inlineError.detail}</code></>}</p>}
       {/* the worktrees drawn under it go on from the same branch: the last agent is a tee, not an elbow */}
       {workers.length > 0 && <ul className={cn("workspace-agents m-0 p-0 list-none", nested ? "[--agent-indent:calc(2*var(--side-box))]" : "[--agent-indent:var(--side-box)]")} aria-label={hasShellWorkers ? t("Panes in {name}", { name: rowTitle }) : t("Agents in {name}", { name: rowTitle })} data-more={children.some((child) => !collapsed || child.workspace_id === viewedWorkspaceId) ? "" : undefined}>{workers.map(renderAgentRow)}</ul>}
@@ -1068,3 +1070,59 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
     </div>
   );
 });
+
+const PR_ICONS = { open: GitPullRequest, draft: GitPullRequestDraft, merged: GitMerge, closed: GitPullRequestClosed } as const;
+/** each PC's repositories' web pages, asked once per page load; a failed ask is asked again by the next badge */
+const repoPages = new Map<string, Promise<string | null>>();
+
+/** The web page of the workspace's repository, once its PC has said it; null until then, and when it has none. */
+function useRepoPage(workspace: WorkspaceInfo, wanted: boolean): string | null {
+  const machineId = useMachineId();
+  const { worktreeRemote } = useMachineApi();
+  const key = `${machineId}\n${workspace.worktree?.repo_key ?? workspace.workspace_id}`;
+  const [known, setKnown] = useState<{ key: string; url: string | null } | null>(null);
+  useEffect(() => {
+    if (!wanted) return;
+    let live = true;
+    let page = repoPages.get(key);
+    if (page === undefined) {
+      page = worktreeRemote(workspace.workspace_id).then((answer) => answer.url, () => { repoPages.delete(key); return null; });
+      repoPages.set(key, page);
+    }
+    void page.then((url) => { if (live) setKnown({ key, url }); });
+    return () => { live = false; };
+  }, [key, wanted, worktreeRemote, workspace.workspace_id]);
+  return known?.key === key ? known.url : null;
+}
+
+/**
+ * The workspace's pull request, as the PR plugin reports it in the workspace's tokens
+ * (shared/pr-status.ts), linked to its page on GitHub; nothing without one. Compact is the state's
+ * mark and the number, for an agent row; else the checks, the review and the diff follow.
+ */
+export function PrBadge({ workspace, compact = false }: { workspace: WorkspaceInfo; compact?: boolean }) {
+  const t = useT();
+  const pr = prStatus(workspace.tokens);
+  const repo = useRepoPage(workspace, pr !== null);
+  if (pr === null) return null;
+  const Icon = PR_ICONS[pr.state];
+  const number = { number: pr.number };
+  const [label, word] = pr.state === "merged" ? [t("Pull request #{number}, merged", number), t("Merged")]
+    : pr.state === "closed" ? [t("Pull request #{number}, closed", number), t("Closed")]
+    : pr.state === "draft" ? [t("Pull request #{number}, draft", number), t("Draft")]
+    : [t("Pull request #{number}, open", number), null];
+  const title = [label, pr.checks, pr.review?.text, pr.diff].filter(Boolean).join(" · ");
+  return (
+    <a className={`pr-badge${compact ? " is-compact" : ""}`} data-state={pr.state} data-checks={pr.checksTone} data-testid="pr-badge"
+      href={repo === null ? undefined : `${repo}/pull/${pr.number}`} target="_blank" rel="noreferrer" title={title} aria-label={title}>
+      <span className="pr-badge-mark"><Icon aria-hidden="true" />#{pr.number}</span>
+      {!compact && <>
+        {word !== null && <span className="pr-badge-state">{word}</span>}
+        {pr.checks !== null && <span className="pr-badge-part" data-tone={pr.checksTone}>{pr.checks}</span>}
+        {pr.review !== null && <span className="pr-badge-part" data-tone={pr.review.tone}>{pr.review.text}</span>}
+        {pr.diff !== null && <span className="pr-badge-part">{pr.diff}</span>}
+      </>}
+    </a>
+  );
+}
+

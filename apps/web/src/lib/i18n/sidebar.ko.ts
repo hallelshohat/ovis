@@ -87,4 +87,11 @@ export const SIDEBAR_KO: Record<string, string> = {
   "{n} workspace closes with them, as its last pane goes.": "마지막 패널이 닫히는 워크스페이스 {n}개도 함께 닫힙니다.",
   "{n} workspaces close with them, as their last panes go.": "마지막 패널이 닫히는 워크스페이스 {n}개도 함께 닫힙니다.",
   "Some agents were not closed. Try again.": "일부 에이전트를 닫지 못했습니다. 다시 시도하세요.",
+  "Pull request #{number}, open": "풀 리퀘스트 #{number}, 열림",
+  "Pull request #{number}, draft": "풀 리퀘스트 #{number}, 초안",
+  "Pull request #{number}, merged": "풀 리퀘스트 #{number}, 병합됨",
+  "Pull request #{number}, closed": "풀 리퀘스트 #{number}, 닫힘",
+  "Draft": "초안",
+  "Merged": "병합됨",
+  "Closed": "닫힘",
 };
