@@ -208,6 +208,16 @@ export async function handlePaneRequest(request: Request, url: URL, pathname: st
     }
   }
 
+  if (pathname === "/api/pane/live-output") {
+    setRequestRoute(pathname);
+    if (request.method !== "GET") return badRequest("method_not_allowed", "use GET");
+    const paneId = url.searchParams.get("pane_id");
+    if (!paneId) return badRequest("missing_pane_id", "pane_id query parameter is required");
+    const since = Date.parse(url.searchParams.get("since") ?? "");
+    const folder = await paneClaudeTempFolder(paneId);
+    return jsonResponse({ outputs: folder === null ? null : await claudeRunningOutputs(folder, Number.isFinite(since) ? since : 0) } satisfies PaneLiveOutputResponse);
+  }
+
   if (pathname === "/api/pane/find") {
     setRequestRoute(pathname);
     if (request.method !== "POST") return badRequest("method_not_allowed", "use POST");

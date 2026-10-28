@@ -24,13 +24,16 @@ export interface FileRequester { requestHost: string | null; forwarded: boolean;
 
 const mayBeClaudeTemp = (path: string): boolean => claudeTempBases().some((base) => path.startsWith(base + sep));
 
-async function claudeTempFolder(paneId: string): Promise<string | null> {
+/** The temp folder of the Claude Code session in a pane, or null when the pane runs none or it has none. */
+export async function paneClaudeTempFolder(paneId: string): Promise<string | null> {
   try {
     const pane = await paneGet(paneId);
     if (resolveAgent(pane).agent !== "claude") return null;
     const session = await claudePaneSession(pane);
-    return session === null ? null : await claudeSessionTempDir(session.path);
-  } catch { return null; }
+    if (session === null) return null;
+    const own = session.pid === null ? null : processClaudeTmpDir(session.pid);
+    return await claudeSessionTempDir(session.path, [...new Set([own, tmpdir(), "/tmp"].filter((root) => root !== null))]);
+  } catch { return null; /* herdr busy or the pane gone: the path stays not found */ }
 }
 
 export async function handleFileRequest(request: Request, url: URL, pathname: string, { requestHost, forwarded, client, access }: FileRequester, scope: FileSafetyScope = {}): Promise<Response | null> {
@@ -116,7 +119,7 @@ async function fileRoute(request: Request, url: URL, pathname: string, { request
     input: path,
     cwd,
     paneUnread,
-    scratchFolder: () => paneId ? claudeTempFolder(paneId) : Promise.resolve(null),
+    scratchFolder: () => paneId ? paneClaudeTempFolder(paneId) : Promise.resolve(null),
     mayBeScratch: paneId ? mayBeClaudeTemp : undefined,
     download: url.searchParams.get("download") === "1",
     render: url.searchParams.get("render") === "1",

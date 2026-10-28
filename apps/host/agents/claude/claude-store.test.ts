@@ -2333,3 +2333,12 @@ it("tells how long ago a moment was no further back than the wall clock was last
   wall -= 7_200_000;
   expect(clock.since(changed)).toBe(0);
 });
+describe("processClaudeTmpDir", () => {
+  it("reads CLAUDE_CODE_TMPDIR from the process's environment", () => {
+    expect(processClaudeTmpDir(7, "linux", () => "A=1\0CLAUDE_CODE_TMPDIR=/x/t\0")).toBe("/x/t");
+    expect(processClaudeTmpDir(7, "darwin", () => "A=1\0CLAUDE_CODE_TMPDIR=/x/t")).toBe("/x/t");
+    expect(processClaudeTmpDir(7, "linux", () => "A=1\0")).toBeNull();
+    expect(processClaudeTmpDir(7, "linux", () => null)).toBeNull();
+    expect(processClaudeTmpDir(7, "win32", () => "CLAUDE_CODE_TMPDIR=/x/t")).toBeNull();
+  });
+});
