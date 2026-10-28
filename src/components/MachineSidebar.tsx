@@ -595,6 +595,7 @@ function MachineGroup({ machine, headerless = false, offlineFolded = false, canH
     toggleCollapsed();
   };
   const agentCount = useMemo(() => sidebarAgents(machine.snapshot).length, [machine.snapshot]);
+  const boardTasks = <MachineContext.Provider value={machine.id}><BoardTasksButton machineName={machine.name} enabled={online && !props.watching} /></MachineContext.Provider>;
   const current = props.selectedMachineId === machine.id;
   // a watching device is refused a new workspace (G-040): its menu item stays, disabled, and says why
   const canCreate = online && !props.watching;
@@ -635,7 +636,7 @@ function MachineGroup({ machine, headerless = false, offlineFolded = false, canH
       agents={online && agentCount > 0 ? { count: agentCount, words: agentCount === 1 ? t("1 agent") : t("{n} agents", { n: agentCount }) } : null}
       dot={online || resting || lostWords !== null ? null : { state: machineDotState(machine), title: quiet ? dotWords : stateWords }}
       actions={<>{lostWords !== null ? <button type="button" className="sidebar-row-action machine-lost" aria-label={lostWords.word} title={lostWords.word} aria-haspopup={sheet ? "dialog" : "menu"} aria-expanded={lostMenu !== null} onClick={(event) => setLostMenu(lostMenu === null ? event.currentTarget : null)}><span className="machine-dot is-error" aria-hidden="true" /></button> : null}
-        <MachineContext.Provider value={machine.id}><BoardTasksButton machineName={machine.name} enabled={online && !props.watching} /></MachineContext.Provider>
+        {boardTasks}
       </>}
       menu={{ handlers: pressMenu, open: menu !== null, sheet, onOpen: (anchor) => setMenu({ anchor, point: undefined }) }}
       onNew={renameField === undefined ? newHere : undefined} />}
@@ -667,7 +668,13 @@ function MachineGroup({ machine, headerless = false, offlineFolded = false, canH
     {(!folded || filtered !== null) && (machine.snapshot !== null || online) && <div className={online ? "" : "machine-offline"} inert={!online} hidden={folded}>
       <MachineContext.Provider value={machine.id}><AppLayoutContext.Provider value={props.appLayout?.(machine.id) ?? FULL_LAYOUT}><Sidebar snapshot={machine.snapshot} online={online} selectedPaneId={props.selectedMachineId === machine.id ? props.selectedPaneId : null} actions={actions} watching={props.watching} agentOwnItems={agentOwnItems} /></AppLayoutContext.Provider></MachineContext.Provider>
     </div>}
-    {headerless && (!compact || drawer) && online && machine.snapshot?.workspaces.length !== 0 && !filter.active && <button type="button" className="machine-new-row" disabled={!canCreate} title={props.watching ? createTitle : undefined} onClick={() => props.onNew(machine.id)}><span className="sidebar-mark" aria-hidden="true"><Plus /></span><span className="machine-new-row-label">{t("New workspace")}</span></button>}
+    {/* the header's +, as the list's last row, also while the roster loads: an empty roster has its own New
+        workspace, and a filtered list shows only what was looked for; a watching device sees it disabled (G-040).
+        A desktop's one-line rows leave it out: the + beside the logo starts one there (App.tsx) */}
+    {headerless && <div className="machine-host-actions">
+      {(!compact || drawer) && online && machine.snapshot?.workspaces.length !== 0 && !filter.active && <button type="button" className="machine-new-row" disabled={!canCreate} title={props.watching ? createTitle : undefined} onClick={() => props.onNew(machine.id)}><span className="sidebar-mark" aria-hidden="true"><Plus /></span><span className="machine-new-row-label">{t("New workspace")}</span></button>}
+      {boardTasks}
+    </div>}
   </section>;
 }
 

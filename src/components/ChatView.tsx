@@ -29,7 +29,7 @@ import { ApiError, pinPaneConversation, unpinPaneConversation } from "../lib/api
 import type { GalleryImage } from "../lib/imageViewer.ts";
 import { useMachineApi } from "../lib/machineContext.tsx";
 import { toTranscriptMessages, type TranscriptMessage } from "../lib/transcript.ts";
-import { endedOnAnswer, foldedRequestsMatch, isLiveWorkTurn, isWaitingWorkTurn, splitTurn, turnSegments, visibleWorkParts } from "../lib/workBlocks.ts";
+import { endedOnAnswer, foldedRequestsMatch, isLiveWorkTurn, isWaitingWorkTurn, turnSegments } from "../lib/workBlocks.ts";
 import { publishSessionStats, sessionStats } from "../lib/sessionStats.ts";
 import { HISTORY_PROMPTS, useSettings } from "../lib/settings.ts";
 import { learnFromConversation } from "../lib/tabLabels.ts";
