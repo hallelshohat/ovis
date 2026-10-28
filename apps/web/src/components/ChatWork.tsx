@@ -701,6 +701,9 @@ export function PendingWorkHead({ title, className = "", reserved = false, start
 }
 
 interface TurnWork {
+  /** the turn's parts, every block's: a running command's earlier output may sit in another block */
+  parts: readonly ConversationPart[];
+  /** each part's index in the turn: rows are keyed and remembered by it, whichever block holds them */
   at: ReadonlyMap<ConversationPart, number>;
   groups: ReadonlyMap<ToolPartType, TodoGroup>;
   grouped: ReadonlySet<ConversationPart>;
@@ -709,6 +712,7 @@ interface TurnWork {
 export function turnWork(parts: ConversationPart[], rowKey: string): TurnWork {
   const groups = todoGroups(parts, rowKey);
   return {
+    parts,
     at: new Map(parts.map((part, index) => [part, index])),
     groups,
     grouped: new Set([...groups.values()].flatMap((group) => group.attempts.slice(1).map((attempt) => attempt.part))),
@@ -778,7 +782,7 @@ export function WorkBlockView({ paneId, parts, work, memoryKey, duration, starte
         part.kind === "thinking" ? <ThinkingRow key={`thinking:${at.get(part)}`} stateKey={`thinking:${at.get(part)}`} text={part.text} defaultOpen={expandThinking} />
           : part.kind === "text" ? <div key={`text:${at.get(part)}`} className={`work-narration pt-[var(--space-1)] pb-[var(--space-2)] ${live ? "text-text" : "text-text-dim"}`}><Markdown>{part.text}</Markdown></div>
             : part.kind === "tool" ? groups.has(part) ? <TodoGroupRow key={groups.get(part)!.id} paneId={paneId} group={groups.get(part)!} stateKeyOf={toolKey} />
-              : grouped.has(part) ? null : <WorkRow key={toolKey(part)} stateKey={toolKey(part)} paneId={paneId} part={part} live={live} /> : null)}
+              : grouped.has(part) ? null : <WorkRow key={toolKey(part)} stateKey={toolKey(part)} paneId={paneId} part={part} live={live} parts={work.parts} since={since} /> : null)}
       </div>
     </AnimatedHeight>
   </section>;
