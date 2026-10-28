@@ -14,7 +14,7 @@ import { ChatMarkdownImages } from "./ChatMarkdownImages.tsx";
 import { ImageLightbox } from "./ImageLightbox.tsx";
 import { PromptCard } from "./PromptCard.tsx";
 import { RenderBoundary } from "./RenderBoundary.tsx";
-import { PendingWorkHead, ChatPaneContext, ChatHistoryContext, ImageViewerContext, ToolPathRootContext } from "./ChatWork.tsx";
+import { Elapsed, PendingWorkHead, ChatPaneContext, ChatHistoryContext, ImageViewerContext, ToolPathRootContext } from "./ChatWork.tsx";
 import { userText, CopyButton, type OutcomeActions, OutcomeChip, OutcomeRow, Turn } from "./ChatTurn.tsx";
 import { loadChatTimeline, loadedChatTimeline, useChatTimeline } from "./chatTimelineLoader.ts";
 import { ChatMinimap } from "./ChatMinimap.tsx";
@@ -29,7 +29,7 @@ import { ApiError, pinPaneConversation, unpinPaneConversation } from "../lib/api
 import type { GalleryImage } from "../lib/imageViewer.ts";
 import { useMachineApi } from "../lib/machineContext.tsx";
 import { toTranscriptMessages, type TranscriptMessage } from "../lib/transcript.ts";
-import { endedOnAnswer, foldedRequestsMatch, isLiveWorkTurn, isWaitingWorkTurn, splitTurn, visibleWorkParts } from "../lib/workBlocks.ts";
+import { endedOnAnswer, foldedRequestsMatch, isLiveWorkTurn, isWaitingWorkTurn, splitTurn, turnSegments, visibleWorkParts } from "../lib/workBlocks.ts";
 import { publishSessionStats, sessionStats } from "../lib/sessionStats.ts";
 import { HISTORY_PROMPTS, useSettings } from "../lib/settings.ts";
 import { learnFromConversation } from "../lib/tabLabels.ts";
@@ -1353,9 +1353,12 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
     const timer = window.setTimeout(() => setAnswerWait(null), ANSWER_READ_WAIT_MS);
     return () => window.clearTimeout(timer);
   }, [answerWait, awaitedPage]);
-  const lastSplit = lastShownTurn !== undefined && isLiveWorkTurn(lastShownTurn, true, workStatus, finishedBeforeSend) ? splitTurn(lastShownTurn.parts) : null;
-  const workBlockLive = lastSplit !== null && (visibleWorkParts(lastSplit.work, settings.showThinking).length > 0 || lastSplit.answer.length === 0);
-  const answerOnlyLive = lastSplit !== null && !workBlockLive;
+  const lastSegments = lastShownTurn !== undefined && isLiveWorkTurn(lastShownTurn, true, workStatus, finishedBeforeSend) ? turnSegments(lastShownTurn.parts) : null;
+  // The running turn's final action run carries its activity; prose leaves the activity below it.
+  const workBlockLive = lastSegments !== null && lastSegments.at(-1)?.kind !== "answer";
+  const answerOnlyLive = lastSegments !== null && !workBlockLive;
+  const activitySince = state.source === "conversation" ? lastShownTurn?.ts ?? null : null;
+  // the last turn ended on its answer, named by its row (two turns can share a start time)
   const answeredRow = lastShownTurn?.role === "assistant" && endedOnAnswer(lastShownTurn) ? slots.current.rows[shownTurns.length - 1]?.key ?? null : null;
   const restedUnder = useRef<string | null>(null);
   useLayoutEffect(() => {
@@ -1669,10 +1672,11 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
           in. One Working at a time, so none before the first read: its rows may hold the running
           turn's own head. None seen under an answer while the status may still be catching up with it. */}
       {showActivity && activity !== "idle" && (activity === "thinking" || !workBlockLive) && (workBlockLive
-        ? <p className={`${activityClass} chat-activity-line`} role="status" aria-hidden={activityReserved || undefined}><CircleDot aria-hidden="true" />{t("Thinking…")}</p>
+        ? <p className={`${activityClass} chat-activity-line`} role="status" aria-hidden={activityReserved || undefined}><CircleDot aria-hidden="true" />{t("Thinking…")}<Elapsed since={activitySince} /></p>
         : answerOnlyLive
-          ? <p className={`${activityClass} chat-activity-line`} role="status" aria-hidden={activityReserved || undefined}><CircleDot aria-hidden="true" />{activity === "thinking" ? t("Thinking…") : t("Working…")}</p>
-          : <PendingWorkHead className={activityClass} reserved={activityReserved} title={activity === "thinking" ? t("Thinking…") : t("Working…")} />)}
+          ? <p className={`${activityClass} chat-activity-line`} role="status" aria-hidden={activityReserved || undefined}><CircleDot aria-hidden="true" />{activity === "thinking" ? t("Thinking…") : t("Working…")}<Elapsed since={activitySince} /></p>
+          // before the turn has a row at all, where its work block will be drawn
+          : <PendingWorkHead className={activityClass} reserved={activityReserved} title={activity === "thinking" ? t("Thinking…") : t("Working…")} since={activitySince} />)}
       {showBackgroundWait && (
         <p className={`${activityClass} chat-activity-line`} role="status" aria-hidden={activityReserved || undefined}><CircleDot aria-hidden="true" />{t("Waiting for background tasks…")}</p>
       )}

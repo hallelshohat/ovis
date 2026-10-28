@@ -7,7 +7,7 @@ import { turnSkills } from "../lib/skillActivity.ts";
 import { copyText } from "../lib/clipboard.ts";
 import { plainText } from "../lib/plainText.ts";
 import { userGalleryImages } from "../lib/chatImages.ts";
-import { answerItems, formatWorkDuration, runNames, splitTurn, turnSegments, type WorkSegment, visibleWorkParts, workBlockStartsOpen } from "../lib/workBlocks.ts";
+import { answerItems, formatWorkDuration, runNames, splitTurn, turnSegments, type WorkSegment, visibleWorkParts } from "../lib/workBlocks.ts";
 import { formatGoalTime, goalWaitSources, goalWaitUntil, turnGoal, type GoalState, type GoalStatus } from "../lib/goals.ts";
 import { teammateMessageParts, type TeammateMessage } from "../lib/teammateMessage.ts";
 import { useMachineId } from "../lib/machineContext.tsx";
@@ -20,7 +20,7 @@ import { typedTerminalCommand } from "../lib/compose.ts";
 import type { CommandOutcome, ConversationPart, ConversationTurn, OmoTaskResult, SlashCommand } from "../../shared/protocol.ts";
 import { TurnTime } from "./TurnTime.tsx";
 import { currentLocale, useT } from "../lib/i18n.ts";
-import { ImageGallery, turnWork, WorkBlockView } from "./ChatWork.tsx";
+import { ImageGallery, PendingWorkHead, turnWork, WorkBlockView } from "./ChatWork.tsx";
 
 export const userText = (turn: ConversationTurn): string => turn.parts.filter((part): part is Extract<ConversationPart, { kind: "text" }> => part.kind === "text").map((part) => part.text).join("\n\n");
 
@@ -446,7 +446,7 @@ export const Turn = memo(function Turn({ paneId, turn, rowKey, live, waiting, sh
   const goal = turnGoal(turn.parts);
   const segments = turnSegments(turn.parts);
   const runs = segments.filter((segment): segment is WorkSegment => segment.kind === "work");
-  const head = runs.filter((run) => visibleWorkParts(run.parts, showThinking).length > 0).at(-1) ?? runs.at(-1);
+  const duration = live ? null : formatWorkDuration(turn.ts, turn.end_ts ?? null);
   const work = turnWork(turn.parts, rowKey);
   const drawn = (run: WorkSegment): boolean => visibleWorkParts(run.parts, showThinking).length > 0;
   const names = runNames(runs, work.at, memory?.runs ?? new Map(), drawn, memory?.dormant ?? new Map());
@@ -455,23 +455,23 @@ export const Turn = memo(function Turn({ paneId, turn, rowKey, live, waiting, sh
   // the words still arriving: a running turn's last part, not one waiting on the user (its words have stopped).
   // Narration is left alone: Codex commentary, the only kind, is recorded whole
   const streaming = live && !waiting ? turn.parts.at(-1) : undefined;
-  const block = (run: WorkSegment | null) => {
-    const isHead = run === null || run === head;
-    const key = run === null ? `work:${turn.parts.length}` : names[runs.indexOf(run)]!;
-    return <WorkBlockView key={key} paneId={paneId} parts={run?.parts ?? []} work={work} memoryKey={key}
-      duration={isHead ? formatWorkDuration(turn.ts, turn.end_ts ?? null) : null} startedAt={isHead ? turn.ts : null} live={live && isHead} waiting={waiting && isHead}
-      defaultOpen={workBlockStartsOpen({ live: live && isHead, waiting: waiting && isHead, last: run !== null && run === segments.at(-1) }, turn.parts, foldWork)}
-      showThinking={showThinking} expandThinking={expandThinking} pendingHead={isHead && answer.length === 0} />;
-  };
   return <article className="chat-turn chat-turn-agent" {...metaTap}>
     <SkillActivityList parts={turn.parts} />
     {goal !== null && <GoalActivity goal={goal} />}
-    {/* the pending head stands only above no answer: one above words would leave a gap when the turn ends */}
-    {head === undefined && live && answer.length === 0 && block(null)}
-    {segments.map((segment) => segment.kind === "work" ? block(segment)
-      : answerItems(segment.parts, requestDetails).map((item) => item.kind === "text"
-        ? <Markdown key={`answer:${work.at.get(item.part)}`} skills={skills} visualizations streaming={item.part === streaming}>{item.part.text}</Markdown>
-        : <FailedRequests key={`failed:${work.at.get(item.parts[0]!)}`} at={work.at.get(item.parts[0]!)!} parts={item.parts} followed={work.at.get(item.parts.at(-1)!)! < turn.parts.length - 1} live={live} />))}
+    {segments.map((segment, index) => {
+      const last = index === segments.length - 1;
+      return segment.kind === "answer"
+        ? answerItems(segment.parts, requestDetails).map((item) => item.kind === "text"
+          ? <Markdown key={`answer:${work.at.get(item.part)}`} skills={skills} visualizations streaming={item.part === streaming}>{item.part.text}</Markdown>
+          : <FailedRequests key={`failed:${work.at.get(item.parts[0]!)}`} at={work.at.get(item.parts[0]!)!} parts={item.parts} followed={work.at.get(item.parts.at(-1)!)! < turn.parts.length - 1} live={live} />)
+        : <WorkBlockView key={names[runs.indexOf(segment)]!} paneId={paneId} parts={segment.parts} work={work} memoryKey={names[runs.indexOf(segment)]!} live={live && last} waiting={waiting && last} showThinking={showThinking} expandThinking={expandThinking} foldWork={foldWork} since={turn.ts} />;
+    })}
+    {/* a running turn that has written nothing yet: the head stands where its first run will be */}
+    {live && !waiting && segments.length === 0 && <PendingWorkHead title={t("Working…")} since={turn.ts} />}
+    {/* a blocked agent whose newest part is words: it waits under them, where the terminal draws its prompt */}
+    {waiting && segments.at(-1)?.kind !== "work" && <PendingWorkHead className="is-waiting" title={t("Needs you")} />}
+    {/* the terminal's "✻ Worked for 52s" line: always shown, it closes a turn that did work */}
+    {duration !== null && segments.some((segment) => segment.kind === "work") && <p className="chat-turn-duration">{t("Worked for {duration}", { duration })}</p>}
     {answerText.length > 0 && <div className="chat-turn-meta chat-agent-meta">
       {/* a mouse reads one copy glyph and the words "Plain text"; touch reads the two formats */}
       <CopyButton className="chat-meta-btn" text={answerText} label={t("Copy as markdown")} onResult={copied}><span className="chat-meta-fmt">MD</span></CopyButton>

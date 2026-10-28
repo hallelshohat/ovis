@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import { createPortal } from "react-dom";
-import { ChevronDown, ChevronRight, Circle, CircleAlert, CircleCheck, CircleDot, CircleSlash, type LucideProps } from "lucide-react";
+import { ChevronDown, ChevronRight, Circle, CircleAlert, CircleCheck, CircleDot, CircleSlash, LoaderCircle, type LucideProps } from "lucide-react";
 
 import { legacyEditText } from "../../shared/edit-output.ts";
 import { AnimatedHeight } from "./AnimatedHeight.tsx";
@@ -9,7 +9,7 @@ import { ChatRowMemoryContext, useChatRowToggle, useRowFocus } from "../lib/chat
 import { useWholeOutput as useScopedOutput } from "../lib/useWholeOutput.ts";
 import type { GalleryImage } from "../lib/imageViewer.ts";
 import { toolGalleryImage } from "../lib/chatImages.ts";
-import { formatWorkDuration, todoGroups, visibleWorkParts, workFailed, workSummary, type TodoAttempt, type TodoGroup, type ToolPart as ToolPartType } from "../lib/workBlocks.ts";
+import { commandExitCode, elapsedSince, isCommandTool, liveOutputTail, todoGroups, visibleWorkParts, workBlockStartsOpen, workFailed, workSummary, type TodoAttempt, type TodoGroup, type ToolPart as ToolPartType } from "../lib/workBlocks.ts";
 import { phaseRows, planRows, taskRows, todoRows, type ChecklistRow } from "../lib/checklist.ts";
 import { isTodoTool, parseTodoAnswer, todoCallSummary, todoSnapshot, type TodoItem, type TodoStatus } from "../lib/todos.ts";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
@@ -23,7 +23,7 @@ import { patchText } from "../../shared/patch.ts";
 import { workRowLabel } from "../lib/workRowLabel.ts";
 import { toolDisplayName } from "../lib/toolVerbs.ts";
 import { machinePath } from "../../shared/machines.ts";
-import { useMachineId } from "../lib/machineContext.tsx";
+import { useMachineApi, useMachineId } from "../lib/machineContext.tsx";
 import { lineDiff } from "../lib/diff.ts";
 import { formatTokens } from "../lib/compose.ts";
 import { taskCallItems } from "../lib/omoTasks.ts";
@@ -308,6 +308,60 @@ function LineImages({ paneId, images }: { paneId: string; images: readonly WorkI
   </div>;
 }
 
+/** The time, once a second while `active`: a running head's elapsed time counts up as the terminal's does. */
+function useNow(active: boolean): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [active]);
+  return now;
+}
+
+/** "Working… · 12s": a live head's elapsed time, from the turn's start; nothing when it is unknown. */
+export function Elapsed({ since }: { since: string | null }) {
+  const elapsed = elapsedSince(since, useNow(since !== null));
+  return elapsed === null ? null : <span className="work-block-elapsed">· {elapsed}</span>;
+}
+
+/** How often a running command's live output is read from the pane, and how much of the screen. */
+const LIVE_OUTPUT_MS = 1000;
+const LIVE_OUTPUT_LINES = 40;
+
+/**
+ * A running command's output while it runs. The transcripts record it only once the call ends, so
+ * it is the end of the pane's own screen (herdr's pane.read: read only, nothing typed, no focus
+ * moved), read again each second while the row is open and the page shown.
+ */
+function LiveOutput({ paneId }: { paneId: string }) {
+  const t = useT();
+  const { fetchPaneTranscript } = useMachineApi();
+  const [text, setText] = useState<string | null>(null);
+  useEffect(() => {
+    let stopped = false;
+    let busy = false;
+    const read = async (): Promise<void> => {
+      if (busy || document.visibilityState === "hidden") return;
+      busy = true;
+      try {
+        const result = await fetchPaneTranscript(paneId, LIVE_OUTPUT_LINES);
+        if (!stopped) setText(liveOutputTail(result.text));
+      } catch {
+        // a missed read leaves the last one up; the next tick tries again
+      } finally {
+        busy = false;
+      }
+    };
+    void read();
+    const timer = setInterval(() => void read(), LIVE_OUTPUT_MS);
+    return () => { stopped = true; clearInterval(timer); };
+  }, [paneId, fetchPaneTranscript]);
+  if (text === null || text.length === 0) return null;
+  return <section className="chat-tool-output is-live"><h4>{t("Live output (terminal)")}</h4><pre className="chat-tool-io">{text}</pre></section>;
+}
+
 function ToolOutputText({ stateKey, output, whole }: { stateKey: string; output: string; whole: boolean }) {
   const t = useT();
   const openFile = useContext(OpenFileContext);
@@ -344,10 +398,15 @@ function ToolOutputText({ stateKey, output, whole }: { stateKey: string; output:
   </>;
 }
 
-function WorkRow({ paneId, part, stateKey, state }: { paneId: string; part: ToolPartType; stateKey: string; state?: TodoAttempt["state"] }) {
+
+function WorkRow({ paneId, part, stateKey, state, live = false }: { paneId: string; part: ToolPartType; stateKey: string; state?: TodoAttempt["state"]; live?: boolean }) {
   const t = useT();
-  const [chosen, setOpen] = useChatRowToggle(stateKey, false);
-  const open = chosen === true;
+  // a call of the running turn that has not answered: it runs now, as the terminal's spinner says
+  const running = live && part.state === "pending";
+  // a running command opens on its live output, as the terminal shows it; once it ends it folds
+  const watching = running && isCommandTool(part.name);
+  const [chosen, setOpen] = useChatRowToggle(stateKey, null);
+  const open = chosen ?? watching;
   const focus = useRowFocus<HTMLButtonElement>(stateKey);
   const attempt = state !== undefined;
   const whole = useWholeOutput(part.output_ref);
@@ -364,27 +423,31 @@ function WorkRow({ paneId, part, stateKey, state }: { paneId: string; part: Tool
   const stateWord = state === undefined || part.error ? null
     : state === "ok" ? t("succeeded") : state === "pending" ? t("pending") : state === "error" ? t("failed") : t("outcome not recorded");
   const images = useMemo(() => linePictures([part]), [part]);
+  // what the terminal prints under a finished command
+  const exitCode = commandExitCode(part);
   return <div className={`work-row${part.error ? " is-error" : ""}`}>
-    <div className="work-row-line">
-      <button type="button" className="work-row-head" aria-expanded={open} title={renamed ? (summary.length > 0 ? `${part.name} · ${summary}` : part.name) : undefined} onClick={() => setOpen(!open)} {...focus}>
-        <span className="work-row-caret" aria-hidden="true">{open ? <ChevronDown /> : <ChevronRight />}</span>
-        {!narration && (verb !== null ? <span className="work-row-name is-verb">{t(verb)}</span> : <span className="work-row-name">{name}</span>)}
-        {/* the spaces are for a screen reader: the row is read as words, not "Ranbun test" */}
-        {!narration && part.error && verb === null && <>{" "}<span className="work-row-failed">{t("failed")}</span></>}
-        {summary.length > 0 && summary !== part.name && <>{" "}<span className="work-row-summary">{summary}</span></>}
-        {/* after a verb, or the agent's own sentence, the word follows it: "Ran pnpm test failed", not "Ran failed pnpm test" */}
-        {part.error && (narration || verb !== null) && <>{" "}<span className="work-row-failed">{t("failed")}</span></>}
-        {stateWord !== null && <>{" "}<span className={state === "error" ? "work-row-failed" : `work-row-state is-${state}`}>{stateWord}</span></>}
-      </button>
-      {/* opened, the row shows its pictures larger in its detail */}
-      {!open && <LineImages paneId={paneId} images={images} />}
-    </div>
-    {open && <div className="work-row-detail">{(verb !== null || name !== part.name) && <p className="work-row-tool">{part.name}</p>}{attempt ? <RawToolInput part={part} /> : <ToolInputView part={part} />}<ToolImages paneId={paneId} part={part} />{(output.length > 0 || (clippedEdit && canLoad)) && <section className="chat-tool-output"><h4>{t(part.error ? "Error" : "Output")}</h4>{/* each whole output folds on its own, whatever the preview or an earlier one was: another element, another key */}
-      {output.length > 0 && <ToolOutputText key={whole.text !== null ? `whole:${part.output_ref ?? ""}` : "preview"} stateKey={`${stateKey}:${whole.text !== null ? `whole:${part.output_ref ?? ""}` : "output"}`} output={output} whole={whole.text !== null} />}
-      {canLoad && <button type="button" className="btn btn-ghost chat-tool-more" disabled={whole.state === "loading"} onClick={whole.load}>
-        {t(whole.state === "loading" ? "Loading the whole output…" : whole.state === "failed" ? "Couldn't load the whole output — retry" : "Show the whole output ({size} characters)", { size: formatTokens(part.output_size ?? 0) })}
-      </button>}</section>}</div>}
-  </div>;
+  <div className="work-row-line">
+    <button type="button" className="work-row-head" aria-expanded={open} title={renamed ? (summary.length > 0 ? `${part.name} · ${summary}` : part.name) : undefined} onClick={() => setOpen(!open)} {...focus}>
+      <span className="work-row-caret" aria-hidden="true">{running ? <LoaderCircle className="work-row-spinner" /> : open ? <ChevronDown /> : <ChevronRight />}</span>
+      {!narration && (verb !== null ? <span className="work-row-name is-verb">{t(verb)}</span> : <span className="work-row-name">{name}</span>)}
+      {/* the spaces are for a screen reader: the row is read as words, not "Ranbun test" */}
+      {!narration && part.error && verb === null && <>{" "}<span className="work-row-failed">{t("failed")}</span></>}
+      {summary.length > 0 && summary !== part.name && <>{" "}<span className="work-row-summary">{summary}</span></>}
+      {/* after a verb, or the agent's own sentence, the word follows it: "Ran pnpm test failed", not "Ran failed pnpm test" */}
+      {part.error && (narration || verb !== null) && <>{" "}<span className="work-row-failed">{t("failed")}</span></>}
+      {stateWord !== null && <>{" "}<span className={state === "error" ? "work-row-failed" : `work-row-state is-${state}`}>{stateWord}</span></>}
+      {exitCode !== null && <>{" "}<span className={`work-row-state is-exit${exitCode === 0 ? "" : " is-error"}`}>{t("exit {n}", { n: exitCode })}</span></>}
+      {running && state === undefined && <>{" "}<span className="work-row-state is-running">{t("running")}</span></>}
+    </button>
+    {/* opened, the row shows its pictures larger in its detail */}
+    {!open && <LineImages paneId={paneId} images={images} />}
+  </div>
+  {open && <div className="work-row-detail">{(verb !== null || name !== part.name) && <p className="work-row-tool">{part.name}</p>}{attempt ? <RawToolInput part={part} /> : <ToolInputView part={part} />}<ToolImages paneId={paneId} part={part} />{watching && <LiveOutput paneId={paneId} />}{(output.length > 0 || (clippedEdit && canLoad)) && <section className="chat-tool-output"><h4>{t(part.error ? "Error" : "Output")}</h4>{/* each whole output folds on its own, whatever the preview or an earlier one was: another element, another key */}
+    {output.length > 0 && <ToolOutputText key={whole.text !== null ? `whole:${part.output_ref ?? ""}` : "preview"} stateKey={`${stateKey}:${whole.text !== null ? `whole:${part.output_ref ?? ""}` : "output"}`} output={output} whole={whole.text !== null} />}
+    {canLoad && <button type="button" className="btn btn-ghost chat-tool-more" disabled={whole.state === "loading"} onClick={whole.load}>
+      {t(whole.state === "loading" ? "Loading the whole output…" : whole.state === "failed" ? "Couldn't load the whole output — retry" : "Show the whole output ({size} characters)", { size: formatTokens(part.output_size ?? 0) })}
+    </button>}</section>}</div>}
+</div>;
 }
 
 function TodoGroupRow({ paneId, group, stateKeyOf }: { paneId: string; group: TodoGroup; stateKeyOf: (part: ToolPartType) => string }) {
@@ -438,9 +501,10 @@ function ThinkingRow({ text, stateKey, defaultOpen }: { text: string; stateKey: 
   </div>;
 }
 
-export function PendingWorkHead({ title, className = "", reserved = false }: { title: string; className?: string; reserved?: boolean }) {
+
+export function PendingWorkHead({ title, className = "", reserved = false, since = null }: { title: string; className?: string; reserved?: boolean; since?: string | null }) {
   return <div className={`work-block is-live is-pending ${className}`} role="status" aria-hidden={reserved || undefined}>
-    <div className="work-block-head"><span className="work-row-caret" aria-hidden="true" /><span className="work-block-title">{title}</span></div>
+    <div className="work-block-head"><span className="work-row-caret" aria-hidden="true" /><span className="work-block-title">{title}</span><Elapsed since={since} /></div>
   </div>;
 }
 
@@ -459,22 +523,12 @@ export function turnWork(parts: ConversationPart[], rowKey: string): TurnWork {
   };
 }
 
-function useElapsed(startTs: string | null): string | null {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (startTs === null) return;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [startTs]);
-  return startTs === null ? null : formatWorkDuration(startTs, new Date(now).toISOString());
-}
-
-export function WorkBlockView({ paneId, parts, work, memoryKey, duration, startedAt = null, live, waiting, defaultOpen, showThinking, expandThinking, pendingHead }: { paneId: string; parts: ConversationPart[]; work: TurnWork; memoryKey: string; duration: string | null; startedAt?: string | null; live: boolean; waiting: boolean; defaultOpen: boolean; showThinking: boolean; expandThinking: boolean; pendingHead: boolean }) {
+export function WorkBlockView({ paneId, parts, work, memoryKey, live, waiting, showThinking, expandThinking, foldWork, since }: { paneId: string; parts: ConversationPart[]; work: TurnWork; memoryKey: string; since: string | null; live: boolean; waiting: boolean; showThinking: boolean; expandThinking: boolean; foldWork: boolean }) {
   const t = useT();
+  // named by its first part's place in the turn: appended parts never rename it
   const [chosenOpen, setOpen] = useChatRowToggle(memoryKey, null);
-  const elapsed = useElapsed(live && !waiting ? startedAt : null);
-  const open = chosenOpen ?? defaultOpen;
+  // only the run the agent is in now is open; a run it left reads as the terminal's one folded line
+  const open = chosenOpen ?? workBlockStartsOpen({ live, waiting, last: false }, parts, foldWork);
   // reading or working inside the block is a choice to keep it: the fold at the end of the turn
   // must not take the rows from under the reader's focus or close the row they opened
   const keepOpen = () => { if (chosenOpen === null) setOpen(true); };
@@ -482,17 +536,19 @@ export function WorkBlockView({ paneId, parts, work, memoryKey, duration, starte
   const toolKey = (part: ConversationPart) => `tool:${at.get(part)}`;
   const images = useMemo(() => linePictures(parts), [parts]);
   const visible = visibleWorkParts(parts, showThinking);
-  if (visible.length === 0) return live && !waiting && pendingHead ? <PendingWorkHead title={t("Working…")} /> : null;
+  if (visible.length === 0) return !live ? null : waiting ? <PendingWorkHead className="is-waiting" title={t("Needs you")} /> : <PendingWorkHead title={t("Working…")} since={since} />;
   const summary = workSummary(parts);
   const failed = workFailed(parts);
-  const title = waiting ? t("Needs you") : live ? t("Working…") : duration !== null ? t("Worked for {duration}", { duration }) : t("Worked");
+  // a blocked agent is not working: the open block takes the sidebar's words for it. A settled run
+  // is named by what it did, as the terminal's "Ran 2 commands"; the turn's time closes the turn
+  const title = waiting ? t("Needs you") : live ? t("Working…") : summary.length > 0 ? summary : t("Worked");
   return <section className={`work-block${live ? " is-live" : ""}${waiting ? " is-waiting" : ""}${open ? "" : " is-folded"}`}>
     <div className="work-block-line">
       <button type="button" className="work-block-head" aria-expanded={open} onClick={() => setOpen(!open)}>
         <span className="work-row-caret" aria-hidden="true">{open ? <ChevronDown /> : <ChevronRight />}</span>
         <span className="work-block-title">{title}</span>
-        {elapsed !== null && <span className="work-block-elapsed">· {elapsed}</span>}
-        {summary.length > 0 && <span className="work-block-summary">· {summary}</span>}
+        {live && !waiting && <Elapsed since={since} />}
+        {(live || waiting) && summary.length > 0 && <span className="work-block-summary">· {summary}</span>}
         {/* its own span: the counts before it are cut on a narrow screen, a failure never is */}
         {failed > 0 && <span className="work-block-failed">· {t("{n} failed", { n: failed })}</span>}
       </button>
@@ -505,7 +561,7 @@ export function WorkBlockView({ paneId, parts, work, memoryKey, duration, starte
         part.kind === "thinking" ? <ThinkingRow key={`thinking:${at.get(part)}`} stateKey={`thinking:${at.get(part)}`} text={part.text} defaultOpen={expandThinking} />
           : part.kind === "text" ? <div key={`text:${at.get(part)}`} className="work-narration"><Markdown>{part.text}</Markdown></div>
             : part.kind === "tool" ? groups.has(part) ? <TodoGroupRow key={groups.get(part)!.id} paneId={paneId} group={groups.get(part)!} stateKeyOf={toolKey} />
-              : grouped.has(part) ? null : <WorkRow key={toolKey(part)} stateKey={toolKey(part)} paneId={paneId} part={part} /> : null)}
+              : grouped.has(part) ? null : <WorkRow key={toolKey(part)} stateKey={toolKey(part)} paneId={paneId} part={part} live={live} /> : null)}
       </div>
     </AnimatedHeight>
   </section>;
