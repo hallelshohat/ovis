@@ -325,6 +325,10 @@ export type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, Mach
  *         as 1e3, non-finite) or a larger value is 400 invalid_lines before any RPC, whatever the
  *         pane; 400 missing_pane_id / invalid_source / invalid_format; an unknown pane is herdr's
  *         pane_not_found)
+ *  GET    /api/pane/live-output?pane_id=&since=  -> PaneLiveOutputResponse (a running Claude
+ *         Code command's output so far, from the files Claude streams it to while it runs: every
+ *         one born from `since`, an ISO time, on, oldest first, each its task id and last 40 lines. `outputs`
+ *         is null when the pane runs no Claude session with a temp folder; 400 missing_pane_id)
  *  GET    /api/pane/scroll?pane_id=      -> { scroll: PaneScrollInfo | null } (where the
  *         viewport sits: its top row in the history is max_offset_from_bottom - offset_from_bottom)
  *  POST   /api/pane/scroll { pane_id, offset_from_bottom } -> { scroll } (pane.scroll; herdr
