@@ -582,8 +582,12 @@ function OutputCopyButton({ text }: { text: string }) {
 
 function WorkRow({ paneId, part, stateKey, state }: { paneId: string; part: ToolPartType; stateKey: string; state?: TodoAttempt["state"] }) {
   const t = useT();
-  const [chosen, setOpen] = useChatRowToggle(stateKey, false);
-  const open = chosen === true;
+  // a call of the running turn that has not answered: it runs now, as the terminal's spinner says
+  const running = live && part.state === "pending";
+  // a running command opens on its live output, as the terminal shows it; once it ends it folds
+  const watching = running && isCommandTool(part.name);
+  const [chosen, setOpen] = useChatRowToggle(stateKey, null);
+  const open = chosen ?? watching;
   const focus = useRowFocus<HTMLButtonElement>(stateKey);
   const attempt = state !== undefined;
   const whole = useWholeOutput(part.output_ref);
@@ -774,7 +778,7 @@ export function WorkBlockView({ paneId, parts, work, memoryKey, duration, starte
         part.kind === "thinking" ? <ThinkingRow key={`thinking:${at.get(part)}`} stateKey={`thinking:${at.get(part)}`} text={part.text} defaultOpen={expandThinking} />
           : part.kind === "text" ? <div key={`text:${at.get(part)}`} className={`work-narration pt-[var(--space-1)] pb-[var(--space-2)] ${live ? "text-text" : "text-text-dim"}`}><Markdown>{part.text}</Markdown></div>
             : part.kind === "tool" ? groups.has(part) ? <TodoGroupRow key={groups.get(part)!.id} paneId={paneId} group={groups.get(part)!} stateKeyOf={toolKey} />
-              : grouped.has(part) ? null : <WorkRow key={toolKey(part)} stateKey={toolKey(part)} paneId={paneId} part={part} /> : null)}
+              : grouped.has(part) ? null : <WorkRow key={toolKey(part)} stateKey={toolKey(part)} paneId={paneId} part={part} live={live} /> : null)}
       </div>
     </AnimatedHeight>
   </section>;
