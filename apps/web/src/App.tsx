@@ -310,6 +310,7 @@ export function App() {
 
   const handleServerMessage = useServerMessageHandler(setOutputStopped, selectedMachineId);
   // the chat's pull requests: an inspector column from 1200px, a sheet below it (DESIGN.md: Pull requests)
+  usePullRequestPrefetch(machines);
   const prs = usePullRequestInspector(selectedMachineId, selectedPaneId, (viewing !== null && fileDocked) || (webPage !== null && filePanelAvailable));
   const { pullRequests } = prs;
 
