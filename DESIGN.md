@@ -415,6 +415,8 @@ The values are the ones in `apps/web/src/styles.css`.
 | Spring easing | `--ease-spring` | `cubic-bezier(0.32, 0.72, 0, 1)` | Voice recording pill enter and exit; a phone's sheet rising and springing back |
 | Sheet in | `--dur-sheet` | `360ms` | A phone's sheet rising, and springing back after a short drag |
 | Sheet out | `--dur-sheet-out` | `240ms` | A phone's sheet dropping, however it closed |
+| Slow | `--dur-slow` | `240ms` | A desktop side sheet or the inspector sliding in |
+| Ease in | `--ease-in` | `cubic-bezier(0.4, 0, 1, 1)` | Anything leaving: a dialog's exit, a popover closing |
 
 ### Rules
 - Only what is new to the reader fades in, once, by opacity over `--dur-base`; what was already there stays still.

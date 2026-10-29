@@ -6,6 +6,13 @@
   --side-row: var(--control-h);
   --side-row-2: calc(var(--control-h) + var(--space-3));
   --side-action: var(--space-6);
+  --side-hover: color-mix(in srgb, var(--bg-hover) 50%, var(--bg-panel));
+  /* the selected row is a card of the work panel's own surface (the workbench, styles.css), on an edge */
+  --side-selected: var(--term-bg);
+  --side-selected-edge: inset 0 0 0 var(--hairline) var(--border-strong);
+  /* Until resized, Agents keeps today's half-shell allocation when both lists are long. The PCs
+     take the rest, but never reserve height beyond their rows: Agents can use what they leave free.
+     The PCs grow first (below), so a long roster does not change today's default split. */
   display: flex;
   flex-direction: column;
   contain: style;

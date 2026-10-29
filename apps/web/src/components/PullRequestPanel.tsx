@@ -16,26 +16,38 @@ import { checkDraft, mergeBlockedWord, mergeLabel, pullRequestErrorMessage, thre
 import { ExternalLink } from "../lib/externalLink.ts";
 
 export interface PullRequestPanelProps {
+  data: PanePullRequests;
+  machineId: string;
   paneId: string;
   directory: string;
   machineName?: string | undefined;
 }
 
-type Load = { status: "pending" } | { status: "failed"; error: unknown } | { status: "ready"; view: PullRequestView };
-const PENDING: Load = { status: "pending" };
+/** What the person is asked to send when checks fail: it goes into the message box, never out on its own. */
+export function fixRequest(pr: PullRequest): string {
+  const failed = pr.check_runs.filter((run) => run.state === "failing").map((run) => run.name);
+  return `These checks failed on ${prLabel(pr)} (${pr.title}): ${failed.join(", ") || "the required checks"}. Please fix them and push the branch.`;
+}
 
-type Sent = "sending" | "added" | "added_without_log" | "too_long";
+/** Puts a request in the pane's message box, after anything the person already wrote there, and gives the box the focus. */
+export function askToFix(machineId: string, paneId: string, pr: PullRequest): void {
+  const key = `ovis:composer-draft:${paneStorageId(machineId, paneId)}`;
+  const request = fixRequest(pr);
+  composerDrafts.set(key, (previous) => previous.trim() === "" ? request : `${previous.trimEnd()}\n\n${request}`);
+  document.querySelector<HTMLTextAreaElement>(".pane-slot.is-active .composer-text, .composer-text")?.focus({ preventScroll: true });
+}
 
-const STATE_ICON: Record<PullRequestCheckState, typeof CircleCheck> = { pass: CircleCheck, fail: CircleX, pending: CircleDot, skipped: CircleMinus, neutral: CircleMinus };
+function ghSentence(status: GhStatus, t: ReturnType<typeof useT>): { title: string; detail: string } {
+  switch (status) {
+    case "missing": return { title: t("GitHub CLI not found"), detail: t("Install gh on this PC to see this chat's pull requests.") };
+    case "unauthenticated": return { title: t("GitHub CLI is signed out"), detail: t("Run gh auth login on this PC.") };
+    case "no_remote": return { title: t("No GitHub remote"), detail: t("This folder's repository is not on GitHub.") };
+    default: return { title: t("GitHub did not answer"), detail: t("Pull requests show again on the next try.") };
+  }
+}
 
-/**
- * The pull request of the pane's branch, as the PC running it reads it through its own gh sign-in
- * (the layout follows GitHub's mobile app: the title and state, then checks, then conversations):
- * read when the tab opens and on Refresh, never polled. Send to agent puts a failing check's log, or
- * a review comment, into the pane's draft and sends nothing. Merge asks first, and merges only the
- * head that was shown, with the repository's default method.
- */
-export function PullRequestPanel({ paneId, directory, machineName }: PullRequestPanelProps) {
+/** The chat's pull requests (DESIGN.md: Pull requests): the ones needing the person first, then the open rest, then the ones that ended. */
+export function PullRequestPanel({ data, machineId, paneId, agentName }: PullRequestPanelProps) {
   const t = useT();
   const locale = useLocale();
   const machineId = useMachineId();
@@ -94,18 +106,30 @@ export function PullRequestPanel({ paneId, directory, machineName }: PullRequest
   const sendButton = (key: string, run: () => void) => (
     <Button className="pull-request-send flex-none [@media(pointer:coarse)]:min-h-[var(--touch-target)] [@media(pointer:coarse)]:h-[var(--touch-target)]" disabled={sent.get(key) === "sending"} onClick={run}>{t("Send to agent")}</Button>
   );
+}
 
-  const view = load.status === "ready" ? load.view : null;
-  const failing = view?.checks.filter((check) => check.state === "fail").length ?? 0;
-  const pending = view?.checks.filter((check) => check.state === "pending").length ?? 0;
-  const passed = view?.checks.filter((check) => check.state === "pass").length ?? 0;
-  const blocked = view === null ? null : mergeBlockedWord(t, view);
-  const stateWord = view === null ? "" : view.state === "merged" ? t("Merged") : view.state === "closed" ? t("Closed without merging") : view.draft ? t("Draft") : t("Ready for review");
-  const pcName = machineName ?? (machineId !== LOCAL_MACHINE ? machineId : null);
-  const pcPrefix = pcName !== null ? `${pcName} · ` : "";
-  const fallbackHeading = load.status === "pending"
-    ? `${pcPrefix}${t("Loading…")}`
-    : `${pcPrefix}${directory || t("Pull request")}`;
+function LeadCard({ pr, agentName, onAskFix, onMerge }: { pr: PullRequest; agentName: string; onAskFix(): void; onMerge(): void }) {
+  const t = useT();
+  const tone = prTone(pr);
+  const mergeable = canMerge(pr);
+  return (
+    <article className={`pr-card is-lead is-${tone}`}>
+      <div className="pr-card-head"><PullRequestBadge pr={pr} size="full" /><GitHubLink pr={pr} /></div>
+      <p className="pr-card-title">{pr.title}</p>
+      <p className="pr-card-meta"><GitBranch aria-hidden="true" /><span className="pr-card-branch">{pr.head} → {pr.base}</span><span className="pr-plus">+{pr.additions}</span><span className="pr-minus">−{pr.deletions}</span></p>
+      {pr.check_runs.length > 0 && <ul className="pr-checks" aria-label={t("Checks")}>
+        {pr.check_runs.map((run) => <li key={run.name} className={`pr-check is-${run.state}`}>
+          {run.state === "passing" ? <Check aria-hidden="true" /> : run.state === "failing" ? <X aria-hidden="true" /> : <Circle aria-hidden="true" />}
+          <span className="pr-check-name">{run.name}</span>
+          <span className="visually-hidden">{run.state === "passing" ? t("passed") : run.state === "failing" ? t("failed") : t("running")}</span>
+        </li>)}
+      </ul>}
+      {pr.review === "approved" && <p className="pr-review is-approved"><Check aria-hidden="true" />{t("Approved")}</p>}
+      {tone === "failing" && <button type="button" className="btn pr-card-action" onClick={onAskFix}>{t("Ask {agent} to fix", { agent: agentName })}</button>}
+      {mergeable && <button type="button" className="btn btn-primary pr-card-action" onClick={onMerge}>{t("Squash and merge")}</button>}
+    </article>
+  );
+}
 
   const badgeState = view === null ? null : view.draft && view.state === "open" ? "draft" : view.state;
   const noteClass = "pull-request-note m-0 p-2 text-text-dim text-md [@media(pointer:coarse)]:text-reading";
@@ -220,16 +244,52 @@ export function PullRequestPanel({ paneId, directory, machineName }: PullRequest
   );
 }
 
-function breakAfterSlashes(path: string): ReactNode[] {
-  return path.split("/").flatMap((part, index, parts) => index === parts.length - 1 ? [part] : [`${part}/`, <wbr key={index} />]);
+function GitHubLink({ pr }: { pr: PullRequest }) {
+  const t = useT();
+  return <a className="icon-button pr-card-link" href={pr.url} target="_blank" rel="noreferrer" aria-label={t("Open {label} on GitHub", { label: prLabel(pr) })} title={t("Open {label} on GitHub", { label: prLabel(pr) })}><ExternalLink aria-hidden="true" /></a>;
 }
 
-function checkStateWord(t: ReturnType<typeof useT>, state: PullRequestCheckState): string {
-  switch (state) {
-    case "pass": return t("Passed");
-    case "fail": return t("Failed");
-    case "pending": return t("Pending");
-    case "skipped": return t("Skipped");
-    case "neutral": return t("Neutral");
+/** The header's way in: the leading PR and its state; it shows and hides the inspector, or opens the sheet on a narrow window. */
+export function PrHeaderButton({ data, expanded, controls, onToggle }: { data: PanePullRequests | null; expanded: boolean; controls: string; onToggle(): void }) {
+  const t = useT();
+  const lead = data?.pull_requests[0];
+  // links the chat wrote that gh cannot read: a quiet way in to the sentence that says why
+  if (!lead && data && data.gh !== "ok" && data.linked > 0) {
+    const sentence = ghSentence(data.gh, t).title;
+    return (
+      <button type="button" className="pr-header-button is-unread" aria-expanded={expanded} aria-controls={controls} aria-label={t("Pull requests: {reason}", { reason: sentence })} title={sentence} onClick={onToggle}>
+        <GitPullRequest className="pr-header-unread" aria-hidden="true" />
+      </button>
+    );
   }
+  if (!lead || !data) return null;
+  const more = data.pull_requests.filter((pr) => pr !== lead && (pr.state === "open" || pr.state === "draft")).length;
+  return (
+    <button type="button" className="pr-header-button" aria-expanded={expanded} aria-controls={controls} title={expanded ? t("Hide pull requests") : t("Show pull requests")} onClick={onToggle}>
+      <PullRequestBadge pr={lead} more={more} size="full" />
+    </button>
+  );
+}
+
+/** The panel as a sheet, where the window is too narrow for the inspector beside the pane. */
+export function PrSheet(props: PullRequestPanelProps & { onClose(): void }) {
+  const t = useT();
+  const surface = useFocusTrap<HTMLElement>(true);
+  useSheetSwipe(surface, props.onClose);
+  usePhoneSheetBack(props.onClose);
+  const { onClose } = props;
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => { if (event.key === "Escape" && !nativeModalOver(surface.current)) onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose, surface]);
+  return (
+    <div className="modal-scrim" onMouseDown={(event) => { if (event.target === event.currentTarget) props.onClose(); }}>
+      <section ref={surface} className="modal pr-sheet" role="dialog" aria-modal="true" aria-label={t("Pull requests")} tabIndex={-1}>
+        <header className="modal-header"><h2 className="modal-title">{t("Pull requests")}</h2>
+          <button type="button" className="icon-button" aria-label={t("Close")} onClick={props.onClose}><X aria-hidden="true" /></button></header>
+        <div className="modal-body"><PullRequestPanel {...props} /></div>
+      </section>
+    </div>
+  );
 }

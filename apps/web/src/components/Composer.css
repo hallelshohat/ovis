@@ -298,3 +298,7 @@ button.composer-context[aria-expanded="true"]::after {
     }
   }
 }
+
+.composer-strip-pr:empty {
+  display: none;
+}
