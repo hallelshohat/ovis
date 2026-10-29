@@ -357,7 +357,10 @@ export function App() {
   // herdr moved a pane under a new ID, from anywhere (the server's pane-moved): followPaneMove below, called at the event
   useRosterEvents({ onPaneMoved: (machineId, from, to) => followPaneMove(machineId, from, to), machineSessions, locked, onRosterStream, receivePreferencesRef, ledger, recovery, onRoster, reorderCoordinator, setMachines, rosterIn, setMachineRosterLoaded, machinesRef, onPaneStatus, onPaneExited, onTerminalsLost, followFocusRef, selectionRef, splitShownRef, splitRef, pendingLink, selectionHint, setSelectedPaneId, setNotificationViewTarget, setTerminalPeek, setAutoSelected, scheduleRefetch, preferencesResubscribedRef, preferencesDisconnectedRef, preferencesClosedRef, dropIn, chime, setPairedNotices, setRelayPairings, setRemotePairings, setRemovedNotices, setPendingKeys, getTakeNotificationTargetRef: () => takeNotificationTargetRef });
 
-  const handleServerMessage = useServerMessageHandler(setOutputStopped);
+  const handleServerMessage = useServerMessageHandler(setOutputStopped, selectedMachineId);
+  // the chat's pull requests: an inspector column from 1200px, a sheet below it (DESIGN.md: Pull requests)
+  const prs = usePullRequestInspector(selectedMachineId, selectedPaneId);
+  const { pullRequests } = prs;
 
   const { enableNotifications, disableNotifications, repairNotifications } = useNotificationSwitch({ updateSettings, locked, notifications, setNotifications, alerts, alertsRef, alertsOn, setPushOn });
   const localSnapshot = machines.find((machine) => machine.id === "local")?.snapshot ?? null;
@@ -919,6 +922,8 @@ export function App() {
           <WebPanel key={webPage} url={webPage} docked={filePanelAvailable} covered={webDialogCover} onClose={() => closeWebPage()} panelStart={filePanelAvailable ? <FilePanelResizer width={filePanelWidth} onResize={setFilePanelWidth} /> : undefined} />}
       </div>
       </PanePressContext.Provider>
+      {!prs.docked && prs.sheetOpen && pullRequests && selectedPaneId !== null &&
+        <PrSheet data={pullRequests} machineId={selectedMachineId} paneId={selectedPaneId} agentName={agentDisplayLabel(selectedAgent)} onClose={() => prs.setSheetOpen(false)} />}
 
       <AppDialogs
         settings={settings} hiddenMachines={hiddenMachines} auth={auth} security={security} readBridgeHealth={readBridgeHealth} machineSessions={machineSessions}

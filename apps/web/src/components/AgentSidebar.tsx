@@ -1019,6 +1019,9 @@ export function AgentSidebar({ machines: structure, selectedMachineId, selectedP
     if (control) refocusPin.current = { key: state.key, control };
     togglePin(state.key);
   };
+  // a reorder (Activity order, a pin) moves the rows to their new places (lib/flip.ts)
+  useFlip(sectionRef, "data-pin-key");
+  // Settings -> Sidebar rows -> One line: an agent row is one line too, its place dim after its title
   const oneLine = settings.sidebarRows === "one";
   // the tab the row's agent sits in, as its tab row offers it: a new agent tab in its workspace, Rename tab where the
   // PC's layout renames, and Close tab unless a locked agent is in it
