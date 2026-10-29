@@ -2,6 +2,9 @@ import { layoutScroll } from "../lib/layoutScroll.ts";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowDown, CircleDot, SquareTerminal } from "lucide-react";
+import { PrEventRow } from "./PrEventRow.tsx";
+import { prEventRows, type PrEventRowData } from "../lib/prEventRows.ts";
+import { usePanePullRequests } from "../lib/usePanePullRequests.ts";
 
 import "./ChatView.css";
 // the timeline's styles stay in the entry: its chunk loads apart (chatTimelineLoader.ts), but
@@ -214,9 +217,15 @@ const EMPTY_STATE: ChatState = { source: "conversation", turns: [], messages: []
 const NO_ROWS: readonly Pick<PendingMessage, "id" | "state">[] = [];
 
 type ChatRow = { key: string; beforeUser: boolean } & (
-  | { turn: ConversationTurn; index: number; outcome: CommandOutcome | null }
-  | { turn: null; outcome: CommandOutcome }
+  | { turn: ConversationTurn; index: number; outcome: CommandOutcome | null; pr?: undefined }
+  | { turn: null; outcome: CommandOutcome; pr?: undefined }
+  | { turn: null; outcome: null; pr: PrEventRowData }
 );
+
+function chatRowAnchor(row: ChatRow): string {
+  if (row.turn !== null) return chatTurnAnchor(row.turn);
+  return row.outcome === null ? row.key : `outcome|${row.outcome.id}`;
+}
 
 function conversationState(conversation: ConversationResponse): ChatState {
   return { source: "conversation", conversationSource: conversation.source, turns: conversation.turns, messages: [], truncated: false, activity: conversation.activity };
@@ -1258,7 +1267,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
     if (row === undefined || first === null) return;
     rememberChatPosition(paneStorageId(machineId, paneId), {
       historyId: history.current ?? null,
-      turn: row.turn === null ? `outcome|${row.outcome.id}` : chatTurnAnchor(row.turn),
+      turn: chatRowAnchor(row),
       offset: first.top - top,
       atEnd: false,
     });
@@ -1387,6 +1396,9 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   const timelineScope = JSON.stringify(slots.current.scope);
   useEffect(() => setViewer(null), [timelineScope]);
   const rowMemories = useMemo(() => new Map<string, ChatRowMemory>(), [timelineScope]);
+  // the turns with the commands sent from here: a chip on the turn that records one, a provisional
+  // sent row for one no turn records (yet), placed by send time (lib/outcomeChip.ts)
+  const pullRequests = usePanePullRequests(machineId, paneId);
   const shownOutcomes = useMemo(() => {
     if (historyMove === null || historyMove.history !== historyId) return outcomes;
     if (moveMade.current === null) {
@@ -1403,11 +1415,25 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
       if (!slot) throw new Error("A loaded chat turn has no row identity");
       return { key: slot.key, turn: shownTurns[row.index]!, index: row.index, outcome: row.outcome, beforeUser: false };
     });
+    // the chat's pull request story, each line where it happened among the turns (lib/prEventRows.ts)
+    if (pullRequests && pullRequests.events.length > 0) {
+      const turnAt = rows.map((row) => row.turn?.ts ?? null);
+      for (const event of prEventRows(pullRequests.events, turnAt, pullRequests.pull_requests).reverse()) {
+        rows.splice(event.before, 0, { key: event.key, turn: null, outcome: null, pr: event, beforeUser: false });
+      }
+    }
+    // a sent row opens an exchange as a user turn does
     return rows.map((row, index) => {
       const next = rows[index + 1];
       return { ...row, beforeUser: row.turn?.role === "assistant" && next !== undefined && (next.turn === null || next.turn.role === "user") };
     });
-  }, [withOutcomes, shownTurns, rowSlots]);
+  }, [withOutcomes, shownTurns, rowSlots, pullRequests]);
+  /**
+   * Puts the row at `index` `offset` px below the view's top, the reader reading there. The list's
+   * index scroll starts from estimated heights, so the row is brought to its offset once measured,
+   * for a few frames at most; any scroll of the reader's own, or an earlier page loaded above (the
+   * prepend anchor), takes over at once.
+   */
   const placeRow = (list: LegendListRef, node: HTMLDivElement, position: { readonly index: number; readonly offset: number; readonly layoutScroll?: boolean }): void => {
     const { index, offset, layoutScroll } = position;
     stopRestore.current?.();
@@ -1470,7 +1496,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
       scrollToBottom("layout");
       return;
     }
-    const index = chatRestoreIndex(saved, history.current ?? null, timelineRows.map((row) => row.turn === null ? `outcome|${row.outcome.id}` : chatTurnAnchor(row.turn)));
+    const index = chatRestoreIndex(saved, history.current ?? null, timelineRows.map(chatRowAnchor));
     if (index !== null) {
       restoring.current = null;
       placeRow(list, node, { index, offset: saved.offset, layoutScroll: true });
@@ -1581,6 +1607,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   const openTerminal = useMemo(() => onOpenTerminal ? () => onOpenTerminal("") : undefined, [onOpenTerminal]);
   const outcomeActions = useMemo((): OutcomeActions => ({ answer: promptUp ? focusPrompt : null, terminal: onOpenTerminal ?? null, commands }), [promptUp, focusPrompt, onOpenTerminal, commands]);
   const renderTurn = useCallback((row: ChatRow) => {
+    if (row.pr) return <PrEventRow row={row.pr} />;
     if (row.turn === null) return <OutcomeRow outcome={row.outcome} actions={outcomeActions} skills={skillMatcher} />;
     const { turn } = row;
     const live = isLiveWorkTurn(turn, row.index === shownTurns.length - 1, workStatus, finishedBeforeSend);

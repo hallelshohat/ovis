@@ -1,6 +1,7 @@
 import { tally, usageCounters } from "../lib/usageCounters.ts";
 import { Fragment, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type AnimationEvent, type DragEvent, type KeyboardEvent, type MouseEvent } from "react";
 import { Bot, ChevronDown, ChevronRight, Ellipsis, Folder, FolderOpen, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, History, Layers, ListChecks, Pencil, Pin, PinOff, Plus, Terminal, Trash2, TriangleAlert, X } from "lucide-react";
+import { PaneLeadBadge } from "./PullRequestBadge.tsx";
 
 import "./Sidebar.css";
 
@@ -1041,43 +1042,44 @@ export function Sidebar({ snapshot, online, selectedPaneId, actions, watching = 
           onClick={(event) => event.stopPropagation()}
           onChange={(event) => setWorkspaceLabel(event.target.value)}
           onBlur={() => setEditingWorkspaceId(null)}
-          onKeyDown={(event) => {
-            event.stopPropagation();
-            if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-            if (event.key === "Enter") saveWorkspaceRename(workspace.workspace_id);
-            if (event.key === "Escape") setEditingWorkspaceId(null);
-          }}
-        /> : place !== null ? <span className="workspace-copy is-two-line">
-          <span className="workspace-line">
-            <span className="workspace-name">{rowTitle}</span>
+            onKeyDown={(event) => {
+              event.stopPropagation();
+              if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+              if (event.key === "Enter") saveWorkspaceRename(workspace.workspace_id);
+              if (event.key === "Escape") setEditingWorkspaceId(null);
+            }}
+          /> : place !== null ? <span className="workspace-copy is-two-line">
+            <span className="workspace-line">
+              <span className="workspace-name">{rowTitle}</span>
+              {foldedCount > 0 && <span className="workspace-fold-count" aria-hidden="true">+{foldedCount}</span>}
+              {filterNote}
+            </span>
+            {place && <span className="workspace-place">{place}</span>}
+          </span> : <span className="workspace-copy">
+            <span className="workspace-name">{shownTitle}</span>
+            {!compact && secondaryBranch && <span className="worktree-workspace-label">{secondaryBranch}</span>}
+            {branchTail && <span className="workspace-branch-tail">{branchTail}</span>}
             {foldedCount > 0 && <span className="workspace-fold-count" aria-hidden="true">+{foldedCount}</span>}
             {filterNote}
+          </span>}
+          {online && <span className="sidebar-pr"><PaneLeadBadge machineId={machineId} paneId={pane.pane_id} /></span>}
+          <span className="sidebar-pane-meta">
+            <span className="visually-hidden">{markName(pane)}</span>
+            {online && pane.restore_error ? <RestoreErrorBadge reason={pane.restore_error} /> : <StatusBadge compact status={status} />}
           </span>
-          {place && <span className="workspace-place">{place}</span>}
-        </span> : <span className="workspace-copy">
-          <span className="workspace-name">{shownTitle}</span>
-          {!compact && secondaryBranch && <span className="worktree-workspace-label">{secondaryBranch}</span>}
-          {branchTail && <span className="workspace-branch-tail">{branchTail}</span>}
-          {foldedCount > 0 && <span className="workspace-fold-count" aria-hidden="true">+{foldedCount}</span>}
-          {filterNote}
-        </span>}
-        <span className="sidebar-pane-meta">
-          <span className="visually-hidden">{markName(pane)}</span>
-          {online && pane.restore_error ? <RestoreErrorBadge reason={pane.restore_error} /> : <StatusBadge compact status={status} />}
-        </span>
+        </div>
+        <div className="workspace-actions">
+          <button type="button" className="sidebar-row-action row-menu-toggle" aria-label={t("More for {title}", { title: rowTitle })} aria-haspopup={sheet ? "dialog" : "menu"} aria-expanded={menuOpen} onClick={(event) => toggleMenu(event.currentTarget)}>
+            <Ellipsis aria-hidden="true" />
+          </button>
+        </div>
       </div>
-      <div className="workspace-actions">
-        <button type="button" className="sidebar-row-action row-menu-toggle" aria-label={t("More for {title}", { title: rowTitle })} aria-haspopup={sheet ? "dialog" : "menu"} aria-expanded={menuOpen} onClick={(event) => toggleMenu(event.currentTarget)}>
-          <Ellipsis aria-hidden="true" />
-        </button>
-      </div>
-    </div>
-    <PrBadge workspace={workspace} />
-    {boardPending && <p className="workspace-board-pending" role="status">{boardPending.word}</p>}
-    {inlineError?.workspaceId === workspace.workspace_id && <p className="sidebar-inline-error" role="alert">{inlineError.message}{inlineError.detail !== null && <><br /><code>{inlineError.detail}</code></>}</p>}
-    {/* the worktrees drawn under it go on from the same branch: the last agent is a tee, not an elbow */}
-    {workers.length > 0 && <ul className="workspace-agents" aria-label={t("Agents in {name}", { name: rowTitle })} data-more={children.some((child) => !collapsed || roster.some((candidate) => candidate.workspace_id === child.workspace_id && candidate.pane_id === selectedPaneId)) ? "" : undefined}>{workers.map(renderAgentRow)}</ul>}
-  </li>;
+      <PrBadge workspace={workspace} />
+      {boardPending && <p className="workspace-board-pending" role="status">{boardPending.word}</p>}
+      {inlineError?.workspaceId === workspace.workspace_id && <p className="sidebar-inline-error" role="alert">{inlineError.message}{inlineError.detail !== null && <><br /><code>{inlineError.detail}</code></>}</p>}
+      {/* the worktrees drawn under it go on from the same branch: the last agent is a tee, not an elbow */}
+      {workers.length > 0 && <ul className="workspace-agents" aria-label={t("Agents in {name}", { name: rowTitle })} data-more={children.some((child) => !collapsed || roster.some((candidate) => candidate.workspace_id === child.workspace_id && candidate.pane_id === selectedPaneId)) ? "" : undefined}>{workers.map(renderAgentRow)}</ul>}
+    </li>;
   };
 
   const renderGroup = ({ workspace, children }: WorkspaceGroup<WorkspaceInfo>) => {
