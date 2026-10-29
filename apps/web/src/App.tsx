@@ -373,7 +373,7 @@ export function App() {
 
   const handleServerMessage = useServerMessageHandler(setOutputStopped, selectedMachineId);
   // the chat's pull requests: an inspector column from 1200px, a sheet below it (DESIGN.md: Pull requests)
-  const prs = usePullRequestInspector(selectedMachineId, selectedPaneId);
+  const prs = usePullRequestInspector(selectedMachineId, selectedPaneId, (viewing !== null && fileDocked) || (webPage !== null && filePanelAvailable));
   const { pullRequests } = prs;
 
   const { enableNotifications, disableNotifications, repairNotifications } = useNotificationSwitch({ updateSettings, locked, notifications, setNotifications, alerts, alertsRef, alertsOn, setPushOn });
