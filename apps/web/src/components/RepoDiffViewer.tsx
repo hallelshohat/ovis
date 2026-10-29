@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
-import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Columns2, Copy, CopySlash, FileText, FoldVertical, MessageSquarePlus, Rows3, Search, TriangleAlert, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Columns2, Copy, CopySlash, FileDiff, FileText, FileWarning, FoldVertical, MessageSquarePlus, RefreshCw, Rows3, Search, TriangleAlert, X } from "lucide-react";
+import { EmptyState } from "./EmptyState.tsx";
 
 import { RenderBoundary } from "./RenderBoundary.tsx";
 import { Skeleton } from "./Skeleton.tsx";
