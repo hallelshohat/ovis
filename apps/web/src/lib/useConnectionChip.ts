@@ -13,6 +13,8 @@ export function useConnectionChip() {
 export function useServerMessageHandler(setOutputStopped: Dispatch<SetStateAction<boolean>>) {
   const handleServerMessage = useCallback((message: MachineMessage) => {
     if (message.type === "error" && message.code === "output_stalled") setOutputStopped(true);
-  }, []);
+    // a turn ended or a push went out: the chat's pull requests are read again once it is quiet
+    if (message.type === "conversation-changed") pullRequestsChanged(machineId, message.pane_id);
+  }, [machineId]);
   return handleServerMessage;
 }
