@@ -611,7 +611,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
     if (row === undefined || first === null) return;
     rememberChatPosition(paneStorageId(machineId, paneId), {
       historyId: history.current ?? null,
-      turn: row.turn === null ? `outcome|${row.outcome.id}` : chatTurnAnchor(row.turn),
+      turn: chatRowAnchor(row),
       offset: first.top - top,
       atEnd: false,
     });
@@ -749,6 +749,9 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   const timelineScope = JSON.stringify(slots.current.scope);
   useEffect(() => setViewer(null), [timelineScope]);
   const rowMemories = useMemo(() => new Map<string, ChatRowMemory>(), [timelineScope]);
+  // the turns with the commands sent from here: a chip on the turn that records one, a provisional
+  // sent row for one no turn records (yet), placed by send time (lib/outcomeChip.ts)
+  const pullRequests = usePanePullRequests(machineId, paneId);
   const shownOutcomes = useMemo(() => {
     if (historyMove === null || historyMove.history !== historyId) return outcomes;
     if (moveMade.current === null) {
@@ -772,10 +775,19 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
       if (row.kind === "sent") return { key: `outcome:${row.outcome.id}`, turn: null, outcome: row.outcome, beforeUser: false };
       const slot = rowSlots[row.index];
       if (!slot) throw new Error("A loaded chat turn has no row identity");
-      const turn = shownTurns[row.index]!;
-      const next = withOutcomes[index + 1];
-      const beforeUser = turn.role === "assistant" && next !== undefined && (next.kind === "sent" || shownTurns[next.index]!.role === "user");
-      return { key: slot.key, turn, index: row.index, outcome: row.outcome, beforeUser };
+      return { key: slot.key, turn: shownTurns[row.index]!, index: row.index, outcome: row.outcome, beforeUser: false };
+    });
+    // the chat's pull request story, each line where it happened among the turns (lib/prEventRows.ts)
+    if (pullRequests && pullRequests.events.length > 0) {
+      const turnAt = rows.map((row) => row.turn?.ts ?? null);
+      for (const event of prEventRows(pullRequests.events, turnAt, pullRequests.pull_requests).reverse()) {
+        rows.splice(event.before, 0, { key: event.key, turn: null, outcome: null, pr: event, beforeUser: false });
+      }
+    }
+    // a sent row opens an exchange as a user turn does
+    return rows.map((row, index) => {
+      const next = rows[index + 1];
+      return { ...row, beforeUser: row.turn?.role === "assistant" && next !== undefined && (next.turn === null || next.turn.role === "user") };
     });
   }, [withOutcomes, shownTurns, rowSlots]);
   const timelineRows = useMemo((): ChatRow[] => {

@@ -4,7 +4,7 @@ import { FolderSearch, RotateCcw, X } from "lucide-react";
 import { DirectoryBrowser } from "./DirectoryBrowser.tsx";
 import { FileViewer, RepoDiffViewer } from "./lazyViewers.ts";
 import { MarkdownDocuments } from "./MarkdownDocuments.tsx";
-import { PullRequestPanel } from "./PullRequestPanel.tsx";
+import { WorkspacePullRequestPanel } from "./WorkspacePullRequestPanel.tsx";
 import { RepoChanges } from "./RepoChanges.tsx";
 import { UiDialog } from "./ui/Dialog.tsx";
 import { cn } from "./ui/cn.ts";
