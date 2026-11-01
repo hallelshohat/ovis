@@ -47,7 +47,7 @@ export function AccountPcDot({ dot, title }: { dot: StatusDotState | undefined; 
   </span>;
 }
 
-export interface MachineHeaderProps {
+export interface MachineHeaderProps extends Pick<HTMLAttributes<HTMLElement>, "draggable" | "onDragStart" | "onDragEnd"> {
   accountStatus?: { dot: StatusDotState | undefined; title: string } | undefined;
   machine: Machine;
   folded: boolean;
