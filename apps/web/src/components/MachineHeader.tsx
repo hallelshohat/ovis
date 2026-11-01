@@ -80,7 +80,7 @@ export function BrowserPairStatus({ pair, name }: { pair: BrowserPairAction; nam
   </div>;
 }
 
-export interface MachineHeaderProps {
+export interface MachineHeaderProps extends Pick<HTMLAttributes<HTMLElement>, "draggable" | "onDragStart" | "onDragEnd"> {
   pair?: BrowserPairAction | undefined;
   accountStatus?: { dot: StatusDotState | undefined; title: string } | undefined;
   machine: Machine;
