@@ -35,7 +35,7 @@ export function useMachineFold(machineId: string): [collapsed: boolean, toggle: 
   return [collapsed, toggle];
 }
 
-export interface MachineHeaderProps {
+export interface MachineHeaderProps extends Pick<HTMLAttributes<HTMLElement>, "draggable" | "onDragStart" | "onDragEnd"> {
   machine: Machine;
   folded: boolean;
   onToggle(): void;
