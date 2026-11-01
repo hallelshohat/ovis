@@ -423,7 +423,7 @@ describe("AgentSidebar fold memory", () => {
 
   async function mount(filter = inactive) {
     await page.render(view(filter));
-    const toggle = () => one('[class="agent-section-toggle sidebar-section-label"]');
+    const toggle = () => one('[class="agent-section-toggle sidebar-section-label section-label"]');
     return {
       expanded: (): boolean => expanded(toggle()),
       click: async () => { await act(async () => { toggle().click(); }); },
