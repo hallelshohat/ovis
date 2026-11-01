@@ -31,6 +31,7 @@ import { RowMenu, rowMenuAnchor, type RowMenuItem } from "./RowMenu.tsx";
 import { ConfirmDialog } from "./ConfirmDialog.tsx";
 import { sidebarAgents } from "../lib/sidebarAgents.ts";
 import { useEdgeFades } from "../lib/useEdgeFades.ts";
+import { RenamePcDialog } from "./RenamePcDialog.tsx";
 import "./Machines.css";
 import "./SidebarSections.css";
 import { t, useT } from "../lib/i18n.ts";
@@ -516,6 +517,10 @@ function MachineGroup({ machine, headerless = false, offlineFolded = false, canH
   const [name, setName] = useState(machine.name);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // a remote PC's header right-click menu, at the pointer, and the Rename PC dialog it opens
+  const [contextMenu, setContextMenu] = useState<{ anchor: HTMLElement; point: { x: number; y: number }; previousFocus: HTMLElement | null } | null>(null);
+  const [renameDialogOpen, setRenameDialogOpen] = useState(false);
+  const renamable = machine.kind === "ssh" && !props.watching;
   const online = machine.state === "connected";
   // another PC the hosted app opens on its own session (relay/otherPcs.ts): folded, it has none, and that is no fault
   const otherPc = otherPcServer(machine.id) !== null;
@@ -580,7 +585,7 @@ function MachineGroup({ machine, headerless = false, offlineFolded = false, canH
   const wayLine = machine.kind === "relay" ? machine.route !== "direct" ? t("through the relay") : machine.direct_via === "tailscale" ? t("Tailscale, direct") : machine.direct_via === "lan" ? t("Same Wi-Fi, direct") : t("Direct connection")
     : machine.kind === "address" ? t("by its address") : t("over SSH");
   const stateLine = machine.kind === "hc" || machine.kind === "local" ? stateWords : `${stateWords} · ${wayLine}`;
-  const manageNote = machine.kind === "hc" ? t("A machine of herdr-core. Add, rename or remove it with hc machine or in the Herdr app.") : machine.herdr_profile_id ? t("Managed by herdr. Rename, disable or remove it there.") : null;
+  const manageNote = machine.kind === "hc" ? t("A machine of herdr-core. Add, rename or remove it with hc machine or in the Herdr app.") : machine.herdr_profile_id ? t("Managed by herdr. Disable or remove it there.") : null;
   const manageItems = (): RowMenuItem[] => manageActions(machine, { busy, canHide }).map(({ id, disabled }): RowMenuItem => {
     switch (id) {
       case "rename": return { id, disabled, label: t("Rename…"), icon: Pencil, run: () => { setName(machine.name); setRenaming(true); } };
@@ -682,6 +687,12 @@ function MachineGroup({ machine, headerless = false, offlineFolded = false, canH
         reorder.setDrag({ id: machine.id, over: null, side: "before" });
       }}
       onDragEnd={() => reorder?.setDrag(null)}
+      onContextMenu={(event) => {
+        // the Host has no rename here: its name is the computer's
+        if (!renamable) return;
+        event.preventDefault();
+        setContextMenu({ anchor: event.currentTarget, point: { x: event.clientX, y: event.clientY }, previousFocus: document.activeElement instanceof HTMLElement ? document.activeElement : null });
+      }}
       agents={online && agentCount > 0 ? { count: agentCount, words: agentCount === 1 ? t("1 agent") : t("{n} agents", { n: agentCount }) } : null}
       dot={online || resting || lostWords !== null ? null : { state: machineDotState(machine), title: quiet ? dotWords : stateWords }}
       actions={<>{lostWords !== null ? <button type="button" className="sidebar-row-action machine-lost" aria-label={lostWords.word} title={lostWords.word} aria-haspopup={sheet ? "dialog" : "menu"} aria-expanded={lostMenu !== null} onClick={(event) => setLostMenu(lostMenu === null ? event.currentTarget : null)}><span className="machine-dot is-error" aria-hidden="true" /></button> : null}
@@ -712,6 +723,9 @@ function MachineGroup({ machine, headerless = false, offlineFolded = false, canH
     </span>} />}
     {confirmRemove && <ConfirmDialog title={t("Remove PC {name}?", { name: tailedName(machine.name, tail) })} body={t(pairedPc(machine) ? "Removes this PC here. To end its access too, revoke it under Settings → PCs & devices on that PC." : "Removes this registration. Remote sessions keep running.")} confirmLabel={t("Remove PC")}
       onConfirm={async () => { await mutate("DELETE", undefined, true); setConfirmRemove(false); }} onClose={() => setConfirmRemove(false)} />}
+    {contextMenu && <RowMenu anchor={contextMenu.anchor} point={contextMenu.point} restoreFocusTo={contextMenu.previousFocus} title={machine.name} items={[{ id: "rename-pc", label: t("Rename PC…"), icon: Pencil, run: () => setRenameDialogOpen(true) }]} onClose={() => setContextMenu(null)} />}
+    {renameDialogOpen && <RenamePcDialog name={machine.name} herdr={Boolean(machine.herdr_profile_id)} onClose={() => setRenameDialogOpen(false)}
+      onRename={async (next) => { await machineRequest(`/${machine.id}`, "PATCH", { name: next }); setName(next); setRenameDialogOpen(false); }} />}
     {error && <p className="machine-error" role="alert">{error}</p>}
     {!quiet && !folded && !online && !machine.snapshot && (machine.state === "disconnected" || machine.state === "error") && <p className="tree-state machine-empty" role="status">{t("No saved sessions")}</p>}
     {(!folded || filtered !== null) && (machine.snapshot !== null || online) && <div className={online ? "" : "machine-offline"} inert={!online} hidden={folded}>

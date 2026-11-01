@@ -35,7 +35,7 @@ export function useMachineFold(machineId: string): [collapsed: boolean, toggle: 
   return [collapsed, toggle];
 }
 
-export interface MachineHeaderProps extends Pick<HTMLAttributes<HTMLElement>, "draggable" | "onDragStart" | "onDragEnd"> {
+export interface MachineHeaderProps extends Pick<HTMLAttributes<HTMLElement>, "draggable" | "onDragStart" | "onDragEnd" | "onContextMenu"> {
   machine: Machine;
   folded: boolean;
   onToggle(): void;
@@ -59,7 +59,7 @@ export interface MachineHeaderProps extends Pick<HTMLAttributes<HTMLElement>, "d
   onNew?: () => void;
 }
 
-export function MachineHeader({ machine, folded, onToggle, compact, agents, dot, current = false, name, tail, titleRef, actions, menu, onNew, draggable, onDragStart, onDragEnd }: MachineHeaderProps) {
+export function MachineHeader({ machine, folded, onToggle, compact, agents, dot, current = false, name, tail, titleRef, actions, menu, onNew, draggable, onDragStart, onDragEnd, onContextMenu }: MachineHeaderProps) {
   const t = useT();
   const wayWord = usePcWayWord();
   const way = pcWay(machine);
@@ -77,7 +77,7 @@ export function MachineHeader({ machine, folded, onToggle, compact, agents, dot,
   </>;
   const menuWords = menu ? t("Right-click or press and hold for its menu") : null;
   const description = [warning, menuWords].filter(Boolean).join(" · ");
-  return <header className={`machine-header${compact ? " is-compact" : ""}${menu?.open ? " is-menu-open" : ""}`} {...menu?.handlers} draggable={draggable} onDragStart={onDragStart} onDragEnd={onDragEnd}>
+  return <header className={`machine-header${compact ? " is-compact" : ""}${menu?.open ? " is-menu-open" : ""}`} {...menu?.handlers} draggable={draggable} onDragStart={onDragStart} onDragEnd={onDragEnd} onContextMenu={onContextMenu}>
     {name !== undefined
       ? <div className="machine-title">{body}</div>
       : <button ref={titleRef} type="button" className={`machine-title${current ? " is-current" : ""}`} aria-expanded={!folded} aria-label={foldLabel} aria-description={description || undefined}
