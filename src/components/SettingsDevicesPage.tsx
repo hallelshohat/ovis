@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Download, EyeOff, Pencil, Plug, Plus, RefreshCw, Trash2, Unplug } from "lucide-react";
+import { ChevronDown, ChevronUp, Download, EyeOff, Pencil, Plug, Plus, RefreshCw, Trash2, Unplug } from "lucide-react";
 
 import "./SettingsEnvironments.css";
 
@@ -10,6 +10,7 @@ import { demoBuild } from "../lib/demo.ts";
 import { loadRelayShell } from "../lib/relay.ts";
 import { inRelayShell, useRelay, type RelayState } from "../lib/useRelay.ts";
 import { serverIdOfPath, shellMode } from "../lib/shellMode.ts";
+import { stepMachine } from "../lib/machineOrder.ts";
 import { useSettings } from "../lib/settings.ts";
 import { useT, type Translate } from "../lib/i18n.ts";
 import { OwnJoins } from "./OwnJoins.tsx";
@@ -64,9 +65,10 @@ export function changePcDescription(t: Translate, demo: boolean, host: string): 
   return demo ? t("This is the demo. Go back to the app's list of PCs to open yours.") : t("This app shows {address}. Go back to its list of PCs to open another.", { address: host });
 }
 
-export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines, pcSettings, pcSettingsError, onPcSettings, openAddPc, connectPc, onHome, opensAll, withdrawn }: {
+export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines, pcSettings, pcSettingsError, onPcSettings, openAddPc, connectPc, onHome, opensAll, withdrawn, onMoveMachine }: {
   /** closes Settings onto the main screen, after a sign-in in the sheet the setup checklist opened (closedBySignIn) */
   onHome: () => void;
+  onMoveMachine?: ((next: string[] | null) => void) | undefined;
   opensAll?: (() => boolean) | undefined;
   withdrawn?: (() => boolean) | undefined;
   auth: HealthAuth | null; security: SecurityFacts; onSignOut: (() => Promise<void>) | null; onRevokedAll: () => void;
@@ -210,6 +212,7 @@ export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines,
       </SettingsGroup>
 
       <SettingsFold kind="more" keys={["pcLoad", "keepScreenOn"]}>
+        {onMoveMachine && <PcOrderGroup machines={machines} onMove={onMoveMachine} />}
         <SidebarPcsGroup machines={machines} />
         <RemotePcsMore machines={machines} pcSettings={pcSettings} pcSettingsError={pcSettingsError} onPcSettings={onPcSettings} />
         {(nativeApp || relayPc !== null) && (
@@ -462,11 +465,34 @@ function ManagedPcRow({ machine, machines, tail, outside, watching, onSetup, onR
   </>;
 }
 
+/**
+ * The PCs' order in the sidebar, the Agents list and the command palette, the Host's too, shared by
+ * every device of this server (lib/machineOrder.ts). The buttons are the way to it on a touch screen
+ * and from the keyboard; a mouse can also drag a PC's header in the sidebar.
+ */
+function PcOrderGroup({ machines, onMove }: { machines: readonly Machine[]; onMove: (next: string[] | null) => void }) {
+  const t = useT();
+  if (machines.length < 2) return null;
+  const ids = machines.map((machine) => machine.id);
+  return (
+    <SettingsGroup title={t("PC order")} section="pc-order" note={t("The same on every device. You can also drag a PC by its name in the sidebar.")}>
+      {machines.map((machine, index) => (
+        <SettingsRow key={machine.id} label={machine.name} description={machine.kind === "local" ? t("The Host: the computer this app runs on") : undefined}>
+          <span className="settings-order-actions">
+            <button type="button" className="icon-button" aria-label={t("Move {name} up", { name: machine.name })} disabled={index === 0} onClick={() => onMove(stepMachine(ids, ids, machine.id, -1))}><ChevronUp aria-hidden="true" /></button>
+            <button type="button" className="icon-button" aria-label={t("Move {name} down", { name: machine.name })} disabled={index === ids.length - 1} onClick={() => onMove(stepMachine(ids, ids, machine.id, 1))}><ChevronDown aria-hidden="true" /></button>
+          </span>
+        </SettingsRow>
+      ))}
+    </SettingsGroup>
+  );
+}
+
 function SidebarPcsGroup({ machines }: { machines: readonly Machine[] }) {
   const t = useT();
   const hidden = useHiddenMachines();
   if (machines.length < 2) return null;
-  const listed = [...machines].sort((a, b) => Number(b.kind === "local") - Number(a.kind === "local"));
+  const listed = machines;
   return (
     <SettingsGroup title={t("Show in sidebar")} section="sidebar-pcs" note={t("Only on this device. A hidden PC stays connected, and a link or an alert still opens its panes. One PC is always shown.")}>
       {listed.map((machine) => {

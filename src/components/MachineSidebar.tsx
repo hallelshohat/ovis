@@ -1,5 +1,5 @@
 import { tally } from "../lib/usageCounters.ts";
-import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type FocusEvent, type KeyboardEvent, type ReactNode } from "react";
 import { ChevronDown, ChevronRight, Download, EyeOff, Inbox, Pencil, Plug, Plus, RefreshCw, Search, Settings, Trash2, Unplug, X } from "lucide-react";
 import { OWN_UPDATE_OFFER, pairedPc, type Machine, type MachineState, type MachineUpdate, type RemoteOvis } from "../../shared/machines.ts";
 import { copyText } from "../lib/clipboard.ts";
@@ -36,6 +36,7 @@ import "./SidebarSections.css";
 import { t, useT } from "../lib/i18n.ts";
 import { asksChoice, FoundHerdrChoices } from "./FoundHerdrChoices.tsx";
 import { shownSidebarLists, useSettings } from "../lib/settings.ts";
+import { dropSide, type DropSide } from "../lib/machineOrder.ts";
 import { useAnnouncedText } from "../lib/useAnnouncedText.ts";
 import { machineErrorText, saysHerdrAway, sshFailure } from "../lib/userError.ts";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
@@ -104,7 +105,7 @@ export const STATE_WORD: Readonly<Record<MachineState, string>> = {
   error: "Connection error",
 };
 
-interface Props { machines: Machine[]; footerStart?: ReactNode; inbox?: { waiting: number; open(): void } | null; afterPcs?: ReactNode; allMachines?: Machine[]; selectedMachineId: string; selectedPaneId: string | null; activity: SidebarActivity; actions: AppActions; watching?: boolean; appLayout?: (machineId: string) => LayoutOffer; drawerOpen?: boolean; filterRequest?: number; onSelect(machineId: string, paneId: string | null): void; onNew(machineId: string): void; onSetup(machine: Machine, update?: boolean): void; onUsageLogin(paneId: string): void;
+interface Props { machines: Machine[]; footerStart?: ReactNode; inbox?: { waiting: number; open(): void } | null; afterPcs?: ReactNode; allMachines?: Machine[]; selectedMachineId: string; selectedPaneId: string | null; activity: SidebarActivity; actions: AppActions; watching?: boolean; appLayout?: (machineId: string) => LayoutOffer; drawerOpen?: boolean; filterRequest?: number; onSelect(machineId: string, paneId: string | null): void; onNew(machineId: string): void; /** drops a PC dragged by its header beside another */ onMove?(id: string, targetId: string, side: DropSide): void; onSetup(machine: Machine, update?: boolean): void; onUsageLogin(paneId: string): void;
   /** the roster's reads failed on a relay carrier that stayed down (useRosterError): told beside this PC's own row */
   carrierLost?: { at: number; retry(): void } | null;
   desktopKeyPcs?: DesktopKeyPcs | undefined;
@@ -129,7 +130,10 @@ export function MachineSidebar(props: Props) {
     return next;
   }), []);
   const loneHost = props.machines.length === 1 && props.machines[0]!.kind === "local" ? props.machines[0]!.id : null;
-
+  // a PC moves by a mouse's drag of its header: not under a filter (it would land among PCs the filter
+  // hides), not by a finger (Settings → Remote PCs → PC order has the buttons), and not with one PC
+  const coarsePointer = useMediaQuery("(pointer: coarse)");
+  const [pcDrag, setPcDrag] = useState<PcDrag | null>(null);
   const drawerWidth = useMediaQuery(DRAWER_QUERY);
   const listShown = drawerWidth ? props.drawerOpen === true : true;
   // a PC's page of the hosted app, in a browser or inside the phone apps: the other PCs this device is paired with are its own
@@ -185,6 +189,10 @@ export function MachineSidebar(props: Props) {
   const unnamed = useMemo(() => new Set(headerless ? [loneHost] : []), [headerless, loneHost]);
   const filter = useMemo(() => sidebarFilter(query, props.machines, { machineId: props.selectedMachineId, paneId: props.selectedPaneId }, t, branchLabels, unnamed), [query, props.machines, props.selectedMachineId, props.selectedPaneId, t, branchLabels, unnamed]);
   const filterView = useMemo(() => ({ filter, reportBranches }), [filter, reportBranches]);
+  const canReorder = props.onMove !== undefined && !filter.active && !coarsePointer && props.machines.length > 1;
+  // a drag cut short by the filter opening (or the PC list shrinking) leaves nothing held
+  useEffect(() => { if (!canReorder) setPcDrag(null); }, [canReorder]);
+  const reorder: PcReorder | null = canReorder && props.onMove ? { drag: pcDrag, setDrag: setPcDrag, drop: props.onMove } : null;
   // the field offers the labels the rows show, as the browser's own suggestions: nothing typed is kept
   const suggestions = useMemo(() => filterSuggestions(props.machines, branchLabels, unnamed), [props.machines, branchLabels, unnamed]);
   const { settings, update: updateSettings } = useSettings();
@@ -332,7 +340,7 @@ export function MachineSidebar(props: Props) {
   // a filter reaches into the fold: a PC that is off and matches shows, and the filter hides the rest as anywhere else
   const offShown = offOpen || filter.active;
   // another PC the page opens itself is driven or watched as that PC admitted this device, whatever the page's PC did
-  const group = (machine: Machine, offlineFolded = false) => <MachineGroup key={machine.id} {...props} agentOwnItems={(paneId) => { const row = ownMenu.rowOf(machine.id, paneId); return row === undefined ? [] : ownMenu.items(row, { listed: !hideAgentsList }); }} watching={otherPcServer(machine.id) === null ? props.watching || machine.view_only === true : machine.view_only === true} machine={machine} headerless={headerless && machine.id === loneHost} offlineFolded={offlineFolded} canHide={canHideMachine(roster, hiddenIds, machine.id)} onHide={() => hideMachine(machine.id)} tail={tails.get(machine.id)} />;
+  const group = (machine: Machine, offlineFolded = false) => <MachineGroup key={machine.id} {...props} agentOwnItems={(paneId) => { const row = ownMenu.rowOf(machine.id, paneId); return row === undefined ? [] : ownMenu.items(row, { listed: !hideAgentsList }); }} watching={otherPcServer(machine.id) === null ? props.watching || machine.view_only === true : machine.view_only === true} machine={machine} headerless={headerless && machine.id === loneHost} offlineFolded={offlineFolded} canHide={canHideMachine(roster, hiddenIds, machine.id)} onHide={() => hideMachine(machine.id)} tail={tails.get(machine.id)} reorder={reorder} />;
   // One keyed row list: a recovering PC moves up without remounting, so Check again can return focus to its header.
   const pcRows = [
     ...otherMachines.map((machine) => group(machine)),
@@ -481,7 +489,15 @@ export function manageActions(machine: Pick<Machine, "kind" | "herdr_profile_id"
   return actions;
 }
 
-function MachineGroup({ machine, headerless = false, offlineFolded = false, canHide, onHide, tail, agentOwnItems, ...props }: Props & { machine: Machine; headerless?: boolean; offlineFolded?: boolean; canHide: boolean; onHide(): void; tail?: string | undefined; agentOwnItems(paneId: string): RowMenuItem[] }) {
+/** the drag data type of a PC's header: its id */
+const PC_DRAG_TYPE = "application/x-ovis-pc";
+/** the PC held by its header, and the PC and the side of it the pointer is over */
+interface PcDrag { id: string; over: string | null; side: DropSide }
+/** the sidebar's PCs can be dragged by their headers now (MachineSidebar says when) */
+interface PcReorder { drag: PcDrag | null; setDrag(drag: PcDrag | null): void; drop(id: string, targetId: string, side: DropSide): void }
+
+
+function MachineGroup({ machine, headerless = false, offlineFolded = false, canHide, onHide, tail, agentOwnItems, reorder, ...props }: Props & { machine: Machine; headerless?: boolean; offlineFolded?: boolean; canHide: boolean; onHide(): void; tail?: string | undefined; agentOwnItems(paneId: string): RowMenuItem[]; reorder: PcReorder | null }) {
   const t = useT();
   const compact = useSettings().settings.sidebarRows === "one";
   const drawer = useMediaQuery(DRAWER_QUERY);
@@ -631,8 +647,41 @@ function MachineGroup({ machine, headerless = false, offlineFolded = false, canH
             window.requestAnimationFrame(() => titleButton.current?.focus({ preventScroll: true }));
           }}
     /> : undefined;
-  return <section className={`machine-group${current ? " is-current" : ""}${online || resting ? "" : " is-offline"}${context ? " is-filter-context" : ""}${headerless ? " is-headerless" : ""}${folded ? " is-folded" : ""}${compact ? "" : " is-two-line"}`} hidden={offlineFolded || (hidden && lostWords === null)} aria-label={t("PC {name}", { name: machine.name })}>
+  // a PC's drag carries its id under a type of its own: a workspace's or a pane's drag over the group is not one
+  const pcDragOver = (event: DragEvent<HTMLElement>): DropSide | null => {
+    if (!reorder?.drag || !event.dataTransfer.types.includes(PC_DRAG_TYPE)) return null;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+    const box = event.currentTarget.getBoundingClientRect();
+    return dropSide(event.clientY, box.top, box.height);
+  };
+  const dragging = reorder?.drag?.id === machine.id;
+  const drop = reorder?.drag && !dragging && reorder.drag.over === machine.id ? reorder.drag.side : undefined;
+  return <section className={`machine-group${current ? " is-current" : ""}${online || resting ? "" : " is-offline"}${context ? " is-filter-context" : ""}${headerless ? " is-headerless" : ""}${folded ? " is-folded" : ""}${compact ? "" : " is-two-line"}${dragging ? " is-dragging" : ""}`} hidden={offlineFolded || (hidden && lostWords === null)} aria-label={t("PC {name}", { name: machine.name })}
+    data-drop={drop}
+    onDragOver={(event) => {
+      const side = pcDragOver(event);
+      if (side !== null && reorder?.drag && (reorder.drag.over !== machine.id || reorder.drag.side !== side)) reorder.setDrag({ ...reorder.drag, over: machine.id, side });
+    }}
+    onDragLeave={(event) => {
+      // leaving for one of its own rows is still over this PC
+      if (reorder?.drag?.over === machine.id && !event.currentTarget.contains(event.relatedTarget as Node | null)) reorder.setDrag({ ...reorder.drag, over: null });
+    }}
+    onDrop={(event) => {
+      const side = pcDragOver(event);
+      const id = event.dataTransfer.getData(PC_DRAG_TYPE) || reorder?.drag?.id;
+      reorder?.setDrag(null);
+      if (side !== null && id) reorder?.drop(id, machine.id, side);
+    }}>
     {!headerless && <MachineHeader machine={machine} folded={folded} onToggle={toggle} compact={compact || machine.own_window_drives === true} current={current} name={renameField} tail={tail} titleRef={titleButton}
+      draggable={reorder !== null && !renaming}
+      onDragStart={(event) => {
+        if (!reorder || event.target !== event.currentTarget) return;
+        event.dataTransfer.effectAllowed = "move";
+        event.dataTransfer.setData(PC_DRAG_TYPE, machine.id);
+        reorder.setDrag({ id: machine.id, over: null, side: "before" });
+      }}
+      onDragEnd={() => reorder?.setDrag(null)}
       agents={online && agentCount > 0 ? { count: agentCount, words: agentCount === 1 ? t("1 agent") : t("{n} agents", { n: agentCount }) } : null}
       dot={online || resting || lostWords !== null ? null : { state: machineDotState(machine), title: quiet ? dotWords : stateWords }}
       actions={<>{lostWords !== null ? <button type="button" className="sidebar-row-action machine-lost" aria-label={lostWords.word} title={lostWords.word} aria-haspopup={sheet ? "dialog" : "menu"} aria-expanded={lostMenu !== null} onClick={(event) => setLostMenu(lostMenu === null ? event.currentTarget : null)}><span className="machine-dot is-error" aria-hidden="true" /></button> : null}
