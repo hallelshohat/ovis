@@ -40,6 +40,7 @@ import { ConversationRefresh } from "../lib/conversationRefresh.ts";
 import { usePageVisible } from "../lib/visibility.ts";
 import { useVisibleAnimation } from "../lib/visibleAnimation.ts";
 import { FileNameLookupContext, useFileNameLookup } from "../lib/fileNameLookup.ts";
+import { BackgroundRunningContext } from "../lib/backgroundTaskLink.ts";
 import { toolPathRoot } from "../lib/workspacePath.ts";
 import { paneStorageId } from "../../../../packages/protocol/machines.ts";
 import { chatTurnAnchor, rememberChatPosition, type ChatPosition } from "../lib/chatScrollMemory.ts";
@@ -994,6 +995,6 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
       onPendingAnswerDone?.(paneId, prompt.id);
     }} />, promptDock)}
   {viewer !== null && <ImageLightbox images={viewer.images} index={viewer.index} onClose={closeViewer} />}
-  {onCloseSearch && <ConversationSearch paneId={paneId} agent={agent} historyId={historyId} title={title} onClose={onCloseSearch} onPick={revealTurn} />}
-  </ToolPathRootContext.Provider></ImageViewerContext.Provider></ChatHistoryContext.Provider></ChatPaneContext.Provider></FileNameLookupContext.Provider></ChatMarkdownImages>;
+  {searching && <ConversationSearch paneId={paneId} agent={agent} historyId={historyId} title={title} onClose={closeSearch} onPick={revealTurn} />}
+  </BackgroundRunningContext.Provider></ToolPathRootContext.Provider></ImageViewerContext.Provider></ChatHistoryContext.Provider></ChatPaneContext.Provider></FileNameLookupContext.Provider></ChatMarkdownImages>;
 });

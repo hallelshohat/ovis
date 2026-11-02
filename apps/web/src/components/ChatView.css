@@ -15,7 +15,8 @@
 .file-viewer-content { --chat-scale: var(--file-scale, 1); }
 
 .chat-view,
-.file-viewer-content {
+.file-viewer-content,
+.bg-agent-detail {
   --chat-fs-2xs: calc(var(--fs-2xs) * var(--chat-scale, 1));
   --chat-fs-xs: calc(var(--fs-xs) * var(--chat-scale, 1));
   --chat-fs-sm: calc(var(--fs-sm) * var(--chat-scale, 1));
