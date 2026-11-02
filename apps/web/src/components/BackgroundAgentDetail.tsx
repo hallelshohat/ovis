@@ -21,14 +21,25 @@ const failureOf = (error: unknown): Failure => {
   return "error";
 };
 
-export function BackgroundAgentDetail({ paneId, task, onClose }: { paneId: string; task: OmoTask; onClose: () => void }) {
+
+export function BackgroundAgentDetail({ paneId, task, onClose, clockOffset = 0 }: { paneId: string; task: OmoTask; onClose: () => void; clockOffset?: number }) {
   const t = useT();
   const id = useId();
   const { fetchPaneBackgroundAgent } = useMachineApi();
   const supported = task.detail_kind === "claude-subagent" || task.detail_kind === "opencode-subagent";
+  const output = task.detail_kind === "output";
   const [detail, setDetail] = useState<PaneBackgroundAgentDetail | null>(null);
   const [loading, setLoading] = useState(supported);
-  const [failure, setFailure] = useState<Failure | null>(supported ? null : task.detail_kind === undefined ? "update" : "unsupported");
+  const [failure, setFailure] = useState<Failure | null>(supported || output ? null : task.detail_kind === undefined ? "update" : "unsupported");
+  const running = task.status === "running";
+  // a running task's time ticks with the PC's clock
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!running) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [running]);
+  // each read is one generation: an answer to an earlier read, or to a read of a sheet since closed, is dropped
   const generation = useRef(0);
   // the agent's session the sheet shows, as its first answer named it: an answer of another session is
   // the pane's next session, whose agent of the same id is another agent, and is never shown here
@@ -58,7 +69,7 @@ export function BackgroundAgentDetail({ paneId, task, onClose }: { paneId: strin
 
   const notes: Record<Failure, [string, string]> = {
     update: [t("This PC's bridge does not offer this yet"), t("Update this PC's bridge to see what a running agent is doing.")],
-    unsupported: [t("This PC can't show details for this task"), t("Only a running Claude Code or OpenCode subagent's work can be opened here.")],
+    unsupported: [t("This PC can't show details for this task"), t("Only Claude Code, Codex and OpenCode background tasks can be opened here.")],
     missing: [t("The agent is no longer in this pane's session"), t("It may have ended. Close this and look at the task list again.")],
     changed: [t("The pane moved to another session"), t("Close this and open the task again from the list.")],
     offline: [t("This PC is disconnected"), t("Refresh once the PC is connected again.")],
