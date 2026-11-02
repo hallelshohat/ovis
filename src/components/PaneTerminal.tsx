@@ -1414,6 +1414,7 @@ export function PaneTerminal({
             agentStatus={agentStatus}
             backgroundWait={backgroundWait}
             agentSession={agentSession}
+            backgroundTasks={backgroundTasks}
             onMetadata={onChatMetadata}
             onRead={onChatRead}
             greeted={greeted || sending}

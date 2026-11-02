@@ -2,6 +2,8 @@ import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef,
 import { createPortal } from "react-dom";
 import { ChevronDown, ChevronRight, Circle, CircleAlert, CircleCheck, CircleDot, CircleSlash, LoaderCircle, type LucideProps } from "lucide-react";
 
+import { BackgroundRunningContext, openBackgroundTask } from "../lib/backgroundTaskLink.ts";
+import { codexChunks, codexInputSessions } from "../../shared/codex-chunks.ts";
 import { legacyEditText } from "../../shared/edit-output.ts";
 import { AnimatedHeight } from "./AnimatedHeight.tsx";
 import { Markdown, ReservedImage } from "./Markdown.tsx";
@@ -399,6 +401,37 @@ function LiveOutput({ paneId, part, parts, since }: { paneId: string; part: Tool
   return <section className="chat-tool-output is-live"><h4>{t("Live output (terminal)")}</h4><pre className="chat-tool-io">{text}</pre></section>;
 }
 
+/** The background task a call started: the transcript's link (Claude), or a Codex exec session its answer left running. */
+function useBackgroundTask(part: ToolPartType): NonNullable<ToolPartType["background"]> | null {
+  return useMemo(() => {
+    if (part.background !== undefined) return part.background;
+    if (part.state === "pending" || !isCommandTool(part.name) || part.name === "write_stdin") return null;
+    // a Codex command that outlived its first wait answers with its session, and no exit code yet
+    // a poll of a session already running names it too: only a session this call started is its task
+    const polled = new Set(codexInputSessions(part.input));
+    const session = codexChunks(part.output).find((chunk) => chunk.session !== null && chunk.exitCode === null && !polled.has(chunk.session))?.session;
+    return session === undefined || session === null ? null : { task_id: `exec-${session}`, kind: "exec" };
+  }, [part]);
+}
+
+/**
+ * Where a call's background task stands, and the way to it: `running` with its dot while it runs,
+ * then how it ended as its notification tells (done, failed with its exit code, stopped). A task
+ * that never said it ended reads `ended` once the pane runs none, never a spinner left behind.
+ * The button opens the task in the composer's background-task list.
+ */
+function BackgroundTaskChip({ background }: { background: NonNullable<ToolPartType["background"]> }) {
+  const t = useT();
+  const paneId = useContext(ChatPaneContext);
+  const runningCount = useContext(BackgroundRunningContext);
+  const status = background.status ?? (background.kind === "exec" ? null : runningCount > 0 ? "running" : "ended");
+  const words: Record<string, string> = { running: t("running"), ended: t("ended"), completed: t("done"), failed: t("failed"), cancelled: t("stopped") };
+  return <span className="work-row-task">
+    {status !== null && <span className={`work-row-state is-task is-${status}`}>{words[status]}{background.exit_code !== undefined && background.exit_code !== null && background.exit_code !== 0 ? ` · ${t("exit {n}", { n: background.exit_code })}` : ""}</span>}
+    {paneId !== null && <button type="button" className="btn btn-ghost work-row-task-open" onClick={() => openBackgroundTask(paneId, background.task_id)}>{t("Open task")}</button>}
+  </span>;
+}
+
 function ToolOutputText({ stateKey, output, whole }: { stateKey: string; output: string; whole: boolean }) {
   const t = useT();
   const openFile = useContext(OpenFileContext);
@@ -462,7 +495,9 @@ function WorkRow({ paneId, part, stateKey, state, live = false, parts = [], sinc
     : state === "ok" ? t("succeeded") : state === "pending" ? t("pending") : state === "error" ? t("failed") : t("outcome not recorded");
   const images = useMemo(() => linePictures([part]), [part]);
   // what the terminal prints under a finished command
-  const exitCode = commandExitCode(part);
+  const background = useBackgroundTask(part);
+  // a call that started a background task answered at once: its task's chip says how the task ended
+  const exitCode = background === null ? commandExitCode(part) : null;
   return <div className={`work-row${part.error ? " is-error" : ""}`}>
   <div className="work-row-line">
     <button type="button" className="work-row-head" aria-expanded={open} title={renamed ? (summary.length > 0 ? `${part.name} · ${summary}` : part.name) : undefined} onClick={() => setOpen(!open)} {...focus}>
@@ -477,6 +512,7 @@ function WorkRow({ paneId, part, stateKey, state, live = false, parts = [], sinc
       {exitCode !== null && <>{" "}<span className={`work-row-state is-exit${exitCode === 0 ? "" : " is-error"}`}>{t("exit {n}", { n: exitCode })}</span></>}
       {running && state === undefined && <>{" "}<span className="work-row-state is-running">{t("running")}</span></>}
     </button>
+    {background !== null && <BackgroundTaskChip background={background} />}
     {/* opened, the row shows its pictures larger in its detail */}
     {!open && <LineImages paneId={paneId} images={images} />}
   </div>
