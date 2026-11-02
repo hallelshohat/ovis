@@ -63,6 +63,8 @@ export function BackgroundTasks({ paneId, count, omo, subagents = false, plan = 
   const [open, setOpen] = useState(false);
   const paneShown = useContext(PaneShownContext);
   const [detail, setDetail] = useState<{ task: OmoTask; key: string } | null>(null);
+  // a chat card asked for a task the list has not read yet: opened once the list has it
+  const [wanted, setWanted] = useState<string | null>(null);
   const detailUp = useRef(false);
   detailUp.current = detail !== null;
   const closeDetail = useCallback(() => setDetail(null), []);
@@ -145,7 +147,9 @@ export function BackgroundTasks({ paneId, count, omo, subagents = false, plan = 
       <span className="bg-task-title">{task.title}<span className="sr-only"> ({words[task.status]})</span></span>
       {meta.length > 0 && <span title={task.model ?? undefined} className="bg-task-meta">{meta}</span>}
     </span>;
-    if (task.status === "running") {
+    // a task opens its detail: a Claude subagent's conversation, a command's output, or why this PC cannot say
+    if (task.status === "running" || (task.detail_kind !== undefined && task.detail_kind !== null)) {
+      const KindIcon = kind === null ? null : KIND_ICONS[kind];
       return <li key={key} className={`bg-task is-${task.status} is-openable`}>
         <button type="button" className="bg-task-open" aria-haspopup="dialog" aria-expanded={detail?.key === key} onClick={(event) => { event.currentTarget.focus(); setDetail({ task, key }); }}>
           <Icon className={taskIconClass(task.status)} aria-hidden="true" />
