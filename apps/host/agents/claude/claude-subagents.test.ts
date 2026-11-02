@@ -85,7 +85,7 @@ describe("claudeSubagentState", () => {
       id: "a1", title: "Review the parser", category: "reviewer", model: "claude-opus-5", status: "running",
       started_at: at(1), ended_at: null, turns: 2, tool_calls: 2,
       tokens: 137,
-      detail_kind: "claude-subagent",
+      detail_kind: "claude-subagent", kind: "subagent", tool_use_id: "toolu_a1",
     }]);
   });
 
@@ -336,6 +336,7 @@ describe("backgroundAgentDetail", () => {
       ],
       truncated: false, incomplete: false, limits: DETAIL_LIMITS,
     });
+    // the list says how each row opens: a subagent's transcript, a command's output
     s.bash("b1", 4, { description: "Run the suite" });
     expect(claudeSubagentState(s.path, true, NOW).tasks.map((task) => [task.id, task.detail_kind])).toEqual([["a1", "claude-subagent"], ["b1", null]]);
     s.agent("a2", { steps: [] });
@@ -886,7 +887,7 @@ describe("taskNotification", () => {
 
   it("reads a block, its result to the last closing tag", () => {
     expect(taskNotification('<task-notification>\n<task-id>a</task-id>\n<status>stopped</status>\n<summary>Agent "x" was stopped by Claude</summary>\n<result>see </result> here</result>\n</task-notification>')).toEqual({
-      taskId: "a", toolUseId: null, status: "cancelled", summary: 'Agent "x" was stopped by Claude', result: "see </result> here", agent: true,
+      taskId: "a", toolUseId: null, status: "cancelled", summary: 'Agent "x" was stopped by Claude', result: "see </result> here", agent: true, kind: "subagent", exitCode: null,
     });
     expect(taskNotification("hello")).toBeNull();
   });

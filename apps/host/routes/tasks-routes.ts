@@ -61,7 +61,11 @@ export async function handleTasksRequest(request: Request, url: URL, pathname: s
       const opencode = opencodeAgents.sessionOf(paneId);
       if (opencode === null || (!opencode.live && claudeAgents.sessionOf(paneId)?.live === true)) {
         const claude = claudeAgents.sessionOf(paneId);
-        if (claude === null) return jsonResponse({ tasks: [], runs: [], server_time });
+        if (claude === null) {
+          // a Codex pane's background terminals, from its rollout: it runs only while the pane runs that session
+          const codex = await paneCodexBackground(paneId, codexPaneRollout);
+          return jsonResponse({ tasks: codex === null ? [] : codexBackgroundTasks(codex, true), runs: [], server_time });
+        }
         const tasks = await scanClaudeTasks(claude, request.signal);
         const current = claudeAgents.sessionOf(paneId);
         const codeNow = opencodeAgents.sessionOf(paneId);
