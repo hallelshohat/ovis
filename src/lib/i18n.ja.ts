@@ -797,6 +797,7 @@ const BASE: Record<string, string> = {
   "Memory|notes": "メモリー",
   "Stopped by you. The agent that called it cannot give it new work.": "あなたが停止 · 呼び出したエージェントは新しい作業を渡せません。",
   "History": "履歴",
+  "Squash and merge": "スカッシュしてマージ",
 };
 
 export const JA_PARTS: Record<string, Record<string, string>> = {

@@ -802,6 +802,7 @@ const BASE: Record<string, string> = {
   "Memory|notes": "记忆",
   "Stopped by you. The agent that called it cannot give it new work.": "已由你停止 · 调用它的 Agent 无法再给它新任务。",
   "History": "历史",
+  "Squash and merge": "压缩并合并",
 };
 
 export const ZH_PARTS: Record<string, Record<string, string>> = {

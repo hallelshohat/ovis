@@ -179,4 +179,5 @@ export const MACHINES_JA: Record<string, string> = {
   "Connecting to that PC's Ovis…": "そのPCのOvisに接続しています…",
   "Workspaces|sidebar lists": "ワークスペース",
   "Sidebar lists": "サイドバーの一覧",
+  "Rename": "名前を変更",
 };

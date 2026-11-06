@@ -179,4 +179,5 @@ export const MACHINES_ZH: Record<string, string> = {
   "Connecting to that PC's Ovis…": "正在连接那台电脑上的 Ovis…",
   "Workspaces|sidebar lists": "工作区",
   "Sidebar lists": "侧边栏列表",
+  "Rename": "重命名",
 };

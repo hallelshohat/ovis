@@ -179,4 +179,5 @@ export const MACHINES_KO: Record<string, string> = {
   "Connecting to that PC's Ovis…": "그 PC의 Ovis에 연결하는 중…",
   "Workspaces|sidebar lists": "워크스페이스",
   "Sidebar lists": "사이드바 목록",
+  "Rename": "이름 바꾸기",
 };
