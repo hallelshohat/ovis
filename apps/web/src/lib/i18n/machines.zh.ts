@@ -57,4 +57,5 @@ export const MACHINES_ZH: Record<string, string> = {
   "Workspaces|sidebar lists": "工作区",
   "Sidebar lists": "侧边栏列表",
   "Host": "主机",
+  "Rename": "重命名",
 };
