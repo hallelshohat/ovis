@@ -57,4 +57,5 @@ export const MACHINES_KO: Record<string, string> = {
   "Workspaces|sidebar lists": "워크스페이스",
   "Sidebar lists": "사이드바 목록",
   "Host": "호스트",
+  "Rename": "이름 바꾸기",
 };

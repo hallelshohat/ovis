@@ -57,4 +57,5 @@ export const MACHINES_JA: Record<string, string> = {
   "Workspaces|sidebar lists": "ワークスペース",
   "Sidebar lists": "サイドバーの一覧",
   "Host": "ホスト",
+  "Rename": "名前を変更",
 };
