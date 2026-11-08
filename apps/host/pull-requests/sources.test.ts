@@ -2,7 +2,7 @@ import { afterAll, beforeEach, describe, expect, it } from "bun:test";
 import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ConversationTurn } from "../../shared/protocol.ts";
+import type { ConversationTurn } from "../../../packages/protocol/protocol.ts";
 import * as sources from "./sources.ts";
 import { conversationSources, fileSources, resetSourceCache } from "./sources.ts";
 

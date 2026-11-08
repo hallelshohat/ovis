@@ -50,7 +50,7 @@ import { leavePageFromSheet } from "../lib/sheetHistory.ts";
 import { chooseAnotherPc, inNativeApp } from "../lib/nativeApp.ts";
 import { serverIdOfPath, shellMode } from "../lib/shellMode.ts";
 import { canHideMachine, HIDDEN_MACHINES_MAX, setHiddenMachines, useHiddenMachines, withMachineHidden } from "../lib/hiddenMachines.ts";
-import { machineOrderDropped, machineOrderMoved, setMachineOrder, useMachineOrder } from "../lib/machineOrder.ts";
+import { machineOrderDropped, machineOrderMoved } from "../lib/machineOrder.ts";
 import { MachineOffLine, retryDeadline, SpokenBreak, useRecheck } from "./MachineOffLine.tsx";
 import { machineOnline, machineSessionEnded, pcSession } from "../lib/relay/pcSession.ts";
 import { machineStatusDot } from "./machineStatusDot.ts";
@@ -315,14 +315,14 @@ export function MachineSidebar(props: Props) {
     }
   });
   // PCs can move within their own section only: an offline PC must stay below the offline fold.
-  const machineOrder = useMachineOrder();
+  const machineOrder = settings.machineOrder;
   const [pcDrag, setPcDrag] = useState<{ source: string; over: string | null; side: "before" | "after" } | null>(null);
   const pcArrange = (id: string, neighbours: readonly Machine[]): PcArrange | null => filter.active || neighbours.length < 2 ? null : {
     drop: pcDrag !== null && pcDrag.over === id && pcDrag.source !== id ? pcDrag.side : undefined,
     dragging: pcDrag?.source === id,
     onMove: (direction) => {
       const next = machineOrderMoved(roster, machineOrder, neighbours, id, direction);
-      if (next !== null) setMachineOrder(next);
+      if (next !== null) updateSettings({ machineOrder: next });
     },
     onDragStart: (event) => {
       event.dataTransfer.effectAllowed = "move";
@@ -352,7 +352,7 @@ export function MachineSidebar(props: Props) {
       const side = pcDropSide(event);
       setPcDrag(null);
       const next = machineOrderDropped(roster, machineOrder, source, id, side);
-      if (next !== null) setMachineOrder(next);
+      if (next !== null) updateSettings({ machineOrder: next });
     },
   };
   const hideMachine = (id: string) => {

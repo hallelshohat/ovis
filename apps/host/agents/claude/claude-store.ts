@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 /**
  * Where Claude Code keeps a session's transcript: `<config dir>/projects/<project>/<session>.jsonl`,
  * the config dir being the process's `CLAUDE_CONFIG_DIR`, else `~/.claude`.

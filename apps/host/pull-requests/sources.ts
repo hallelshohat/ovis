@@ -9,7 +9,7 @@
  * chat's own conversation pages: back to its beginning once, then its newest page.
  */
 import { statSync } from "node:fs";
-import type { ConversationTurn } from "../../shared/protocol.ts";
+import type { ConversationTurn } from "../../../packages/protocol/protocol.ts";
 
 export interface ChatSources {
   urls: { url: string; at: string | null }[];

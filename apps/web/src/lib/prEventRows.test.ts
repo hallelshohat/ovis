@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import type { PrEvent, PullRequest } from "../../shared/pull-requests.ts";
+import type { PrEvent, PullRequest } from "../../../../packages/protocol/pull-requests.ts";
 import { prEventRows } from "./prEventRows.ts";
 
 const url = "https://github.com/acme/api/pull/1925";

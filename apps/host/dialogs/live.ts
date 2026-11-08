@@ -120,6 +120,7 @@ export function promptTailIsActive(prompt: ParsedPrompt, screen: string): boolea
   if (prompt.responder === "codex-async-question") return cleanLines.slice(-4).some((line) => CODEX_ASYNC_ASK_HINT_RE.test(line)) || ends(CODEX_ASYNC_ASK_HINT_RE);
   if (prompt.responder === "claude-question") return ends(CLAUDE_ASK_HINT_RE) || asks(keys);
   if (prompt.responder === "claude-submit") return CLAUDE_SUBMIT_TAIL_RE.test(asks(keys) ? shown[keys.start - 1] ?? "" : last);
+  if (prompt.responder === "codex-approval" && prompt.kind === "plan") return ends(/^enter select\s*·\s*esc back$/i);
   if (prompt.responder === "codex-approval") {
     // 0.177.4 added the quit chord to startup folder trust, not to tool approvals or the update menu.
     if (prompt.title === "Trust this folder?" && prompt.menuLabels.length === 2 && prompt.menuLabels[0] === "Trust and continue"

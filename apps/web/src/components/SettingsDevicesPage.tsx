@@ -11,7 +11,7 @@ import { demoBuild } from "../lib/demo.ts";
 import { loadSavedPcs } from "../lib/relay/savedPcs.ts";
 import { failureText, inRelayShell, useRelay, type RelayState } from "../lib/useRelay.ts";
 import { serverIdOfPath, shellMode } from "../lib/shellMode.ts";
-import { stepMachine } from "../lib/machineOrder.ts";
+import { orderMachines, machineOrderMoved } from "../lib/machineOrder.ts";
 import { useSettings } from "../lib/settings.ts";
 import { useT, type Translate } from "../lib/i18n.ts";
 import { ListReason } from "./ListReason.tsx";
@@ -230,7 +230,7 @@ export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines,
       </SettingsGroup>
 
       <SettingsFold kind="more" keys={["pcLoad", "keepScreenOn"]}>
-        {onMoveMachine && <PcOrderGroup machines={machines} onMove={onMoveMachine} />}
+        {!watching && <PcOrderGroup machines={orderMachines(machines, settings.machineOrder)} onMove={(next) => { if (next) update({ machineOrder: next }); }} />}
         <SidebarPcsGroup machines={machines} />
         <SettingsGroup section="remote-more"><PcLoadSetting machines={machines} /></SettingsGroup>
         {(nativeApp || relayPc !== null) && (
@@ -566,8 +566,8 @@ function PcOrderGroup({ machines, onMove }: { machines: readonly Machine[]; onMo
       {machines.map((machine, index) => (
         <SettingsRow key={machine.id} label={machine.name} description={machine.kind === "local" ? t("The Host: the computer this app runs on") : undefined}>
           <span className="settings-order-actions">
-            <button type="button" className="icon-button" aria-label={t("Move {name} up", { name: machine.name })} disabled={index === 0} onClick={() => onMove(stepMachine(ids, ids, machine.id, -1))}><ChevronUp aria-hidden="true" /></button>
-            <button type="button" className="icon-button" aria-label={t("Move {name} down", { name: machine.name })} disabled={index === ids.length - 1} onClick={() => onMove(stepMachine(ids, ids, machine.id, 1))}><ChevronDown aria-hidden="true" /></button>
+            <button type="button" className="icon-button" aria-label={t("Move {name} up", { name: machine.name })} disabled={index === 0} onClick={() => onMove(machineOrderMoved(machines, ids, machines, machine.id, -1))}><ChevronUp aria-hidden="true" /></button>
+            <button type="button" className="icon-button" aria-label={t("Move {name} down", { name: machine.name })} disabled={index === ids.length - 1} onClick={() => onMove(machineOrderMoved(machines, ids, machines, machine.id, 1))}><ChevronDown aria-hidden="true" /></button>
           </span>
         </SettingsRow>
       ))}
