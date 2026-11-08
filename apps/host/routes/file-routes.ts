@@ -1,3 +1,5 @@
+import { processClaudeTmpDir } from "../agents/claude/claude-store.ts";
+import { tmpdir } from "node:os";
 /**
  * The dispatcher in index.ts runs the access gate first and hands over who asks: a page's media
  * plays only for the client and device that rendered it (file-page.ts).

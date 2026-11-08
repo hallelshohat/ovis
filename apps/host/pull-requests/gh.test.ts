@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import listed from "../fixtures/gh/pr-list-branch.json";
 import viewed from "../fixtures/gh/pr-view-open.json";
-import { attentionRank } from "../../shared/pull-requests.ts";
+import { attentionRank } from "../../../packages/protocol/pull-requests.ts";
 import { ghRepo, toPullRequest, type Run } from "./gh.ts";
 
 const answer = (code: number, stdout = "", stderr = ""): Run => async () => ({ code, stdout, stderr });

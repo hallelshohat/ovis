@@ -1,7 +1,7 @@
 import "./PullRequestBadge.css";
 
 import { GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft } from "lucide-react";
-import { openCount, prLabel, type PullRequest } from "../../shared/pull-requests.ts";
+import { openCount, prLabel, type PullRequest } from "../../../../packages/protocol/pull-requests.ts";
 import { useT } from "../lib/i18n.ts";
 import { usePanePullRequests } from "../lib/usePanePullRequests.ts";
 import { StatusTip } from "./StatusTip.tsx";

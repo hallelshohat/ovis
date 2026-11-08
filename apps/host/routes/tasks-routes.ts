@@ -1,3 +1,4 @@
+
 /**
  * GET /api/pane/omo-tasks: the background tasks and workflows of the agent in the pane,
  * through the trackers the server core owns. The dispatcher runs the access gate first.
@@ -13,6 +14,25 @@ import { omoRuns, omoTasks } from "../agents/omo/omo-tasks.ts";
 import type { OpencodeSubagentStatus } from "../agents/opencode/opencode-subagents.ts";
 import type { AgentTaskStatus } from "../panes/agent-tasks.ts";
 import { isTaskAgent } from "../../../packages/protocol/task-agents.ts";
+
+import { codexTranscriptPath, paneCodexHome } from "../agents/codex/codex.ts";
+import { codexBackgroundTasks, codexSessionOutput, paneCodexBackground } from "../codex-background.ts";
+import type { OutputSlice } from "../background-output.ts";
+import { resolveAgent } from "../agents/common/pane-context.ts";
+
+/** The rollout of the Codex session a pane runs now, null for a pane that runs none. */
+export async function codexPaneRollout(paneId: string): Promise<string | null> {
+  const pane = await paneGet(paneId);
+  const cwd = pane.foreground_cwd ?? pane.cwd;
+  if (resolveAgent(pane).agent !== "codex" || !cwd) return null;
+  return (await codexTranscriptPath(paneId, cwd, await paneCodexHome(paneId)))?.path ?? null;
+}
+
+/** GET /api/pane/background-output's read of a Codex pane's exec session. */
+export async function codexPaneOutput(paneId: string, taskId: string, from: number | null): Promise<OutputSlice | null> {
+  const state = await paneCodexBackground(paneId, codexPaneRollout);
+  return state === null ? null : codexSessionOutput(state, taskId, from);
+}
 
 export type TaskTrackers = {
   omo: Pick<OmoStatus, "sessionOf"> & Partial<Pick<OmoStatus, "jobsOf">>;

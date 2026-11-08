@@ -3,7 +3,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { claudeSubagents, forgetSubagents, taskNotification } from "./claude-subagents.ts";
+import { claudeSubagents, forgetSubagents, taskNotification } from "./agents/claude/claude-subagents.ts";
 
 // Every kind of background task a Claude Code session starts, as its transcript records it:
 // a Bash call's `backgroundTaskId`, a Monitor's or a Workflow's `taskId`, and the

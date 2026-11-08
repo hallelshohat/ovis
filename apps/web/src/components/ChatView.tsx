@@ -1,5 +1,9 @@
+import { BackgroundRunningContext } from "../lib/backgroundTaskLink.ts";
 import { askAnswerOf } from "../../../../packages/protocol/ask.ts";
 import { isAgentAtRest, isAgentBusy } from "../../../../packages/protocol/agent-status.ts";
+import type { CodexDisplay } from "../../../../packages/protocol/protocol.ts";
+import { usePanePullRequests } from "../lib/usePanePullRequests.ts";
+import { prEventRows } from "../lib/prEventRows.ts";
 import { layoutScroll } from "../../../../packages/terminal/layoutScroll.ts";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -120,6 +124,7 @@ const ANSWER_READ_WAIT_MS = 2_000;
 const LOAD_OLDER_PX = 400;
 
 export interface ChatViewProps {
+  backgroundTasks?: number;
   presentationKey?: string | undefined;
   finishEpoch?: string | undefined;
   finishId?: number | undefined;
@@ -186,7 +191,7 @@ export interface ChatViewProps {
 const NO_ROWS: readonly PendingMessageView[] = [];
 
 
-export const ChatView = memo(function ChatView({ paneId, presentationKey, finishEpoch, finishId, active = true, visible: paneVisible = true, pageScroll, refreshKey, invalidationKey = 0, onConversationWatch, onConversationDelta, conversationPushes = false, onTerminalOutput, sentKey = 0, unsentKey = 0, pendingRows = NO_ROWS, localSend, navigation, connected, ended, agent, recap = null, agentStatus, backgroundWait = false, backgroundWaitLine = false, agentSession = null, agentSessionLastSeen = false, onMetadata, onRead, greeted = false, onPrompt, onSuggestion, onRestored, promptRefreshKey = 0, approvalReflowRevision = 0, approvalReflowPromptId, refreshingApproval = false, onApprovalReflowRead, pendingAnswer = null, onPendingAnswerDone, promptDock = null, onPromptAnswered, title = null, onOpenTerminal, covered = false, interactive = false, watching = false, quotable = false, readOnly = false, cwd = null, promptContext = null, onCloseSearch, onAnswerMayRemain }: ChatViewProps) {
+export const ChatView = memo(function ChatView({ paneId, presentationKey, finishEpoch, finishId, active = true, visible: paneVisible = true, pageScroll, refreshKey, invalidationKey = 0, onConversationWatch, onConversationDelta, conversationPushes = false, onTerminalOutput, sentKey = 0, unsentKey = 0, pendingRows = NO_ROWS, localSend, navigation, connected, ended, agent, recap = null, agentStatus, backgroundWait = false, backgroundWaitLine = false, agentSession = null, agentSessionLastSeen = false, onMetadata, onRead, greeted = false, onPrompt, onSuggestion, onRestored, promptRefreshKey = 0, approvalReflowRevision = 0, approvalReflowPromptId, refreshingApproval = false, onApprovalReflowRead, pendingAnswer = null, onPendingAnswerDone, promptDock = null, onPromptAnswered, title = null, onOpenTerminal, covered = false, interactive = false, watching = false, quotable = false, readOnly = false, cwd = null, promptContext = null, onCloseSearch, onAnswerMayRemain, backgroundTasks = 0 }: ChatViewProps) {
   const t = useT();
   const { fetchPaneConversation, peekPaneConversation, fetchPanePromptState, fetchPaneTranscript } = useMachineApi();
   const { showThinking, expandThinking, foldWork, foldUpdates, showDelegatedTasks, autoTabNames: autoTabNamesSetting } = useSettingsSelector(
@@ -276,6 +281,8 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   const [readPresentation, setReadPresentation] = useState<string>();
   const [endPresentation, setEndPresentation] = useState<{ state: ChatState; key: string | undefined } | null>(null);
   const [prompt, setPrompt] = useState<InteractivePrompt | null>(null);
+  const [codexDisplay, setCodexDisplay] = useState<CodexDisplay | null>(null);
+  // the prompt whose answer went out, by its id: its card waits for the next read of the screen
   const [answeredPrompt, setAnsweredPrompt] = useState<string | null>(null);
   const sessionRef = useRef(agentSession);
   sessionRef.current = agentSession;
@@ -624,7 +631,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
     if (row === undefined || first === null) return;
     rememberChatPosition(paneStorageId(machineId, paneId), {
       historyId: history.current ?? null,
-      turn: chatRowAnchor(row),
+      turn: chatTurnAnchor(row),
       offset: first.top - top,
       atEnd: false,
     });
@@ -953,6 +960,9 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
       {showDelegatedTasks ? <DelegationCards paneId={paneId} interactive={interactive && !watching} endedTurn={endedTurn} /> : <DelegationNotes />}
       {waitingShown && <SentWaitingList sends={sentWaiting} paneKey={waitKey} agent={agent}
         resting={isAgentAtRest(workStatus)} onOpenTerminal={openTerminal} />}
+      {connected && !promptStale && codexDisplay !== null && <div className="chat-codex-status" aria-label={t("Codex status")}>
+        {codexDisplay.status_lines.map((line, index) => <pre key={index}>{line}</pre>)}
+      </div>}
       {error !== null && !waiting && (errorStatus === 401
         ? <p className="chat-inline-state chat-inline-error" role="alert">{t("locked — the token gate is asking again")}</p>
         : firstRead ? <ChatFirstReadFailure failure={error} onRetry={retryRead} onOpenTerminal={openTerminal} />
@@ -1015,7 +1025,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   const jumpBase = "btn chat-new-messages chat-virtual-jump bg-surface-overlay border-border-hairline-active hover-fine:hover:enabled:border-border-strong z-[var(--z-popover)] bottom-[calc(var(--space-2)+var(--composer-over,0px))] left-1/2 min-h-[var(--control-h)] -translate-x-1/2 shadow-menu [&_svg]:w-[var(--icon-size)] [&_svg]:h-[var(--icon-size)] [@media(pointer:coarse)]:touch-manipulation";
   const jump = newMessages ? <button type="button" className={jumpBase} onClick={() => scrollToBottom("reader")}>{t("New messages")} <ArrowDown aria-hidden="true" /></button>
     : away && <button type="button" className={`${jumpBase} is-icon w-[var(--control-h)] p-0 justify-center rounded-pill [@media(pointer:coarse)]:w-[var(--touch-target)] [@media(pointer:coarse)]:min-h-[var(--touch-target)]`} aria-label={t("Jump to latest")} title={t("Jump to latest")} onClick={() => scrollToBottom("reader")}><ArrowDown aria-hidden="true" /></button>;
-  return <ChatMarkdownImages paneId={paneId} cwd={cwd} connected={connected} onOpen={openMarkdownImage}><FileNameLookupContext.Provider value={fileNames}><ChatPaneContext.Provider value={paneId}><AsksOnContext.Provider value={asksOn}><ChatHistoryContext.Provider value={historyId ?? ""}><ImageViewerContext.Provider value={openViewer}><ToolPathRootContext.Provider value={toolPathRoot(cwd)}>
+  return <ChatMarkdownImages paneId={paneId} cwd={cwd} connected={connected} onOpen={openMarkdownImage}><FileNameLookupContext.Provider value={fileNames}><ChatPaneContext.Provider value={paneId}><AsksOnContext.Provider value={asksOn}><ChatHistoryContext.Provider value={historyId ?? ""}><ImageViewerContext.Provider value={openViewer}><ToolPathRootContext.Provider value={toolPathRoot(cwd)}><BackgroundRunningContext.Provider value={backgroundTasks}>
     {/* a reader away from the end has not seen the answer a finish lands there: presented only at the end */}
     <div className="chat-frame" data-pane-content={active && visible && !covered && connected && !ended && loaded && error === null && !away && !newMessages
       && endPresentation?.state === state && endPresentation.key === presentationKey
@@ -1062,5 +1072,5 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   {viewer !== null && <ImageLightbox images={viewer.images} index={viewer.index} onClose={closeViewer} />}
   {historyPane !== null && historyPane === codexPane && <CodexHistoryDialog paneId={paneId} onClose={() => setHistoryPane(null)} />}
   {onCloseSearch && <ConversationSearch onViewCodex={viewCodex} paneId={paneId} agent={agent} historyId={historyId} title={title} onClose={onCloseSearch} onPick={revealTurn} />}
-  </ToolPathRootContext.Provider></ImageViewerContext.Provider></ChatHistoryContext.Provider></AsksOnContext.Provider></ChatPaneContext.Provider></FileNameLookupContext.Provider></ChatMarkdownImages>;
+  </BackgroundRunningContext.Provider></ToolPathRootContext.Provider></ImageViewerContext.Provider></ChatHistoryContext.Provider></AsksOnContext.Provider></ChatPaneContext.Provider></FileNameLookupContext.Provider></ChatMarkdownImages>;
 });

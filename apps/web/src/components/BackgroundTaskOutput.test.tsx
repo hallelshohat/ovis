@@ -4,7 +4,7 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 
 import { BackgroundTaskOutput, emptyOutput, mergeOutput, OUTPUT_KEEP_CHARS, OUTPUT_POLL_MS } from "./BackgroundTaskOutput.tsx";
 import { SettingsProvider } from "../lib/settings.ts";
-import type { PaneBackgroundOutput } from "../../shared/protocol.ts";
+import type { PaneBackgroundOutput } from "../../../../packages/protocol/protocol.ts";
 
 const view = (running: boolean) => createElement(SettingsProvider, { children: createElement(BackgroundTaskOutput, { paneId: "w1:p1", taskId: "b1", running }) });
 

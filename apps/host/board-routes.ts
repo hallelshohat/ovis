@@ -8,8 +8,8 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { boardApproveExpectation, boardCommand, type BoardActionResult, type BoardTask } from "../shared/board-tasks.ts";
-import { badRequest, jsonResponse, readJsonObject, setRequestRoute } from "./http.ts";
+import { boardApproveExpectation, boardCommand, type BoardActionResult, type BoardTask } from "../../packages/protocol/board-tasks.ts";
+import { badRequest, jsonResponse, readJsonObject, setRequestRoute } from "./platform/http.ts";
 
 export interface BoardRun { code: number; stdout: string; stderr: string }
 /** runs the board with these arguments; null when the board is not installed here */

@@ -219,6 +219,7 @@ export interface Settings {
   defaultView: DefaultView;
   usageOrder: string[];
   usageHidden: string[];
+  machineOrder: string[];
   wrapCode: boolean;
   editTextFiles: boolean;
   reopenFileOnReturn: boolean;
@@ -362,6 +363,7 @@ export const DEFAULT_SETTINGS: Settings = {
   defaultView: "auto",
   usageOrder: [],
   usageHidden: [],
+  machineOrder: [],
   wrapCode: false,
   editTextFiles: false,
   reopenFileOnReturn: false,

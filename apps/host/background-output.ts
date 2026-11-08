@@ -1,3 +1,4 @@
+import { errorResponse } from "./herdr/worded-errors.ts";
 /**
  * GET /api/pane/background-output?pane_id=&task_id=&offset=: a background task's output while it
  * runs and after it ends, for the task sheet's live view. A Claude Code task (a `run_in_background`
@@ -9,9 +10,9 @@
  */
 import { closeSync, fstatSync, lstatSync, openSync, readSync } from "node:fs";
 import { join } from "node:path";
-import type { PaneBackgroundOutput } from "../shared/protocol.ts";
-import { validDetailId } from "./claude-subagents.ts";
-import { badRequest, errorResponse, jsonResponse, setRequestRoute } from "./http.ts";
+import type { PaneBackgroundOutput } from "../../packages/protocol/protocol.ts";
+import { validDetailId } from "./agents/claude/claude-subagent-detail.ts";
+import { badRequest, jsonResponse, setRequestRoute } from "./platform/http.ts";
 
 export const BACKGROUND_OUTPUT_PATH = "/api/pane/background-output";
 /** at most this much of the output per answer: a live view polls for the rest */

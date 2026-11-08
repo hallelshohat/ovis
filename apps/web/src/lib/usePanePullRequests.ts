@@ -7,8 +7,8 @@
  * entering a pane reads it again at once unless its answer is newer than ENTER_FRESH_MS.
  */
 import { createContext, useContext, useEffect, useState, useSyncExternalStore } from "react";
-import type { Machine } from "../../shared/machines.ts";
-import type { PanePullRequests } from "../../shared/pull-requests.ts";
+import type { Machine } from "../../../../packages/protocol/machines.ts";
+import type { PanePullRequests } from "../../../../packages/protocol/pull-requests.ts";
 import { fetchPullRequests } from "./api.ts";
 import { sidebarAgents } from "./sidebarAgents.ts";
 import { useMediaQuery } from "./useMediaQuery.ts";

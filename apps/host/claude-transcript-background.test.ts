@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 
-import type { ConversationPart } from "../shared/protocol.ts";
-import { createClaudeTranscriptParser } from "./claude-transcript.ts";
+import type { ConversationPart } from "../../packages/protocol/protocol.ts";
+import { createClaudeTranscriptParser } from "./agents/claude/claude-transcript.ts";
 
 // A call that starts a background task, its immediate answer, then the `<task-notification>` that
 // ends the task, as Claude Code 2.1.3xx writes them.

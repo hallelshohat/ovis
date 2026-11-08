@@ -1,8 +1,10 @@
+export interface CodexDisplay { status_lines: string[]; pending_inputs: { text: string; kind: "steering" | "queued"; truncated?: true }[] }
 // The prompt card a pane's screen shows (GET /api/pane/prompt) and the answer to it.
 import type { CommandOutcome } from "./slash-commands.ts";
 
 /** GET /api/pane/prompt response; `suggestion` and `restored` are absent from older servers. */
 export interface PanePromptResponse {
+  codex_display?: CodexDisplay | null;
   /** the waiting TUI menu, or null when none is on screen */
   prompt: InteractivePrompt | null;
   /** the next prompt the agent suggests when no menu waits */

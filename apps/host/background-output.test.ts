@@ -3,7 +3,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import type { PaneBackgroundOutput } from "../shared/protocol.ts";
+import type { PaneBackgroundOutput } from "../../packages/protocol/protocol.ts";
 import { handleBackgroundOutputRequest, readTaskOutput } from "./background-output.ts";
 
 const roots: string[] = [];

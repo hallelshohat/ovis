@@ -1,5 +1,5 @@
 import { describe, expect, it, setSystemTime } from "bun:test";
-import type { PanePullRequests } from "../../shared/pull-requests.ts";
+import type { PanePullRequests } from "../../../../packages/protocol/pull-requests.ts";
 import { BACKGROUND_READS, ENTER_FRESH_MS, enterPullRequests, nextDelay, prefetchTargets, PR_POLL_MS, readPullRequests, setPullRequestFetcher, shownPullRequests } from "./usePanePullRequests.ts";
 
 describe("pull request polling", () => {
