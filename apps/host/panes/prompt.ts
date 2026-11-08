@@ -1,4 +1,5 @@
 import { isAgentAtRest } from "../../../packages/protocol/agent-status.ts";
+import { readCodexDisplay } from "../codex-display.ts";
 import type { PanePromptResponse, PromptAnswer } from "../../../packages/protocol/protocol.ts";
 import { paneRead, paneScrollInfo } from "../herdr/client.ts";
 import { badRequest, jsonResponse, setRequestRoute } from "../platform/http.ts";
@@ -71,9 +72,11 @@ export async function handlePromptRequest(request: Request, url: URL, options: P
       const suggestion = found === null || agent === "claude" ? found
         : await paneScrollInfo(paneId, undefined, SUGGESTION_READ_MS).then((scroll) => (scroll?.offset_from_bottom ?? 0) > 0 ? null : found, () => null);
       const outcomes = await commandOutcomes(paneId, read.pane, read.prompt, read.screen, readSendId, options.codexHome, read.snapshot);
+      const codexDisplay = agent === "codex" && read.screen && !read.inputUnverified ? readCodexDisplay({ screen: read.screen }) : null;
       return jsonResponse({
         prompt: withHeldPermission(paneId, prompt, options.approvals),
         suggestion,
+        ...(agent === "codex" ? { codex_display: codexDisplay } : {}),
         restored: box === null || agent !== "claude" ? null : await restoredOnLiveScreen(paneId, box).catch(() => null),
         ...(outcomes.length ? { outcomes: watching ? outcomes.map(({ preview: _preview, result_text: _resultText, ...outcome }) => outcome) : outcomes } : {}),
       } satisfies PanePromptResponse);

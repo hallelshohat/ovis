@@ -54,6 +54,8 @@
     "test:ssh": "bun run scripts/ssh-integration.ts"
   },
   "dependencies": {
+    "ts-pattern": "^5.9.2",
+    "zod": "4.6.7",
     "@base-ui/react": "1.9.0",
     "@legendapp/list": "3.9.4",
     "@noble/ciphers": "2.4.0",
@@ -76,8 +78,7 @@
     "qrcode-generator": "2.0.4",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "web-push": "3.6.7",
-    "zod": "4.6.7"
+    "web-push": "3.6.7"
   },
   "devDependencies": {
     "@tailwindcss/vite": "4.3.5",

@@ -1,3 +1,4 @@
+import { pullRequestsChanged } from "./usePanePullRequests.ts";
 import { useCallback, useState, type Dispatch, type SetStateAction } from "react";
 import type { MachineMessage } from "./machineSession.ts";
 
@@ -10,7 +11,7 @@ export function useConnectionChip() {
   return { connected, setConnected, connectedBefore, setConnectedBefore, paneLost, outputStopped, setOutputStopped, reportedBy, setReportedBy };
 }
 
-export function useServerMessageHandler(setOutputStopped: Dispatch<SetStateAction<boolean>>) {
+export function useServerMessageHandler(setOutputStopped: Dispatch<SetStateAction<boolean>>, machineId: string) {
   const handleServerMessage = useCallback((message: MachineMessage) => {
     if (message.type === "error" && message.code === "output_stalled") setOutputStopped(true);
     // a turn ended or a push went out: the chat's pull requests are read again once it is quiet

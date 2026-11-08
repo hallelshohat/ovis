@@ -1,4 +1,5 @@
 import { remember } from "../../platform/remember.ts";
+import type { BackgroundTaskKind } from "../../../../packages/protocol/protocol.ts";
 import { closeSync, type Dir, lstatSync, opendirSync } from "node:fs";
 import { lstat, opendir } from "node:fs/promises";
 import { join, sep } from "node:path";
