@@ -581,16 +581,14 @@ function OutputCopyButton({ text }: { text: string }) {
   </button>;
 }
 
-function WorkRow({ paneId, part, stateKey, state, live = false, parts = [], since = null, terminal = false }: { paneId: string; part: ToolPartType; stateKey: string; state?: TodoAttempt["state"]; live?: boolean; parts?: readonly ConversationPart[]; since?: string | null; terminal?: boolean }) {
+
+function WorkRow({ paneId, part, stateKey, state, live = false, parts = [], since = null }: { paneId: string; part: ToolPartType; stateKey: string; state?: TodoAttempt["state"]; live?: boolean; parts?: readonly ConversationPart[]; since?: string | null }) {
   const t = useT();
   // a call of the running turn that has not answered: it runs now, as the terminal's spinner says
   const running = live && part.state === "pending";
-  // Codex keeps results visible independently of its optional argument detail.
   const watching = running && isCommandTool(part.name);
-  const terminalResult = terminal || part.native === true;
   const [chosen, setOpen] = useChatRowToggle(stateKey, null);
-  const open = chosen ?? (!terminalResult && watching);
-  const showResult = terminalResult || open;
+  const open = chosen ?? watching;
   const focus = useRowFocus<HTMLButtonElement>(stateKey);
   const attempt = state !== undefined;
   const whole = useWholeOutput(part.output_ref);
@@ -788,5 +786,11 @@ export function WorkBlockView({ paneId, parts, work, memoryKey, duration, starte
               : grouped.has(part) ? null : <WorkRow key={toolKey(part)} stateKey={toolKey(part)} paneId={paneId} part={part} live={live} parts={work.parts} since={startedAt} terminal={false} /> : null)}
       </div>
     </AnimatedHeight>
+    {!open && visible.map((part) => part.kind === "notice" && part.native
+      ? <WorkNotice key={`notice:${at.get(part)}`} notice={part} /> : null)}
   </section>;
+}
+
+function WorkNotice({ notice }: { notice: Extract<ConversationPart, { kind: "notice" }> }) {
+  return <pre className="chat-inline-state chat-native-notice">{notice.text}</pre>;
 }

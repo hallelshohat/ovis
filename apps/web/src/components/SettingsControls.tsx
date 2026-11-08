@@ -402,8 +402,8 @@ export function SettingsRow({ label, description, keywords, held = false, htmlFo
   };
   const label_ = htmlFor !== undefined ? <label className="settings-label" htmlFor={htmlFor}>{label}</label> : <span className="settings-label">{label}</span>;
   return (
-    <div ref={sentence.row} className={`settings-row${wide ? " is-wide" : ""}${sentence.opened ? " is-explained" : ""}`} data-setting="" {...sentence.rowEvents}>
-      <div className={`settings-row-text${Icon !== undefined || mark !== undefined ? " has-icon" : ""}`}>
+    <div ref={sentence.row} className={`settings-row${wide ? " is-wide" : ""}${sentence.opened ? " is-explained" : ""}`} data-setting="" {...sentence.rowEvents} data-preview={preview !== undefined ? "" : undefined}>
+      <div className={`settings-row-text${Icon !== undefined || mark !== undefined ? " has-icon" : ""}`} data-icon={Icon !== undefined ? "" : undefined}>
         {changed || Icon !== undefined || mark !== undefined ? (
           <span className="settings-label-line flex items-center gap-1 min-w-0">
             {mark !== undefined ? <span className="settings-row-icon settings-row-mark inline-flex flex-none items-center justify-center w-[var(--settings-icon)] h-[var(--settings-icon)] me-[calc(var(--settings-icon-column)-var(--settings-icon)-var(--space-1))] text-text-dim" aria-hidden="true">{mark}</span> : Icon !== undefined && <Icon className="settings-row-icon flex-none w-[var(--settings-icon)] h-[var(--settings-icon)] me-[calc(var(--settings-icon-column)-var(--settings-icon)-var(--space-1))] text-text-dim" aria-hidden="true" />}
