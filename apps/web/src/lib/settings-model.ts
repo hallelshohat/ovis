@@ -217,6 +217,7 @@ export interface Settings {
   defaultView: DefaultView;
   usageOrder: string[];
   usageHidden: string[];
+  machineOrder: string[];
   /** the microphone button in the composer and the terminal input line; nothing is recorded until it is pressed */
   voiceInput: VoiceButton;
   voiceLanguage: DictationLanguage;
@@ -355,6 +356,7 @@ export const DEFAULT_SETTINGS: Settings = {
   defaultView: "auto",
   usageOrder: [],
   usageHidden: [],
+  machineOrder: [],
   voiceInput: "off",
   voiceLanguage: "auto",
   voiceEngine: "auto",

@@ -868,7 +868,8 @@ export interface AgentRenameRequest {
 export type { SplitPaneDirection, PaneDirection, SplitPaneRequest, PaneSplit, ZoomPaneRequest, PaneZoomed, FocusPaneRequest, SwapPaneRequest, PaneSwapped, MovePaneRequest, PaneMoved, ResizePaneRequest, PaneResized, SetSplitRatioRequest } from "./pane-layout.ts";
 
 export type { SlashCommand, CommandForm, CommandOutcome } from "./slash-commands.ts";
-export type { PanePromptResponse, InteractivePrompt, CardText, InteractivePromptStep, InteractivePromptAnswer, InteractivePromptOption, PromptAnswer } from "./pane-prompt.ts";
+export interface PaneLiveOutputResponse { outputs: { id: string; text: string }[] | null }
+export type { CodexDisplay, PanePromptResponse, InteractivePrompt, CardText, InteractivePromptStep, InteractivePromptAnswer, InteractivePromptOption, PromptAnswer } from "./pane-prompt.ts";
 
 export type { ClientRole, PendingRemoval, PendingMessage, ClientMessage, ClientConnectionEventKind, ClientConnectionEvent, ClientConnectionTrace, ServerFeature, MachineEventsFallback, ServerMessage } from "./socket-frames.ts";
 

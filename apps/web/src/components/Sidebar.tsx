@@ -944,24 +944,6 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
           event.preventDefault();
           if (foldable) toggleFold(); else actions.selectPane(pane.pane_id);
         }}
-      >
-        {/* a compact top-level row keeps its face alone; a worktree, which has none, keeps its mark */}
-        {(!compact || nested) && rowMark(pane, workspace.worktree?.is_linked_worktree === true)}
-        {editingWorkspace ? <input
-          className="input workspace-rename-input"
-          aria-label={t("Workspace name")}
-          autoFocus
-          maxLength={MAX_LABEL_CHARS}
-          value={workspaceLabel}
-          onClick={(event) => event.stopPropagation()}
-          onChange={(event) => setWorkspaceLabel(event.target.value)}
-          onBlur={() => setEditingWorkspaceId(null)}
-          onKeyDown={(event) => {
-            event.stopPropagation();
-            if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-            if (event.key === "Enter") saveWorkspaceRename(workspace.workspace_id);
-            if (event.key === "Escape") setEditingWorkspaceId(null);
-          }}
         >
           {/* a compact top-level row keeps its face alone; a worktree, which has none, keeps its mark */}
           {(!compact || nested) && rowMark(pane, workspace.worktree?.is_linked_worktree === true)}
