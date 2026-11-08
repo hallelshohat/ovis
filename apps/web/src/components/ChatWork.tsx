@@ -600,10 +600,12 @@ function WorkRow({ paneId, part, stateKey, state, live = false, parts = [], sinc
   const t = useT();
   // a call of the running turn that has not answered: it runs now, as the terminal's spinner says
   const running = live && part.state === "pending";
-  // a running command opens on its live output, as the terminal shows it; once it ends it folds
+  // Codex keeps results visible independently of its optional argument detail.
   const watching = running && isCommandTool(part.name);
+  const terminalResult = terminal || part.native === true;
   const [chosen, setOpen] = useChatRowToggle(stateKey, null);
-  const open = chosen ?? (terminal || part.native === true || watching);
+  const open = chosen ?? (!terminalResult && watching);
+  const showResult = terminalResult || open;
   const focus = useRowFocus<HTMLButtonElement>(stateKey);
   const attempt = state !== undefined;
   const whole = useWholeOutput(part.output_ref);
