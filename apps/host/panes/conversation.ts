@@ -1,3 +1,4 @@
+import { codexNativeItem } from "../codex-items.ts";
 /**
  * The recognized stores are provider-native and read-only:
  * - Codex: native rollout JSONL, resolved by session metadata/open descriptors
@@ -845,8 +846,12 @@ function outputInText(source: RecognizedConversation["source"], text: string, re
         else if (native.length === 0) native = virtualCallOutput(entry) ?? native;
       }
     } else if (source === "codex-transcript") {
-      const payload = entry.payload as { type?: unknown; call_id?: unknown; output?: unknown } | undefined;
+      const payload = entry.payload as { type?: unknown; call_id?: unknown; output?: unknown; item?: unknown } | undefined;
       if ((payload?.type === "function_call_output" || payload?.type === "custom_tool_call_output") && payload.call_id === ref) output = codexOutputText(payload.output);
+      if (payload?.type === "item_completed") {
+        const display = codexNativeItem(payload.item)?.display;
+        if (display?.id === ref && display.part.kind === "tool") output = display.part.output;
+      }
     } else {
       const message = piMessage(entry);
       if (message) output = piResults(message).find((result) => result.id === ref)?.text ?? null;

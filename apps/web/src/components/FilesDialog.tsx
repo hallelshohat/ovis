@@ -153,7 +153,7 @@ export function FilesDialog({ start, paneId, first = "browse", asked = 0, viewin
       : "modal-body min-h-[calc(var(--control-h)*8)] flex-1 px-[var(--space-5)] py-[var(--space-4)] flex flex-col overflow-y-hidden"}>
       <div id="files-dialog-panel-browse" className={panelClass(tab === "browse")} role="region" aria-labelledby="files-dialog-tab-browse" hidden={tab !== "browse"}><DirectoryBrowser key={`${machineId}:${paneId}`} start={start} onOpenFile={onOpenFile} onFolder={(path) => { folder.current = { pane: paneId, path }; }} /></div>
       {changesVisited && <div id="files-dialog-panel-changes" className={panelClass(tab === "changes")} role="region" aria-labelledby="files-dialog-tab-changes" hidden={tab !== "changes"}><RepoChanges paneId={paneId} directory={start} onOpenDiff={onOpenDiff} /></div>}
-      {prVisited && pullRequestTab && <div id="files-dialog-panel-pr" className={panelClass(tab === "pr")} role="region" aria-labelledby="files-dialog-tab-pr" hidden={tab !== "pr"}><PullRequestPanel key={`${machineId}:${paneId}`} paneId={paneId} directory={start} machineName={machineName} /></div>}
+      {prVisited && pullRequestTab && <div id="files-dialog-panel-pr" className={panelClass(tab === "pr")} role="region" aria-labelledby="files-dialog-tab-pr" hidden={tab !== "pr"}><WorkspacePullRequestPanel key={`${machineId}:${paneId}`} paneId={paneId} directory={start} machineName={machineName} /></div>}
       {docsVisited && <div id="files-dialog-panel-docs" className={panelClass(tab === "docs")} role="region" aria-labelledby="files-dialog-tab-docs" hidden={tab !== "docs"}><MarkdownDocuments key={`${machineId}:${paneId}`} paneId={paneId} onOpenFile={onOpenFile} /></div>}
     </div>
   </>;

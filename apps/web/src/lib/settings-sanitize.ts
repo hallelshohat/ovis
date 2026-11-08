@@ -1,3 +1,4 @@
+import { MACHINE_ORDER_MAX } from "./machineOrder.ts";
 /** Reads any stored or sent value into a whole Settings record, each field checked and its default used where it is missing or out of range. */
 
 import { MAX_PINS, mirrorPalette } from "../../../../packages/protocol/preferences.ts";
@@ -68,6 +69,11 @@ export function clampTerminalLineHeight(value: number): number {
 function sanitizeAgentSort(raw: unknown): AgentSort {
   const record = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {};
   return { by: record["by"] === "name" ? "name" : "order", reverse: record["reverse"] === true };
+}
+
+function machineIds(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return [...new Set(value.filter((id): id is string => typeof id === "string" && id.length > 0 && id.length <= 200))].slice(0, MACHINE_ORDER_MAX);
 }
 
 export function sanitizeSettings(raw: unknown): Settings {
@@ -202,6 +208,7 @@ export function sanitizeSettings(raw: unknown): Settings {
           : DEFAULT_SETTINGS.usageSource,
     defaultView: record["defaultView"] === "chat" || record["defaultView"] === "terminal" || record["defaultView"] === "auto" ? record["defaultView"] : DEFAULT_SETTINGS.defaultView,
     usageOrder: usageKeys(record["usageOrder"]),
+    machineOrder: machineIds(record["machineOrder"]),
     usageHidden: usageKeys(record["usageHidden"]),
     voiceInput: voiceButton(record["voiceInput"]),
     voiceLanguage: isDictationLanguage(record["voiceLanguage"]) ? record["voiceLanguage"] : DEFAULT_SETTINGS.voiceLanguage,

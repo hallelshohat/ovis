@@ -3,7 +3,7 @@
  * design's own story: #1925 opened and merged, a branch switch in the same worktree, then #1931
  * here and client-sdk#88 in another repository, whose failing check makes it lead.
  */
-import { byAttention, type PanePullRequests, type PullRequest } from "../../shared/pull-requests.ts";
+import { byAttention, type PanePullRequests, type PullRequest } from "../../../../packages/protocol/pull-requests.ts";
 import { t } from "./fixtures.ts";
 
 const pr = (number: number, title: string, over: Partial<PullRequest>): PullRequest => ({

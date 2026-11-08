@@ -9,9 +9,9 @@
  * The rollout is read from where the last read stopped (its last ROLLOUT_WINDOW bytes the first
  * time), so a list polled every few seconds costs only what was appended.
  */
-import { codexChunks, codexInputSessions } from "../shared/codex-chunks.ts";
-import type { OmoTask } from "../shared/protocol.ts";
-import { plain, readLines, remember } from "./claude-subagents.ts";
+import { codexChunks, codexInputSessions } from "../../packages/protocol/codex-chunks.ts";
+import type { OmoTask } from "../../packages/protocol/protocol.ts";
+import { plain, readLines, remember } from "./agents/claude/claude-subagent-files.ts";
 import { sliceOutput, type OutputSlice } from "./background-output.ts";
 
 const ROLLOUT_WINDOW = 16 * 1024 * 1024;
@@ -150,7 +150,7 @@ export function readCodexBackground(path: string): CodexBackground | null {
   remember(reads, path, read, 64);
   const current = read;
   while (current.offset < stat.size) {
-    const next = readLines(path, current.offset, stat.size, READ_BUDGET, (line) => feedCodexLine(current.state, line), current.skipping);
+    const next = readLines(path, current.offset, stat, READ_BUDGET, (line) => feedCodexLine(current.state, line), current.skipping);
     if (next.failed || next.offset === current.offset) break;
     current.offset = next.offset;
     current.skipping = next.skipping;

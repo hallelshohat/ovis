@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { PullRequest } from "../../shared/pull-requests.ts";
+import type { PullRequest } from "../../../../packages/protocol/pull-requests.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import { PullRequestBadge } from "./PullRequestBadge.tsx";
 
