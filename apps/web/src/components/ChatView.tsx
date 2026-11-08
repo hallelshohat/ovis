@@ -960,7 +960,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
       {showDelegatedTasks ? <DelegationCards paneId={paneId} interactive={interactive && !watching} endedTurn={endedTurn} /> : <DelegationNotes />}
       {waitingShown && <SentWaitingList sends={sentWaiting} paneKey={waitKey} agent={agent}
         resting={isAgentAtRest(workStatus)} onOpenTerminal={openTerminal} />}
-      {connected && !promptStale && codexDisplay !== null && <div className="chat-codex-status" aria-label={t("Codex status")}>
+      {connected && !promptStale && codexDisplay !== null && codexDisplay.status_lines.length > 0 && <div className="chat-codex-status" aria-label={t("Codex status")}>
         {codexDisplay.status_lines.map((line, index) => <pre key={index}>{line}</pre>)}
       </div>}
       {error !== null && !waiting && (errorStatus === 401
