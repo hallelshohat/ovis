@@ -195,6 +195,73 @@ const checkSelectArrows = async (page: Page): Promise<void> => {
     for (const key of ["centered", "textClear", "nativeArrowHidden", "clickThrough", "decorative"] as const) assert.equal(control[key], true, key);
   }
 };
+/** Real SettingsRow markup under the app's CSS: icon indentation and preview layout survive the typing fix. */
+async function rowLayouts({ browser, url }: { browser: import("playwright-core").Browser; url: string }): Promise<void> {
+  const cases = [
+    { label: "Plain" }, { label: "Reset only", onReset: () => {} }, { label: "Icon", icon: Globe },
+    { label: "Preview", icon: Globe, preview: createElement("span", null, "Preview") },
+    { label: "Null preview", preview: null }, { label: "False preview", preview: false },
+  ];
+  const languages = Object.getOwnPropertyDescriptor(navigator, "languages");
+  let markup: string;
+  try {
+    Object.defineProperty(navigator, "languages", { configurable: true, value: ["en"] });
+    markup = renderToStaticMarkup(createElement(SettingsProvider, { children: createElement("section", { className: "settings-section", "data-row-layout": "" },
+      createElement("div", { className: "settings-card" }, cases.map((item) => createElement(SettingsRow, {
+        ...item, key: item.label, wide: true, description: "Description", condition: createElement("span", { className: "settings-condition" }, "Condition"),
+        children: createElement("button", { className: "btn" }, "Control"),
+      }))),
+    ) }));
+  } finally {
+    if (languages) Object.defineProperty(navigator, "languages", languages);
+    else Reflect.deleteProperty(navigator, "languages");
+  }
+  for (const width of [1280, 390]) {
+    const context = await browser.newContext({ viewport: { width, height: 900 }, locale: "en" });
+    try {
+      await context.addInitScript((settings) => localStorage.setItem("ovis:settings", settings), JSON.stringify(SETTINGS));
+      const page = await context.newPage();
+      await page.goto(`${url}?settings=appearance`);
+      const body = page.locator(".settings-body:not([hidden])");
+      await body.waitFor();
+      await sheetRisen(page);
+      await body.evaluate((node, html) => node.insertAdjacentHTML("afterbegin", html), markup);
+      const rows = await page.locator("[data-row-layout] .settings-row").evaluateAll((nodes) => nodes.map((row) => {
+        const icon = row.querySelector(".settings-row-icon");
+        const line = row.querySelector(".settings-label-line");
+        const preview = row.querySelector(".settings-row-preview");
+        const control = getComputedStyle(row.querySelector(".btn")!);
+        const indent = icon && line ? parseFloat(getComputedStyle(icon).width) + parseFloat(getComputedStyle(icon).marginInlineEnd) + parseFloat(getComputedStyle(line).columnGap) : 0;
+        return { label: row.querySelector(".settings-label")!.textContent, indent,
+          description: parseFloat(getComputedStyle(row.querySelector(".settings-description")!).paddingInlineStart),
+          condition: parseFloat(getComputedStyle(row.querySelector(".settings-condition")!).paddingInlineStart),
+          preview: preview !== null, display: getComputedStyle(row).display, controlColumn: [control.gridColumnStart, control.gridColumnEnd],
+          previewCell: preview === null ? null : [getComputedStyle(preview).gridRowStart, getComputedStyle(preview).gridColumnStart],
+        };
+      }));
+      assert.equal(rows.length, cases.length);
+      for (const row of rows) {
+        assert.equal(row.description, row.indent, `${row.label}: description aligns with the name at ${width}px`);
+        assert.equal(row.condition, row.indent, `${row.label}: condition aligns with the name at ${width}px`);
+        if (row.preview && width <= 640) {
+          assert.equal(row.display, "grid");
+          assert.deepEqual(row.previewCell, ["1", "2"]);
+          assert.deepEqual(row.controlColumn, ["1", "-1"]);
+        } else assert.equal(row.display, "flex");
+      }
+      if (process.env.UI_EVIDENCE_DIR) await page.screenshot({ path: join(process.env.UI_EVIDENCE_DIR, `row-layout-${width}.png`), animations: "disabled" });
+      await page.goto(`${url}?settings=alerts`);
+      await openSettingsFolds(page);
+      const hint = page.getByTestId("push-health-hint");
+      await hint.waitFor({ state: "attached" });
+      assert(await hint.evaluate((node) => parseFloat(getComputedStyle(node).paddingInlineStart) > 0), "the standalone push-health hint keeps its icon indent");
+      await page.goto(`${url}?settings=about`);
+      await page.locator(".settings-about .settings-row-icon").waitFor();
+      assert(await page.locator(".settings-about .settings-label-line").evaluate((line) => line.querySelector("a")!.getBoundingClientRect().left > line.querySelector("svg")!.getBoundingClientRect().right), "the standalone About label stays beside its icon");
+    } finally { await context.close(); }
+  }
+  console.log("PASS Settings icon, reset-only, condition and preview layouts on desktop and mobile");
+}
 
 try {
   await buildDemoApp(app);

@@ -31,14 +31,24 @@ export function workImages(parts: readonly ConversationPart[]): WorkImage[] {
     : part.images.map((image, ordinal) => ({ part, ref: image.ref, mediaType: image.media_type, ordinal })));
 }
 
+/**
+ * The refs the browser keeps once fetched, so a line may fetch their pictures before anything is
+ * opened: Claude's (`<entry uuid>:<block>[:<index>]`), pi's (`pi:`, `pi-prompt:`), Grok's
+ * (`grok-image:<digest of the bytes>`) and Copilot's (`copilot:<digest of the bytes>`) name bytes
+ * that never change, and server/pane-routes.ts serves
+ * them immutable. Codex and OpenCode refs are
+ * served no-store, and an agent not listed here is taken to be. Codex also shows thumbnails
+ * through linePictures, without changing that cache policy.
+ */
 const CACHED_IMAGE_REFS = [/^[0-9a-f-]{8,64}:\d{1,3}(?::\d{1,3})?$/i, /^pi:/, /^pi-prompt:/, /^grok-image:[a-f0-9]{64}$/, /^agy-media:\d+:\d+:[A-Za-z0-9_-]{16}$/];
 
 export function cachedImageRef(ref: string): boolean {
   return CACHED_IMAGE_REFS.some((pattern) => pattern.test(ref));
 }
 
+/** Cached pictures and Codex results stay visible as thumbnails when their tools fold. */
 export function linePictures(parts: readonly ConversationPart[]): WorkImage[] {
-  return workImages(parts).filter((image) => cachedImageRef(image.ref));
+  return workImages(parts).filter((image) => cachedImageRef(image.ref) || CODEX_IMAGE_REF.test(image.ref) || CODEX_TOOL_IMAGE_REF.test(image.ref));
 }
 
 export function lineImages<T>(images: readonly T[], shown = LINE_IMAGES_SHOWN): { hidden: number; shown: readonly T[] } {
