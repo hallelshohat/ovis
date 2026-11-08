@@ -287,12 +287,12 @@ export function codexOutputPicture(value: unknown): { mediaType: string; data: s
   return mediaType === null ? null : { mediaType, data: inline[2]! };
 }
 
-export const CODEX_TOOL_IMAGE_REF = /^codex-tool:([A-Za-z0-9_.\-]{1,128}):(\d{1,3})$/;
+
+export { CODEX_TOOL_IMAGE_REF, CODEX_IMAGE_REF } from "../shared/codex-image-refs.ts";
 
 export function codexOutputPictures(output: unknown): { mediaType: string; data: string }[] {
   return Array.isArray(output) ? output.flatMap((value) => codexOutputPicture(value) ?? []) : [];
 }
-export const CODEX_IMAGE_REF = /^codex-[a-f0-9]{64}$/;
 
 /** Only native user records name attachments; tool output and remote URLs never do. */
 function imageValues(entry: RecordValue): string[] {
