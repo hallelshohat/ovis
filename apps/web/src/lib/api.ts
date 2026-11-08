@@ -1,3 +1,6 @@
+import type { PaneLiveOutputResponse, PaneBackgroundOutput } from "../../../../packages/protocol/protocol.ts";
+import type { BoardTask, BoardActionRequest, BoardActionResult } from "../../../../packages/protocol/board-tasks.ts";
+import type { PanePullRequests } from "../../../../packages/protocol/pull-requests.ts";
 import type { WorktreeRemote } from "../../../../packages/protocol/workspace-lifecycle.ts";
 import { beginSessionMove, currentCodexTarget, namesSession, paneKey, sessionNow } from "./liveSessions.ts";
 import type { SeenFinish, SeenPresentation } from "../../../../packages/protocol/seen.ts";
@@ -422,3 +425,33 @@ export async function changeTelemetry(change: TelemetryChange, options?: { keepa
 export function worktreeRemote(workspaceId: string, machineId = "local"): Promise<WorktreeRemote> {
   return getJson<WorktreeRemote>(`${machinePath(machineId, "worktree/remote")}?workspace_id=${encodeURIComponent(workspaceId)}`);
 }
+
+export async function fetchPaneLiveOutput(paneId: string, since: string | null, machineId = "local"): Promise<PaneLiveOutputResponse["outputs"]> {
+  const query = new URLSearchParams({ pane_id: paneId, since: since ?? "" });
+  return (await withChatReadDeadline((signal) => getJson<PaneLiveOutputResponse>(machinePath(machineId, `pane/live-output?${query.toString()}`), { signal }), chatReadDeadlineMs(machineId))).outputs;
+}
+
+export async function fetchBoardTasks(machineId = "local"): Promise<BoardTask[]> {
+  return (await getJson<{ tasks: BoardTask[] }>(machinePath(machineId, "board/tasks"), { cache: "no-store" })).tasks;
+}
+
+/** POST /api/board/action: the board archives, restores, removes, stops or approves; its own message comes back. */
+export async function boardAction(request: BoardActionRequest, machineId = "local"): Promise<BoardActionResult> {
+  const response = await sendJson(machinePath(machineId, "board/action"), "POST", request);
+  return (await response.json()) as BoardActionResult;
+}
+
+export async function fetchPaneBackgroundOutput(paneId: string, taskId: string, offset: number | null, machineId = "local"): Promise<PaneBackgroundOutput> {
+  const query = new URLSearchParams({ pane_id: paneId, task_id: taskId, ...(offset === null ? {} : { offset: String(offset) }) });
+  return await getJson<PaneBackgroundOutput>(machinePath(machineId, `pane/background-output?${query.toString()}`));
+}
+
+export async function fetchPullRequests(paneId: string, fresh: boolean, machineId = "local"): Promise<PanePullRequests> {
+  return getJson<PanePullRequests>(machinePath(machineId, `pane/pull-requests?pane_id=${encodeURIComponent(paneId)}${fresh ? "&fresh=1" : ""}`));
+}
+
+/** POST /api/pane/pull-requests/merge: squash one of the chat's open PRs; a 409 says what it is now. */
+export async function mergePullRequest(paneId: string, url: string, machineId = "local"): Promise<void> {
+  await sendJson(machinePath(machineId, "pane/pull-requests/merge"), "POST", { pane_id: paneId, url });
+}
+

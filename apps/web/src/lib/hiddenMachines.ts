@@ -5,7 +5,8 @@
 
 import { useEffect, useMemo, useRef, useSyncExternalStore, type RefObject } from "react";
 
-import { orderMachines, useMachineOrder } from "./machineOrder.ts";
+import { useSettings } from "./settings.ts";
+import { orderMachines } from "./machineOrder.ts";
 
 interface HasId { id: string }
 
@@ -69,7 +70,7 @@ export function useShownMachines<T extends HasId>({ machines, selectedMachineRef
   restored: boolean;
 }): T[] {
   const hidden = useHiddenMachines();
-  const order = useMachineOrder();
+  const order = useSettings().settings.machineOrder;
   // the PCs in the order the user gave them on this device (lib/machineOrder.ts)
   const shown = useMemo(() => orderMachines(shownMachines(machines, hidden), order), [machines, hidden, order]);
   const machinesRef = useRef(machines);

@@ -13,8 +13,8 @@ import { Archive, Check, GitMerge, ListChecks, ShieldCheck, Square, Trash2, X, t
 
 import "./BoardTasks.css";
 
-import { boardApproveKind, boardTaskRepo, type BoardActionRequest, type BoardTask } from "../../shared/board-tasks.ts";
-import { ApiError } from "../lib/api.ts";
+import { boardApproveKind, boardTaskRepo, type BoardActionRequest, type BoardTask } from "../../../../packages/protocol/board-tasks.ts";
+import { ApiError } from "@ovis/sdk/host";
 import { useT } from "../lib/i18n.ts";
 import { useMachineApi, useMachineId } from "../lib/machineContext.tsx";
 import { useFocusTrap } from "../lib/useFocusTrap.ts";

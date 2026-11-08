@@ -13,7 +13,7 @@ import type { GalleryImage } from "../lib/imageViewer.ts";
 import { imageMentionTokens, toolGalleryImage, userMessageImages } from "../lib/chatImages.ts";
 import { uploadedImagesChanged, uploadedImagesRevision } from "../lib/uploadedImages.ts";
 import { labelsUpload } from "../lib/imageLabels.ts";
-import { formatWorkElapsed, todoGroups, visibleWorkParts, workFailed, workSummary, type TodoAttempt, type TodoGroup, type ToolPart as ToolPartType } from "../lib/workBlocks.ts";
+import { isCommandTool, formatWorkElapsed, todoGroups, visibleWorkParts, workFailed, workSummary, type TodoAttempt, type TodoGroup, type ToolPart as ToolPartType } from "../lib/workBlocks.ts";
 import { phaseRows, planRows, taskRows, todoRows, type ChecklistRow } from "../lib/checklist.ts";
 import { isTodoTool, parseTodoAnswer, todoCallSummary, todoSnapshot, type TodoItem, type TodoStatus } from "../lib/todos.ts";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
@@ -580,14 +580,14 @@ function OutputCopyButton({ text }: { text: string }) {
   </button>;
 }
 
-function WorkRow({ paneId, part, stateKey, state }: { paneId: string; part: ToolPartType; stateKey: string; state?: TodoAttempt["state"] }) {
+function WorkRow({ paneId, part, stateKey, state, live = false, parts = [], since = null, terminal = false }: { paneId: string; part: ToolPartType; stateKey: string; state?: TodoAttempt["state"]; live?: boolean; parts?: readonly ConversationPart[]; since?: string | null; terminal?: boolean }) {
   const t = useT();
   // a call of the running turn that has not answered: it runs now, as the terminal's spinner says
   const running = live && part.state === "pending";
   // a running command opens on its live output, as the terminal shows it; once it ends it folds
   const watching = running && isCommandTool(part.name);
   const [chosen, setOpen] = useChatRowToggle(stateKey, null);
-  const open = chosen ?? watching;
+  const open = chosen ?? (terminal || part.native === true || watching);
   const focus = useRowFocus<HTMLButtonElement>(stateKey);
   const attempt = state !== undefined;
   const whole = useWholeOutput(part.output_ref);
@@ -607,7 +607,7 @@ function WorkRow({ paneId, part, stateKey, state }: { paneId: string; part: Tool
   const iconKind = useMemo(() => toolIconKind(part.name, part.input), [part.name, part.input]);
   const ToolIcon = TOOL_ICONS[iconKind];
   const diffStats = useMemo(() => toolDiffStats(part), [part.name, part.input, part.edits]);
-  const running = !attempt && part.state === "pending" && !part.error;
+
   const isPathSummary = !narration && (iconKind === "read" || iconKind === "edit" || iconKind === "write") && !summary.includes(" ");
   const hasOutput = output.length > 0 || (clippedEdit && canLoad);
   const unifiedCmd = !attempt && iconKind === "run";
@@ -782,7 +782,7 @@ export function WorkBlockView({ paneId, parts, work, memoryKey, duration, starte
         part.kind === "thinking" ? <ThinkingRow key={`thinking:${at.get(part)}`} stateKey={`thinking:${at.get(part)}`} text={part.text} defaultOpen={expandThinking} />
           : part.kind === "text" ? <div key={`text:${at.get(part)}`} className={`work-narration pt-[var(--space-1)] pb-[var(--space-2)] ${live ? "text-text" : "text-text-dim"}`}><Markdown>{part.text}</Markdown></div>
             : part.kind === "tool" ? groups.has(part) ? <TodoGroupRow key={groups.get(part)!.id} paneId={paneId} group={groups.get(part)!} stateKeyOf={toolKey} />
-              : grouped.has(part) ? null : <WorkRow key={toolKey(part)} stateKey={toolKey(part)} paneId={paneId} part={part} live={live} parts={work.parts} since={since} /> : null)}
+              : grouped.has(part) ? null : <WorkRow key={toolKey(part)} stateKey={toolKey(part)} paneId={paneId} part={part} live={live} parts={work.parts} since={startedAt} terminal={false} /> : null)}
       </div>
     </AnimatedHeight>
   </section>;

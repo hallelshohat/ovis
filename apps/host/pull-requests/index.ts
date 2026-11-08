@@ -4,7 +4,7 @@
  * `gh` in the pane's working directory. Merged and closed PRs never change, so they are read once;
  * open ones and the branch lists are kept OPEN_TTL_MS unless the caller asks for a fresh read.
  */
-import { byAttention, type GhStatus, type PanePullRequests, type PrEvent, type PullRequest } from "../../shared/pull-requests.ts";
+import { byAttention, type GhStatus, type PanePullRequests, type PrEvent, type PullRequest } from "../../../packages/protocol/pull-requests.ts";
 import { bunRun, ghListHead, ghRepo, ghView, GH_TIMEOUT_MS, type Run } from "./gh.ts";
 import { resetSourceCache, type Chat, type ChatSources } from "./sources.ts";
 

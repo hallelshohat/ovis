@@ -1,3 +1,12 @@
+import type { PaneLiveOutputResponse } from "../../../packages/protocol/protocol.ts";
+import { paneTranscript } from "../panes/transcript-paths.ts";
+import { paneConversation } from "../panes/conversation.ts";
+import { paneClaudeTempFolder } from "./file-routes.ts";
+import { claudeRunningOutputs } from "../live-output.ts";
+import { ghMerge, ghView } from "../pull-requests/gh.ts";
+import { forgetPullRequest, panePullRequests, pullRequestDeps } from "../pull-requests/index.ts";
+import { conversationSources, fileChat, PER_CHAT_FILES, type Chat } from "../pull-requests/sources.ts";
+import { canMerge, type PanePullRequests } from "../../../packages/protocol/pull-requests.ts";
 /** The dispatcher in index.ts runs the access gate first. */
 import type { AgentController, AgentStores, PaneInput } from "../core/index.ts";
 import type { AgentRenameRequest, PaneDirection, PaneMoved, PaneResized, PaneSplit, PaneSwapped, PaneZoomed, ReadFormat, ReadSource } from "../../../packages/protocol/protocol.ts";
