@@ -39,7 +39,7 @@ import { learnFromConversation } from "../lib/tabLabels.ts";
 import { PAGE_OVERLAP_ROWS, pageScrollDistance } from "../lib/pageScroll.ts";
 import { dropPendingListScroll, listEndPadded } from "../lib/followScroll.ts";
 import { paneStatus, statusEdgeRead } from "../lib/status.ts";
-import { forgetWaitingBaseline, settleWaitingSends, waitingKey } from "../lib/sentWaiting.ts";
+import { forgetWaitingBaseline, observeNativeWaiting, settleWaitingSends, waitingBaseline, waitingKey } from "../lib/sentWaiting.ts";
 import { SentWaitingList, useWaitingSends } from "./SentWaiting.tsx";
 import { ConversationRefresh } from "../lib/conversationRefresh.ts";
 import { usePageVisible } from "../lib/visibility.ts";
@@ -75,7 +75,7 @@ import { getMemoryCardText, heldCardTextFor, setCardText } from "../lib/cardText
 import { composerDraftKey, composerDrafts } from "../lib/composerDraft.ts";
 import type { ConversationSearchMatch } from "../../shared/conversation-search.ts";
 import { pickAhead, pickedTurn, pickSettled } from "../../shared/conversation-search.ts";
-import type { AgentStatus, CommandOutcome, ConversationMetadata, ConversationResponse, ConversationTurn, InteractivePrompt, PendingMessage } from "../../shared/protocol.ts";
+import type { AgentStatus, CodexDisplay, CommandOutcome, ConversationMetadata, ConversationResponse, ConversationTurn, InteractivePrompt, PendingMessage } from "../../shared/protocol.ts";
 import { chatIsBlank, type ChatRead } from "../lib/greeting.ts";
 import { useT } from "../lib/i18n.ts";
 import { offersRetry, userFailure, type UserFailure } from "../lib/userError.ts";
@@ -426,6 +426,8 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   const [readPresentation, setReadPresentation] = useState<string>();
   const [endPresentation, setEndPresentation] = useState<{ state: ChatState; key: string | undefined } | null>(null);
   const [prompt, setPrompt] = useState<InteractivePrompt | null>(null);
+  const [codexDisplay, setCodexDisplay] = useState<CodexDisplay | null>(null);
+  // the prompt whose answer went out, by its id: its card waits for the next read of the screen
   const [answeredPrompt, setAnsweredPrompt] = useState<string | null>(null);
   const sessionRef = useRef(agentSession);
   sessionRef.current = agentSession;
@@ -600,7 +602,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
     history.current = undefined; setHistoryId(undefined); enteredMoves.current = null; shownAt.current = Date.now();
     pagingAway.current = restoring.current !== null;
     stickToBottom.current = !pagingAway.current;
-    signature.current = ""; setState(EMPTY_STATE); setNewMessages(false); setAway(pagingAway.current); setLoaded(false); setError(null); setErrorStatus(null); setFailures(0); setPrompt(agentStatus === "blocked" ? keptPrompt(lastPrompts.get(paneStorageId(machineId, paneId)), agentSession) : null); setAbandoned(null); setRestored(null); setOutcomes([]); setOutcomesRead(false); setScreenRead(false);
+    signature.current = ""; setState(EMPTY_STATE); setNewMessages(false); setAway(pagingAway.current); setLoaded(false); setError(null); setErrorStatus(null); setFailures(0); setCodexDisplay(null); setPrompt(agentStatus === "blocked" ? keptPrompt(lastPrompts.get(paneStorageId(machineId, paneId)), agentSession) : null); setAbandoned(null); setRestored(null); setOutcomes([]); setOutcomesRead(false); setScreenRead(false);
     dropOlder();
     lastAnswer.current = null;
     setSentOver(null);
@@ -643,7 +645,8 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   useEffect(() => {
     const seen = seenSession.current;
     seenSession.current = { pane: paneId, session: agentSession };
-    if (seen.pane === paneId && seen.session !== agentSession) { setPrompt(null); setPromptPollKey((key) => key + 1); }
+    // and the card it shows is that session's question: it goes, and the screen is read again now
+    if (seen.pane === paneId && seen.session !== agentSession) { setCodexDisplay(null); setPrompt(null); setPromptPollKey((key) => key + 1); }
     if (seen.pane === paneId && seen.session !== agentSession) setPollKey((key) => key + 1);
   }, [paneId, agentSession]);
 
@@ -930,7 +933,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
       if (typed.text.trim() !== "") composerDrafts.restorePending(composerDraftKey(promptKey), typed.text);
     };
     if (promptGone) { lastPrompts.delete(promptKey); keepCardText(null, null); setPrompt(null); }
-    if (!pollPrompt) { setPromptStale(false); failedPromptReads.current = 0; setRestored(null); onSuggestionRef.current?.(paneId, null); onRestoredRef.current?.(paneId, null); return; }
+    if (!pollPrompt) { setCodexDisplay(null); setPromptStale(false); failedPromptReads.current = 0; setRestored(null); onSuggestionRef.current?.(paneId, null); onRestoredRef.current?.(paneId, null); return; }
     if (!visible) return;
     const controller = new AbortController();
     let cancelled = false;
@@ -947,6 +950,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
       const sent = sentKeyRef.current;
       const session = sessionRef.current;
       const lifetime = paneLifetimes.generation(machineId);
+      const baseline = waitingBaseline(waitingKey(machineId, paneId));
       let quick = false;
       try {
         const next = await fetchPanePromptState(paneId, controller.signal);
@@ -962,6 +966,10 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
               reflowRetries -= 1;
               quick = true;
               return;
+            }
+            if (sessionRef.current === session) {
+              setCodexDisplay(next.codex_display ?? null);
+              observeNativeWaiting({ key: waitingKey(machineId, paneId), pending: next.codex_display?.pending_inputs ?? [], baseline });
             }
             keepCardText(next.prompt?.id ?? null, session);
             setPrompt((current) => polledPrompt(current, next.prompt));
@@ -1688,8 +1696,11 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   const retryRead = useCallback(() => { setFailures(0); conversationRefresh.refresh(); }, [conversationRefresh]);
   const footer = <>
       <p className={waitWords === null ? "visually-hidden" : "chat-inline-state"} role="status">{waitWords}</p>
-      {sentWaiting.length > 0 && state.source === "conversation" && <SentWaitingList sends={sentWaiting} paneKey={waitKey} agent={agent}
+      {sentWaiting.length > 0 && <SentWaitingList sends={sentWaiting} paneKey={waitKey} agent={agent}
         resting={workStatus === "idle" || workStatus === "done"} onOpenTerminal={openTerminal} />}
+      {connected && !promptStale && codexDisplay !== null && <div className="chat-codex-status" aria-label={t("Codex status")}>
+        {codexDisplay.status_lines.map((line, index) => <pre key={index}>{line}</pre>)}
+      </div>}
       {error !== null && !waiting && (errorStatus === 401
         ? <p className="chat-inline-state chat-inline-error" role="alert">{t("locked — the token gate is asking again")}</p>
         : <FailureLine action={t("Couldn't load the conversation")} failure={error} onRetry={retryRead} />)}

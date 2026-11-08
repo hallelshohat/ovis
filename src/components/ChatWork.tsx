@@ -470,14 +470,15 @@ function ToolOutputText({ stateKey, output, whole }: { stateKey: string; output:
 
 
 
-function WorkRow({ paneId, part, stateKey, state, live = false, parts = [], since = null }: { paneId: string; part: ToolPartType; stateKey: string; state?: TodoAttempt["state"]; live?: boolean; parts?: readonly ConversationPart[]; since?: string | null }) {
+
+function WorkRow({ paneId, part, stateKey, state, live = false, parts = [], since = null, terminal = false }: { paneId: string; part: ToolPartType; stateKey: string; state?: TodoAttempt["state"]; live?: boolean; parts?: readonly ConversationPart[]; since?: string | null; terminal?: boolean }) {
   const t = useT();
   // a call of the running turn that has not answered: it runs now, as the terminal's spinner says
   const running = live && part.state === "pending";
   // a running command opens on its live output, as the terminal shows it; once it ends it folds
   const watching = running && isCommandTool(part.name);
   const [chosen, setOpen] = useChatRowToggle(stateKey, null);
-  const open = chosen ?? watching;
+  const open = chosen ?? (terminal || part.native === true || watching);
   const focus = useRowFocus<HTMLButtonElement>(stateKey);
   const attempt = state !== undefined;
   const whole = useWholeOutput(part.output_ref);
@@ -601,12 +602,12 @@ export function turnWork(parts: ConversationPart[], rowKey: string): TurnWork {
   };
 }
 
-export function WorkBlockView({ paneId, parts, work, memoryKey, live, waiting, showThinking, expandThinking, foldWork, since }: { paneId: string; parts: ConversationPart[]; work: TurnWork; memoryKey: string; since: string | null; live: boolean; waiting: boolean; showThinking: boolean; expandThinking: boolean; foldWork: boolean }) {
+export function WorkBlockView({ paneId, parts, work, memoryKey, live, waiting, showThinking, expandThinking, foldWork, since, terminal = false }: { paneId: string; parts: ConversationPart[]; work: TurnWork; memoryKey: string; since: string | null; live: boolean; waiting: boolean; showThinking: boolean; expandThinking: boolean; foldWork: boolean; terminal?: boolean }) {
   const t = useT();
   // named by its first part's place in the turn: appended parts never rename it
   const [chosenOpen, setOpen] = useChatRowToggle(memoryKey, null);
   // only the run the agent is in now is open; a run it left reads as the terminal's one folded line
-  const open = chosenOpen ?? workBlockStartsOpen({ live, waiting, last: false }, parts, foldWork);
+  const open = chosenOpen ?? (terminal || workBlockStartsOpen({ live, waiting, last: false }, parts, foldWork));
   // reading or working inside the block is a choice to keep it: the fold at the end of the turn
   // must not take the rows from under the reader's focus or close the row they opened
   const keepOpen = () => { if (chosenOpen === null) setOpen(true); };
@@ -636,10 +637,11 @@ export function WorkBlockView({ paneId, parts, work, memoryKey, live, waiting, s
     {/* the rows open and fold at the block's measured height; folded and settled, they are not drawn */}
     <AnimatedHeight open={open} animateContent={false}>
       <div className="work-block-rows" onFocus={keepOpen} onPointerDown={keepOpen}>{visible.map((part) =>
-        part.kind === "thinking" ? <ThinkingRow key={`thinking:${at.get(part)}`} stateKey={`thinking:${at.get(part)}`} text={part.text} defaultOpen={expandThinking} />
+        part.kind === "thinking" ? <ThinkingRow key={`thinking:${at.get(part)}`} stateKey={`thinking:${at.get(part)}`} text={part.text} defaultOpen={terminal || expandThinking} />
           : part.kind === "text" ? <div key={`text:${at.get(part)}`} className="work-narration"><Markdown>{part.text}</Markdown></div>
+            : part.kind === "notice" ? <pre key={`notice:${at.get(part)}`} className="chat-inline-state chat-native-notice">{part.text}</pre>
             : part.kind === "tool" ? groups.has(part) ? <TodoGroupRow key={groups.get(part)!.id} paneId={paneId} group={groups.get(part)!} stateKeyOf={toolKey} />
-              : grouped.has(part) ? null : <WorkRow key={toolKey(part)} stateKey={toolKey(part)} paneId={paneId} part={part} live={live} parts={work.parts} since={since} /> : null)}
+              : grouped.has(part) ? null : <WorkRow key={toolKey(part)} stateKey={toolKey(part)} paneId={paneId} part={part} live={live} parts={work.parts} since={since} terminal={terminal} /> : null)}
       </div>
     </AnimatedHeight>
   </section>;

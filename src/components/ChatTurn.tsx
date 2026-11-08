@@ -400,7 +400,7 @@ export const Turn = memo(function Turn({ paneId, turn, rowKey, live, waiting, sh
   const notice = turn.parts.find((part): part is Extract<ConversationPart, { kind: "notice" }> => part.kind === "notice");
   // a stop (Esc): a quiet line where the turn stopped, as Claude Code's own terminal draws it
   if (notice?.source === "stopped") return <p className="chat-goal-wait chat-stopped"><span>{t("Stopped|chat")}{time !== null && <> · {time}</>}</span></p>;
-  if (notice !== undefined) {
+  if (notice !== undefined && turn.parts.length === 1 && !notice.native && !turn.native_turn_id) {
     return <ChatDetails memoryKey="notice" className="chat-compact chat-notice">
       <summary><span className="chat-notice-label">{noticeLabel(t, notice)}</span>{time !== null && <> · {time}</>}</summary>
       <pre className="chat-compact-text chat-notice-text">{notice.text}</pre>
@@ -435,6 +435,7 @@ export const Turn = memo(function Turn({ paneId, turn, rowKey, live, waiting, sh
         {text.length > 0 && <UserMessage text={text} skills={userSkills} />}
         <div className="chat-turn-meta">{time}{text.length > 0 && <CopyButton text={text} label={t("Copy message")} onResult={copied} />}</div>
       </div>
+      {turn.input_kind && <p className="chat-input-kind">{t(turn.input_kind === "steering" ? "Steering · current turn" : "Queued · next turn")}</p>}
       {copyError}
       {outcome !== null && <OutcomeChip outcome={outcome} actions={outcomeActions} />}
       {/* the skill this message invoked (omp, omo, pi): the runtime recorded its instructions with it */}
@@ -446,7 +447,7 @@ export const Turn = memo(function Turn({ paneId, turn, rowKey, live, waiting, sh
   const goal = turnGoal(turn.parts);
   const segments = turnSegments(turn.parts);
   const runs = segments.filter((segment): segment is WorkSegment => segment.kind === "work");
-  const duration = live ? null : formatWorkDuration(turn.ts, turn.end_ts ?? null);
+  const duration = live || (turn.native_turn_id && !turn.turn_complete) ? null : formatWorkDuration(turn.ts, turn.end_ts ?? null);
   const work = turnWork(turn.parts, rowKey);
   const drawn = (run: WorkSegment): boolean => visibleWorkParts(run.parts, showThinking).length > 0;
   const names = runNames(runs, work.at, memory?.runs ?? new Map(), drawn, memory?.dormant ?? new Map());
@@ -464,7 +465,7 @@ export const Turn = memo(function Turn({ paneId, turn, rowKey, live, waiting, sh
         ? answerItems(segment.parts, requestDetails).map((item) => item.kind === "text"
           ? <Markdown key={`answer:${work.at.get(item.part)}`} skills={skills} visualizations streaming={item.part === streaming}>{item.part.text}</Markdown>
           : <FailedRequests key={`failed:${work.at.get(item.parts[0]!)}`} at={work.at.get(item.parts[0]!)!} parts={item.parts} followed={work.at.get(item.parts.at(-1)!)! < turn.parts.length - 1} live={live} />)
-        : <WorkBlockView key={names[runs.indexOf(segment)]!} paneId={paneId} parts={segment.parts} work={work} memoryKey={names[runs.indexOf(segment)]!} live={live && last} waiting={waiting && last} showThinking={showThinking} expandThinking={expandThinking} foldWork={foldWork} since={turn.ts} />;
+        : <WorkBlockView key={names[runs.indexOf(segment)]!} paneId={paneId} parts={segment.parts} work={work} memoryKey={names[runs.indexOf(segment)]!} live={live && last} waiting={waiting && last} showThinking={showThinking} expandThinking={expandThinking} foldWork={foldWork} since={turn.ts} terminal={turn.native_turn_id !== undefined || segment.parts.some((part) => "native" in part && part.native)} />;
     })}
     {/* a running turn that has written nothing yet: the head stands where its first run will be */}
     {live && !waiting && segments.length === 0 && <PendingWorkHead title={t("Working…")} since={turn.ts} />}
