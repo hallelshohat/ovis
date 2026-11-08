@@ -3,7 +3,7 @@
  * before the first turn that began after the event, and after the last turn when none did. An event
  * with no known time is left out: it has no place in the story.
  */
-import type { PrEvent, PullRequest } from "../../shared/pull-requests.ts";
+import type { PrEvent, PullRequest } from "../../../../packages/protocol/pull-requests.ts";
 
 export interface PrEventRowData { before: number; key: string; event: PrEvent; pr: PullRequest | null }
 

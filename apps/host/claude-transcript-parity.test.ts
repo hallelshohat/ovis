@@ -1,7 +1,7 @@
 import { expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
-import { parseClaudeTranscript } from "./claude-transcript.ts";
-import { turnSegments } from "../src/lib/workBlocks.ts";
+import { parseClaudeTranscript } from "./agents/claude/claude-transcript.ts";
+import { turnSegments } from "../web/src/lib/workBlocks.ts";
 
 // One real Claude Code 2.1.310 exchange (text redacted): each content block of one API message is
 // its own entry under one message id, and the request blobs, hooks and turn bookkeeping between

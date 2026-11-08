@@ -1,9 +1,8 @@
-import { askedQuestions } from "../../../../packages/protocol/askQuestions.ts";
 import type { ConversationPart, ConversationTurn, GoalWaitSources, OmoTaskResult } from "../../../../packages/protocol/protocol.ts";
 import type { SubagentDetail, TaskNotification } from "./subagent-detail.ts";
 import { skillInvocationPrompt, skillPromptMessage } from "./skill-activity.ts";
 import { trimOutput } from "./tool-output.ts";
-import { toolSummary } from "../shared/tool-summary.ts";
+import { toolSummary } from "../../../../packages/protocol/tool-summary.ts";
 export { toolSummary };
 import { inlineImageType, ompBlobDigest, ompBlobImageType } from "./codex-images.ts";
 import { omoAnswerEntry, type OmoAskState, omoAskUpdates } from "./omo-ask.ts";
