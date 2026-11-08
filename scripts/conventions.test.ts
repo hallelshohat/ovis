@@ -133,7 +133,7 @@ describe("the frontend build", () => {
     // made-up folders: a directory import, a deeper root like a workspace package, and a name that only starts alike
     const folders = ["packages/back", "back", "wire"];
     expect([
-      ["tools/a.ts", "../back"], ["tools/a.ts", "../back/http.ts"], ["build.config.ts", "./back/index.ts"],
+      ["tools/a.ts", "../back"], ["tools/a.ts", "../apps/host/platform/http.ts"], ["build.config.ts", "./back/index.ts"],
       ["tools/a.ts", "../packages/back/index.ts"], ["apps/web/build.ts", "../../packages/back"], ["tools/a.ts", "../wire/core.ts"],
     ].map(([file, specifier]) => reaches(file!, specifier!, folders))).toEqual(["back", "back", "back", "packages/back", "packages/back", "wire"]);
     expect([
@@ -1131,12 +1131,12 @@ describe("agent folders", () => {
     const a = `${AGENTS}/alpha`, b = `${AGENTS}/beta`, common = `${AGENTS}/common`;
     const code: Record<string, string> = {
       [`${a}/reader.ts`]: [
-        'import type { BetaTurn } from "../beta/turns.ts";',
+        'import type { BetaTurn } from "../apps/web/site/demo/turns.ts";',
         'export { betaName } from "../beta/names.js";',
         'export const later = () => import("../beta/late.ts");',
         'import { beta } from "../beta";',
         'import { TABLE } from "../tables.ts";',
-        'import { shared } from "../common/shared.ts";',
+        'import { shared } from "../apps/host/dialogs/shared.ts";',
         'import { own } from "./own.ts";',
         'import { helper } from "../beta/helper.mjs";',
       ].join("\n"),
@@ -1926,7 +1926,7 @@ describe("the top-level folders", () => {
     const code = [
       `const a = "${web}";`,
       `const b = files("${host}/**/*.ts");`,
-      `const c = "../../${shared}/protocol.ts";`,
+      `const c = "../packages/protocol/protocol.ts";`,
       `const d = "{${web},${site}}/**";`,
       `const e = /^(?:${slashed(web)}|${slashed(site)})\\//;`,
       `const f = \`\${repo}/${tui}/x.ts\`;`,

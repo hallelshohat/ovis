@@ -1,3 +1,4 @@
+import { useFlip } from "../lib/flip.ts";
 import { MachineContext } from "../lib/machineContext.tsx";
 import { PrBadge } from "./Sidebar.tsx";
 import { machineOnline, machineSessionEnded } from "../lib/relay/pcSession.ts";

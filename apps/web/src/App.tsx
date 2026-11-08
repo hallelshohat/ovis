@@ -1,3 +1,6 @@
+import { PrSheet } from "./components/PullRequestPanel.tsx";
+import { agentDisplayLabel } from "./lib/compose.ts";
+import { usePullRequestInspector, usePullRequestPrefetch } from "./lib/usePanePullRequests.ts";
 import { RosterContext, useRosterMachines } from "./lib/rosterStore.ts";
 import { cn } from "./components/ui/cn.ts";
 import { PagePcs } from "./components/PagePcs.tsx";
@@ -66,8 +69,7 @@ import { ReorderContext } from "./lib/machineContext.tsx";
 import { pcLoadOn, shownSidebarLists, useSettings } from "./lib/settings.ts";
 import { usePaneLocked } from "./lib/paneLocks.ts";
 import { useHiddenMachines } from "./lib/hiddenMachines.ts";
-import { useHiddenMachines } from "./lib/hiddenMachines.ts";
-import { placeMachine, useOrderedMachines } from "./lib/machineOrder.ts";
+import { useShownMachines } from "./lib/hiddenMachines.ts";
 import { formatKeys, shortcutDisplayKeys, useShortcuts } from "./lib/shortcuts.ts";
 import { useHerdrPrefixKeys } from "./lib/herdrKeys.ts";
 import { useMediaQuery } from "./lib/useMediaQuery.ts";
@@ -587,7 +589,7 @@ export function App() {
   // the PCs this device shows in its sidebar, Agents list and palette (Settings → Devices and PCs); every other
   // use of the roster keeps them all, so a link, an alert or a split still reaches a hidden PC's pane
   // in the PCs' shared order (lib/machineOrder.ts), which Settings and a drag of a PC's header change
-  const { ordered: orderedMachines, shown: sidebarMachines, move: moveMachine } = useOrderedMachines({ machines, order: settings.machineOrder, save: (order) => updateSettings({ machineOrder: order }), selectedMachineRef, selectTargetRef, picks, restored: !linkSelects(initialLink) });
+  const sidebarMachines = useShownMachines({ machines, selectedMachineRef, selectTargetRef, picks, restored: !linkSelects(initialLink) });
   shownMachinesRef.current = sidebarMachines;
   const singlePcLogoutWarning = sidebarMachines.length === 1 ? machineLogoutWarning(selectedMachine) : undefined;
   const pcSwitch = (name: string, className: string): ReactNode => <HeaderPcSwitch name={name} className={className} machines={sidebarMachines} listed={machines} selectedMachineId={selectedMachineId} logoutWarning={singlePcLogoutWarning} onPick={(machineId, paneId) => { if (fapOpenRef.current) closeFapSurface(); if (paneId !== null) activateSlotOf({ machineId, paneId }); selectTarget(machineId, paneId); }} />;
