@@ -2,6 +2,20 @@ import { AGENT_CHROME, codexThreadTitle, folderName, SHELL_PREFIX, shortPathTitl
 
 export { codexThreadTitle, folderName, shortPathTitle, stripPaneChrome };
 
+/** Display a leading task key separately; this text never identifies a task for board actions. */
+export function workspaceRowText({ title, place = "" }: { title: string; place?: string }): { title: string; place: string; key: string | null } {
+  const key = [title, place].map((text) => text.trim().split(/\s+/)[0] ?? "").find(isBoardTaskId);
+  if (!key) return { title, place, key: null };
+  const withoutKey = (text: string): string => {
+    const words = text.trim().split(/\s+/);
+    if (words[0] !== key) return text;
+    while (words[0] === key) words.shift();
+    return words.join(" ");
+  };
+  const name = withoutKey(title);
+  return { title: name || key, place: withoutKey(place), key: name ? key : null };
+}
+
 export function tabTitle(title: string, agent: string | null | undefined): string {
   const rest = shortPathTitle(stripPaneChrome(title, agent));
   const mark = agent ? title.replace(SHELL_PREFIX, "").match(AGENT_CHROME)?.[0] ?? "" : "";

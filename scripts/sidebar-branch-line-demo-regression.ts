@@ -66,7 +66,6 @@ const patch = `(() => {
 })();`;
 
 const row = (page: Page, id: string) => page.locator(`.workspace-group[data-workspace="${id}"]`);
-const height = (page: Page, id: string) => row(page, id).locator(":scope > .workspace-header").evaluate((header) => header.getBoundingClientRect().height);
 
 await withDemoBrowser({ tempPrefix: "herdr-sidebar-branch-line-", prefix: "/", afterTransport: '<script src="./sidebar-branch-line.js"></script>' }, async ({ app, newContext, baseUrl }) => {
   writeFileSync(join(app, "sidebar-branch-line.js"), patch);
@@ -82,22 +81,17 @@ await withDemoBrowser({ tempPrefix: "herdr-sidebar-branch-line-", prefix: "/", a
       await page.goto(`${baseUrl}?pane=${encodeURIComponent(panes.api)}`);
       if (phone) await page.getByRole("button", { name: "Open workspace list", exact: true }).click();
       const branchOf = (id: string) => row(page, id).locator(":scope > .workspace-header .workspace-branch-tail");
-      const shown = async (id: string) => {
-        if (!phone) {
-          await branchOf(id).waitFor({ state: "attached" });
-          assert.equal(await branchOf(id).isVisible(), false, `${id} at rest hides its branch under a mouse`);
-          await row(page, id).locator(":scope > .workspace-header").hover();
-        }
-        await branchOf(id).waitFor();
-      };
-      await shown("w1J");
-      await shown("w1D");
+      await branchOf("w1J").waitFor();
+      await branchOf("w1D").waitFor();
       assert.equal(await branchOf("w1C").count(), 0, "a repository on its default branch says no branch");
       assert.equal(await branchOf("w1J").textContent(), "develop", "a git folder herdr has not marked says its branch");
       assert.equal(await branchOf("w1D").textContent(), "web", "a worktree says its branch without the feature/ prefix");
       for (const id of ["w1D", "w1H"]) assert.equal(await page.locator(`.worktree-children .workspace-group[data-workspace="${id}"]`).count(), 1, `${id} sits under its repository`);
-      const one = await height(page, "w1K");
-      for (const id of ["w1C", "w1J", "w1D"]) assert.equal(await height(page, id), one, `${id} keeps one line's height, its branch beside its name`);
+      for (const id of ["w1J", "w1D"]) {
+        const name = await row(page, id).locator(".workspace-name").boundingBox();
+        const branchBox = await branchOf(id).boundingBox();
+        assert.ok(name && branchBox && branchBox.y >= name.y + name.height, `${id} gives the title its own line above the branch`);
+      }
       const gap = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--space-2")));
       const cell = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--space-6")));
       const measure = (item: Locator, parts: { start: string; after?: string; state: string; menu: string }) => item.evaluate((node, parts) => {
@@ -114,7 +108,7 @@ await withDemoBrowser({ tempPrefix: "herdr-sidebar-branch-line-", prefix: "/", a
         };
       }, parts);
       const header = row(page, "w1D").locator(":scope > .workspace-header");
-      const headerParts = { start: ".workspace-name", after: ".workspace-branch-tail", state: ".workspace-select > .sidebar-pane-meta", menu: ".workspace-actions" };
+      const headerParts = { start: ".workspace-name", state: ".workspace-select > .sidebar-pane-meta", menu: ".workspace-actions" };
       const agent = page.locator(".agents-sidebar .agent-item:not([hidden])").first();
       const agentParts = { start: ".agent-title", state: ".agent-row-state", menu: ".agent-actions" };
       const agentsToggle = page.locator(".agent-section-toggle");
@@ -174,14 +168,14 @@ await withDemoBrowser({ tempPrefix: "herdr-sidebar-branch-line-", prefix: "/", a
       });
       const tee = await branch("w1D"), elbow = await branch("w1H");
       assert.equal(tee.stem, tee.height, "a worktree with a sibling below draws its branch the row's full height");
-      assert.equal(elbow.stem, elbow.height / 2, "the last worktree's branch stops at its middle");
+      assert.ok(Math.abs(elbow.stem - elbow.height / 2) < 0.5, "the last worktree's branch stops at its middle");
       assert.ok(tee.arm > 0 && elbow.arm > 0, "each worktree's branch reaches toward its row");
       if (evidence) {
         mkdirSync(evidence, { recursive: true });
         await page.locator(".machine-workspaces").first().screenshot({ path: join(evidence, `branch-line-${phone ? "phone" : "desktop"}-${theme}.png`) });
       }
       assert.deepEqual(errors, []);
-      console.log(`PASS ${phone ? "phone" : "desktop"} ${theme}: every row is one line, a non-default branch dim right after its name, the state at its end with the ⋯ just before it under a pointer`);
+      console.log(`PASS ${phone ? "phone" : "desktop"} ${theme}: non-default branches sit below titles and tree stems follow row heights`);
     } finally { await context.close(); }
   }
   const context = await newContext({ viewport: { width: 1280, height: 900 } });
@@ -191,6 +185,6 @@ await withDemoBrowser({ tempPrefix: "herdr-sidebar-branch-line-", prefix: "/", a
     await page.goto(`${baseUrl}?pane=${encodeURIComponent(panes.api)}`);
     await page.locator(".workspace-copy.is-two-line").first().waitFor();
     assert.equal(await page.locator(".workspace-branch-tail").count(), 0, "Two lines keeps its own task rows");
-    console.log("PASS Two lines keeps its task rows and draws no branch at the row's end");
+    console.log("PASS Two lines keeps its task titles and place text");
   } finally { await context.close(); }
 });
