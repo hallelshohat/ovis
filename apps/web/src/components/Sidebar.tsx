@@ -814,8 +814,7 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
     // the row says the workspace's name, the one its owner gave it or herdr made from the branch
     const rowTitle = workspace.label;
     const secondaryBranch = linked && branchTitle && workspace.label !== branchTitle && workspace.label !== worktreeLabel(branchTitle) ? branchTitle : null;
-    // the compact rows (the default), as herdr-app's Spaces list: one line, the name without herdr's worktree prefix and
-    // hash, and a branch other than the default one dim at its end, unless it only repeats the name
+    // Compact rows keep the workspace's name without herdr's worktree prefix and hash; a different branch goes below it.
     const compact = !twoLine;
     // only a worktree herdr opened has a name it made: a name the user chose is drawn whole
     const shownTitle = compact && linked ? compactWorktreeName(rowTitle) : rowTitle;
