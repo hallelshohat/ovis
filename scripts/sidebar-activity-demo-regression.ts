@@ -402,7 +402,7 @@ await withDemoBrowser({ tempPrefix: "herdr-sidebar-activity-demo-", afterTranspo
       }
       await workspace.and(page.locator('[data-status="done"]')).waitFor();
       assert.equal(await agent(page, API).locator(".sidebar-status").getAttribute("data-status"), "idle", "Claude's finish is already acknowledged");
-      assert.equal(await page.locator(".tab-strip-item.is-active .tab-strip-dot").getAttribute("data-status"), "done", "the tab agrees that both agents finished");
+      assert.equal((await tabStatuses({ page, mobile })).find((tab) => tab.active)?.status, "done", "the tab agrees that both agents finished");
       const evidence = process.env["UI_EVIDENCE_DIR"];
       if (evidence) {
         mkdirSync(evidence, { recursive: true });
@@ -429,7 +429,7 @@ await withDemoBrowser({ tempPrefix: "herdr-sidebar-activity-demo-", afterTranspo
         await window.sidebarFixture.finish(web, "done", 101);
       }, panes);
       await parent.locator(':scope > .workspace-header .sidebar-status[data-status="working"]').waitFor();
-      assert.equal(await page.locator('.tab-strip-item:not(.is-active) .tab-strip-dot[data-status="working"]').count(), 1,
+      assert.equal((await tabStatuses({ page, mobile })).filter((tab) => !tab.active && tab.status === "working").length, 1,
         "an inactive tab's working agent keeps its workspace working");
       const fold = parent.locator(":scope > .workspace-header .workspace-toggle");
       await fold.click();
@@ -446,10 +446,9 @@ await withDemoBrowser({ tempPrefix: "herdr-sidebar-activity-demo-", afterTranspo
       const split = page.locator(`.pane-frame[data-layout-pane="${panes.web}"]`);
       await split.locator(".terminal-stack.is-chat").waitFor();
       const workspace = page.locator(`.workspace-select[data-pane="${panes.web}"]`);
-      const tabStatus = page.locator(".tab-strip-item.is-active .tab-strip-dot");
       if (mobile) await drawer.tap();
       await workspace.locator('.sidebar-status[data-status="working"]').waitFor();
-      assert.equal(await tabStatus.getAttribute("data-status"), "working", "split tab combines both agents");
+      assert.equal((await tabStatuses({ page, mobile })).find((tab) => tab.active)?.status, "working", "split tab combines both agents");
       if (!mobile) {
         const left = await split.boundingBox();
         const right = await page.locator(`.pane-frame[data-layout-pane="${panes.api}"]`).boundingBox();
@@ -471,7 +470,7 @@ await withDemoBrowser({ tempPrefix: "herdr-sidebar-activity-demo-", afterTranspo
       }, panes);
       if (mobile) await drawer.tap();
       await workspace.locator('.sidebar-status[data-status="working"]').waitFor();
-      assert.equal(await tabStatus.getAttribute("data-status"), "working", "a working sibling wins in either pane order");
+      assert.equal((await tabStatuses({ page, mobile })).find((tab) => tab.active)?.status, "working", "a working sibling wins in either pane order");
       if (mobile) await drawer.tap();
       await agent(page, INFRA).locator(".agent-select").evaluate((button: HTMLElement) => button.click());
       await page.evaluate(async ({ api, web }) => {
@@ -481,7 +480,7 @@ await withDemoBrowser({ tempPrefix: "herdr-sidebar-activity-demo-", afterTranspo
       if (mobile) await drawer.tap();
       await workspace.locator('.sidebar-status[data-status="done"]').waitFor();
       await agent(page, WEB).locator(".agent-select").evaluate((button: HTMLElement) => button.click());
-      await page.locator('.tab-strip-item.is-active .tab-strip-dot[data-status="done"]').waitFor();
+      assert.equal((await tabStatuses({ page, mobile })).find((tab) => tab.active)?.status, "done");
     }, mobile);
     console.log("PASS split workspace and tab stay working in either pane order, including mobile, inactive tabs and collapsed groups; all agents done completes the workspace; palette keeps pane statuses");
   }
