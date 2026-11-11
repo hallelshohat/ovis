@@ -42,7 +42,7 @@ import { watchTouchReorder } from "../lib/touchReorder.ts";
 import { isBackgroundWorkspace, placeBlock, splitBackgroundGroups, workspaceMoves, worktreeGroups as groupWorktrees } from "../lib/workspaceOrder.ts";
 import { worktreeLabel } from "../lib/worktreeName.ts";
 import { lastViewedPane, rememberViewedPane } from "../lib/lastViewedPane.ts";
-import { agentTabName, paneMark, sidebarAgents, workspaceAgentLabels, type SidebarAgent } from "../lib/sidebarAgents.ts";
+import { agentTabName, paneMark, rollupAgentStatus, sidebarAgents, workspaceAgentLabels, type SidebarAgent } from "../lib/sidebarAgents.ts";
 import { shownTabLabels, subscribeTabLabels } from "../lib/tabLabels.ts";
 import { customTabLabel, hasAgentConversationTitle, learnedAgentTitle } from "../lib/tabName.ts";
 import { PANE_DRAG_TYPE, paneDragData } from "../lib/split.ts";
@@ -903,7 +903,7 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
           const away = linked ? undefined : collieOffer({ collie }, workspace, snapshot);
           const opens = panes.find((candidate) => collies.includes(candidate.pane_id))
             ?? (away === selectedPaneId ? undefined : snapshot?.panes.find((candidate) => candidate.pane_id === away)) ?? pane;
-          const groupStatus = online ? rollupStatus(live.map((candidate) => sidebarStatus(machineId, candidate))) : undefined;
+          const groupStatus = online ? rollupAgentStatus({ panes: live, agentRows, statusOf: (candidate) => sidebarStatus(machineId, candidate) }) : undefined;
           const foldedChildDone = collapsed && live.some((candidate) => candidate.workspace_id !== workspace.workspace_id && sidebarStatus(machineId, candidate) === "done");
           // A sibling's unread completion must not mask work in the pane named on this row.
           // Keep blocked, failed, and folded child worktree finishes, as well as normal rollups for other rows.
