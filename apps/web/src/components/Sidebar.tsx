@@ -40,7 +40,7 @@ import { watchTouchReorder } from "../lib/touchReorder.ts";
 import { isBackgroundWorkspace, placeBlock, splitBackgroundGroups, workspaceMoves, worktreeGroups as groupWorktrees } from "../lib/workspaceOrder.ts";
 import { worktreeLabel } from "../lib/worktreeName.ts";
 import { lastViewedPane, rememberViewedPane } from "../lib/lastViewedPane.ts";
-import { agentTabName, paneMark, sidebarAgents, workspaceAgentLabels, type SidebarAgent } from "../lib/sidebarAgents.ts";
+import { agentTabName, paneMark, rollupAgentStatus, sidebarAgents, workspaceAgentLabels, type SidebarAgent } from "../lib/sidebarAgents.ts";
 import { shownTabLabels, subscribeTabLabels } from "../lib/tabLabels.ts";
 import { customTabLabel, hasAgentConversationTitle, learnedAgentTitle } from "../lib/tabName.ts";
 import { PANE_DRAG_TYPE, paneDragData } from "../lib/split.ts";
@@ -887,7 +887,7 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
         >{face}<span className="workspace-toggle-fold absolute inset-0 hidden items-center justify-center group-hover/wh:flex group-focus-visible/wt:flex [@media(hover:none)]:flex [@media(pointer:coarse)]:start-[calc(var(--touch-target)-var(--side-box))]" aria-hidden="true">{collapsed ? <Folder /> : <FolderOpen />}</span></button> : face}
         <RosterPanes machineId={machineId} panes={statusPanes}>{(live) => {
           const pane = store.pane(machineId, initialPane);
-          const groupStatus = online ? rollupStatus(live.map((candidate) => sidebarStatus(machineId, candidate))) : undefined;
+          const groupStatus = online ? rollupAgentStatus({ panes: live, agentRows, statusOf: (candidate) => sidebarStatus(machineId, candidate) }) : undefined;
           const foldedChildDone = collapsed && live.some((candidate) => candidate.workspace_id !== workspace.workspace_id && sidebarStatus(machineId, candidate) === "done");
           // A sibling's unread completion must not mask work in the pane named on this row.
           // Keep blocked, failed, and folded child worktree finishes, as well as normal rollups for other rows.
