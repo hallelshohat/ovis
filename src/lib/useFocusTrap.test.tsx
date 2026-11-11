@@ -5,7 +5,7 @@ import { openPage, type Page } from "./page.fixture.ts";
 import { inFocusTrap, overlayStops, tabTarget, useFocusTrap } from "./useFocusTrap.ts";
 
 describe("a dialog's Tab round and a device waiting for approval over it", () => {
-  const keys = ["HTMLElement", "Element"] as const;
+  const keys = ["HTMLElement", "Element", "NodeFilter"] as const;
   const saved = new Map<string, PropertyDescriptor | undefined>();
   let page: Page;
   let scrolls: Map<Element, number>;
@@ -121,6 +121,24 @@ describe("a dialog's Tab round and a device waiting for approval over it", () =>
     const walked: string[] = [];
     for (const back of [false, false, true, true, true]) { expect(await tab(back)).toBe(true); walked.push(focused()); }
     expect(walked).toEqual(["p2 Approve", "p2 Decline", "p2 Approve", "p2", "p1"]);
+  });
+
+  it("walks diff shadow controls before entering a waiting prompt", async () => {
+    const first = node("button", "expand before");
+    const second = node("button", "expand after");
+    const host = node("div", "diff");
+    const shadow = host.attachShadow({ mode: "open" });
+    shadow.append(first, second);
+    const settings = node("div", "settings", host, node("button", "close"));
+    await open(settings);
+    showPrompts(prompt("p1"));
+    first.focus();
+    expect(await tab()).toBe(true);
+    expect(shadow.activeElement).toBe(second);
+    expect(await tab()).toBe(true);
+    expect(focused()).toBe("close");
+    expect(await tab()).toBe(true);
+    expect(focused()).toBe("p1");
   });
 
   it("keeps Tab in the dialog when no device waits, and when the prompt cannot take the focus", async () => {
