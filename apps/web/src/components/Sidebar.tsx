@@ -39,7 +39,7 @@ import { watchTouchReorder } from "../lib/touchReorder.ts";
 import { isBackgroundWorkspace, placeBlock, splitBackgroundGroups, workspaceMoves, worktreeGroups as groupWorktrees } from "../lib/workspaceOrder.ts";
 import { worktreeLabel } from "../lib/worktreeName.ts";
 import { lastViewedPane, rememberViewedPane } from "../lib/lastViewedPane.ts";
-import { agentTabName, paneMark, sidebarAgents, workspaceAgentLabels, type SidebarAgent } from "../lib/sidebarAgents.ts";
+import { agentTabName, paneMark, rollupAgentStatus, sidebarAgents, workspaceAgentLabels, type SidebarAgent } from "../lib/sidebarAgents.ts";
 import { shownTabLabels, subscribeTabLabels } from "../lib/tabLabels.ts";
 import { customTabLabel, hasAgentConversationTitle, learnedAgentTitle } from "../lib/tabName.ts";
 import { PANE_DRAG_TYPE, paneDragData } from "../lib/split.ts";
@@ -956,7 +956,7 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
           </span>}
           <span className={PANE_META_CLASS}>
             <span className="visually-hidden">{markName(pane)}</span>
-            {online && pane.restore_error ? <RestoreErrorBadge reason={pane.restore_error} /> : <StatusBadge compact status={online ? rollupStatus(live.map((candidate) => sidebarStatus(machineId, candidate))) : undefined} />}
+            {online && pane.restore_error ? <RestoreErrorBadge reason={pane.restore_error} /> : <StatusBadge compact status={online ? rollupAgentStatus({ panes: live, agentRows, statusOf: (candidate) => sidebarStatus(machineId, candidate) }) : undefined} />}
           </span>
         </div>;
         }}</RosterPanes>

@@ -1,3 +1,4 @@
+import { rollupAgentStatus, sidebarAgents } from "../lib/sidebarAgents.ts";
 /** The + opens a shell tab at once, as herdr's own new tab does. */
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { ArrowLeft, ArrowRight, Bot, ChevronDown, Ellipsis, Folder, FolderInput, Pencil, Plus, Terminal, X } from "lucide-react";
@@ -26,7 +27,7 @@ import { usePaneLocked } from "../lib/paneLocks.ts";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
 import { SHEET_QUERY } from "../lib/sheets.ts";
 import { useTabReorder } from "../lib/useTabReorder.ts";
-import { knownStatus, paneStatus, rollupStatus, STATUS_WORD, type KnownStatus } from "../lib/status.ts";
+import { knownStatus, paneStatus, STATUS_WORD, type KnownStatus } from "../lib/status.ts";
 import { StatusMark } from "./StatusMark.tsx";
 import { useSidebarStatus } from "../lib/sidebarActivity.tsx";
 import { RosterPanes, useRosterSnapshot, useRosterStore } from "../lib/rosterStore.ts";
@@ -492,7 +493,8 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, pick
     const opens = paneFor(tab, own);
     return opens?.agent ? opens : own.find((candidate) => candidate.agent);
   };
-  const statusOf = (own: readonly HerdrPane[]): KnownStatus => rollupStatus(own.map((pane) => sidebarStatus(machineId, pane)));
+  const agentRows = sidebarAgents(menuSnapshot);
+  const statusOf = (own: readonly HerdrPane[]): KnownStatus => rollupAgentStatus({ panes: own, agentRows, statusOf: (pane) => sidebarStatus(machineId, pane) });
   const statusMark = (status: KnownStatus, inSheet = false): ReactNode => {
     const classicIdle = inSheet && settings.statusIndicators === "classic" && (status === "idle" || status === "unknown");
     return (
