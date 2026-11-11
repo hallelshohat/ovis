@@ -1000,6 +1000,12 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
         {footer}
       </div>
     </div>}
+    {state.source === "conversation" && loading && <div className="chat-view chat-view-virtual chat-loading-view" aria-hidden="true">
+      <div className="chat-transcript chat-transcript-virtual chat-loading-transcript">
+        <ChatLoadingPlaceholder />
+        <div className="chat-virtual-footer" />
+      </div>
+    </div>}
     {state.source === "conversation" && <ChatMinimap rows={listRows} positions={rowPositions} scroller={scroller} onJump={jumpToTurn} onWheel={minimapWheel} />}
     {jump}
     {/* only a pane this device may send to takes quotes and comments: they go with its next message */}
