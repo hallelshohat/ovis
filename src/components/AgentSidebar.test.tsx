@@ -629,7 +629,7 @@ describe("AgentSidebar fold memory", () => {
       ...machine.snapshot, panes: machine.snapshot.panes.map((pane) => pane.pane_id === paneId ? { ...pane, agent_status: status } : pane),
     } }));
     const since = () => [...rowOf(paneId).querySelectorAll('[class="agent-since"]')].map(label);
-    const section = () => one('[class="agent-section-toggle sidebar-section-label"]');
+    const section = () => one('[class="agent-section-toggle sidebar-section-label section-label"]');
     stored.set("ovis:agent-groups", "true");
     stored.set("ovis:agent-state-folds", "[]");
     jest.useFakeTimers();
