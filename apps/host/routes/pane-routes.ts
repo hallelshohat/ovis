@@ -359,7 +359,7 @@ export async function handlePaneRequest(request: Request, url: URL, pathname: st
     }
   }
 
-  // a chat's pull requests: the links it wrote and the PRs of the branches it ran on (server/pull-requests/)
+  // The space's PRs: board/creation evidence and its current branch (server/pull-requests/).
   if (pathname === "/api/pane/pull-requests" || pathname === "/api/pane/pull-requests/merge") {
     setRequestRoute(pathname);
     const merge = pathname.endsWith("/merge");
@@ -376,7 +376,12 @@ export async function handlePaneRequest(request: Request, url: URL, pathname: st
     }
     if (!paneId) return badRequest("missing_pane_id", "pane_id is required");
     try {
-      const { cwd } = await paneContext(paneId);
+      const { cwd: foregroundCwd, pane } = await paneContext(paneId);
+      const deps = pullRequestDeps();
+      const snapshot = await sessionSnapshot();
+      const checkout = snapshot.workspaces.find((workspace) => workspace.workspace_id === pane.workspace_id)?.worktree?.checkout_path;
+      const paneCwd = pane.cwd ?? foregroundCwd;
+      const cwd = checkout ?? await gitCheckoutOf({ run: deps.run, cwd: paneCwd }) ?? paneCwd;
       // the chat the pane shows now: a transcript file is read itself, a shared store through the chat's pages
       const chat = await paneTranscript(paneId, options.codexHome, undefined, options.devinDbPath, options.opencodeDb, options.hermesHome, options.grokHome).then((found): Chat => {
         if (PER_CHAT_FILES.has(found.source)) return fileChat(found.path);
@@ -387,13 +392,12 @@ export async function handlePaneRequest(request: Request, url: URL, pathname: st
           return { turns: conversation.turns, cursor: conversation.cursor };
         }) };
       }, () => null);
-      const deps = pullRequestDeps();
       const answer = await panePullRequests({ paneId, cwd, chat, fresh: !merge && url.searchParams.get("fresh") === "1" }, deps);
       if (!merge) return jsonResponse(answer satisfies PanePullRequests, 200, { "cache-control": "no-store" });
       const listed = answer.pull_requests.find((pr) => pr.url === target);
       if (!listed) return jsonResponse({ error: { code: "pr_not_in_chat", message: "That pull request is not one of this chat's" } }, 404);
       // what GitHub says now, not what was shown: it may have merged or failed since
-      const now = await ghView(deps.run, cwd, target, listed.own ? listed.repo : null);
+      const now = await ghView({ run: deps.run, cwd, url: target, ownRepo: listed.own ? listed.repo : null });
       // the button's own rule (shared/pull-requests.ts canMerge), on what GitHub says now
       if (now === null || !canMerge(now)) {
         const reason = now === null ? "GitHub did not answer for this pull request"
@@ -401,7 +405,8 @@ export async function handlePaneRequest(request: Request, url: URL, pathname: st
           : now.review === "changes_requested" ? "Changes were requested since"
           : now.checks === "pending" ? "Its checks are running again"
           : "Its checks are failing now";
-        return jsonResponse({ error: { code: "pr_not_mergeable", message: reason }, state: now }, 409);
+        const { author: _author, ...state } = now ?? {};
+        return jsonResponse({ error: { code: "pr_not_mergeable", message: reason }, state: now === null ? null : state }, 409);
       }
       const merged = await ghMerge(deps.run, cwd, target);
       forgetPullRequest(target);
