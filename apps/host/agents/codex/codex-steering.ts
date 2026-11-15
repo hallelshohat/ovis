@@ -88,13 +88,15 @@ export function codexSteeringPending(screen: string, text: string, beforeEnter =
   if (!live || (!beforeEnter && !live.empty)) return false;
   const { rows, composer, status } = live;
   if (status < 0) return false;
-  const panel = rows.slice(status + 1, composer);
+  const start = rows.findIndex((row, index) => index > status && index < composer && row.indent === rows[status]!.indent && /^[•◦]/.test(row.text));
+  if (start < 0) return false;
+  const panel = rows.slice(start, composer);
   const isEntry = (row: { text: string }) => /^↳\s*\S/.test(row.text);
   const first = panel.findIndex(isEntry);
   if (first < 1) return false;
   if (compact(panel.slice(0, first).map((row) => row.text).join("").replace(/^[•◦]\s*/, "")) !== compact(STEERING_HINT)) return false;
   // the steering section ends at the next header: Codex lists end-of-turn and rejected inputs under their own
-  const next = panel.findIndex((row, index) => index > first && /^[•◦]/.test(row.text));
+  const next = panel.findIndex((row, index) => index > first && row.indent < panel[first]!.indent && /^[•◦]/.test(row.text));
   const section = panel.slice(first, next < 0 ? panel.length : next);
   // an entry starts at the arrows' indent; a deeper arrow is the message's own text on a continuation row
   const indent = section[0]!.indent;
@@ -142,6 +144,7 @@ export async function interruptCodexSteering(explicit: boolean, text: string, su
   if (!submitted.working) {
     if (!steer.restart) return;
     // This could be Enter's own new turn or a turn that started before Enter landed. Do not interrupt it.
+    if (await io.accepted?.()) return;
     const current = await io.read();
     if (current.agent !== agent) throw unconfirmed();
     return current.working ? "unconfirmed" : undefined;
@@ -215,3 +218,32 @@ export async function interruptCodexSteering(explicit: boolean, text: string, su
   throw unconfirmed();
 }
 
+=======
+  try {
+    while (now() < deadline) {
+      if (await io.accepted?.()) return;
+      // The caller rechecks live identity, lease, authority and interactive prompts in this read.
+      const current = await io.read();
+      if (current.agent !== agent) throw unconfirmed();
+      if (now() >= deadline) break;
+      // A successful Enter or Escape write is enough to keep its turn gate, not a delivery receipt.
+      if (!current.working) return steer.restart ? "unconfirmed" : undefined;
+      if (steer.pending(current.screen, text)) {
+        if (steer.restart) io.restarting();
+        // the RPC's connect is awaited: by the time herdr is written to, the deadline may have passed
+        await io.press(steer.key, () => now() < deadline);
+        return steer.restart ? "unconfirmed" : undefined;
+      }
+      // A user row in scrollback can belong to an earlier terminal send. It cannot acknowledge Enter.
+      await wait(Math.min(50, deadline - now()));
+    }
+    // agy draws no queued row for a message it took straight away (e.g. its turn ended before the status
+    // said so), and a missed row only leaves it in agy's own queue: Enter went either way, so no resend
+    if (!steer.restart) return;
+    throw unconfirmed();
+  } catch (error) {
+    if (await io.accepted?.()) return;
+    throw error;
+  }
+}
+>>>>>>> .merge_file_uFobwM
