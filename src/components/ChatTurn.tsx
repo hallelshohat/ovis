@@ -18,6 +18,7 @@ import { shouldFoldUserMessage } from "../lib/userMessageFold.ts";
 import { outcomeChip, outcomeCommand, outcomeLabel, outcomeNote, outcomeResultText, type OutcomeState } from "../lib/outcomeChip.ts";
 import { typedTerminalCommand } from "../lib/compose.ts";
 import type { CommandOutcome, ConversationPart, ConversationTurn, OmoTaskResult, SlashCommand } from "../../shared/protocol.ts";
+import { ChatInputKind } from "./SentWaiting.tsx";
 import { TurnTime } from "./TurnTime.tsx";
 import { currentLocale, useT } from "../lib/i18n.ts";
 import { ImageGallery, PendingWorkHead, turnWork, WorkBlockView } from "./ChatWork.tsx";
@@ -435,7 +436,7 @@ export const Turn = memo(function Turn({ paneId, turn, rowKey, live, waiting, sh
         {text.length > 0 && <UserMessage text={text} skills={userSkills} />}
         <div className="chat-turn-meta">{time}{text.length > 0 && <CopyButton text={text} label={t("Copy message")} onResult={copied} />}</div>
       </div>
-      {turn.input_kind && <p className="chat-input-kind">{t(turn.input_kind === "steering" ? "Steering · current turn" : "Queued · next turn")}</p>}
+      {turn.input_kind && <ChatInputKind kind={turn.input_kind} />}
       {copyError}
       {outcome !== null && <OutcomeChip outcome={outcome} actions={outcomeActions} />}
       {/* the skill this message invoked (omp, omo, pi): the runtime recorded its instructions with it */}
