@@ -242,13 +242,7 @@ export async function interruptCodexSteering(explicit: boolean, text: string, su
       // A user row in scrollback can belong to an earlier terminal send. It cannot acknowledge Enter.
       await wait(Math.min(50, deadline - now()));
     }
-    // agy draws no queued row for a message it took straight away (e.g. its turn ended before the status
-    // said so), and a missed row only leaves it in agy's own queue: Enter went either way, so no resend
-    if (!steer.restart) return;
-    throw unconfirmed();
-  } catch (error) {
-    if (await io.accepted?.()) return;
-    throw error;
+    await wait(Math.min(50, deadline - now()));
   }
 }
 >>>>>>> .merge_file_uFobwM
