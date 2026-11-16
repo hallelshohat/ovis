@@ -1,5 +1,6 @@
 import { useContext, useEffect, useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { CircleAlert, Clock, X } from "lucide-react";
+import type { ConversationTurn } from "../../shared/protocol.ts";
 
 import type { ConversationPart } from "../../../../packages/protocol/protocol.ts";
 import { agentDisplayLabel } from "../lib/compose.ts";
@@ -19,6 +20,16 @@ import {
 } from "./chatClasses.ts";
 import { ImageChip } from "./Markdown.tsx";
 import { clearMachineWaitingSends, currentWaitingSends, dismissWaitingSend, expireWaitingSends, markUnanswered, restingSince, subscribeWaitingSends, WAITING_HINT_MS, WAITING_SEND_MS, WAITING_STUCK_MS, waitingKey, type WaitingSend } from "../lib/sentWaiting.ts";
+
+export function ChatInputKind({ kind }: { kind: NonNullable<ConversationTurn["input_kind"]> }) {
+  const t = useT();
+  const labels = {
+    steering: t("Steering · current turn"),
+    queued: t("Queued · next turn"),
+    interrupted: t("Sent after interruption"),
+  } satisfies Record<NonNullable<ConversationTurn["input_kind"]>, string>;
+  return <p className="chat-input-kind">{labels[kind]}</p>;
+}
 
 /**
  * The sends this browser made to a pane that its transcript does not hold yet. A lost connection

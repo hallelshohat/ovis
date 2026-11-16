@@ -39,6 +39,14 @@ test("shows native steering and queue states beside the message", () => {
   expect(textWithoutTags(render(at, [{ ...send, native: "queued" }]))).toContain("Queued · next turn");
 });
 
+test("labels a transcript message sent after interruption without claiming steering", () => {
+  const markup = withEnglish(() => renderToStaticMarkup(createElement(SettingsProvider, {
+    children: createElement(ChatInputKind, { kind: "interrupted" }),
+  })));
+  expect(textWithoutTags(markup)).toBe("Sent after interruption");
+  expect(markup).not.toContain("Steering");
+});
+
 describe("SentWaitingList", () => {
   test("shows only the sent words, with no caption, while the agent is about to take them", () => {
     for (const now of [at, at + WAITING_HINT_MS - 1]) {
