@@ -154,8 +154,9 @@ describe("Settings > Appearance > Agents under workspaces (#773)", () => {
     expect(selected).toEqual([]);
     expect(tree()).toEqual([["api"], ["web", "web:pi"]]);
     expect(selectOf("api").getAttribute("aria-expanded")).toBe("false");
+    // folded, the row keeps the selected agent's place, the active agent's state and a count of what is put away
     expect(rowOf("api").className).toContain("has-selected-agent");
-    expect([...selectOf("api").querySelectorAll("[data-status]")].map((node) => node.getAttribute("data-status"))).toEqual(["blocked"]);
+    expect([...selectOf("api").querySelectorAll("[data-status]")].map((node) => node.getAttribute("data-status"))).toEqual(["working"]);
     expect([...rowOf("api").querySelectorAll('[class="workspace-fold-count"]')].map(text)).toEqual(["+2"]);
     expect(JSON.parse(page.window.localStorage.getItem("ovis:workspace-agents-folded:local")!)).toEqual(["api"]);
     await page.render(null);
