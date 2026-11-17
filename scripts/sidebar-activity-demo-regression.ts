@@ -291,7 +291,7 @@ let url = "";
 async function tabStatuses({ page, mobile }: { page: Page; mobile: boolean }): Promise<Array<{ active: boolean; status: string | null }>> {
   const drawer = page.locator('button[aria-controls="workspace-drawer"]');
   const drawerOpen = mobile && await page.locator(".sidebar.is-open").count() > 0;
-  if (drawerOpen) await drawer.click();
+  if (drawerOpen) await closeDrawer(page);
   if (mobile) {
     await page.locator(".app-header .context-tabs").click();
     await page.locator('.row-sheet-item[data-item^="tab:"]').first().waitFor();
@@ -303,6 +303,17 @@ async function tabStatuses({ page, mobile }: { page: Page; mobile: boolean }): P
   if (mobile) await page.locator(".row-sheet-cancel").click();
   if (drawerOpen) await drawer.click();
   return statuses;
+}
+
+async function closeDrawer(page: Page): Promise<void> {
+  const scrim = page.locator(".scrim.is-open");
+  const outside = await scrim.evaluate((node) => {
+    const rect = node.getBoundingClientRect();
+    return { x: rect.right - 8, y: rect.top + rect.height / 2 };
+  });
+  await page.waitForFunction(({ x, y }) => document.elementFromPoint(x, y)?.matches(".scrim.is-open"), outside);
+  await page.touchscreen.tap(outside.x, outside.y);
+  await page.locator("#workspace-drawer.is-open").waitFor({ state: "detached" });
 }
 
 await withDemoBrowser({ tempPrefix: "herdr-sidebar-activity-demo-", afterTransport: '\n    <script src="./sidebar-fixture.js"></script>' }, async ({ app, browser, baseUrl }) => {
@@ -424,7 +435,7 @@ await withDemoBrowser({ tempPrefix: "herdr-sidebar-activity-demo-", afterTranspo
         mkdirSync(evidence, { recursive: true });
         await page.screenshot({ path: join(evidence, `split-unread-finish-${mobile ? "phone" : "desktop"}.png`), animations: "disabled" });
       }
-      if (mobile) await drawer.tap();
+      if (mobile) await closeDrawer(page);
       await agent(page, WEB).locator(".agent-select").evaluate((button: HTMLElement) => button.click());
       await page.keyboard.press("ControlOrMeta+Shift+J");
       await page.locator(`.pane-frame[data-layout-pane="${panes.web}"] .terminal-stack:not(.is-chat)[data-pane-content]`).waitFor();
@@ -457,7 +468,7 @@ await withDemoBrowser({ tempPrefix: "herdr-sidebar-activity-demo-", afterTranspo
       await fold.click();
 
       await page.evaluate(({ api, web }) => window.sidebarFixture.split(api, web), panes);
-      if (mobile) await drawer.tap();
+      if (mobile) await closeDrawer(page);
       await agent(page, WEB).locator(".agent-select").evaluate((button: HTMLElement) => button.click());
       const split = page.locator(`.pane-frame[data-layout-pane="${panes.web}"]`);
       await split.locator(".terminal-stack.is-chat").waitFor();
@@ -475,7 +486,7 @@ await withDemoBrowser({ tempPrefix: "herdr-sidebar-activity-demo-", afterTranspo
         mkdirSync(evidence, { recursive: true });
         await page.screenshot({ path: join(evidence, `split-status-${mobile ? "phone" : "desktop"}.png`), animations: "disabled" });
       }
-      if (mobile) await drawer.tap();
+      if (mobile) await closeDrawer(page);
       await page.keyboard.press("ControlOrMeta+Shift+K");
       await page.locator(`.palette-pane[data-pane="${panes.web}"] [data-status="working"]`).waitFor();
       await page.locator(`.palette-pane[data-pane="${panes.api}"] [data-status="done"]`).waitFor();
@@ -487,7 +498,7 @@ await withDemoBrowser({ tempPrefix: "herdr-sidebar-activity-demo-", afterTranspo
       if (mobile) await drawer.tap();
       await workspace.locator('.sidebar-status[data-status="working"]').waitFor();
       assert.equal((await tabStatuses({ page, mobile })).find((tab) => tab.active)?.status, "working", "a working sibling wins in either pane order");
-      if (mobile) await drawer.tap();
+      if (mobile) await closeDrawer(page);
       await agent(page, INFRA).locator(".agent-select").evaluate((button: HTMLElement) => button.click());
       await page.evaluate(async ({ api, web }) => {
         await window.sidebarFixture.finish(api, "done", 106);
@@ -806,14 +817,7 @@ await withDemoBrowser({ tempPrefix: "herdr-sidebar-activity-demo-", afterTranspo
         mkdirSync(evidence, { recursive: true });
         await page.screenshot({ path: join(evidence, "finish-drawer-phone.png") });
       }
-      const scrim = page.locator(".scrim.is-open");
-      const outside = await scrim.evaluate((node) => {
-        const rect = node.getBoundingClientRect();
-        return { x: rect.right - 8, y: rect.top + rect.height / 2 };
-      });
-      await page.waitForFunction(({ x, y }) => document.elementFromPoint(x, y)?.matches(".scrim.is-open"), outside);
-      await page.touchscreen.tap(outside.x, outside.y);
-      await page.locator("#workspace-drawer.is-open").waitFor({ state: "detached" });
+      await closeDrawer(page);
       await agent(page, INFRA).locator('.sidebar-status[data-status="idle"]').waitFor({ state: "attached" });
     }, true);
     console.log("PASS a phone drawer covering the selected pane preserves both DONE dots until uncovered");
