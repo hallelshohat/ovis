@@ -1,7 +1,6 @@
 import { nonblank, type SidebarAgent } from "../../../../packages/protocol/agent-roster.ts";
 import type { AgentStatus, HerdrPane, TabInfo } from "../../../../packages/protocol/protocol.ts";
 import { customTabLabel, tabLabel } from "./tabName.ts";
-
 import { paneStatus, rollupStatus, type KnownStatus } from "./status.ts";
 
 export { sidebarAgents, type SidebarAgent } from "../../../../packages/protocol/agent-roster.ts";
