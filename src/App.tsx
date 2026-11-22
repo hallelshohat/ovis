@@ -1495,7 +1495,7 @@ export function App() {
         {webPage !== null && !(viewing !== null && fileDocked) &&
           <WebPanel key={webPage} url={webPage} docked={filePanelAvailable} covered={webDialogCover} onClose={closeWebPage} panelStart={filePanelAvailable ? <FilePanelResizer width={filePanelWidth} onResize={setFilePanelWidth} /> : undefined} />}
         {/* a tab open beside the pane takes the right panel's place: both would squeeze the conversation */}
-        {browserCardsShown && browserSidePanel(false)}
+        {browserCardsShown && !(prs.docked && prs.panelOpen && prs.shown) && browserSidePanel(false)}
         {liveShown && liveTab !== null && <ServerBrowserLive key={`${selectedMachineId}:${liveTab.id}`} machineId={selectedMachineId} pcName={selectedMachineId === "local" ? null : selectedMachine?.name ?? null}
           tab={liveTab} onClose={closeServerTab} panelStart={<FilePanelResizer width={filePanelWidth} onResize={setFilePanelWidth} />} />}
         {browserShown && <BrowserPanel tab={shownBrowserTab} covered={dialogCover || webDialogCover} onOpened={setOpeningTab} onClose={() => setBrowserTab(null)}
@@ -1511,7 +1511,7 @@ export function App() {
           }}
           panelStart={<FilePanelResizer width={filePanelWidth} onResize={setFilePanelWidth} />} />}
         {/* the workbench's inspector: the chat's pull requests beside the pane, where a file or a page is not docked */}
-        {prs.docked && prs.panelOpen && prs.shown && pullRequests && selectedPaneId !== null &&
+        {prs.docked && prs.panelOpen && prs.shown && pullRequests && selectedPaneId !== null && !browserShown && !liveShown &&
           <Inspector id="pull-requests" title={t("Pull requests")} onClose={() => prs.setPanelOpen(false)}>
             <PullRequestPanel data={pullRequests} machineId={selectedMachineId} paneId={selectedPaneId} agentName={agentDisplayLabel(selectedAgent)} />
           </Inspector>}
