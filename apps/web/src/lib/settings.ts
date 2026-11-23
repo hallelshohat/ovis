@@ -441,8 +441,22 @@ const SEPARATE_STORAGE_KEYS: readonly (readonly [keyof Settings, string])[] = [
   ["terminalSecretField", TERMINAL_SECRET_FIELD_STORAGE_KEY],
 ];
 
-/** Phones in portrait or landscape and narrow screens under 769px take compact terminal defaults until the user chooses their own. */
+/** Compact terminal defaults apply on phones and narrow screens. */
 export const MOBILE_TERMINAL_QUERY = "(max-width: 768px), (pointer: coarse) and (max-height: 500px)";
+
+
+const DEFAULT_VIEW_STORAGE_KEY = "ovis:default-view";
+
+function readDefaultView(record: DefaultView): DefaultView {
+  try {
+    const choice = defaultViewSchema.safeParse(window.localStorage.getItem(DEFAULT_VIEW_STORAGE_KEY));
+    if (choice.success) return choice.data;
+  } catch {
+    /* unreadable: use the legacy record */
+  }
+  // Older versions saved Auto on any settings change, so it carries no record of a choice.
+  return record === "auto" ? DEFAULT_SETTINGS.defaultView : record;
+}
 
 function coarsePointer(): boolean {
   return typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches === true;
@@ -516,6 +530,7 @@ export function loadSettings(): Settings {
     ...storedKeyBar(readStorageJson, merged, barInMain),
     keyBarOwnKeys: sanitizeKeyBarItems(readStorageJson(KEY_BAR_OWN_STORAGE_KEY), []),
     keyBarRevision: sanitizeKeyBarRevision(readStorageJson(KEY_BAR_REVISION_STORAGE_KEY)),
+    defaultView: readDefaultView(merged.defaultView),
     enterSends: readEnterSends(merged.enterSends),
     terminalFontSize: readTerminalFontSize(merged.terminalFontSize),
     uiFontFamily: sanitizeFontFamily(readStorageJson(UI_FONT_STORAGE_KEY)),
@@ -618,6 +633,7 @@ function writeSettings(settings: Settings): { saved: boolean; keyBarRevision: nu
     // the earlier key's true would come back under a reset to null
     if (window.localStorage.getItem(LEGACY_TERMINAL_IMAGES_STORAGE_KEY) !== null) window.localStorage.removeItem(LEGACY_TERMINAL_IMAGES_STORAGE_KEY);
     window.localStorage.setItem(ENTER_SENDS_STORAGE_KEY, JSON.stringify(mirrored.enterSends));
+    window.localStorage.setItem(DEFAULT_VIEW_STORAGE_KEY, mirrored.defaultView);
     window.localStorage.setItem(KEY_BAR_STORAGE_KEY, JSON.stringify({ items: mirrored.keyBarItems, custom: mirrored.keyBarCustomItems, history: true, controls: true, send: true, inputLine: true }));
     window.localStorage.setItem(KEY_BAR_SEND_STORAGE_KEY, "true");
     window.localStorage.setItem(KEY_BAR_INPUT_LINE_STORAGE_KEY, "true");
