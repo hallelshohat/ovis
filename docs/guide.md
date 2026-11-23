@@ -505,8 +505,9 @@ terminal title, which an agent may take from your task. **Send a test** checks i
 
 ### Using the app
 
+Agent panes open in Chat by default. Set a different preference in **Settings → Chat → Panes open in**.
+
 On a phone:
-- Agent panes open in the chat.
 - The terminal gets a key bar above the keyboard (Esc, Tab, Ctrl+C, Ctrl, Alt, Shift, Enter, arrows).
   Ctrl, Alt and Shift stay held until tapped again and combine with each other and with letters and
   symbols typed directly; the keyboard button switches to an input line you edit before sending.
