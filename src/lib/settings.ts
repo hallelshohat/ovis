@@ -7,6 +7,7 @@ import type { TelemetrySettings } from "../../shared/telemetry.ts";
 import { MAX_PINS, mirrorPalette, SHARED_SETTING_KEYS, type SharedSettingKey } from "../../shared/preferences.ts";
 import { browserBlockedSites } from "../../shared/browser-policy.ts";
 import { createContext, createElement, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { z } from "zod/mini";
 import { DEFAULT_THEME, terminalColors, themeColor as themeTableColor, type DrawnTheme, type ThemeId } from "./themes.ts";
 import { bootRows, drawnTheme, NO_CUSTOM_THEMES, sanitizeCustomThemes, type CustomThemes } from "./customThemes.ts";
 import { LANGUAGE_SETTINGS, LOCALE_TAGS, resolveLanguage, setCurrentLanguage, type Language, type LanguageSetting } from "./i18n.ts";
@@ -55,7 +56,8 @@ function legacyDictationLanguage(language: DictationLanguage): TelemetrySettings
   return language === "es-419" ? "auto" : language;
 }
 
-export type DefaultView = "auto" | "chat" | "terminal";
+const defaultViewSchema = z.enum(["auto", "chat", "terminal"]);
+export type DefaultView = z.infer<typeof defaultViewSchema>;
 export interface FileFontBase { size: number; chat: number; ui: number }
 import { sanitizeShortcutOverrides, type ShortcutOverrides } from "./shortcutBindings.ts";
 import type { StatusIndicators } from "./status.ts";
@@ -479,7 +481,7 @@ export const DEFAULT_SETTINGS: Settings = {
   showUsage: false,
   usageCount: "left",
   usageGlance: "session",
-  defaultView: "auto",
+  defaultView: "chat",
   usageOrder: [],
   usageHidden: [],
   voiceInput: "off",
@@ -719,7 +721,7 @@ export function sanitizeSettings(raw: unknown): Settings {
     showUsage: typeof record["showUsage"] === "boolean" ? record["showUsage"] : DEFAULT_SETTINGS.showUsage,
     usageCount: record["usageCount"] === "used" || record["usageCount"] === "left" ? record["usageCount"] : DEFAULT_SETTINGS.usageCount,
     usageGlance: record["usageGlance"] === "week" || record["usageGlance"] === "session" ? record["usageGlance"] : DEFAULT_SETTINGS.usageGlance,
-    defaultView: record["defaultView"] === "chat" || record["defaultView"] === "terminal" || record["defaultView"] === "auto" ? record["defaultView"] : DEFAULT_SETTINGS.defaultView,
+    defaultView: defaultViewSchema.safeParse(record["defaultView"]).data ?? DEFAULT_SETTINGS.defaultView,
     usageOrder: usageKeys(record["usageOrder"]),
     usageHidden: usageKeys(record["usageHidden"]),
     machineOrder: machineIds(record["machineOrder"]),
@@ -925,6 +927,19 @@ const SEPARATE_STORAGE_KEYS: readonly (readonly [keyof Settings, string])[] = [
   ["terminalSecretField", TERMINAL_SECRET_FIELD_STORAGE_KEY],
 ];
 
+const DEFAULT_VIEW_STORAGE_KEY = "ovis:default-view";
+
+function readDefaultView(record: DefaultView): DefaultView {
+  try {
+    const choice = defaultViewSchema.safeParse(window.localStorage.getItem(DEFAULT_VIEW_STORAGE_KEY));
+    if (choice.success) return choice.data;
+  } catch {
+    /* unreadable: use the legacy record */
+  }
+  // Older versions saved Auto on any settings change, so it carries no record of a choice.
+  return record === "auto" ? DEFAULT_SETTINGS.defaultView : record;
+}
+
 function coarsePointer(): boolean {
   return typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches === true;
 }
@@ -962,6 +977,7 @@ export function loadSettings(): Settings {
   });
   return {
     ...merged,
+    defaultView: readDefaultView(merged.defaultView),
     ...readKeyBar(merged, barInMain),
     enterSends: readEnterSends(merged.enterSends),
     uiFontFamily: sanitizeFontFamily(readStorageJson(UI_FONT_STORAGE_KEY)),
@@ -1022,6 +1038,7 @@ export function saveSettings(settings: Settings): boolean {
     // the earlier key's true would come back under a reset to null
     if (window.localStorage.getItem(LEGACY_TERMINAL_IMAGES_STORAGE_KEY) !== null) window.localStorage.removeItem(LEGACY_TERMINAL_IMAGES_STORAGE_KEY);
     window.localStorage.setItem(ENTER_SENDS_STORAGE_KEY, JSON.stringify(mirrored.enterSends));
+    window.localStorage.setItem(DEFAULT_VIEW_STORAGE_KEY, mirrored.defaultView);
     window.localStorage.setItem(KEY_BAR_STORAGE_KEY, JSON.stringify({ items: mirrored.keyBarItems, custom: mirrored.keyBarCustomItems, history: true, controls: true }));
     main["keyBarItems"] = plainKeyBarItems(mirrored.keyBarItems);
     delete main["keyBarCustomItems"];
