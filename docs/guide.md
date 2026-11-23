@@ -556,6 +556,8 @@ terminal title, which an agent may take from your task. **Send a test** checks i
 
 ### Using the app
 
+Agent panes open in Chat by default. Set a different preference in **Settings → Chat → Panes open in**.
+
 On a phone:
 - Agent panes open in the chat.
 - The terminal's default **Lean** key bar puts **Input line** beside Esc. Tap it to edit a draft
