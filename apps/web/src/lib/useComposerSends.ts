@@ -82,7 +82,8 @@ export function useComposerSends(deps: ComposerSendsDeps) {
     };
   }, [answering, answerPending, paneId, pendingAnswer, sendAnswer, setPendingAnswer]);
 
-  const sendNowRef = useRef<(id: string) => Promise<void>>(async () => {});
+  // A steering receipt can arrive after a render, so use the latest Send now guards.
+  const sendNowRef = useRef<(request: { id: string; autoSteer: boolean }) => Promise<void>>(async () => {});
 
   const composerSend = useCallback(
     // `hold`: Alt+Enter, kept in the queued list for its Send now alone, whatever automatic sending or the agent's state says
@@ -181,14 +182,14 @@ export function useComposerSends(deps: ComposerSendsDeps) {
     [agent, agentStatus, codexTarget, claudeTarget, answering, answerPending, heldByOpenQueue, sendAnswer, submitComposerMessage, queueStore, machineId, settings.autoSendQueued, noteSent, inputAtRest, stillOpenNote],
   );
 
-  const actOnPending = useCallback(async (id: string, action: "steer" | "discard" | "edit" | "dismiss"): Promise<void> => {
+  const actOnPending = useCallback(async (id: string, action: "steer" | "discard" | "edit" | "dismiss", autoSteer = false): Promise<void> => {
     const perform = async (): Promise<void> => {
       const owner = queueOwner, pane = paneId;
       const socket = socketRef.current, scope = pendingScopeRef.current;
       if (owner === null || pane === null || paneRef.current !== pane) return;
       pendingMessages.refresh(owner);
       const message = pendingMessages.read(owner).find((item) => item.id === id);
-      if (!message || message.state === "sending") return;
+      if (!message || message.state === "sending" || (autoSteer && !message.serverOwned)) return;
       // The X on an uncertain row dismisses only that copy, even offline, and never
       // turns into a queue discard if a later publish changed the row to queued/held.
       const dismiss = action === "dismiss" || action === "discard" && message.state === "uncertain";
@@ -237,7 +238,7 @@ export function useComposerSends(deps: ComposerSendsDeps) {
           try {
             const generation = message.resendGeneration ?? 0;
             const result = action === "steer"
-              ? socket?.pendingAction(pane, id, "steer", generation, false, () => {
+              ? socket?.pendingAction(pane, id, "steer", generation, false, autoSteer, () => {
                 if (paneRef.current === pane && socketRef.current === socket) dropSecondEscape();
               })
               : socket?.pendingAction(pane, id, "discard", generation, action === "edit");
@@ -305,7 +306,7 @@ export function useComposerSends(deps: ComposerSendsDeps) {
     else await perform();
   }, [agent, claudeTarget, answering, dropSecondEscape, ended, heldByOpenQueue, machineId, paneId, queueOwner, submitComposerMessage, submitRetention, noteSent, stillOpenNote]);
 
-  sendNowRef.current = (id) => actOnPending(id, "steer");
+  sendNowRef.current = ({ id, autoSteer }) => actOnPending(id, "steer", autoSteer);
 
   return { composerSend, actOnPending, waitingAnswer };
 }
