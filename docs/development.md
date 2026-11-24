@@ -3,6 +3,8 @@
 Setup and the checks are in [CONTRIBUTING.md](../CONTRIBUTING.md). This file holds how a release is cut,
 the settings made once outside the repository, and the rules for changing a stored format.
 
+Run `bun scripts/sidebar-tokens-demo-regression.ts` to check agent-row tokens and the workspace board state under a space's name, including tone, layout and live updates.
+
 ## Releasing
 
 On the maintainer's PC, `pr-merge --freeze "X.Y.Z release" <release PR>` holds other merges until the

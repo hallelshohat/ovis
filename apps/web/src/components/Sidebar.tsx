@@ -937,6 +937,7 @@ export function Sidebar({ snapshot, online, selectedPaneId, actions, watching = 
           </button>
         </div>
       </div>
+      <WorkspaceTokens workspace={workspace} />
       <PrBadge workspace={workspace} />
       {inlineError?.workspaceId === workspace.workspace_id && <p className={INLINE_ERROR_CLASS} role="alert">{inlineError.message}{inlineError.detail !== null && <><br /><code>{inlineError.detail}</code></>}</p>}
       {/* the worktrees drawn under it go on from the same branch: the last agent is a tee, not an elbow */}
