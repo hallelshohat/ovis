@@ -928,7 +928,7 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
       const lease = item.lease ?? pendingLease(by, item.paneId);
       reply = await dispatchPendingText(by, item.paneId, item.message.text, lease, item.identity,
         automatic, arrivedAt, (working) => pending.committing(item, working), item.message.request_id, item.message.agent_only === true, false,
-        { withdrawn: () => withdrawn.has(item), waiting: (waits) => pending.sendingWaitsFor(item, waits ? "omp_starting" : undefined), started: (task) => pendingFrames.tasks.dispatched(item.message.id, task) }, item);
+        { withdrawn: () => withdrawn.has(item), waiting: (waits) => pending.sendingWaitsFor(item, waits ? "omp_starting" : undefined), started: (task) => pendingFrames.tasks.dispatched(item.message.id, task), autoSteer }, item);
     } catch (error) {
       reply = { ok: false, ...pendingFault(error, options.herdrFailure) };
     }
@@ -982,7 +982,7 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
       if (cardWaiting(paneId)) return;
       if (!pending.claim(item, true)) return;
       dispatched = true;
-      await dispatchPending(item, true, arrivedAt, by);
+      await dispatchPending({ item, automatic: true, arrivedAt, by });
       takenWithPane(item, arrivedAt);
     }).catch((error) => console.warn("pending message:", pendingFault(error, options.herdrFailure).code)).finally(() => {
       pendingDrains.delete(paneId);
