@@ -165,6 +165,9 @@ const AFTER_TRANSPORT = `\n    <script>(() => { const Socket = window.WebSocket;
       const send = socket.send.bind(socket);
       socket.send = (raw) => {
         const frame = JSON.parse(raw);
+        if (window.fitCase.legacyQueue && frame.type === "submit" && frame.delivery === "hold") {
+          raw = JSON.stringify({ ...frame, delivery: "queue" });
+        }
         if (frame.type === "submit") window.fitSubmitCount = (window.fitSubmitCount ?? 0) + 1;
         if (!window.fitHoldSend || frame.type !== "submit") return send(raw);
         window.fitReply = (ok) => socket.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({
