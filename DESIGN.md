@@ -4171,11 +4171,14 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   the ordinary cadence without a lens switch; rejected history stays hidden meanwhile. This
   follows T3 Code's separation of [transport health and data freshness](https://github.com/pingdotgg/t3code/blob/main/docs/internals/connection-runtime.md):
   an open socket alone does not prove the conversation is current. No code or new controls are borrowed.
-  A `conversation_read_pending` response is still loading, not a failure: initial reads keep the
-  placeholder; an open chat keeps its transcript, reading position and editable draft, with
-  `Loading conversation…` in the same status region. The existing serial refresh lane retries at
-  its one-second bound without a click. Pending turns do not prove a finish, an empty conversation
-  or a sent-message receipt; a rejected history still clears them. Leaving Chat stops the retries.
+  A `conversation_read_pending` response keeps the initial placeholder and
+  `Loading conversation…` in the status region. An open chat keeps its transcript, reading position
+  and editable draft. The serial refresh lane retries automatically at its one-second bound.
+  After 15 seconds on the local PC or 30 seconds on another PC, the existing failure line shows
+  Try again and the PC's reason under Details. A successful refresh clears the message.
+  Pending reads cannot confirm a finish, an empty conversation or a sent-message receipt. Leaving
+  Chat stops the retries and clears the deadline. This uses Ovis's existing failure line so the
+  retry stays beside the affected timeline and the composer stays in place.
   Codex tool recovery indexes native commands and possible quotations once per history prefix,
   retaining byte ranges and quotation command prefixes instead of large outputs. Ordinary test
   summaries do not select every historical output. Candidate ranges in the same file share handles

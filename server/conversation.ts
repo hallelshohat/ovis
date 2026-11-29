@@ -2304,6 +2304,8 @@ async function bottomViewport(paneId: string): Promise<string> {
   return after?.offset_from_bottom === 0 && after.max_offset_from_bottom === before.max_offset_from_bottom ? text : "";
 }
 
+const CODEX_SESSION_UNVERIFIED = "Ovis could not verify which Codex session this pane is showing.";
+
 /** Read-only, same-user files only. The notes hc typed into the pane read as notices (withHcNotes). */
 export async function paneConversation(...args: Parameters<typeof readPaneConversation>): Promise<RecognizedConversation> {
   const conversation = await readPaneConversation(...args);
@@ -2380,7 +2382,7 @@ async function readPaneConversation(paneId: string, codexHome?: string, page: Co
       // A missing binding can recover on the next lookup; only the proven fresh session above is empty.
       if (pane.agent === "codex" && (error.message === "no_session_path" || error.message === "no_session_id")) {
         if (page.before !== undefined || page.since !== undefined || page.from !== undefined) throw new HistoryChanged();
-        throw new ConversationReadPending();
+        throw new ConversationReadPending(CODEX_SESSION_UNVERIFIED);
       }
       if (pane.agent === "agy" && error.message === "no_session_path" && page.before === undefined && page.since === undefined && page.from === undefined && pane.agent_status !== "working" && pane.agent_status !== "blocked") {
         // the model comes from the frame proven to be the unused start screen, not a later read
@@ -2555,7 +2557,7 @@ async function readPaneConversation(paneId: string, codexHome?: string, page: Co
       if (error instanceof ConversationNotStarted) return await onNotStarted(error);
       // Tool output may change during the read; an unproved Codex recheck is not an empty chat.
       if (resolved.source === "codex-transcript" && page.before === undefined
-        && error instanceof ConversationUnavailable && error.message === "no_session_path") throw new ConversationReadPending();
+        && error instanceof ConversationUnavailable && error.message === "no_session_path") throw new ConversationReadPending(CODEX_SESSION_UNVERIFIED);
       throw error;
     }
     if (fresh.source !== transcript.source || fresh.path !== transcript.path || !live()) throw new ConversationUnavailable("no_session_id");

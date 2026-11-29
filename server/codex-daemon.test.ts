@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { CatalogPane } from "./catalog-sources.ts";
 import { mergeCatalogSources } from "./catalog-sources.ts";
-import { closeCodexDaemonSources, createCodexDaemonSource, DaemonConnection, paneDaemonHome } from "./codex-daemon.ts";
+import { closeCodexDaemonSources, createCodexDaemonSource, DaemonConnection, paneDaemonHome, unmaterializedCodexThreads } from "./codex-daemon.ts";
 import { processEnviron } from "./omo.ts";
 
 const cleanups: (() => void)[] = [];
@@ -29,7 +29,10 @@ interface Fake {
   changed(): void;
 }
 
-function fakeDaemon(options: { userAgent?: string; refuse?: boolean; skills?: unknown[]; entries?: unknown[]; hold?: boolean; holdInit?: boolean; refuseFirst?: boolean; byCwd?: Record<string, unknown[]>; at?: string; home?: string } = {}): Fake {
+
+function fakeDaemon(options: { userAgent?: string; refuse?: boolean; skills?: unknown[]; entries?: unknown[]; hold?: boolean; holdInit?: boolean; refuseFirst?: boolean; byCwd?: Record<string, unknown[]>; at?: string; home?: string;
+  threadReply?: (method: "thread/read" | "thread/turns/list") => { result: unknown } | { error: { code: number; message: string } } | undefined;
+} = {}): Fake {
   const home = options.home ?? mkdtempSync(join(tmpdir(), "codex-daemon-"));
   if (options.home === undefined) cleanups.push(() => rmSync(home, { recursive: true, force: true }));
   mkdirSync(join(home, "app-server-control"), { recursive: true });
@@ -59,6 +62,10 @@ function fakeDaemon(options: { userAgent?: string; refuse?: boolean; skills?: un
         if (message.method === "initialize") {
           const reply = () => socket.send(JSON.stringify({ id: message.id, result: { userAgent: options.userAgent ?? "codex_cli_rs/0.163.0 (Linux)" } }));
           if (options.holdInit) heldInit.push(reply); else reply();
+        }
+        else if (message.method === "thread/read" || message.method === "thread/turns/list") {
+          const reply = options.threadReply?.(message.method);
+          if (reply !== undefined) socket.send(JSON.stringify({ id: message.id, ...reply }));
         }
         else if (options.refuse) socket.send(JSON.stringify({ id: message.id, error: { code: -32600, message: "requires experimentalApi" } }));
         else if (options.refuseFirst && methods.filter((method) => method === "skills/list").length === 1) {
@@ -109,6 +116,47 @@ const source = (home: string, warnings: string[] = []) => {
   return provider;
 };
 const ask = (provider: ReturnType<typeof source>, cwd = "/w") => provider.rows(pane, cwd, new AbortController().signal);
+
+describe("Codex daemon writer proof", () => {
+  const threadId = "01a16b22-7e1f-7072-8897-d5e46a0d5ffa";
+  const message = `thread ${threadId} is not materialized yet; thread/turns/list is unavailable before first user message`;
+
+  it("only checks bounded read-only metadata and history for the exact idle thread", async () => {
+    const home = realpathSync(temp("codex-writer-proof-"));
+    const path = join(home, "sessions", `rollout-2026-11-29T00-00-00-${threadId}.jsonl`);
+    const thread = { id: threadId, status: { type: "idle" }, path, ephemeral: false, preview: "" };
+    let error = { code: -32600, message };
+    const peer = fakeDaemon({ home, threadReply: (method) => method === "thread/read" ? { result: { thread } } : { error } });
+    const ask = () => unmaterializedCodexThreads({ home, threadIds: [threadId] });
+
+    expect(await ask()).toEqual(new Set([threadId]));
+    expect(peer.methods).toEqual(["initialize", "initialized", "thread/read", "thread/turns/list"]);
+    expect(peer.params.slice(-2)).toEqual([{ threadId, includeTurns: false }, { threadId, limit: 1 }]);
+    thread.status.type = "active";
+    expect(await ask()).toEqual(new Set());
+    thread.status.type = "idle";
+    thread.id = "different-thread";
+    expect(await ask()).toEqual(new Set());
+    thread.id = threadId;
+    error = { code: -32600, message: "thread not loaded" };
+    expect(await ask()).toEqual(new Set());
+    error = { code: -32603, message };
+    expect(await ask()).toEqual(new Set());
+    error = { code: -32600, message };
+    mkdirSync(join(home, "sessions"));
+    writeFileSync(path, "present");
+    expect(await ask()).toEqual(new Set());
+    expect(await unmaterializedCodexThreads({ home: temp("codex-writer-no-daemon-"), threadIds: [threadId] })).toEqual(new Set());
+  });
+
+  it("closes an unanswered proof connection after one batch deadline", async () => {
+    const peer = fakeDaemon({ threadReply: () => undefined });
+    const proof = unmaterializedCodexThreads({ home: peer.home, threadIds: [threadId] });
+    expect(await proof).toEqual(new Set());
+    expect(peer.methods).toEqual(["initialize", "initialized", "thread/read"]);
+    await until(() => peer.connections.closed === peer.connections.opened);
+  });
+});
 
 describe("codex daemon skills", () => {
   it("asks each Codex home's own daemon, and closes every home's connection on stop", async () => {
