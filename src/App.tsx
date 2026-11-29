@@ -1,4 +1,4 @@
-import { chatStore, isChatPreview } from "./chat/runtime.ts";
+import { chatStore, usesNewChat } from "./chat/runtime.ts";
 import { type CSSProperties, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Bell, ChevronDown, ChevronLeft, Eye, Plus, CircleHelp, Ellipsis, FolderOpen, Inbox, Link, Menu, MessageCircle, MessageSquare, PanelLeft, PanelsTopLeft, Search, Settings as SettingsGlyph, SquareTerminal, Target, TextSearch, X } from "lucide-react";
 import { agentDisplayLabel } from "./lib/compose.ts";
@@ -503,12 +503,12 @@ export function App() {
   useScreenWakeLock(settings.keepScreenOn && locked === false && selectedPane !== null && !inbox.shown);
   const { selectedWorkspace, presentedPaneId } = useSelectedLayout({ selectedPane, snapshot, drawerOpen: drawerOpen || inbox.shown, selectedMachineId, selectedPaneId, setSelectedPaneId, setAutoSelected });
   useEffect(() => {
-    if (!isChatPreview() || !snapshot || !selectedWorkspace) return;
+    if (!usesNewChat({ agent: selectedPane?.agent ?? null }) || !snapshot || !selectedWorkspace) return;
     const index = snapshot.workspaces.findIndex((space) => space.workspace_id === selectedWorkspace.workspace_id);
     const adjacent = [snapshot.workspaces[index + 1], snapshot.workspaces[index - 1]].flatMap((space) => {
       if (!space) return [];
       const agent = snapshot.agents.find((entry) => entry.workspace_id === space.workspace_id);
-      if (!agent) return [];
+      if (!agent || !usesNewChat({ agent: agent.agent ?? null })) return [];
       return [{ machineId: selectedMachineId, workspaceId: space.workspace_id, paneId: typeof space.tokens?.["board"] === "string" ? undefined : agent.pane_id }];
     });
     let active = true;
@@ -521,7 +521,7 @@ export function App() {
       })();
     }, 250);
     return () => { active = false; clearTimeout(timer); };
-  }, [selectedMachineId, selectedWorkspace?.workspace_id, snapshot]);
+  }, [selectedMachineId, selectedPane?.agent, selectedWorkspace?.workspace_id, snapshot]);
   // the selected pane has a tab strip to rename in: its pane and workspace are in the roster
   const tabStripMounted = selectedPane !== null && selectedWorkspace !== null;
   const targetHerdr = selectedMachineId === "local" ? health?.herdr : selectedMachine?.herdr;

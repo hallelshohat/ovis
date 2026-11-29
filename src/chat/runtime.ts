@@ -4,6 +4,8 @@ import { chatTransport } from "./transport.ts";
 
 export const chatStore = createChatStore(chatTransport);
 
-export function isChatPreview(): boolean {
-  return new URLSearchParams(pageSearch()).get("chat") === "next";
+export function usesNewChat({ agent, search = pageSearch() }: { agent: string | null; search?: string }): boolean {
+  const choice = new URLSearchParams(search).get("chat");
+  if (choice === "classic") return false;
+  return choice === "next" || agent === "claude" || agent === "codex";
 }

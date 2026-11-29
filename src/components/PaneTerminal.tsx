@@ -1,4 +1,4 @@
-import { isChatPreview } from "../chat/runtime.ts";
+import { usesNewChat } from "../chat/runtime.ts";
 import { createChatActions } from "../chat/actions.ts";
 import { lazy, Suspense, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { fontSettled } from "../lib/fontFamily.ts";
@@ -271,7 +271,7 @@ export function PaneTerminal({
   // included). chatView: the chat covers the grid; everything that sizes, focuses or types into the
   // grid follows it, so a peek shows and drives the grid as the terminal lens does
   const { chatMounted, gridCovered: chatView } = paneLensFlags(view, peek);
-  const nextChat = chatMounted && workspaceId !== null && isChatPreview();
+  const nextChat = chatMounted && workspaceId !== null && usesNewChat({ agent });
   const chatMountedRef = useRef(chatMounted); chatMountedRef.current = chatMounted;
   const [findOpen, setFindOpen] = useState(false);
   const [terminal, setTerminal] = useState<Terminal | null>(null);
