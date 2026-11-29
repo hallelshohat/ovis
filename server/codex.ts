@@ -2673,19 +2673,8 @@ async function loadedRollouts({ home, paneId }: { home: string; paneId: string }
     opened.settled();
     const indexed = new Set(rows.map((row) => row.id.toLowerCase()));
     if (indexed.size !== ids.size) {
-      const { list } = await codexProcessesOf(paneId);
+      if (!await unindexedWritersSettled({ home, paneId, ids, indexed })) return null;
       opened.settled();
-      if (list.length === 0) return null;
-      const paneProcesses = new Set(list.map(({ pid }) => pid));
-      for (const [id, { owners, loadedAt }] of ids) {
-        if (indexed.has(id)) continue;
-        if ([...owners].some((pid) => {
-          if (paneProcesses.has(pid)) return true;
-          const started = processStartedAt(pid);
-          return started === null || started > loadedAt || !standaloneCodex(unixProcessArgv(pid))
-            || processStartedAt(pid) !== started;
-        })) return null;
-      }
     }
     for (const row of rows) {
       const path = storeRolloutPath(row.rollout_path, home);
@@ -2705,6 +2694,37 @@ async function loadedRollouts({ home, paneId }: { home: string; paneId: string }
     return loaded;
   } catch { return null; }
   finally { db?.close(); }
+}
+
+async function unindexedWritersSettled({ home, paneId, ids, indexed }: {
+  home: string; paneId: string; ids: ReadonlyMap<string, HeldThread>; indexed: ReadonlySet<string>;
+}): Promise<boolean> {
+  const { list } = await codexProcessesOf(paneId);
+  if (list.length === 0) return false;
+  const paneProcesses = new Set(list.map(({ pid }) => pid));
+  const shared: string[] = [];
+  const births = new Map<number, number>();
+  for (const [id, { owners, loadedAt }] of ids) {
+    if (indexed.has(id)) continue;
+    let daemon = false;
+    for (const pid of owners) {
+      const started = processStartedAt(pid);
+      if (paneProcesses.has(pid) || started === null || started > loadedAt) return false;
+      const argv = unixProcessArgv(pid);
+      if (processStartedAt(pid) !== started) return false;
+      if (standaloneCodex(argv)) continue;
+      if (nodePath.basename(argv[0] ?? "") !== "codex" || argv[1] !== "app-server"
+        || argv[2] !== "--listen" || argv[3] !== "unix://") return false;
+      daemon = true;
+      births.set(pid, started);
+    }
+    if (daemon) shared.push(id);
+  }
+  if (shared.length === 0) return true;
+  if (births.size !== 1) return false;
+  const { unmaterializedCodexThreads } = await import("./codex-daemon.ts");
+  const unwritten = await unmaterializedCodexThreads({ home, threadIds: shared });
+  return shared.every((id) => unwritten.has(id)) && [...births].every(([pid, started]) => processStartedAt(pid) === started);
 }
 
 /**
