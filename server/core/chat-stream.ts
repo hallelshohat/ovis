@@ -4,6 +4,8 @@ import type { ConversationPage } from "../conversation.ts";
 
 const MAX_CATCHUP_PAGES = 8;
 const REBIND_MS = 1_500;
+const PENDING_RETRY_MS = 160;
+const INITIAL_RETRIES = 2;
 type BoundSpace = Extract<ChatSpaceResolution, { status: "bound" }>;
 type Read = ReturnType<typeof readChatPage>;
 type Watch = (paneId: string, changed: () => void) => () => void;
@@ -16,6 +18,8 @@ type Subscription = {
   unwatch?: () => void;
   checking?: Promise<void>;
   reading?: object;
+  retry?: ReturnType<typeof setTimeout>;
+  retries: number;
   dirty: boolean;
   revision: number;
   tail?: { cursor: string | null; historyId: string; version: string; turns: ChatPage["turns"] };
@@ -35,7 +39,7 @@ export function createChatStream<Socket>({ resolve, read, watch, emit }: {
 
   function open({ socket, target, resume }: { socket: Socket; target: ChatTarget; resume?: ChatResume }): Promise<void> {
     close(socket);
-    subscriptions.set(socket, { target, resume, dirty: true, revision: 0 });
+    subscriptions.set(socket, { target, resume, dirty: true, revision: 0, retries: 0 });
     if (!timer) {
       timer = setInterval(() => { for (const client of subscriptions.keys()) void refresh(client); }, REBIND_MS);
       timer.unref();
@@ -44,7 +48,9 @@ export function createChatStream<Socket>({ resolve, read, watch, emit }: {
   }
 
   function close(socket: Socket): void {
-    subscriptions.get(socket)?.unwatch?.();
+    const sub = subscriptions.get(socket);
+    sub?.unwatch?.();
+    clearTimeout(sub?.retry);
     subscriptions.delete(socket);
     if (subscriptions.size > 0) return;
     clearInterval(timer);
@@ -91,6 +97,9 @@ export function createChatStream<Socket>({ resolve, read, watch, emit }: {
     if (space.status === "bound" && previous?.status === "bound" && space.binding === previous.binding) return;
     sub.unwatch?.();
     sub.unwatch = undefined;
+    clearTimeout(sub.retry);
+    sub.retry = undefined;
+    sub.retries = 0;
     sub.reading = undefined;
     const resume = sub.resume;
     sub.tail = space.status === "bound" && resume?.binding === space.binding
@@ -121,7 +130,14 @@ export function createChatStream<Socket>({ resolve, read, watch, emit }: {
       let response = await read({ paneId: space.paneId, binding: space.binding, page: previous ? { history_id: previous.historyId, from: previous.cursor ?? undefined } : undefined });
       if (response.kind === "changed") response = await read({ paneId: space.paneId, binding: space.binding });
       if (!stillCurrent()) return;
-      if (response.kind !== "page") { report({ socket, sub, reason: response.kind === "pending" ? "pending" : "unavailable" }); return; }
+      if (response.kind !== "page") {
+        report({ socket, sub, reason: response.kind === "pending" ? "pending" : "unavailable" });
+        if (response.kind === "pending" && !previous?.version && sub.retries < INITIAL_RETRIES && !sub.retry) {
+          sub.retries += 1;
+          sub.retry = setTimeout(() => { sub.retry = undefined; scheduleRead({ socket, sub }); }, PENDING_RETRY_MS);
+        }
+        return;
+      }
       if (!response.page.history_id) { report({ socket, sub, reason: "unavailable" }); return; }
       if (previous?.version === response.version && !sub.problem) return;
       let gap: ChatPage["turns"] | null = null;
@@ -133,6 +149,8 @@ export function createChatStream<Socket>({ resolve, read, watch, emit }: {
         : 0;
       sub.tail = { cursor, historyId: response.page.history_id, version: response.version, turns: response.page.turns };
       sub.problem = undefined;
+      clearTimeout(sub.retry);
+      sub.retry = undefined;
       sub.unwatch ??= watch(space.paneId, () => scheduleRead({ socket, sub }));
       emit(socket, {
         kind: "page", binding: space.binding, revision: ++sub.revision,

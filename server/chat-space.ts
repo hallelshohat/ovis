@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { chatBinding, chatInputGuard, chatTarget, CHAT_PAGE_PROMPTS, type ChatPage, type ChatSpaceResolution, type ChatTarget } from "../shared/chat.ts";
+import { chatBinding, chatInputGuard, chatTarget, CHAT_PAGE_PROMPTS, CHAT_TAIL_PROMPTS, type ChatPage, type ChatSpaceResolution, type ChatTarget } from "../shared/chat.ts";
 import { workspaceTokenParts } from "../shared/pane-tokens.ts";
 import type { SessionSnapshot } from "../shared/protocol.ts";
 import { readBoardRows } from "./board-routes.ts";
@@ -61,9 +61,13 @@ export function readChatPage(request: PageRead): Promise<ChatPageResult> {
 async function readFreshPage({ paneId, stores, page }: PageRead): Promise<ChatPageResult> {
   const { codexHome, devinDbPath, opencodeDb, hermesHome, grokHome, museData } = stores;
   try {
-    const { version, ...answer } = await paneConversation(paneId, codexHome, { prompts: CHAT_PAGE_PROMPTS, ...page }, devinDbPath, opencodeDb, hermesHome, grokHome, museData);
-    if (!answer.history_id) return { kind: "unavailable" } as const;
-    return { kind: "page", page: answer satisfies ChatPage, version } as const;
+    const prompts = page?.before === undefined ? CHAT_TAIL_PROMPTS : CHAT_PAGE_PROMPTS;
+    const { version, source, turns, cursor, history_id, metadata } = await paneConversation(paneId, codexHome, { prompts, ...page }, devinDbPath, opencodeDb, hermesHome, grokHome, museData);
+    if (!history_id) return { kind: "unavailable" };
+    const visible = turns.map((turn) => ({
+      ...turn, parts: turn.parts.filter((part) => part.kind !== "tool" || !part.native_wrapper),
+    }));
+    return { kind: "page", page: { source, turns: visible, cursor, history_id, metadata }, version };
   } catch (error) {
     if (error instanceof HistoryChanged) return { kind: "changed" } as const;
     if (error instanceof ConversationReadPending) return { kind: "pending" } as const;

@@ -19,6 +19,7 @@ export type ChatSpaceResolution = ChatSpaceHeader & (
   | { status: "workspace_missing" | "no_agent" | "link_changed" | "board_unavailable" }
 );
 
+export const CHAT_TAIL_PROMPTS = 6;
 export const CHAT_PAGE_PROMPTS = 12;
 export type ChatPage = Pick<ConversationResponse, "source" | "turns" | "cursor" | "history_id" | "metadata">;
 
