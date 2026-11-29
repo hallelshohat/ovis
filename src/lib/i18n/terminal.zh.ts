@@ -53,7 +53,6 @@ export const TERMINAL_ZH: Record<string, string> = {
   "Some input was too long to hold and was left out.": "部分输入过长，未能保留，已被略去。",
   "Some input could not be held and was left out.": "部分输入未能保留，已被略去。",
   "An Enter or line break was left out: Send never presses Enter.": "回车和换行未保留：发送不会按下回车。",
-  "Held until the agent is ready": "保留至 Agent 就绪",
   "Codex has a question open in the terminal: answer it above first": "Codex 在终端中有一个未关闭的问题。请先在上方回答",
   "Confirm your answer in the card above, or type another…": "请在上方卡片中确认你的回答，或输入其他回答…",
   "Terminal ended": "终端已结束",

@@ -8,7 +8,6 @@
  */
 export const COMPOSER_ZH: Record<string, string> = {
   "Next": "下一个",
-  "Next question": "下一个问题",
   "Edit queued message": "编辑排队消息",
   "Sent to Pi · waiting for transcript": "已发送到 Pi · 正在等待写入对话记录",
   "Sent to Pi · transcript confirmation unavailable": "已发送到 Pi · 无法确认对话记录",
@@ -48,7 +47,6 @@ export const COMPOSER_ZH: Record<string, string> = {
   "Send {answer}?": "发送 {answer}？",
   "Confirm": "确认",
   "Sending your answer…": "正在发送你的回答…",
-  "Message {agent}…": "给 {agent} 发消息…",
   "Sent as it was. Your changes made while it was sending stayed here and were not sent.": "已按原内容发送。发送期间所做的修改保留在此处，未被发送。",
   "Message composer": "消息输入框",
   "Model and reasoning": "模型和推理",
@@ -111,7 +109,6 @@ export const COMPOSER_ZH: Record<string, string> = {
   "{name} could not be attached": "无法附加 {name}",
   "Not sent: Claude Code's rewind dialog is open in the terminal. Finish or close it there (Esc), then send this message.": "未发送：终端中 Claude Code 的回退对话框处于打开状态。请先在那里完成或关闭它（Esc），再发送此消息。",
   "Not updated: the question on screen may have changed.": "未更新：屏幕上的问题可能已经变化。",
-  "Send": "发送",
   "The dictation does not fit in the box": "听写内容超出输入框上限，未插入",
   "No speech was heard": "没有听到语音",
   "Add an OpenAI API key in Settings > Voice input": "请在设置 > 语音输入中添加 OpenAI API 密钥",
@@ -200,7 +197,6 @@ export const COMPOSER_ZH: Record<string, string> = {
   "Command approval": "命令批准",
   "Choose an option": "选择一个选项",
   "Permission request": "权限请求",
-  "Waiting for input": "等待输入",
   "Submit these answers?": "提交这些答案吗？",
   "Submit your answers?": "提交你的答案吗？",
   "The message waits in its input. Send it as it is now?": "消息还在输入框中等待。按现在的内容发送吗？",

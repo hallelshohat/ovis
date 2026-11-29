@@ -34,6 +34,14 @@ import { PULL_REQUESTS_JA } from "./i18n/pullRequests.ja.ts";
  * in English. Placeholders in braces keep their English names.
  */
 const BASE: Record<string, string> = {
+  "Next question": "次の質問",
+  "Waiting for input": "入力待ち",
+  "Held until the agent is ready": "エージェントの準備ができるまで保持",
+  "Message {agent}…": "{agent} へのメッセージ…",
+  "Send": "送信",
+  "Agent": "エージェント",
+  "Stop": "停止",
+  "Edit": "編集",
   "Open PC": "PC を開く",
   "View only": "表示のみ",
   "Not pasted: the file's path holds a line break, which the terminal would take as Enter.": "貼り付けていません: ファイルのパスに改行があり、ターミナルが Enter として受け取ります。",

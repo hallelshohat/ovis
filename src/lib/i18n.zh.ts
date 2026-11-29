@@ -36,6 +36,14 @@ import { PULL_REQUESTS_ZH } from "./i18n/pullRequests.zh.ts";
  * Placeholders in braces keep their English names.
  */
 const BASE: Record<string, string> = {
+  "Next question": "下一个问题",
+  "Waiting for input": "等待输入",
+  "Held until the agent is ready": "保留至 Agent 就绪",
+  "Message {agent}…": "给 {agent} 发消息…",
+  "Send": "发送",
+  "Agent": "Agent",
+  "Stop": "停止",
+  "Edit": "编辑",
   "Open PC": "打开 PC",
   "View only": "仅查看",
   "Not pasted: the file's path holds a line break, which the terminal would take as Enter.": "未粘贴：文件路径中含有换行，终端会将其当作 Enter。",

@@ -1,3 +1,4 @@
+import type { ChatInputGuard } from "../../shared/chat.ts";
 import type { ClientMessage, ClientRole, PendingMessage, ServerFeature, ServerMessage } from "../../shared/protocol.ts";
 import { receiptResumeId } from "./receiptResume.ts";
 import { OUTPUT_STALLED_CLOSE_CODE } from "../../shared/terminal-flow.ts";
@@ -1120,7 +1121,7 @@ export class HerdrSocket {
    * `clearDraft`: an immediate send over the draft an input_draft refusal named (ClientMessage `clear_draft`)
    * `sendAnyway`: an immediate send after a refusal that showed the box (ClientMessage `send_anyway`)
    * `holdOnly`: a hold that must never go on its own (the composer's Alt+Enter): refused, not queued, where the bridge cannot hold */
-  submit(paneId: string, text: string, payload: string, typed = false, delivery: SubmitDelivery = "immediate", clearDraft?: string, sendAnyway = false, resendId?: string, generation?: number, agentOnly = false, holdOnly = false): Promise<SubmitResult> | null {
+  submit(paneId: string, text: string, payload: string, typed = false, delivery: SubmitDelivery = "immediate", clearDraft?: string, sendAnyway = false, resendId?: string, generation?: number, agentOnly = false, holdOnly = false, chatGuard?: ChatInputGuard): Promise<SubmitResult> | null {
     const socket = this.socket;
     if (!this.connected || socket === null || this.mode === "observe") return null;
     if (resendId !== undefined && sendAnyway) return Promise.resolve({ ok: false, code: "invalid_delivery", message: "Use a held-copy resend id only for an immediate chat message" });
@@ -1140,6 +1141,7 @@ export class HerdrSocket {
       if (delivery === "queue" && !this.canQueueMessages()) return { ok: false, code: "pending_input_unsupported", message: "Update this PC to queue messages." };
       // an older bridge ignores agent_only and would type the message into whatever is in front, a shell too
       if (agentOnly && !this.features.has("agent-only")) return { ok: false, code: "agent_only_unsupported", message: "Update this PC to send comments on a reply. Nothing was sent." };
+      if (chatGuard && !this.features.has("chat-stream")) return { ok: false, code: "unsupported", message: "Update the server to use Chat." };
       if (!this.features.has("submit")) {
         if (clearDraft !== undefined || sendAnyway) return { ok: false, code: "unsupported", message: "Update this PC to clear a terminal draft before sending. Nothing was sent." };
         this.rawSend({ type: "input", pane_id: paneId, text: `${payload}\r` });
@@ -1147,12 +1149,12 @@ export class HerdrSocket {
       }
       const id = this.nextSubmit++;
       return this.submitRequest({ type: "submit", id, pane_id: paneId, text, payload, ...(typed ? { typed: true } : {}), ...(delivery !== "immediate" ? { delivery } : {}),
-        ...(clearDraft !== undefined ? { clear_draft: clearDraft } : {}), ...(sendAnyway ? { send_anyway: true as const } : {}), ...(resendId !== undefined ? { resend_id: resendId, resend_generation: generation ?? 0 } : {}), ...(agentOnly ? { agent_only: true as const } : {}) });
+        ...(clearDraft !== undefined ? { clear_draft: clearDraft } : {}), ...(sendAnyway ? { send_anyway: true as const } : {}), ...(resendId !== undefined ? { resend_id: resendId, resend_generation: generation ?? 0 } : {}), ...(agentOnly ? { agent_only: true as const } : {}), ...(chatGuard ? { chat_guard: chatGuard } : {}) });
     })();
   }
 
   /** Steer or discard one server-owned pending item. Never queued or replayed. */
-  pendingAction(paneId: string, pendingId: string, action: "steer" | "discard", generation?: number, withdrawalOnly = false, autoSteer = false): Promise<SubmitResult> | null {
+  pendingAction(paneId: string, pendingId: string, action: "steer" | "discard", generation?: number, withdrawalOnly = false, autoSteer = false, chatGuard?: ChatInputGuard): Promise<SubmitResult> | null {
     const socket = this.socket;
     if (!this.connected || socket === null || this.mode === "observe") return null;
     return (async (): Promise<SubmitResult> => {
@@ -1160,10 +1162,11 @@ export class HerdrSocket {
       if (!(await this.probeSettled(socket))) return NOT_TRANSMITTED;
       if (this.mode === "observe") return { ok: false, code: "read_only", message: "Observe connections cannot change pending messages." };
       if (!this.canQueueMessages()) return { ok: false, code: "pending_input_unsupported", message: "Update this PC to manage pending messages." };
+      if (chatGuard && !this.features.has("chat-stream")) return { ok: false, code: "unsupported", message: "Update the server to use Chat." };
       if (autoSteer && !this.features.has("pending-auto-steer")) return { ok: false, code: "pending_auto_steer_unsupported", message: "Update this PC to steer automatically, or press Send now." };
       return this.submitRequest({ type: "pending-action", id: this.nextSubmit++, pane_id: paneId, pending_id: pendingId, action,
         ...(generation !== undefined ? { resend_generation: generation } : {}), launch_ended: true,
-        ...(withdrawalOnly ? { withdrawal_only: true as const } : {}), ...(autoSteer ? { auto_steer: true as const } : {}) });
+        ...(withdrawalOnly ? { withdrawal_only: true as const } : {}), ...(autoSteer ? { auto_steer: true as const } : {}), ...(chatGuard ? { chat_guard: chatGuard } : {}) });
     })();
   }
 
@@ -1330,9 +1333,10 @@ export class HerdrSocket {
     this.trace.record("probe_input_blocked", {}, true);
   }
 
-  sendKeys(paneId: string, keys: string[]): boolean {
+  sendKeys(paneId: string, keys: string[], chatGuard?: ChatInputGuard): boolean {
+    if (chatGuard && !this.features.has("chat-stream")) return false;
     if (!this.canInput(paneId)) { this.traceProbeRefusal(); return false; }
-    try { this.rawSend({ type: "keys", pane_id: paneId, keys }); return true; } catch { return false; }
+    try { this.rawSend({ type: "keys", pane_id: paneId, keys, ...(chatGuard ? { chat_guard: chatGuard } : {}) }); return true; } catch { return false; }
   }
 
   close(): void {

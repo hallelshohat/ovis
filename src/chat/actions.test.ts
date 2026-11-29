@@ -1,0 +1,40 @@
+import { expect, mock, test } from "bun:test";
+import type { PendingMessage } from "../../shared/protocol.ts";
+import type { SubmitResult } from "../lib/ws.ts";
+import { createChatActions } from "./actions.ts";
+
+const held: PendingMessage = { id: "held", request_id: 1, text: "hello", state: "held", created_at: "2026-01-02T10:00:00Z" };
+const guard = { workspaceId: "space", binding: "expected" };
+const paneId = "pane";
+
+test("a working turn holds the message and steers only the correlated pending item", async () => {
+  const socket = {
+    submit: mock(async (): Promise<SubmitResult> => ({ ok: true, pending: held })),
+    pendingAction: mock(async (): Promise<SubmitResult> => ({ ok: true })),
+    sendKeys: mock(() => true),
+  };
+  const actions = createChatActions({ input: () => ({ socket, bracketed: true }), notReady: () => "Not ready" });
+  expect(await actions.send({ guard, paneId, text: "hello", steer: true })).toEqual({ ok: true });
+  expect(socket.submit).toHaveBeenCalledWith(paneId, "hello", "\x1b[200~hello\x1b[201~", false, "hold", undefined, false, undefined, undefined, true, true, guard);
+  expect(socket.pendingAction).toHaveBeenCalledWith(paneId, held.id, "steer", undefined, false, true, guard);
+});
+
+test("a switch or a turn that ends while steering keeps the held message", async () => {
+  const submit = Promise.withResolvers<SubmitResult>();
+  const socket = {
+    submit: mock(() => submit.promise),
+    pendingAction: mock(async (): Promise<SubmitResult> => ({ ok: false, code: "pending_wait", message: "Turn ended" })),
+    sendKeys: mock(() => true),
+  };
+  let isCurrent = true;
+  const actions = createChatActions({ input: () => isCurrent ? { socket, bracketed: true } : undefined, notReady: () => "Not ready" });
+  const sending = actions.send({ guard, paneId, text: "hello", steer: true });
+  isCurrent = false;
+  submit.resolve({ ok: true, pending: held });
+  expect(await sending).toEqual({ ok: true, pending: held });
+  expect(socket.pendingAction).not.toHaveBeenCalled();
+  expect(actions.interrupt({ guard, paneId })).toBe(false);
+  isCurrent = true;
+  expect(await actions.send({ guard, paneId, text: "hello", steer: true })).toEqual({ ok: true, pending: held });
+  expect(socket.pendingAction).toHaveBeenCalledTimes(1);
+});

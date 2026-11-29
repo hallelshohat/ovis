@@ -8,7 +8,6 @@
  */
 export const COMPOSER_JA: Record<string, string> = {
   "Next": "次へ",
-  "Next question": "次の質問",
   "Edit queued message": "キュー内のメッセージを編集",
   "Sent to Pi · waiting for transcript": "Pi に送信済み · 会話への記録を待っています",
   "Sent to Pi · transcript confirmation unavailable": "Pi に送信済み · 会話への記録を確認できません",
@@ -48,7 +47,6 @@ export const COMPOSER_JA: Record<string, string> = {
   "Send {answer}?": "{answer} を送信しますか?",
   "Confirm": "確認",
   "Sending your answer…": "回答を送信中…",
-  "Message {agent}…": "{agent} へのメッセージ…",
   "Sent as it was. Your changes made while it was sending stayed here and were not sent.": "元の内容で送信しました。送信中に加えた変更はここに残っており、送信されていません。",
   "Message composer": "メッセージ入力欄",
   "Model and reasoning": "モデルと推論",
@@ -111,7 +109,6 @@ export const COMPOSER_JA: Record<string, string> = {
   "{name} could not be attached": "{name} を添付できませんでした",
   "Not sent: Claude Code's rewind dialog is open in the terminal. Finish or close it there (Esc), then send this message.": "未送信: ターミナルで Claude Code の巻き戻しダイアログが開いています。そこで完了するか閉じて (Esc) から、このメッセージを送信してください。",
   "Not updated: the question on screen may have changed.": "更新されていません：画面の質問が変わっている可能性があります。",
-  "Send": "送信",
   "The dictation does not fit in the box": "音声入力の内容が入力欄の上限を超えるため挿入しませんでした",
   "No speech was heard": "音声が聞こえませんでした",
   "Add an OpenAI API key in Settings > Voice input": "設定 > 音声入力で OpenAI API キーを追加してください",
@@ -200,7 +197,6 @@ export const COMPOSER_JA: Record<string, string> = {
   "Command approval": "コマンドの承認",
   "Choose an option": "選択肢を選ぶ",
   "Permission request": "権限のリクエスト",
-  "Waiting for input": "入力待ち",
   "Submit these answers?": "これらの回答を送信しますか?",
   "Submit your answers?": "回答を送信しますか?",
   "The message waits in its input. Send it as it is now?": "メッセージが入力欄で待っています。今のまま送信しますか?",

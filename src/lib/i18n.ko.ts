@@ -32,6 +32,14 @@ import { PULL_REQUESTS_KO } from "./i18n/pullRequests.ko.ts";
  * braces keep their English names.
  */
 const BASE: Record<string, string> = {
+  "Next question": "다음 질문",
+  "Waiting for input": "입력을 기다리는 중",
+  "Held until the agent is ready": "에이전트가 준비될 때까지 보관",
+  "Message {agent}…": "{agent}에게 메시지…",
+  "Send": "보내기",
+  "Agent": "에이전트",
+  "Stop": "중지",
+  "Edit": "수정",
   "Open PC": "PC 열기",
   "View only": "보기 전용",
   "Not pasted: the file's path holds a line break, which the terminal would take as Enter.": "붙여넣지 않았습니다: 파일 경로에 줄바꿈이 있어 터미널이 Enter로 받아들입니다.",

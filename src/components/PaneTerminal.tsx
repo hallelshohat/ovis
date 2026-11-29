@@ -1,4 +1,6 @@
-import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { isChatPreview } from "../chat/runtime.ts";
+import { createChatActions } from "../chat/actions.ts";
+import { lazy, Suspense, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { fontSettled } from "../lib/fontFamily.ts";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -81,6 +83,8 @@ import { typeAheadFocused } from "../lib/typeAhead.ts";
 /** How long the key bar says where Paste goes while the input line is put away: two lines to read. */
 const PASTE_GUIDANCE_MS = 6000;
 
+const ChatSurface = lazy(() => import("../chat/ChatSurface.tsx").then((module) => ({ default: module.ChatSurface })));
+
 export interface PaneTerminalProps {
   /** App's content lifetime, including the current finish identity. */
   presentationKey?: string;
@@ -117,6 +121,7 @@ export interface PaneTerminalProps {
   workspaceId?: string | null;
   /** the workspace's displayed label for the prompt card's accessible context */
   workspaceLabel?: string | null;
+  boardWorkspace?: boolean;
   /** that workspace is a linked worktree of this repository (its name, as herdr gives it); null: it is not one */
   worktreeRepo?: string | null;
   machineName?: string;
@@ -198,6 +203,7 @@ export function PaneTerminal({
   cwd = null,
   workspaceId = null,
   workspaceLabel = null,
+  boardWorkspace = false,
   worktreeRepo = null,
   machineName = "",
   view,
@@ -265,6 +271,7 @@ export function PaneTerminal({
   // included). chatView: the chat covers the grid; everything that sizes, focuses or types into the
   // grid follows it, so a peek shows and drives the grid as the terminal lens does
   const { chatMounted, gridCovered: chatView } = paneLensFlags(view, peek);
+  const nextChat = chatMounted && workspaceId !== null && isChatPreview();
   const chatMountedRef = useRef(chatMounted); chatMountedRef.current = chatMounted;
   const [findOpen, setFindOpen] = useState(false);
   const [terminal, setTerminal] = useState<Terminal | null>(null);
@@ -812,6 +819,15 @@ export function PaneTerminal({
     socketRef.current?.setMode(role);
   }, [role]);
 
+  const nextChatActions = useMemo(() => createChatActions({
+    input: (target) => {
+      const socket = socketRef.current;
+      const terminal = termRef.current;
+      if (!socket || !terminal || paneRef.current !== target || secretRef.current || heldRef.current || draftHeldForRef.current === target) return undefined;
+      return { socket, bracketed: terminal.modes.bracketedPasteMode };
+    },
+    notReady: () => tRef.current("Terminal input is not ready. Nothing was sent."),
+  }), []);
   const { sendDraft, discardDraft, submitComposerMessage, sendComposerText, sendTerminalLine, insertTerminalText, reassertGrid, pressEnter, toggleDirect } = useTerminalSends({ activeRef, agent, cancelTouchRef, chatView, coarse, composingRef, directTyping, draft, draftHeldForRef, heldRef, hostRef, inputLine, inputRowNow, keyboardHeld, keyboardOwnerRef, keyboardToggleFocusRef, lineFocus: lineRef, knownOutcomes, lineComposingRef, machineId, modifiersRef, consumeModifiers, onChatSuggestion, paneId, paneRef, pendingEpochRef, pendingSubmissionsRef, reassertIfStaleRef, redrawGreeting, releaseRef, secretRef, sessionRef, setChatRefresh, setChatSent, setChatUnsent, setDraft, showSentCommand, socketRef, stillOpenNote, stillOpenRef, submitRetention, tRef, termRef, updateSettings });
 
   const { pressKey, toggleModifier, abortTurn } = useTypedKeys({ agent, agentStatus, barKeyRef, coarseRef, commitPendingText, compositionCommitPendingRef, composingRef, inputLineRef, modifiersRef, lockedRef, setLatch, consumeModifiers, paneId, reassertIfStaleRef, setInputError, socketRef, stopKeyRef, tRef, termRef });
@@ -1325,7 +1341,12 @@ export function PaneTerminal({
           onApplicationPage={sendApplicationPage}
           enabled={presented && connected && outputReady && !chatView && !held && !ended && !released && !unsupported}
           interactive={!viewOnly && !secretActive && !viewportSearching} search={searchState} onError={setInputError} />}
-        {paneId !== null && chatMounted && (
+        {paneId !== null && workspaceId !== null && nextChat && <Suspense fallback={<p className="pane-terminal-note" role="status">{workspaceLabel ?? title}</p>}>
+          <ChatSurface machineId={machineId} workspaceId={workspaceId} paneId={boardWorkspace ? undefined : paneId}
+            title={workspaceLabel ?? title} enabled={presented && shown && peek === null} actions={nextChatActions}
+            searchRequest={searchRequest} readOnly={viewOnly || secretActive} inputAvailable={!held && !ended && inputReady} />
+        </Suspense>}
+        {paneId !== null && chatMounted && !nextChat && (
           <RenderBoundary resetKey={paneId} fallback={(retry) => (
             <div className="chat-view"><div className="chat-empty" role="alert">
               <p>{t("The chat can't be shown. The terminal still works.")}</p>
@@ -1390,7 +1411,7 @@ export function PaneTerminal({
       {/* the queue is the composer's, so it shows under the chat lens only: there alone is an open
           Codex question known (heldByOpenQueue), and Send now must not type into one */}
       {/* under a peek the composer's column stays, inert: the grid has the keyboard */}
-      {presented && paneId !== null && chatMounted && !viewOnly && !ended && queueOwner !== null && queued.length > 0 && (
+      {presented && paneId !== null && chatMounted && !nextChat && !viewOnly && !ended && queueOwner !== null && queued.length > 0 && (
         <section className={`composer-queue${readyForQueue ? " is-ready" : ""}${heldHidden ? " is-folded" : ""}`} aria-label={t("Queued messages")} inert={peek !== null || undefined}>
           {(() => {
             // one caption line: the sentence says the state
@@ -1457,7 +1478,7 @@ export function PaneTerminal({
           </ol>
         </section>
       )}
-      {presented && paneId !== null && chatMounted && !viewOnly && queueOwner !== null && pending.length > 0 && <PendingMessages
+      {presented && paneId !== null && chatMounted && !nextChat && !viewOnly && queueOwner !== null && pending.length > 0 && <PendingMessages
         key={`pending-${queueOwner}`}
         active={active}
         inert={peek !== null}
@@ -1476,10 +1497,10 @@ export function PaneTerminal({
           open), directly over the input card, on the same column. ChatView renders the card into
           it. It is a live region of its own, since the card is no longer inside the transcript's
           log: a prompt that arrives is announced, as it was there. */}
-      {presented && paneId !== null && chatMounted && <div className="prompt-dock" ref={setPromptDock} aria-live="polite" inert={peek !== null || undefined} />}
+      {presented && paneId !== null && chatMounted && !nextChat && <div className="prompt-dock" ref={setPromptDock} aria-live="polite" inert={peek !== null || undefined} />}
       {/* the composer belongs to the chat lens: in terminal mode the grid itself is
           the input surface (key bar included), so a second box would only duplicate it */}
-      {presented && paneId !== null && chatMounted && !secretActive && !observing && !ended && (
+      {presented && paneId !== null && chatMounted && !nextChat && !secretActive && !observing && !ended && (
         <Composer
           key={paneId}
           paneId={paneId}
