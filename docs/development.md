@@ -1444,3 +1444,28 @@ input regression matrix.
 | [`docs/`](.) | Remote PCs, updates, flow control, chat audit, brand assets and README media (`docs/media/`) |
 | [`site/`](../site/) | herdrweb.dev (the installers, the browser demo and pages that forward to ovis.sh), built by `scripts/build-site.ts` and deployed by GitHub Pages |
 | [`DESIGN.md`](../DESIGN.md) | Design tokens and UI conventions |
+
+## Chat rewrite preview
+
+Open an agent pane with `?chat=next&view=chat` to use the new Chat. It is available alongside the
+current Chat while the live performance gate is being verified. The preview reads the board's
+reported pane and terminal before binding a board space to the agent's native conversation.
+
+Before merging a change to the rewrite, run both local Playwright checks:
+
+```sh
+bun scripts/chat-benchmark.ts
+OVIS_CHAT_URL=http://127.0.0.1:7317 OVIS_CHAT_PREVIEW=1 bun scripts/chat-live-smoke.ts
+```
+
+Use `CHROME_PATH` to point to Chrome if needed. The benchmark checks cold and cached paint and a
+5,000-message scroll on desktop and phone. Set `CHAT_EVIDENCE_DIR` to capture fixture screenshots or
+`CHAT_BENCH_COLD_DELAY=1300` to verify that a delayed load fails the benchmark.
+
+Point the live smoke at the candidate build. It navigates the ten spaces ranked by the server's
+board activity evidence, measures opens from the app shell when a shell-only starting space is
+available, and measures a return to an already visited conversation. It blocks browser writes and
+terminal attach frames. The timing output excludes the contents of conversations. A shell-only
+space is counted separately, using the server's no-agent result. Cold opens must take less than
+1,000 ms and cached opens less than 300 ms. Keep the preview opt-in until both checks pass on the
+candidate that will ship.
