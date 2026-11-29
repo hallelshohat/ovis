@@ -4285,7 +4285,7 @@ async function loadedToolConversation({ paneId, processes, home }: {
     screen = now.text;
     if (await matchCodexToolHistories({ screen, candidates: [...current].map(([path, { segments }]) => ({ path, segments })) }) !== found) return null;
     for (let attempt = 0; attempt < TOOL_REVALIDATIONS; attempt++) {
-      const loaded = await loadedRollouts({ home, paneId });
+      const loaded = attempt === 0 ? current : await loadedRollouts({ home, paneId });
       if (!loaded?.get(found)?.offered) return null;
       const files = new Map([...loaded.values()].flatMap(({ segments }) => segments.map(({ path }) => [path, statSync(path)] as const)));
       if ([...loaded].some(([path, { segments }]) => segments.at(-1)?.end !== files.get(path)?.size)) return null;
