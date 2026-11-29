@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open, readlink, realpath } from "node:fs/promises";
-import { isAbsolute, join, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { z } from "zod";
 
 import type { SlashCommand } from "../shared/protocol.ts";
 import { registerCatalogSource } from "./catalog-sources.ts";
@@ -14,8 +15,8 @@ import { processEnviron } from "./omo.ts";
  *
  * It only connects to a control socket that already exists, at $CODEX_HOME/app-server-control/
  * app-server-control.sock (a WebSocket over the unix socket), and never starts a daemon. It sends
- * `initialize` (experimentalApi false), the `initialized` notification and `skills/list`, nothing
- * else: no thread, turn or approval method. Whatever goes wrong leaves the scanned rows.
+ * `initialize` (experimentalApi false), the `initialized` notification and `skills/list` for the
+ * catalog. The conversation resolver can also check unindexed writers with read-only thread calls.
  * codex-rs at 83086188ae0614bd882818ff1aa23f3194962012: app-server-transport/src/transport/
  * unix_socket.rs, app-server/src/request_processors/catalog_processor.rs.
  */
@@ -103,12 +104,15 @@ async function controlSocketTarget(home: string, daemonRoot: () => Promise<strin
   return target;
 }
 
-class Refused extends Error {}
+class Refused extends Error {
+  constructor(readonly code: number | null, message: string) { super(message); }
+}
 
-const REQUESTS = new Set<string>(["initialize", "skills/list"]);
+const REQUESTS = ["initialize", "skills/list", "thread/read", "thread/turns/list"] as const;
+type DaemonRequest = typeof REQUESTS[number];
 const NOTIFICATIONS = new Set<string>(["initialized"]);
 
-/** One connection to the daemon; it speaks only initialize, initialized and skills/list. */
+/** One connection to the daemon; it speaks only the handshake and the allowed read requests. */
 export class DaemonConnection {
   private readonly pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
   private next = 1;
@@ -156,8 +160,14 @@ export class DaemonConnection {
     return connection;
   }
 
-  async request(method: "initialize" | "skills/list", params: Json): Promise<unknown> {
-    if (!REQUESTS.has(method)) throw new Error(`${String(method)} is not a request this client sends`);
+  async request(method: "initialize" | "skills/list", params: Json): Promise<unknown>;
+  async request(method: "thread/read", params: { threadId: string; includeTurns: false }): Promise<unknown>;
+  async request(method: "thread/turns/list", params: { threadId: string; limit: 1 }): Promise<unknown>;
+  async request(method: DaemonRequest, params: Json): Promise<unknown> {
+    if (!REQUESTS.includes(method)) throw new Error(`${String(method)} is not a request this client sends`);
+    // Codex persists a paginated live thread on the includeTurns path.
+    if (method === "thread/read" && params["includeTurns"] !== false) throw new Error("thread/read must only read metadata");
+    if (method === "thread/turns/list" && params["limit"] !== 1) throw new Error("thread/turns/list must request only one turn");
     if (this.closed) throw new Error("the daemon connection is closed");
     const id = this.next++;
     return await new Promise((resolve, reject) => {
@@ -184,7 +194,10 @@ export class DaemonConnection {
       const waiting = this.pending.get(message.id);
       if (!waiting) return;
       this.pending.delete(message.id);
-      if (isObject(message.error)) waiting.reject(new Refused(typeof message.error.message === "string" ? message.error.message : "refused"));
+      if (isObject(message.error)) waiting.reject(new Refused(
+        typeof message.error.code === "number" ? message.error.code : null,
+        typeof message.error.message === "string" ? message.error.message : "refused",
+      ));
       else waiting.resolve(message.result);
     } else if (message.method === "skills/changed") this.onChanged();
   }
@@ -203,6 +216,63 @@ export class DaemonConnection {
     try { if (socket.terminate) socket.terminate(); else socket.close(); } catch {}
     this.finish();
   }
+}
+
+const WRITER_PROOF_TIMEOUT_MS = 1_000;
+const INVALID_REQUEST = -32600;
+const idleThread = z.object({
+  thread: z.object({ id: z.string(), status: z.object({ type: z.literal("idle") }), ephemeral: z.literal(false),
+    preview: z.literal(""), path: z.string() }),
+});
+
+/** Confirms the daemon has not written history for these held IDs, under one deadline for the batch. */
+export async function unmaterializedCodexThreads({ home, threadIds }: {
+  home: string; threadIds: readonly string[];
+}): Promise<ReadonlySet<string>> {
+  let connection: DaemonConnection | undefined;
+  const result = new Set<string>();
+  const { promise: deadline, resolve: expire } = Promise.withResolvers<void>();
+  const timer = setTimeout(expire, WRITER_PROOF_TIMEOUT_MS);
+  let finished = false;
+  const read = async (): Promise<void> => {
+    const canonical = await realpath(home);
+    const path = await controlSocketTarget(canonical, defaultDaemonRoot);
+    if (finished) return;
+    connection = DaemonConnection.start(path, () => {}, () => {});
+    await connection.handshake();
+    const daemon = connection;
+    await Promise.all(threadIds.map(async (threadId) => {
+      if (await isUnmaterializedThread({ daemon, home: canonical, threadId }) && !finished) result.add(threadId);
+    }));
+  };
+  try { await Promise.race([read(), deadline]); }
+  catch { /* No usable proof for any read still outstanding. */ }
+  finally { finished = true; clearTimeout(timer); connection?.close(); }
+  return result;
+}
+
+async function defaultDaemonRoot(): Promise<string> {
+  return join(await realpath("/tmp"), `codex-daemon-${process.geteuid?.() ?? 0}`);
+}
+
+async function isUnmaterializedThread({ daemon, home, threadId }: {
+  daemon: DaemonConnection; home: string; threadId: string;
+}): Promise<boolean> {
+  try {
+    const metadata = idleThread.safeParse(await daemon.request("thread/read", { threadId, includeTurns: false }));
+    if (!metadata.success || metadata.data.thread.id !== threadId) return false;
+    const { path } = metadata.data.thread;
+    const within = relative(home, path);
+    if (!isAbsolute(path) || !within.startsWith(`sessions${sep}`) || !path.endsWith(`-${threadId}.jsonl`)) return false;
+    try { await daemon.request("thread/turns/list", { threadId, limit: 1 }); }
+    catch (error) {
+      if (error instanceof Refused && error.code === INVALID_REQUEST
+        && error.message === `thread ${threadId} is not materialized yet; thread/turns/list is unavailable before first user message`) {
+        return await lstat(path).then(() => false, (cause: unknown) => isObject(cause) && cause["code"] === "ENOENT");
+      }
+    }
+  } catch { /* An unsupported or unavailable daemon cannot rule the thread out. */ }
+  return false;
 }
 
 export interface CodexDaemonOptions {
@@ -282,7 +352,7 @@ export function createCodexDaemonSource(options: CodexDaemonOptions = {}): Codex
     connecting = (async () => {
       stopped(own);
       // never start one: only a socket that is already there, where Codex puts it, is used
-      const path = await controlSocketTarget(home(), async () => options.daemonRoot?.() ?? join(await realpath("/tmp"), `codex-daemon-${process.geteuid?.() ?? 0}`));
+      const path = await controlSocketTarget(home(), async () => options.daemonRoot?.() ?? defaultDaemonRoot());
       stopped(own);
       const started = DaemonConnection.start(path, () => cache.clear(), () => { if (connection === started) connection = null; cache.clear(); });
       const terminate = (): void => started.close();

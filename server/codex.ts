@@ -9,7 +9,7 @@ import { z } from "zod";
 import { parseMarkdown, shownText, type InlineNode } from "../shared/markdown.ts";
 import type { ConversationPart, ConversationTurn, HerdrPane } from "../shared/protocol.ts";
 import { patchFiles, patchText } from "../shared/patch.ts";
-import { processStartedAt, processStartLowerBound, processStartUpperBound } from "./process-start.ts";
+import { processStartedAt, processStartLowerBound, processStartUpperBound, unixProcessArgv } from "./process-start.ts";
 import { CODEX_TOOL_IMAGE_REF, codexImageParts, codexOutputPictures } from "./codex-images.ts";
 import { codexReadCall, codexReadSkills, selectedSkill } from "./skill-activity.ts";
 import { trimOutput } from "./tool-output.ts";
@@ -2337,34 +2337,39 @@ const HELD_THREAD_LIMIT = 32;
  * file's inode by a process that has that very file open; on macOS, a file a process has open
  * there (lsof). null where neither can be read (Windows).
  */
-async function heldThreadIds(home: string): Promise<Map<string, { loadedAt: number; exec: boolean }> | null> {
+async function heldThreadIds(home: string): Promise<Map<string, HeldThread> | null> {
   if (process.platform !== "linux" && process.platform !== "darwin") return null;
   let folder: string;
   try { folder = realpathSync(join(home, "thread-writer-locks")); } catch { return new Map(); }
-  const held = new Map<string, { loadedAt: number; exec: boolean }>();
-  const hold = (id: string, loadedAt: number, exec: boolean) => held.set(id, { loadedAt, exec: exec && (held.get(id)?.exec ?? true) });
+  const held = new Map<string, HeldThread>();
+  const execOwners = new Map<number, boolean>();
+  const hold = ({ id, loadedAt, pid }: { id: string; loadedAt: number; pid: number }) => {
+    const previous = held.get(id);
+    const owners = previous?.owners ?? new Set<number>();
+    const exec = execOwners.get(pid) ?? execRun(unixProcessArgv(pid));
+    execOwners.set(pid, exec);
+    owners.add(pid);
+    held.set(id, { loadedAt, exec: exec && (previous?.exec ?? true), owners });
+  };
   if (process.platform === "darwin") {
     // no -b here (openRollouts has it): +d must stat the folder, which -b forbids (lsof 4.91)
     const child = Bun.spawn(["/usr/sbin/lsof", "-nPw", "-Fn", "+d", folder], { stdout: "pipe", stderr: "ignore" });
     let killed = false;
     const timer = setTimeout(() => { killed = true; child.kill(); }, 3000);
-    const holders: { id: string; born: number; pid: string }[] = [];
     try {
       const text = await new Response(child.stdout).text();
       // lsof exits 1 when no process has a file open there; a list cut short leaves a thread out
       if (await child.exited > 1 || killed) return null;
-      let pid = "";
+      let pid = 0;
       for (const line of text.split("\n")) {
-        if (line.startsWith("p")) pid = line.slice(1);
+        if (line.startsWith("p")) pid = Number(line.slice(1));
         const id = line.startsWith("n") && nodePath.dirname(line.slice(1)) === folder ? WRITER_LOCK.exec(nodePath.basename(line))?.[1] : undefined;
         if (id === undefined) continue;
         let born = 0;
-        try { born = statSync(line.slice(1)).ctimeMs; } catch {}
-        holders.push({ id: id.toLowerCase(), born, pid });
+        try { born = statSync(line.slice(1)).ctimeMs; } catch { /* unloaded meanwhile: loaded at the earliest */ }
+        hold({ id: id.toLowerCase(), loadedAt: born, pid });
       }
     } finally { clearTimeout(timer); }
-    const runs = await execRuns(holders.map((holder) => holder.pid));
-    for (const { id, born, pid } of holders) hold(id, born, runs.has(pid));
     return held;
   }
   const named = new Map<string, string>();
@@ -2410,36 +2415,24 @@ async function heldThreadIds(home: string): Promise<Map<string, { loadedAt: numb
           if ((error as NodeJS.ErrnoException).code !== "ENOENT") return null;
         }
       }
-      if (names.has(name)) hold(name.slice(0, -".lock".length).toLowerCase(), born.get(name) ?? 0, execRun(readArgv(lock[1]!)));
+      if (names.has(name)) hold({ id: name.slice(0, -".lock".length).toLowerCase(), loadedAt: born.get(name) ?? 0, pid: Number(lock[1]) });
     }
   }
   return held;
 }
 
-function readArgv(pid: string): string[] {
-  try { return readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0"); } catch { return []; }
+interface HeldThread {
+  loadedAt: number;
+  exec: boolean;
+  owners: Set<number>;
 }
 
-/**
- * Which of these processes are `codex exec` runs (execRun), on macOS: `ps` joins the arguments with
- * spaces, so a binary whose path holds one is not taken for one.
- */
-async function execRuns(pids: readonly string[]): Promise<Set<string>> {
-  const runs = new Set<string>();
-  const listed = [...new Set(pids)].filter((pid) => /^\d+$/.test(pid));
-  if (listed.length === 0) return runs;
-  const child = Bun.spawn(["/bin/ps", "-ww", "-o", "pid=,command=", "-p", listed.join(",")], { stdout: "pipe", stderr: "ignore" });
-  const timer = setTimeout(() => child.kill(), 3000);
-  try {
-    const text = await new Response(child.stdout).text();
-    await child.exited;
-    for (const line of text.split("\n")) {
-      const [pid, ...argv] = line.trim().split(/\s+/);
-      if (pid !== undefined && execRun(argv)) runs.add(pid);
-    }
-  } catch {}
-  finally { clearTimeout(timer); }
-  return runs;
+/** An embedded app server serves its own TUI only. An unindexed lock it holds cannot be a picker target in another TUI. */
+function standaloneCodex(argv: readonly string[]): boolean {
+  if (nodePath.basename(argv[0] ?? "") !== "codex") return false;
+  const noDaemon = argv.indexOf("--no-daemon", 1);
+  return noDaemon > 0 && argv.slice(1, noDaemon).every((arg) => arg === "--dangerously-bypass-approvals-and-sandbox")
+    && !argv.some((arg) => arg === "app-server" || arg === "--remote" || arg.startsWith("--remote="));
 }
 
 /**
@@ -2464,11 +2457,11 @@ interface LoadedThread {
  * subagent's or a `codex exec` run's thread only competes. Codex has locked threads so since before
  * its shared app-server daemon (rust-v0.155.0; the daemon came in 0.157), so the conversation a TUI
  * shows is always one of them, from any folder, the one a resume through the picker opened included
- * (#896). null when that cannot be read, when one of them has no row or no rollout in the store, or
+ * (#896). null when that cannot be read, when a possible contender has no row or rollout in the store, or
  * misses an earlier rollout it continues, or when more than 32 are loaded: one left out, or what it
  * said, could be the one a pane shows, and another would then win by elimination.
  */
-async function loadedRollouts(home: string): Promise<Map<string, LoadedThread> | null> {
+async function loadedRollouts({ home, paneId }: { home: string; paneId: string }): Promise<Map<string, LoadedThread> | null> {
   const ids = await heldThreadIds(home);
   if (ids === null || ids.size > HELD_THREAD_LIMIT) return null;
   const loaded = new Map<string, LoadedThread>();
@@ -2482,7 +2475,11 @@ async function loadedRollouts(home: string): Promise<Map<string, LoadedThread> |
       `SELECT id, rollout_path, (archived = 0 AND agent_role IS NULL${interactive(db)}) AS offered FROM threads WHERE lower(id) IN (${list.map(() => "?").join(", ")})`,
     ).all(...list);
     opened.settled();
-    if (new Set(rows.map((row) => row.id.toLowerCase())).size !== ids.size) return null;
+    const indexed = new Set(rows.map((row) => row.id.toLowerCase()));
+    if (indexed.size !== ids.size) {
+      if (!await unindexedWritersSettled({ home, paneId, ids, indexed })) return null;
+      opened.settled();
+    }
     for (const row of rows) {
       const path = storeRolloutPath(row.rollout_path, home);
       if (path === null) return null;
@@ -2499,6 +2496,37 @@ async function loadedRollouts(home: string): Promise<Map<string, LoadedThread> |
     return loaded;
   } catch { return null; }
   finally { db?.close(); }
+}
+
+async function unindexedWritersSettled({ home, paneId, ids, indexed }: {
+  home: string; paneId: string; ids: ReadonlyMap<string, HeldThread>; indexed: ReadonlySet<string>;
+}): Promise<boolean> {
+  const { list } = await codexProcessesOf(paneId);
+  if (list.length === 0) return false;
+  const paneProcesses = new Set(list.map(({ pid }) => pid));
+  const shared: string[] = [];
+  const births = new Map<number, number>();
+  for (const [id, { owners, loadedAt }] of ids) {
+    if (indexed.has(id)) continue;
+    let daemon = false;
+    for (const pid of owners) {
+      const started = processStartedAt(pid);
+      if (paneProcesses.has(pid) || started === null || started > loadedAt) return false;
+      const argv = unixProcessArgv(pid);
+      if (processStartedAt(pid) !== started) return false;
+      if (standaloneCodex(argv)) continue;
+      if (nodePath.basename(argv[0] ?? "") !== "codex" || argv[1] !== "app-server"
+        || argv[2] !== "--listen" || argv[3] !== "unix://") return false;
+      daemon = true;
+      births.set(pid, started);
+    }
+    if (daemon) shared.push(id);
+  }
+  if (shared.length === 0) return true;
+  if (births.size !== 1) return false;
+  const { unmaterializedCodexThreads } = await import("./codex-daemon.ts");
+  const unwritten = await unmaterializedCodexThreads({ home, threadIds: shared });
+  return shared.every((id) => unwritten.has(id)) && [...births].every(([pid, started]) => processStartedAt(pid) === started);
 }
 
 /**
@@ -2749,11 +2777,13 @@ function shownAnswers(screen: string): string {
  * so nothing is offered while another of them may show text it has not written: a turn running, or
  * one interrupted or failed since it was loaded (`codex exec` shows an answer only once written).
  */
-async function loadedConversation(screen: string, weighed: readonly string[], home: string, known?: ReadonlyMap<string, LoadedThread>): Promise<string | null> {
+async function loadedConversation({ screen, weighed, home, paneId, known }: {
+  screen: string; weighed: readonly string[]; home: string; paneId: string; known?: ReadonlyMap<string, LoadedThread>;
+}): Promise<string | null> {
   const shown = shownAnswers(screen);
   if (normalizeDisplay(shown).length < 64) return null;
   try {
-    const loaded = known ?? await loadedRollouts(home);
+    const loaded = known ?? await loadedRollouts({ home, paneId });
     if (loaded === null) return null;
     const offered = [...loaded].flatMap(([path, { offered: may }]) => may && !weighed.includes(path) ? [path] : []);
     const tails = new Map<string, string>();
@@ -3402,9 +3432,12 @@ const lookupAnswers = new Map<string, { weighed: string; found: unknown }>();
  * where the loaded threads cannot be read (Windows, more than 32 loaded, one of them with no rollout or an earlier
  * one missing): the conversation shown may then be none of the candidates.
  */
-async function conversationsBeside(asked: string, processes: string, screen: string, candidates: { path: string; text: string }[], resumed: string | null, owners: ReadonlySet<string>, home: string):
+async function conversationsBeside({ asked, paneId, processes, screen, candidates, resumed, owners, home }: {
+  asked: string; paneId: string; processes: string; screen: string; candidates: Candidate[];
+  resumed: string | null; owners: ReadonlySet<string>; home: string;
+}):
   Promise<{ beside: string[]; weighed: string; known: ReadonlySet<string>; threads: ReadonlyMap<string, LoadedThread> } | null> {
-  const threads = await loadedRollouts(home);
+  const threads = await loadedRollouts({ home, paneId });
   if (threads === null) return null;
   const folder = new Set(candidates.map((candidate) => candidate.path));
   const beside = [...new Set([...(resumed === null ? [] : [resumed]), ...threads.keys()])].filter((path) => !folder.has(path));
@@ -3436,7 +3469,7 @@ async function stillAsWeighed({ paneId, processes, screen, home, known, rendered
   try {
     const [now, running] = await Promise.all([paneRead({ paneId, source: "recent", lines: 400, stripAnsi: true }), codexProcessesOf(paneId)]);
     if (running.key !== processes || shownScreen(now.text) !== shownScreen(screen)) return false;
-    const threads = await loadedRollouts(home);
+    const threads = await loadedRollouts({ home, paneId });
     if (threads === null) return false;
     const ignoreBackground = rendered?.ignoreBackground && !running.list.some(({ argv = [] }) => execRun(argv));
     if ([...threads].some(([path, thread]) => !known.has(path) && !(ignoreBackground && backgroundExec(thread)))) return false;
@@ -3513,7 +3546,7 @@ async function lastTurnConversation({ paneId, processes, screen, candidates, res
   const lines = view.split("\n").map((line) => line.replace(/\r$/, ""));
   if (idleTurnFooter({ lines, wrappedStatus: true }) === null) return null;
   try {
-    const store = await conversationsBeside(`last turn\n${resumed ?? ""}`, processes, screen, candidates, resumed, owners, home);
+    const store = await conversationsBeside({ asked: `last turn\n${resumed ?? ""}`, paneId, processes, screen, candidates, resumed, owners, home });
     if (store === null) return null;
     const found = idleTurnFooter({ lines }) === null ? null : answerKept<string | null>("last turn", paneId, store.weighed, () => {
       const wholeReads = new Map<string, boolean>();
@@ -3666,7 +3699,7 @@ async function withoutStartedThreads(paneId: string, processes: string, screen: 
   const begun = candidates.filter((candidate) => !onlyStarted(candidate));
   if (begun.length === candidates.length) return null;
   try {
-    const store = await conversationsBeside(`without started threads\n${[...scrutinized].sort().join("\n")}`, processes, screen, candidates, resumed, owners, home);
+    const store = await conversationsBeside({ asked: `without started threads\n${[...scrutinized].sort().join("\n")}`, paneId, processes, screen, candidates, resumed, owners, home });
     if (store === null) return null;
     const { matched, held } = answerKept("without started threads", paneId, store.weighed, () => {
       const matched = matchCodexTranscript(screen, begun, scrutinized, new Map(), false, owners);
@@ -3816,10 +3849,10 @@ export async function codexTranscriptPath(paneId: string, cwd: string, home = de
     if (matched === addedResume && screen !== null) {
       // This thread was offered by argv, not by the folder. A picker can load a
       // different thread from outside the folder that shows the same answer.
-      const loaded = await loadedRollouts(home);
+      const loaded = await loadedRollouts({ home, paneId });
       if (loaded === null
         || ([...loaded.keys()].some((path) => path !== matched)
-          && await loadedConversation(screen.text, paths.filter((path) => path !== matched), home, loaded) !== matched)
+          && await loadedConversation({ screen: screen.text, weighed: paths.filter((path) => path !== matched), home, paneId, known: loaded }) !== matched)
         || !await stillAsWeighed({ paneId, processes, screen: screen.text, home, known: new Set(loaded.keys()) })) {
         boundRollouts.delete(paneId);
         return null;
@@ -3868,9 +3901,9 @@ export async function codexTranscriptPath(paneId: string, cwd: string, home = de
   // Without a current match, neither the launch argv nor the old screen breaks that tie.
   const local = codexProcesses.length > 0 && open.size === 0
     && !codexProcesses.some(({ argv = [] }) => argv.some((arg) => arg === "--remote" || arg.startsWith("--remote=")));
-  const loaded = local && (boundHere !== undefined || resumedPath !== null) ? await loadedRollouts(home) : null;
+  const loaded = local && (boundHere !== undefined || resumedPath !== null) ? await loadedRollouts({ home, paneId }) : null;
   if (screen !== null && loaded !== null && [...loaded.keys()].some((path) => !paths.includes(path))) {
-    const found = await loadedConversation(screen.text, paths, home);
+    const found = await loadedConversation({ screen: screen.text, weighed: paths, home, paneId });
     if (found !== null) return found;
   }
   // A different pane's cached binding does not prove it still holds the thread.
@@ -3937,7 +3970,9 @@ export async function codexTranscriptPath(paneId: string, cwd: string, home = de
   // Not for a TUI of an app server elsewhere (--remote), which has
   // its conversation loaded there, nor for one holding rollouts open itself.
   if (!local) return null;
-  return loadedConversation((screen ?? await paneRead({ paneId, source: "recent", lines: 400, stripAnsi: true })).text, paths, home);
+  return loadedConversation({
+    screen: (screen ?? await paneRead({ paneId, source: "recent", lines: 400, stripAnsi: true })).text, weighed: paths, home, paneId,
+  });
 }
 
 const TOOL_REVALIDATIONS = 3;
@@ -3946,7 +3981,7 @@ async function loadedToolConversation({ paneId, processes, home }: {
   paneId: string; processes: string; home: string;
 }): Promise<string | null> {
   try {
-    const candidates = await loadedRollouts(home);
+    const candidates = await loadedRollouts({ home, paneId });
     if (candidates === null) return null;
     const before = new Map([...candidates.values()].flatMap(({ segments }) => segments.map(({ path }) => [path, statSync(path)] as const)));
     // Earlier discovery may outlast several tools; weigh a fresh screen against these histories.
@@ -3956,13 +3991,13 @@ async function loadedToolConversation({ paneId, processes, home }: {
     const ownFiles = new Set(candidates.get(found)!.segments.map(({ path }) => path));
     const [now, running] = await Promise.all([paneRead({ paneId, source: "recent", lines: 400, stripAnsi: true }), codexProcessesOf(paneId)]);
     if (running.key !== processes) return null;
-    const current = await loadedRollouts(home);
+    const current = await loadedRollouts({ home, paneId });
     if (!current?.get(found)?.offered) return null;
     // Tools may advance during process checks; prove the new screen belongs to the same conversation.
     screen = now.text;
     if (await matchCodexToolHistories({ screen, candidates: [...current].map(([path, { segments }]) => ({ path, segments })) }) !== found) return null;
     for (let attempt = 0; attempt < TOOL_REVALIDATIONS; attempt++) {
-      const loaded = await loadedRollouts(home);
+      const loaded = await loadedRollouts({ home, paneId });
       if (!loaded?.get(found)?.offered) return null;
       const files = new Map([...loaded.values()].flatMap(({ segments }) => segments.map(({ path }) => [path, statSync(path)] as const)));
       if ([...loaded].some(([path, { segments }]) => segments.at(-1)?.end !== files.get(path)?.size)) return null;
@@ -3981,7 +4016,7 @@ async function loadedToolConversation({ paneId, processes, home }: {
       }
       // Extend the peers' proof for the screen already checked; rereading it would chase every new tool.
       if (grew) continue;
-      const now = await loadedRollouts(home);
+      const now = await loadedRollouts({ home, paneId });
       return now?.get(found)?.offered && [...now.keys()].every((path) => loaded.has(path)) ? found : null;
     }
     return null;
@@ -3994,11 +4029,11 @@ async function soleLoadedResume({ paneId, processes, screen, home, resumedPath, 
 }): Promise<string | null> {
   try {
     if (newer.some((path) => codexRolloutPath(path, home) === null)) return null;
-    const loaded = await loadedRollouts(home);
+    const loaded = await loadedRollouts({ home, paneId });
     if (loaded?.size !== 1 || !loaded.get(resumedPath)?.offered) return null;
     if (!await stillAsWeighed({ paneId, processes, screen, home, known: new Set(loaded.keys()) })) return null;
     // The last screen read may precede an unload or a replacement; keep the resumed thread held too.
-    const now = await loadedRollouts(home);
+    const now = await loadedRollouts({ home, paneId });
     return now?.size === 1 && now.get(resumedPath)?.offered ? resumedPath : null;
   } catch { return null; }
 }
