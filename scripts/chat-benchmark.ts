@@ -59,6 +59,7 @@ async function measure({ page, viewport, url }: { page: Page; viewport: { width:
   const warm = await visibleChat(page);
   assert.ok(warm < CACHE_BUDGET, `warm paint: ${warm.toFixed(0)} ms`);
   await checkLiveMotion(page);
+  await checkHeldActions(page);
   await page.getByRole("button", { name: "Use 5,000 messages" }).click();
   await page.waitForFunction(() => (document.querySelector(".next-chat-scroll")?.scrollHeight ?? 0) > 200_000);
   const motion = await page.evaluate(async (samples) => {
@@ -104,4 +105,22 @@ async function checkLiveMotion(page: Page): Promise<void> {
   await page.getByText("The restart check passes. The conversation now opens from the current session.").waitFor();
   assert.equal(await page.getByText(sample, { exact: true }).count(), 1, "the optimistic row should reconcile to one transcript row");
   assert.equal(await page.locator(".next-chat-caret").count(), 1);
+}
+
+async function checkHeldActions(page: Page): Promise<void> {
+  for (const [action, sample] of [["Send now", "Held test: send"], ["Discard", "Held test: discard"]] as const) {
+    await page.getByRole("textbox", { name: "Message Codex…" }).fill(sample);
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    const pending = page.locator(".next-chat-pending").filter({ hasText: sample });
+    await pending.getByText("The turn ended.").waitFor();
+    const control = pending.getByRole("button", { name: action, exact: true });
+    await control.click();
+    if (action === "Send now") {
+      await pending.getByText("The agent is busy.").waitFor();
+      await control.click();
+      await page.locator("[data-chat-row]").getByText(sample, { exact: true }).waitFor();
+    }
+    await pending.waitFor({ state: "detached" });
+    assert.equal(await page.getByText(sample, { exact: true }).count(), action === "Send now" ? 1 : 0);
+  }
 }

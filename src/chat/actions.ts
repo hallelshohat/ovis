@@ -1,4 +1,5 @@
 import type { ChatInputGuard } from "../../shared/chat.ts";
+import { submitNotTyped } from "../../shared/submit-outcome.ts";
 import { composerMessage, composerPayload } from "../lib/compose.ts";
 import type { HerdrSocket, SubmitResult } from "../lib/ws.ts";
 import type { ChatActions } from "./Composer.tsx";
@@ -21,6 +22,8 @@ export function createChatActions({ input, notReady }: {
       const receipt = await sent;
       return steer ? steerHeld({ socket, paneId, guard, receipt }) : receipt;
     },
+    resolveHeld: async ({ guard, paneId, pendingId, action, generation }) =>
+      input(paneId)?.socket.pendingAction(paneId, pendingId, action, generation, action === "discard", false, guard) ?? refuse(),
     interrupt: ({ guard, paneId }) => input(paneId)?.socket.sendKeys(paneId, ["Escape"], guard) ?? false,
   };
 
@@ -36,7 +39,9 @@ export function createChatActions({ input, notReady }: {
     const steered = socket.pendingAction(paneId, receipt.pending.id, "steer", undefined, false, true, guard);
     if (!steered) return receipt;
     const result = await steered;
-    if (!result.ok && ["pending_wait", "pending_target_changed", "not_transmitted", "disconnected"].includes(result.code)) return receipt;
+    if (!result.ok && (submitNotTyped(result.code) || result.code === "disconnected")) {
+      return { ...receipt, pending: { ...receipt.pending, error: { code: result.code, message: result.message } } };
+    }
     return result;
   }
 }

@@ -33,6 +33,7 @@ export function ChatSurface({ machineId, workspaceId, paneId, title, enabled, ac
   const showSearch = (shown: boolean) => setSearch({ request: searchRequest, shown });
   const composerScope = JSON.stringify(key);
   const guard = bound && { workspaceId, paneId, binding: bound.binding };
+  const canAct = enabled && snapshot.online && inputAvailable && !readOnly && !!actions;
 
   return <section className="next-chat" data-chat-workspace={workspaceId} data-chat-status={snapshot.status} data-chat-pane={currentPane} data-chat-source={snapshot.source} aria-label={t("Chat")}>
     <header className="next-chat-header">
@@ -66,7 +67,7 @@ export function ChatSurface({ machineId, workspaceId, paneId, title, enabled, ac
     <div className="next-chat-input">
       {bound?.blocked && enabled && <ChatPrompt key={bound.binding} machineId={machineId} paneId={bound.paneId} readOnly={readOnly || !snapshot.online} />}
       <Composer key={composerScope} scope={composerScope} guard={guard} paneId={currentPane} agent={agent} rows={snapshot.rows}
-      working={bound?.working ?? false} canSend={enabled && snapshot.online && inputAvailable && !readOnly && !bound?.blocked && !!actions} readOnly={readOnly}
+      working={bound?.working ?? false} canSend={canAct && !bound?.blocked} canDiscard={canAct} readOnly={readOnly}
       actions={actions} />
     </div>
   </section>;

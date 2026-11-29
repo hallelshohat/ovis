@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 import { z } from "zod";
+import { checkBoardPane } from "./chat-board-pane-fixture.ts";
 import { chromePath } from "./chrome-path.ts";
 
 const COLD_MS = 1_000;
@@ -48,6 +49,12 @@ async function run(): Promise<void> {
       } catch (error) {
         failures.push(`Warm switch: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}`);
       }
+    }
+    try {
+      await checkBoardPane({ browser, url });
+      console.log("Board pane fixture passed: switching to the reviewer opens its transcript and composer.");
+    } catch (error) {
+      failures.push(`Selected board pane: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}`);
     }
   } finally { await browser.close(); }
   console.log(JSON.stringify({ spaces: spaces.length, bound: spaces.filter((space) => space.status === "bound").length, board: spaces.filter((space) => space.board).length, measured: samples.length }));
@@ -113,14 +120,14 @@ async function visible({ page, space }: { page: Page; space: Space }): Promise<n
   if (space.status === "no_agent") {
     await page.waitForFunction((paneId) => [...document.querySelectorAll("[data-pane-owner]")].some((pane) => pane.getAttribute("data-pane-owner") === paneId), space.openPaneId, { timeout: 3_500 });
   } else {
-    await page.waitForFunction((workspaceId) => {
-      const chat = document.querySelector(`[data-chat-workspace="${CSS.escape(workspaceId)}"]`);
+    await page.waitForFunction(({ workspaceId, paneId }) => {
+      const chat = document.querySelector(`[data-chat-workspace="${CSS.escape(workspaceId)}"][data-chat-pane="${CSS.escape(paneId ?? "")}"]`);
       if (chat?.getAttribute("data-chat-status") !== "ready") return false;
       const viewport = chat.querySelector(".next-chat-scroll")?.getBoundingClientRect();
       const row = [...chat.querySelectorAll("[data-chat-row]")].at(-1)?.getBoundingClientRect();
       return viewport && row && row.bottom > viewport.top && row.top < viewport.bottom;
-    }, space.workspaceId, { timeout: 3_500 });
-    const chat = page.locator(`[data-chat-workspace="${space.workspaceId}"]`);
+    }, { workspaceId: space.workspaceId, paneId: space.paneId }, { timeout: 3_500 });
+    const chat = page.locator(`[data-chat-workspace="${space.workspaceId}"][data-chat-pane="${space.paneId}"]`);
     assert.equal(await chat.getAttribute("data-chat-status"), "ready");
     assert.equal(await chat.getAttribute("data-chat-pane"), space.paneId);
     assert.equal(await chat.getAttribute("data-chat-source"), `${space.agent}-transcript`);

@@ -39,6 +39,7 @@ turns.splice(-sampleTail.length, sampleTail.length, ...sampleTail);
 let broadcast: ((event: ChatStreamEvent) => void) | undefined;
 let active = "";
 let revision = 0;
+let visibleTurns: ConversationTurn[] = [];
 const store = createChatStore({
   connect: ({ key, onEvent }) => {
     broadcast = onEvent;
@@ -57,12 +58,17 @@ const store = createChatStore({
 });
 
 function publish(messages: ConversationTurn[]): void {
+  visibleTurns = messages;
   broadcast?.({ kind: "page", binding: active, revision: ++revision,
     page: { source: "codex-transcript", history_id: active, turns: messages, cursor: null } });
 }
 
 const actions: ChatActions = {
-  send: async ({ text }) => {
+  send: async ({ text, steer }) => {
+    if (steer && text.startsWith("Held test")) return {
+      ok: true, pending: { id: text, request_id: 1, text, state: "held", created_at: new Date().toISOString(),
+        error: { code: "pending_wait", message: "The turn ended." } },
+    };
     const binding = active;
     const base = turns.slice(-FIRST_PAGE);
     const user: ConversationTurn = { role: "user", ts: new Date().toISOString(), parts: [{ kind: "text", text }], input_kind: "steering" };
@@ -76,6 +82,13 @@ const actions: ChatActions = {
     setTimeout(() => {
       if (active === binding) publish([...base, user, assistant(final)]);
     }, 550);
+    return { ok: true };
+  },
+  resolveHeld: async ({ action, pendingId, generation }) => {
+    if (action === "steer") {
+      if (generation === 1) return { ok: false, code: "agent_blocked", message: "The agent is busy." };
+      publish([...visibleTurns, { role: "user", ts: new Date().toISOString(), parts: [{ kind: "text", text: pendingId }] }]);
+    }
     return { ok: true };
   },
   interrupt: () => true,

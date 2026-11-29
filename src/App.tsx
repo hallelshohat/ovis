@@ -509,7 +509,7 @@ export function App() {
       if (!space) return [];
       const agent = snapshot.agents.find((entry) => entry.workspace_id === space.workspace_id);
       if (!agent || !usesNewChat({ agent: agent.agent ?? null })) return [];
-      return [{ machineId: selectedMachineId, workspaceId: space.workspace_id, paneId: typeof space.tokens?.["board"] === "string" ? undefined : agent.pane_id }];
+      return [{ machineId: selectedMachineId, workspaceId: space.workspace_id, paneId: agent.pane_id }];
     });
     let active = true;
     const timer = setTimeout(() => {
@@ -1512,7 +1512,6 @@ export function App() {
                         backgroundWait={item?.background_wait === true}
                         cwd={item?.cwd ?? null}
                         workspaceId={item?.workspace_id ?? null}
-                        boardWorkspace={typeof slotSnapshot?.workspaces.find((space) => space.workspace_id === item?.workspace_id)?.tokens?.["board"] === "string"}
                         workspaceLabel={slotSnapshot?.workspaces.find((workspace) => workspace.workspace_id === item?.workspace_id)?.label ?? null}
                         worktreeRepo={worktreeRepoName(item === null ? undefined : slotSnapshot?.workspaces.find((workspace) => workspace.workspace_id === item.workspace_id))}
                         machineName={machine?.name ?? machineId}

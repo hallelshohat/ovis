@@ -36,7 +36,6 @@ import { PULL_REQUESTS_JA } from "./i18n/pullRequests.ja.ts";
 const BASE: Record<string, string> = {
   "Next question": "次の質問",
   "Waiting for input": "入力待ち",
-  "Held until the agent is ready": "エージェントの準備ができるまで保持",
   "Message {agent}…": "{agent} へのメッセージ…",
   "Send": "送信",
   "Agent": "エージェント",
@@ -613,6 +612,7 @@ const BASE: Record<string, string> = {
   "{used}/{max} PCs": "PC {used}/{max}台",
   "{used} / {cap} relay data": "リレーデータ {used} / {cap}",
   "Squash and merge": "スカッシュしてマージ",
+  "Waits for Send now": "「今すぐ送信」で送信します",
 };
 
 /** The parts JA is made of; src/lib/i18n.test.ts fails when a key is in two parts, since a spread keeps only the last. */

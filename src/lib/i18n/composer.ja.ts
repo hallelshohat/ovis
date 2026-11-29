@@ -73,7 +73,6 @@ export const COMPOSER_JA: Record<string, string> = {
   "Attach": "添付",
   "Waiting for omp to start…": "omp の起動を待っています…",
   "Next turn": "次のターン",
-  "Waits for Send now": "「今すぐ送信」で送信します",
   "Discard saved copy": "保存したコピーを破棄",
   "Update this PC to send messages in the next turn. Your draft stayed here.": "次のターンにメッセージを送るには、このPCを更新してください。入力したメッセージはここに残っています。",
   "Update this PC to hold messages. Your draft stayed here.": "メッセージを保留するには、このPCを更新してください。入力したメッセージはここに残っています。",

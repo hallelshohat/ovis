@@ -170,6 +170,7 @@
 .next-chat-actions .next-chat-send { background: var(--next-chat-green); color: var(--bg); border-color: transparent; }
 .next-chat-pending { display: grid; justify-items: end; gap: .2rem; margin: 0 0 .5rem; animation: next-chat-enter 240ms var(--next-chat-ease) both; }
 .next-chat-pending .next-chat-bubble { max-width: 88%; white-space: pre-wrap; }
+.next-chat-pending-actions { display: flex; gap: .4rem; }
 .next-chat-caret { display: inline-block; height: .8em; width: .12em; border-radius: .12em; background: var(--next-chat-green); animation: next-chat-caret 900ms ease-in-out infinite alternate; }
 @keyframes next-chat-enter { from { translate: 0 6px; opacity: .6; } }
 @keyframes next-chat-view { from { translate: 7px 0; opacity: .68; } }

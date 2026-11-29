@@ -34,7 +34,17 @@ test("a switch or a turn that ends while steering keeps the held message", async
   expect(await sending).toEqual({ ok: true, pending: held });
   expect(socket.pendingAction).not.toHaveBeenCalled();
   expect(actions.interrupt({ guard, paneId })).toBe(false);
+  const request = { paneId, guard, pendingId: held.id, generation: 1 };
+  expect(await actions.resolveHeld({ ...request, action: "steer" })).toMatchObject({ ok: false, code: "input_not_ready" });
+  expect(socket.pendingAction).not.toHaveBeenCalled();
   isCurrent = true;
-  expect(await actions.send({ guard, paneId, text: "hello", steer: true })).toEqual({ ok: true, pending: held });
+  expect(await actions.send({ guard, paneId, text: "hello", steer: true })).toEqual({
+    ok: true, pending: { ...held, error: { code: "pending_wait", message: "Turn ended" } },
+  });
   expect(socket.pendingAction).toHaveBeenCalledTimes(1);
+  socket.pendingAction.mockResolvedValue({ ok: true });
+  expect(await actions.resolveHeld({ ...request, action: "steer" })).toEqual({ ok: true });
+  expect(socket.pendingAction).toHaveBeenLastCalledWith(paneId, held.id, "steer", 1, false, false, guard);
+  expect(await actions.resolveHeld({ ...request, action: "discard" })).toEqual({ ok: true });
+  expect(socket.pendingAction).toHaveBeenLastCalledWith(paneId, held.id, "discard", 1, true, false, guard);
 });

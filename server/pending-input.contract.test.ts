@@ -1587,6 +1587,12 @@ describe("connection-owned pending input", () => {
     await f.socket.wait((frame) => frame.type === "pending-messages" && frame.messages.some((item: PendingMessage) =>
       item.id === pending.id && item.state === (beforePaste ? "held" : "uncertain") && item.error?.code === code));
     expect(f.bytes()).toBe(beforePaste ? "" : paste(text));
+    if (beforePaste) {
+      f.socket.send({ type: "pending-action", id: 11, pane_id: f.pane, pending_id: pending.id, action: "steer", resend_generation: 1 });
+      expect(await f.socket.action(11)).toMatchObject({ ok: true });
+      await f.removed(pending.id, "sent");
+      await f.waitBytes(`${paste(text)}\r`);
+    }
   }, 30_000);
 
   it("marks a queued send typed at once as typed now, and never its replay or a discarded row's", async () => {
