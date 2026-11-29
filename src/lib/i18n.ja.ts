@@ -34,6 +34,13 @@ import { PULL_REQUESTS_JA } from "./i18n/pullRequests.ja.ts";
  * in English. Placeholders in braces keep their English names.
  */
 const BASE: Record<string, string> = {
+  "Next question": "次の質問",
+  "Waiting for input": "入力待ち",
+  "Message {agent}…": "{agent} へのメッセージ…",
+  "Send": "送信",
+  "Agent": "エージェント",
+  "Stop": "停止",
+  "Edit": "編集",
   "Open PC": "PC を開く",
   "View only": "表示のみ",
   "Not pasted: the file's path holds a line break, which the terminal would take as Enter.": "貼り付けていません: ファイルのパスに改行があり、ターミナルが Enter として受け取ります。",
@@ -605,6 +612,7 @@ const BASE: Record<string, string> = {
   "{used}/{max} PCs": "PC {used}/{max}台",
   "{used} / {cap} relay data": "リレーデータ {used} / {cap}",
   "Squash and merge": "スカッシュしてマージ",
+  "Waits for Send now": "「今すぐ送信」で送信します",
 };
 
 /** The parts JA is made of; src/lib/i18n.test.ts fails when a key is in two parts, since a spread keeps only the last. */

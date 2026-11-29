@@ -28,10 +28,11 @@ type Frame<T extends ClientMessage["type"]> = Extract<ClientMessage, { type: T }
  * they are called through: only a frame calls them. herdr's attach answer comes later than the
  * lane too, so `terminalAttachKnown` reads it as it is now.
  */
-export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight, poke, terminalAttach, terminalAttachKnown, mayType, authorizeSocket }: {
+export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight, poke, chatInput, terminalAttach, terminalAttachKnown, mayType, authorizeSocket }: {
   TYPED_SETTLE_MS: number;
   KEY_SETTLE_MS: number;
   clients: Set<Client>;
+  chatInput?: (guard: unknown, paneId: string, interrupt: boolean) => Promise<boolean>;
   sight: (client: Client, paneId: string) => TerminalSighting;
   poke: (paneId: string) => void;
   terminalAttach: () => Promise<boolean>;
@@ -233,7 +234,7 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
       // nothing else was queued since: one RPC carries them all, so keys held faster than herdr
       // answers (a slow herdr, a busy PC) never queue up an RPC each, and keep their order.
       const waiting = waitingKeys.get(message.pane_id);
-      if (waiting && !waiting.sent && waiting.client === client && waiting.origin === sighting.origin && waiting.pty === sighting.pty && waiting.claim === sighting.claim
+      if (message.chat_guard === undefined && waiting && !waiting.sent && waiting.client === client && waiting.origin === sighting.origin && waiting.pty === sighting.pty && waiting.claim === sighting.claim
         // a key pressed after the sender watched and came back is checked on its own: joined, the
         // batch's older role would refuse it with the rest
         && waiting.roles === roles
@@ -255,6 +256,11 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
         // the attach this chord was pressed in is gone (left, replaced, or left and joined again).
         // `input_failed`, as queued typing answers: `input_not_ready` makes the client drop the
         // pane's readiness, and the attach it holds by now has already been told it is ready
+        if (message.chat_guard !== undefined && (!seen.member || message.keys.length !== 1 || message.keys[0] !== "Escape"
+          || !(await chatInput?.(message.chat_guard, message.pane_id, true)))) {
+          send(client, { type: "error", code: "pending_target_changed", message: "The conversation changed. No interrupt was sent.", pane_id: message.pane_id });
+          return;
+        }
         const facts = sighting.facts();
         if (facts.origin && (!facts.sameAttachment || !facts.samePty || !facts.sameClaim || !facts.member)) {
           if (clients.has(client)) send(client, { type: "error", code: "input_failed", message: "Terminal input could not be confirmed. Check the terminal before typing again.", pane_id: message.pane_id });
@@ -289,7 +295,7 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
         if (waitingKeys.get(message.pane_id) === batch) waitingKeys.delete(message.pane_id);
       } });
       batch.run = run;
-      waitingKeys.set(message.pane_id, batch);
+      if (message.chat_guard === undefined) waitingKeys.set(message.pane_id, batch);
       await run;
       return;
     },

@@ -13,7 +13,7 @@ import { type Client, connectionOf, presenceOf, relayClient, send, setMachineEve
 import { type AttachmentView, validGeometry } from "./terminals.ts";
 import type { TelemetryIngress, TelemetrySurface } from "../../shared/telemetry.ts";
 
-const SERVER_FEATURES: ServerFeature[] = ["submit", "pending-input", "pending-hold", "pending-auto-steer", "secret-input", "input-ready", "take-over", "watch", "conversation-watch", "ping", "terminal-insert", "agent-only", "input-receipt", "conversation-search", "conversation-watch-detached", "prompt-watch", "secret-prompts-2", "secret-prompts-3"];
+const SERVER_FEATURES: ServerFeature[] = ["chat-stream", "submit", "pending-input", "pending-hold", "pending-auto-steer", "secret-input", "input-ready", "take-over", "watch", "conversation-watch", "ping", "terminal-insert", "agent-only", "input-receipt", "conversation-search", "conversation-watch-detached", "prompt-watch", "secret-prompts-2", "secret-prompts-3"];
 
 type Frame<K extends ClientMessage["type"]> = Extract<ClientMessage, { type: K }>;
 
@@ -163,8 +163,9 @@ export function createSocket({ clients, present, stopped, admit, setRole, watcha
       if (client.data.machineEvents) features.push("machine-events");
       // a folder OVIS_PASTE_DIR names lets the page read an upload's path whole through it (#2771); a
       // watch-only connection, which may list no folder, is not told where it is
-      const pasteDir = client.data.readOnly ? undefined : pasteDirectoryForAll();
+      const pasteDir = client.data.readOnly || client.data.chatOnly ? undefined : pasteDirectoryForAll();
       send(client, { type: "features", features, connection: client.data.connectionId, server_time: Date.now(), ...(lifetime === undefined ? {} : { herdr_lifetime: lifetime }), ...(pasteDir === undefined ? {} : { paste_dir: pasteDir }) });
+      if (client.data.chatOnly) return;
       const snapshot = clientSnapshot();
       countVisit(snapshot, { surface: client.data.surface, ingress: client.data.ingress });
       try {
@@ -193,6 +194,7 @@ export function createSocket({ clients, present, stopped, admit, setRole, watcha
         send(client, { type: "error", code: "invalid_json", message: "message must be JSON" });
         return;
       }
+      if (client.data.chatOnly && message.type !== "chat-subscribe" && message.type !== "chat-unsubscribe" && message.type !== "ping") return;
       try {
         // a type no handler has is ignored, as the switch on it was: a handler of that very string, or nothing
         const frame = typeof message.type === "string" && Object.hasOwn(handlers, message.type)

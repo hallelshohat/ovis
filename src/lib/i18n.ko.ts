@@ -32,6 +32,13 @@ import { PULL_REQUESTS_KO } from "./i18n/pullRequests.ko.ts";
  * braces keep their English names.
  */
 const BASE: Record<string, string> = {
+  "Next question": "다음 질문",
+  "Waiting for input": "입력을 기다리는 중",
+  "Message {agent}…": "{agent}에게 메시지…",
+  "Send": "보내기",
+  "Agent": "에이전트",
+  "Stop": "중지",
+  "Edit": "수정",
   "Open PC": "PC 열기",
   "View only": "보기 전용",
   "Not pasted: the file's path holds a line break, which the terminal would take as Enter.": "붙여넣지 않았습니다: 파일 경로에 줄바꿈이 있어 터미널이 Enter로 받아들입니다.",
@@ -603,6 +610,7 @@ const BASE: Record<string, string> = {
   "{used}/{max} PCs": "PC {used}/{max}대",
   "{used} / {cap} relay data": "릴레이 데이터 {used} / {cap}",
   "Squash and merge": "스쿼시 후 머지",
+  "Waits for Send now": "지금 보내기를 누르면 보냅니다",
 };
 
 /** The parts KO is made of; src/lib/i18n.test.ts fails when a key is in two parts, since a spread keeps only the last. */

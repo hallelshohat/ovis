@@ -143,7 +143,7 @@ const FIRST_MESSAGE_RECEIPTS = 8;
  * connections and the status hub, which are built after this (they take its store), so they are
  * called through: only a frame or a turn calls them, after `createServer` has returned.
  */
-export function createPendingDelivery({ options, clients, attachments, sight, serialize, lastTyped, typedInto = () => 0, submitText, authorizeSocket, clientSnapshot, omo, queueHeld = () => false, SUBMIT_DEADLINE_MS, SUBMIT_DELAY_MS, TYPED_SETTLE_MS }: {
+export function createPendingDelivery({ options, clients, attachments, sight, serialize, lastTyped, typedInto = () => 0, chatInput, submitText, authorizeSocket, clientSnapshot, omo, queueHeld = () => false, SUBMIT_DEADLINE_MS, SUBMIT_DELAY_MS, TYPED_SETTLE_MS }: {
   options: { pendingStartTimeoutMs?: number; piReceiptLimit?: number; submitDeadlineMs?: number; submitDelayMs?: number; ompReportPollMs?: number; ompStartupMs?: number; openCodeStateDir?: string };
   clients: Set<Client>;
   attachments: ReadonlyMap<string, AttachmentView>;
@@ -162,6 +162,7 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
    * turn (a /loop wakeup, a scheduled task, a background task's notice) holds it, read from the pane's
    * transcript now (#3494)
    */
+  chatInput?: (guard: unknown, paneId: string) => Promise<boolean>;
   queueHeld?: (paneId: string, fresh: boolean) => boolean;
   SUBMIT_DEADLINE_MS: number;
   SUBMIT_DELAY_MS: number;
@@ -1523,6 +1524,7 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
           const previous = book.get(message.id, fingerprint);
           const lease = previous ? null : pendingLease(client, message.pane_id);
           const reply = previous ?? book.run(message.id, fingerprint, () => serialize(message.pane_id, async (): Promise<SubmitReply> => {
+            if (message.chat_guard !== undefined && !(await chatInput?.(message.chat_guard, message.pane_id))) throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
             const text = pendingText(message.text);
             const mark = pending.mark(message.pane_id);
             const context = await pendingContext(client, message.pane_id, lease!);
@@ -1582,6 +1584,7 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
         /** this message as queued behind what waits for omp, rather than typed */
         let behind: PendingMessage | undefined;
         const dispatch = async () => {
+          if (message.chat_guard !== undefined && !(await chatInput?.(message.chat_guard, message.pane_id))) throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
           // held while this waited its turn (the attach was refused after the check above)
           if (attachments.get(message.pane_id)?.held) throw new HerdrError("attach_held", ATTACH_HELD_MESSAGE);
           // A chat message sent at once while the pane's queue waits for its omp to take input (a new workspace's first
@@ -1737,6 +1740,7 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
           // the mark was for the send ahead of this Discard, which has ended: a message this Discard cannot take
           // (its copy is being sent again elsewhere) is not ended by it at a later Send now
           if (marked) withdrawn.delete(marked);
+          if (message.chat_guard !== undefined && !(await chatInput?.(message.chat_guard, message.pane_id))) throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
           authorizeSocket(client);
           if (!clients.has(client) || connectionOf(client).closing) throw new HerdrError("disconnected", "This connection closed");
           // A typed Pi receipt is never sendable again. Once its transcript confirmation became
