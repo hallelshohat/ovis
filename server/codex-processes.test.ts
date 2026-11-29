@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { asCodexTitle, codexOpenRollout, codexTranscriptPath, limitCodexHistoryForTests } from "./codex.ts";
 import * as codexModule from "./codex.ts";
+import * as codexDaemon from "./codex-daemon.ts";
 import * as conversationModule from "./conversation.ts";
 import * as processStart from "./process-start.ts";
 import * as herdrClient from "./herdr/client.ts";
@@ -1392,6 +1393,55 @@ describe("a resumed Codex chat beside unloaded newer sessions", () => {
     expect(chat.source).toBe("codex-transcript");
     expect(chat.turns.flatMap((turn) => turn.parts)).toContainEqual({ kind: "text", text: commentary });
     expect(chat.turns.flatMap((turn) => turn.parts)).not.toContainEqual({ kind: "text", text: answer });
+  });
+
+  heldIt("recovers a picker relink despite an unindexed lock in another embedded Codex", async () => {
+    await resumedWithSuccessors();
+    const active = elsewhereThread(other, nativeCommands());
+    await loaded(thread, other);
+    screen = toolScreen();
+    const unindexed = "01a16b22-7e1f-7072-8897-d5e46a0d5ffa";
+    const holder = await loaded(unindexed);
+    expect(await resolve()).toBeNull();
+
+    const read = processStart.unixProcessArgv;
+    let argv = ["codex", "app-server"];
+    const args = spyOn(processStart, "unixProcessArgv").mockImplementation((pid) => pid === holder.pid ? argv : read(pid));
+    try {
+      expect(await resolve()).toBeNull();
+      argv = ["codex", "--", "--no-daemon"];
+      expect(await resolve()).toBeNull();
+      argv = ["codex", "--no-daemon"];
+      expect(await resolve()).toBe(active);
+      const chat = await conversationModule.paneConversation(root, home);
+      expect(chat.source).toBe("codex-transcript");
+      expect(chat.turns.flatMap((turn) => turn.parts).some((part) => part.kind === "tool" && part.output === commandOutputs[0])).toBe(true);
+      foreground = [{ pid: holder.pid, argv }];
+      expect(await resolve()).toBeNull();
+    } finally { args.mockRestore(); }
+  });
+
+  heldIt("recovers a picker relink beside an unwritten shared-daemon thread", async () => {
+    await resumedWithSuccessors();
+    const active = elsewhereThread(other, nativeCommands());
+    screen = toolScreen();
+    const unindexed = "01a16b22-7e1f-7072-8897-d5e46a0d5ffa";
+    const holder = await loaded(thread, other, unindexed);
+    const read = processStart.unixProcessArgv;
+    const args = spyOn(processStart, "unixProcessArgv").mockImplementation((pid) => pid === holder.pid
+      ? ["codex", "app-server", "--listen", "unix://"] : read(pid));
+    const proof = spyOn(codexDaemon, "unmaterializedCodexThreads").mockResolvedValue(new Set());
+    try {
+      expect(await resolve()).toBeNull();
+      proof.mockResolvedValue(new Set([unindexed]));
+      expect(await resolve()).toBe(active);
+      expect(proof).toHaveBeenCalledWith({ home, threadIds: [unindexed] });
+      const chat = await conversationModule.paneConversation(root, home);
+      expect(chat.turns.flatMap((turn) => turn.parts)).toContainEqual(expect.objectContaining({ kind: "tool", output: commandOutputs[0] }));
+
+      elsewhereThread(unindexed, nativeCommands());
+      expect(await resolve()).toBeNull();
+    } finally { proof.mockRestore(); args.mockRestore(); }
   });
 
   for (const entity of ["&amp;", "&#38;", "&#x26;"]) {
