@@ -1394,6 +1394,32 @@ describe("a resumed Codex chat beside unloaded newer sessions", () => {
     expect(chat.turns.flatMap((turn) => turn.parts)).not.toContainEqual({ kind: "text", text: answer });
   });
 
+  heldIt("recovers a picker relink despite an unindexed lock in another embedded Codex", async () => {
+    await resumedWithSuccessors();
+    const active = elsewhereThread(other, nativeCommands());
+    await loaded(thread, other);
+    screen = toolScreen();
+    const unindexed = "01a16b22-7e1f-7072-8897-d5e46a0d5ffa";
+    const holder = await loaded(unindexed);
+    expect(await resolve()).toBeNull();
+
+    const read = processStart.unixProcessArgv;
+    let argv = ["codex", "app-server"];
+    const args = spyOn(processStart, "unixProcessArgv").mockImplementation((pid) => pid === holder.pid ? argv : read(pid));
+    try {
+      expect(await resolve()).toBeNull();
+      argv = ["codex", "--", "--no-daemon"];
+      expect(await resolve()).toBeNull();
+      argv = ["codex", "--no-daemon"];
+      expect(await resolve()).toBe(active);
+      const chat = await conversationModule.paneConversation(root, home);
+      expect(chat.source).toBe("codex-transcript");
+      expect(chat.turns.flatMap((turn) => turn.parts).some((part) => part.kind === "tool" && part.output === commandOutputs[0])).toBe(true);
+      foreground = [{ pid: holder.pid, argv }];
+      expect(await resolve()).toBeNull();
+    } finally { args.mockRestore(); }
+  });
+
   for (const entity of ["&amp;", "&#38;", "&#x26;"]) {
     heldIt(`refuses rendered entity twins using ${entity}`, async () => {
       await resumedWithSuccessors();

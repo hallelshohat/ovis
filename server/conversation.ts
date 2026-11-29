@@ -2466,6 +2466,8 @@ async function bottomViewport(paneId: string): Promise<string> {
  * shows the pages before it. A cursor from another file throws HistoryChanged.
  * `opencodeDb` is OpenCode's store, unset where OpenCode itself would find it.
  */
+const CODEX_SESSION_UNVERIFIED = "Ovis could not verify which Codex session this pane is showing.";
+
 export async function paneConversation(paneId: string, codexHome?: string, page: ConversationPage = {}, devinDbPath?: string, opencodeDb?: string, hermesHome?: string, grokHome?: string, museData?: string): Promise<RecognizedConversation> {
   const socket = herdrSocketPath();
   const snapshot = await sessionSnapshot();
@@ -2539,7 +2541,7 @@ export async function paneConversation(paneId: string, codexHome?: string, page:
       // A missing binding can recover on the next lookup; only the proven fresh session above is empty.
       if (pane.agent === "codex" && (error.message === "no_session_path" || error.message === "no_session_id")) {
         if (page.before !== undefined || page.since !== undefined || page.from !== undefined) throw new HistoryChanged();
-        throw new ConversationReadPending();
+        throw new ConversationReadPending(CODEX_SESSION_UNVERIFIED);
       }
       if (pane.agent === "agy" && error.message === "no_session_path" && page.before === undefined && page.since === undefined && page.from === undefined && pane.agent_status !== "working" && pane.agent_status !== "blocked") {
         const fresh = await agyFreshSession(pane, await bottomViewport(paneId));
@@ -2712,7 +2714,7 @@ export async function paneConversation(paneId: string, codexHome?: string, page:
       if (error instanceof ConversationNotStarted) return await onNotStarted(error);
       // Tool output may change during the read; an unproved Codex recheck is not an empty chat.
       if (resolved.source === "codex-transcript" && page.before === undefined
-        && error instanceof ConversationUnavailable && error.message === "no_session_path") throw new ConversationReadPending();
+        && error instanceof ConversationUnavailable && error.message === "no_session_path") throw new ConversationReadPending(CODEX_SESSION_UNVERIFIED);
       throw error;
     }
     if (fresh.source !== transcript.source || fresh.path !== transcript.path || !live()) throw new ConversationUnavailable("no_session_id");

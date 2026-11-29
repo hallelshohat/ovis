@@ -122,6 +122,7 @@ import { replyCommentsKey } from "../lib/replyComments.ts";
 import { ReplyCommentAction } from "./ReplyComments.tsx";
 import { ConversationSearch, type RevealResult } from "./ConversationSearch.tsx";
 import { useResourceUrl } from "../lib/useResourceUrl.ts";
+import { chatReadDeadlineMs } from "../lib/chatReadDeadline.ts";
 
 /** Slow reads in a row the chat waits through quietly before it alarms: about 50 s at the local 15 s deadline. */
 const SLOW_READS_BEFORE_ALARM = 3;
@@ -1714,6 +1715,12 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   const [error, setError] = useState<UserFailure | null>(null);
   const [errorStatus, setErrorStatus] = useState<number | null>(null);
   const [readPending, setReadPending] = useState(false);
+  const pendingRead = useRef<{ timer: ReturnType<typeof setTimeout>; expired: boolean } | null>(null);
+  const clearPendingRead = useCallback(() => {
+    if (pendingRead.current !== null) clearTimeout(pendingRead.current.timer);
+    pendingRead.current = null;
+    setReadPending(false);
+  }, []);
   /** reads failed in a row: a slow PC is waited for this many times before the chat alarms */
   const [failures, setFailures] = useState(0);
   /** the turns shown are kept while the reader waits to prove their conversation again (ConversationResponse.recovery) */
@@ -1959,7 +1966,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
       signature.current = nextSignature;
       setState(next);
     }
-    setError(null); setErrorStatus(null); setReadPending(false); setFailures(0); setLoaded(true);
+    setError(null); setErrorStatus(null); clearPendingRead(); setFailures(0); setLoaded(true);
     // only an answer laid out in full is skipped when it comes back unchanged: a read
     // cancelled mid-way (a pane switch, the page hidden during a gap fill) is redone
     lastAnswer.current = conversation;
@@ -1967,7 +1974,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
 
   useLayoutEffect(() => {
     shownPane.current = paneId;
-    setReadPending(false);
+    clearPendingRead();
     stopRestore.current?.();
     restoring.current = readChatPosition(paneStorageId(machineId, paneId)) ?? null;
     history.current = undefined; setHistoryId(undefined); enteredMoves.current = null; shownAt.current = Date.now();
@@ -2026,8 +2033,16 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
     seenSession.current = { pane: paneId, session: agentSession };
     // and the card it shows is that session's question: it goes, and the screen is read again now
     if (seen.pane === paneId && seen.session !== agentSession) { setCodexDisplay(null); setPrompt(null); setPromptPollKey((key) => key + 1); }
-    if (seen.pane === paneId && seen.session !== agentSession) setPollKey((key) => key + 1);
-  }, [paneId, agentSession]);
+    if (seen.pane === paneId && seen.session !== agentSession) {
+      if (pendingRead.current !== null) {
+        clearPendingRead();
+        setError(null);
+        setErrorStatus(null);
+        if (lastAnswer.current === null) setLoaded(false);
+      }
+      setPollKey((key) => key + 1);
+    }
+  }, [paneId, agentSession, clearPendingRead]);
 
   useEffect(() => {
     if (!visible) return;
@@ -2071,6 +2086,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
           // a new session or a Codex backtrack replaced the transcript the older pages came from
           if (!(cause instanceof ApiError) || cause.status !== 409) throw cause;
           if (cancelled || generation !== olderGeneration.current) return;
+          clearPendingRead();
           // the turns shown stay until the newest page answers: a /clear goes from them straight to
           // the new conversation, with no loading state between. A failed read takes them away too.
           try {
@@ -2086,7 +2102,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
         if (cancelled || generation !== olderGeneration.current) return;
         // Not an answer about the turns shown: they stay as they are until a read proves them again
         if (conversation.recovery === "waiting" && lastAnswer.current?.source === "copilot-transcript") {
-          setReadPending(false);
+          clearPendingRead();
           setStale(true); setLoaded(true); setError(null); setErrorStatus(null); setFailures(0); setReadPresentation(undefined);
           return;
         }
@@ -2131,7 +2147,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
           if (!continued) { pagingAway.current = false; stickToBottom.current = true; lastRowOffset.current = null; lastScrollHeight.current = 0; setNewMessages(false); setAway(false); }
         }
         // a 304 hands back the answer already shown: nothing to compare or lay out again
-        if (conversation === lastAnswer.current) { setStale(false); setError(null); setErrorStatus(null); setReadPending(false); setFailures(0); setReadPresentation(proved ? readKey : undefined); return; }
+        if (conversation === lastAnswer.current) { setStale(false); setError(null); setErrorStatus(null); clearPendingRead(); setFailures(0); setReadPresentation(proved ? readKey : undefined); return; }
         // The newest page moved past the held start: the turns in between join the older
         // pages and the newest page is held from its new start, so no poll reads more than a page.
         const previous = lastAnswer.current;
@@ -2174,12 +2190,22 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
         newestFailed.current = true;
         setStale(false);
         if (cause instanceof ApiError && cause.status === 503 && cause.code === "conversation_read_pending") {
-          // Retained turns stay readable, but prove no current snapshot while the server catches up.
-          setReadPending(true); setError(null); setErrorStatus(null); setFailures(0); setReadPresentation(undefined);
+          if (pendingRead.current?.expired) return;
+          if (pendingRead.current === null) {
+            const timer = setTimeout(() => {
+              pendingRead.current = { timer, expired: true };
+              setReadPending(false);
+              setLoaded(true);
+              setError(userFailure(cause));
+              setErrorStatus(cause.status);
+            }, chatReadDeadlineMs(machineId));
+            pendingRead.current = { timer, expired: false };
+            setReadPending(true); setError(null); setErrorStatus(null); setFailures(0); setReadPresentation(undefined);
+          }
           conversationRefresh.invalidate();
           return;
         }
-        setReadPending(false);
+        clearPendingRead();
         setLoaded(true);
         setError(userFailure(cause));
         setErrorStatus(cause instanceof ApiError ? cause.status : null);
@@ -2194,11 +2220,11 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
       olderGeneration.current += 1;
       loadingOlder.current = false; setOlderState("idle");
       setStale(false);
-      setReadPending(false);
+      clearPendingRead();
       onConversationWatch?.(paneId, false);
       conversationRefresh.stop();
     };
-  }, [paneId, pagePrompts, fetchPaneConversation, fetchPaneTranscript, conversationRefresh, visible, onConversationWatch, agent]);
+  }, [paneId, machineId, pagePrompts, fetchPaneConversation, fetchPaneTranscript, conversationRefresh, visible, onConversationWatch, agent, clearPendingRead]);
 
   // Sends, status/history repairs and visibility return read immediately without cancelling
   // the answer in flight. The reader is installed before this effect requests its first read.
@@ -3110,7 +3136,16 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   }, [sentWaiting, state.turns, turnsRead, waitKey]);
   const loadingWords = readPending || !loaded && error === null ? t("Loading conversation…") : null;
   const waitWords = useAnnouncedText(loadingWords ?? (waiting ? t("Waiting for the PC…") : null));
-  const retryRead = useCallback(() => { setFailures(0); conversationRefresh.refresh(); }, [conversationRefresh]);
+  const retryRead = useCallback(() => {
+    if (pendingRead.current !== null) {
+      clearPendingRead();
+      setError(null);
+      setErrorStatus(null);
+      if (lastAnswer.current === null) setLoaded(false);
+    }
+    setFailures(0);
+    conversationRefresh.refresh();
+  }, [clearPendingRead, conversationRefresh]);
   const loading = lastAnswer.current === null && (!loaded || waiting || readPending);
   const footer = <>
       <p className={waitWords === null ? "visually-hidden" : "chat-inline-state"} role="status">{waitWords}</p>

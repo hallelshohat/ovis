@@ -272,6 +272,32 @@ async function checkPendingRecovery({ page, url, evidence, width }: {
   await page.getByText("Only the replacement conversation.", { exact: true }).waitFor();
   await page.unroute(pattern);
 
+  const reason = "Ovis could not verify which Codex session this pane is showing.";
+  await page.clock.install();
+  for (const cold of [false, true]) {
+    await page.route(pattern, route => route.fulfill({
+      status: 503, json: { error: { code: "conversation_read_pending", message: reason } },
+    }));
+    if (cold) await page.goto(url);
+    await page.getByText("Loading conversation…", { exact: true }).waitFor();
+    await composer.fill("Keep this draft through the deadline");
+    await page.clock.fastForward(15_001);
+    const retry = page.getByRole("button", { name: "Try again", exact: true });
+    await retry.waitFor();
+    assert.equal(await page.locator(".chat-loading-placeholder").count(), 0);
+    assert.equal(await page.getByText("Loading conversation…", { exact: true }).count(), 0);
+    if (!cold) await page.getByText("Only the replacement conversation.", { exact: true }).waitFor();
+    await page.locator(".chat-failure-details summary").click();
+    await page.getByText(reason, { exact: true }).waitFor();
+    if (evidence) await page.screenshot({ path: join(evidence, `pending-expired-${cold ? "cold" : "live"}-${width}.png`) });
+    await page.unroute(pattern);
+    const recovered = page.waitForResponse(response => response.url().includes("/api/pane/conversation?") && response.status() === 200);
+    await retry.click();
+    await recovered;
+    await retry.waitFor({ state: "hidden" });
+    assert.equal(await composer.inputValue(), "Keep this draft through the deadline");
+  }
+
   await page.route(pattern, route => route.fulfill({ status: 500, json: { error: { code: "internal_error", message: "Synthetic unreadable conversation" } } }));
   await page.goto(url);
   await page.getByRole("button", { name: "Try again", exact: true }).waitFor();
@@ -282,13 +308,15 @@ async function checkPendingRecovery({ page, url, evidence, width }: {
   await page.route(pattern, route => { hiddenReads++; return route.fulfill({ status: 503, json: pending }); });
   await page.goto(url);
   await page.waitForResponse(() => hiddenReads >= 3, { timeout: 5000 });
-  await page.clock.install();
   await openLens(page, "terminal");
   const stoppedAt = hiddenReads;
-  await page.clock.runFor(3000);
+  await page.clock.fastForward(15_001);
   assert.equal(hiddenReads, stoppedAt, "leaving Chat cancels its pending retries");
   await page.unroute(pattern);
-  console.log(`PASS cold and mid-session pending recovery, history replacement, real failure and cancellation at ${width}px`);
+  await openLens(page, "chat");
+  await latestVisible(page);
+  assert.equal(await page.locator(".chat-failure").count(), 0, "returning to Chat starts a fresh read");
+  console.log(`PASS pending recovery and deadline, history replacement, real failure and cancellation at ${width}px`);
 }
 
 function exchange(index: number): string {

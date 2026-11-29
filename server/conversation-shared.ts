@@ -64,8 +64,8 @@ export function unavailableReason(error: ConversationUnavailable): ConversationR
 
 /** A read failed, but the pane still proves the same current conversation: retain the view and retry. */
 export class ConversationReadPending extends Error {
-  constructor() {
-    super("The conversation could not be read; try again shortly.");
+  constructor(message = "The conversation could not be read; try again shortly.") {
+    super(message);
     this.name = "ConversationReadPending";
   }
 }
