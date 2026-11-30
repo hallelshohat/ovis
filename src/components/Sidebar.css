@@ -679,7 +679,9 @@ button.sidebar-section-label:focus-visible { outline-offset: calc(var(--ring-off
   font-size: var(--fs-xs);
 }
 
-.workspace-details:not(:has(.workspace-key, .workspace-place, .workspace-branch-tail, .pull-badge)) { display: none; }
+.workspace-details:not(:has(.workspace-key, .workspace-place, .workspace-branch-tail, .pull-badge, .background-count)) { display: none; }
+
+.workspace-details > .background-count { margin-inline-start: 0; }
 
 .workspace-key {
   flex: none;

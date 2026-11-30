@@ -4198,6 +4198,15 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   thread) and Claude Code's `/btw`, whose side answers also stay out of the transcript; the chip
   itself is the Artifacts chip's pattern.
 
+### Background jobs in Chat
+
+- The Chat header shows a count with a pulsing dot while the bound pane has running background
+  jobs. The workspace row shows the same count for the pane it opens. Both counts use the live
+  roster and disappear when it reports zero. The dot is steady with reduced motion.
+- The list follows Claude Code’s background task disclosure. Open the count to read each job’s
+  description or command, start time, elapsed time, status and recent output where available.
+  The list refreshes while open and keeps recent results visible as the jobs finish.
+
 ### Background tasks ended (`.chat-task-results`)
 - Where OmO reports background tasks that ended, or a Claude Code subagent ends (its
   `<task-notification>`, drawn once however many records carry it), the transcript shows one `--bg-elevated` card

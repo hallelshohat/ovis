@@ -5,7 +5,7 @@ import { StatusTip } from "./StatusTip.tsx";
 
 import "./Sidebar.css";
 
-import type { AgentStatus, PaneContext, PaneInfo, PlanSummary, SessionSnapshot, WorkspaceInfo } from "../../shared/protocol.ts";
+import type { AgentStatus, HerdrPane, PaneContext, PaneInfo, PlanSummary, SessionSnapshot, WorkspaceInfo } from "../../shared/protocol.ts";
 import { paneTitle } from "../../shared/notify-policy.ts";
 import { workspaceTokenParts } from "../../shared/pane-tokens.ts";
 import { prStatus, prStatusWord } from "../../shared/pr-status.ts";
@@ -593,7 +593,7 @@ export function Sidebar({ snapshot, online, selectedPaneId, actions, watching = 
   const noteError = (message: string, workspaceId?: string, detail: string | null = null): void => setInlineError({ message, workspaceId, detail });
 
   /** the pane a workspace's row shows and opens, among the panes the row stands for */
-  const currentPane = (workspace: WorkspaceInfo, panes: PaneInfo[]): PaneInfo => {
+  const currentPane = ({ workspace, panes }: { workspace: WorkspaceInfo; panes: HerdrPane[] }): HerdrPane => {
     const pick = (id: string | null | undefined) => (id ? panes.find((pane) => pane.pane_id === id) : undefined);
     return pick(selectedPaneId)
       ?? pick(lastViewedPane("workspace", machineId, workspace.workspace_id))
@@ -703,7 +703,7 @@ export function Sidebar({ snapshot, online, selectedPaneId, actions, watching = 
       ...(online && !watching ? [{ id: "new-tab", label: t("New tab with agent…"), icon: Bot, run: () => actions.openNewTab({ machineId, workspaceId: workspace.workspace_id }) }] : []),
       ...(!renameOffered || !renamesWorkspace(workspace.workspace_id) ? [] : [{ id: "rename-workspace", label: t("Rename workspace"), icon: Pencil, run: () => beginWorkspaceRename(workspace) }]),
       // the folder's earlier sessions, listed for the agent of the pane the row opens
-      ...(historyOffered && !watching ? [{ id: "session-history", label: t("Earlier sessions…"), icon: History, run: () => actions.openSessionHistory({ machineId, workspaceId: workspace.workspace_id, agent: (panes.length > 0 ? currentPane(workspace, panes) : null)?.agent ?? null }) }] : []),
+      ...(historyOffered && !watching ? [{ id: "session-history", label: t("Earlier sessions…"), icon: History, run: () => actions.openSessionHistory({ machineId, workspaceId: workspace.workspace_id, agent: (panes.length > 0 ? currentPane({ workspace, panes }) : null)?.agent ?? null }) }] : []),
       ...(holdsLock(closes) ? [] : [{ ...closeItem, label: t(sameRepo.length > 0 ? "Close group" : "Close workspace"), divider: false }]),
       ...worktreeItems, ...deleteItems,
       ...(worktrees.length > 0 && repoKey ? [{ id: "fold", label: t(folded ? "Expand" : "Collapse"), icon: folded ? ChevronRight : ChevronDown, run: () => toggleWorktrees(repoKey, folded) }] : []),
@@ -939,7 +939,7 @@ export function Sidebar({ snapshot, online, selectedPaneId, actions, watching = 
   const renderWorkspaceRow = (workspace: WorkspaceInfo, children: WorkspaceInfo[] = [], nested = false, drop?: "before" | "after") => {
     const panes = roster.filter((pane) => pane.workspace_id === workspace.workspace_id);
     if (panes.length === 0) return null;
-    const pane = currentPane(workspace, panes);
+    const pane = currentPane({ workspace, panes });
     // the tree's agents of this workspace, the Agents list's rows in its order; under the filter the ones it keeps, as that list does
     const workers = agentTree ? agentRows.filter((entry) => entry.pane.workspace_id === workspace.workspace_id && (filtered === null || filtered.panes.has(entry.pane.pane_id))) : [];
     // the selected agent's own row carries the selection's fill, its workspace's row the place
@@ -1059,6 +1059,7 @@ export function Sidebar({ snapshot, online, selectedPaneId, actions, watching = 
             </span>
             <span className="workspace-details">
               {text.key && <span className="workspace-key">{text.key}</span>}
+              {online && <BackgroundBadge count={pane.background_tasks} />}
               {online && <span className="sidebar-pr"><PaneLeadBadge machineId={machineId} paneId={pane.pane_id} /></span>}
               {text.place && <span className={twoLine ? "workspace-place" : "workspace-branch-tail"} title={text.place}>{text.place}</span>}
             </span>

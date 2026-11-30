@@ -55,7 +55,7 @@ export function useMachineApi() {
     findPane: (request: Parameters<typeof api.findPane>[0]) => api.findPane(request, id),
     fetchPaneScroll: (pane: string) => api.fetchPaneScroll(pane, id),
     scrollPane: (pane: string, offset: number) => api.scrollPane(pane, offset, id),
-    fetchPaneOmoActivity: (pane: string) => api.fetchPaneOmoActivity(pane, id),
+    fetchPaneOmoActivity: (request: Omit<Parameters<typeof api.fetchPaneOmoActivity>[0], "machineId">) => api.fetchPaneOmoActivity({ ...request, machineId: id }),
     fetchPaneBackgroundAgent: (pane: string, agent: string) => api.fetchPaneBackgroundAgent(pane, agent, id),
     fetchPaneBackgroundOutput: (pane: string, task: string, offset: number | null) => api.fetchPaneBackgroundOutput(pane, task, offset, id),
     fetchPanePlan: (pane: string) => api.fetchPanePlan(pane, id),

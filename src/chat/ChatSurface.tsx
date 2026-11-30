@@ -2,6 +2,7 @@ import { MessageSquare, Radio, Search } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { match } from "ts-pattern";
 import { agentDisplayLabel } from "../lib/compose.ts";
+import { BackgroundTasks } from "../components/BackgroundTasks.tsx";
 import { HistorySearch } from "./HistorySearch.tsx";
 import { ChatPrompt } from "./ChatPrompt.tsx";
 import { useT } from "../lib/i18n.ts";
@@ -11,8 +12,8 @@ import { Transcript } from "./Transcript.tsx";
 import { chatStore } from "./runtime.ts";
 import "./Chat.css";
 
-export function ChatSurface({ machineId, workspaceId, paneId, title, checkoutRoot = null, enabled, actions, readOnly = false, inputAvailable = true, searchRequest = 0, store = chatStore }: ChatKey & {
-  title?: string | null; checkoutRoot?: string | null; enabled: boolean; actions?: ChatActions; readOnly?: boolean; inputAvailable?: boolean; searchRequest?: number; store?: typeof chatStore;
+export function ChatSurface({ machineId, workspaceId, paneId, title, checkoutRoot = null, enabled, actions, readOnly = false, inputAvailable = true, searchRequest = 0, backgroundTasks = 0, store = chatStore }: ChatKey & {
+  title?: string | null; checkoutRoot?: string | null; enabled: boolean; actions?: ChatActions; readOnly?: boolean; inputAvailable?: boolean; searchRequest?: number; backgroundTasks?: number; store?: typeof chatStore;
 }) {
   const t = useT();
   const key = useMemo(() => ({ machineId, workspaceId, paneId }), [machineId, workspaceId, paneId]);
@@ -43,6 +44,8 @@ export function ChatSurface({ machineId, workspaceId, paneId, title, checkoutRoo
       </div>
       <div className="next-chat-header-actions">
         {snapshot.online && <span className="next-chat-live"><Radio aria-hidden="true" />{t("Live")}</span>}
+        {enabled && snapshot.online && bound && bound.paneId === paneId && <BackgroundTasks key={bound.binding}
+          paneId={bound.paneId} count={backgroundTasks} placement="chat-header" />}
         {bound && <button type="button" className="next-chat-search-toggle" aria-label={t("Search conversation")}
           aria-expanded={search.shown} onClick={() => showSearch(!search.shown)}><Search aria-hidden="true" /></button>}
       </div>

@@ -21,6 +21,8 @@ export interface SessionPlanDeps {
   onChange: (paneId: string, summary: PlanSummary | null) => void;
   /** a pane's context changed (null: none reported now), for the sidebar's ring */
   onContext?: (paneId: string, context: PaneContext | null) => void;
+  /** the count of a Codex pane's running terminals */
+  onBackground?: (paneId: string, count: number) => void;
   /** a Claude session's window as its status line capture names it (server/statusline.ts), as the chat's ring takes it; null when none does */
   claudeWindow?: (transcriptPath: string, model: string | null) => number | null;
   now?: () => number;
@@ -42,6 +44,7 @@ interface Tracked {
   metadata: ConversationMetadata | null;
   /** the context last told */
   context: PaneContext | null;
+  background: number;
 }
 
 /**
@@ -83,6 +86,10 @@ export class SessionPlans {
     return this.panes.get(paneId)?.context ?? null;
   }
 
+  backgroundOf(paneId: string): number {
+    return this.panes.get(paneId)?.background ?? 0;
+  }
+
   /**
    * The plan of the pane as herdr has it now (undefined: herdr did not say), as the poll last read it: null when it has
    * none, or its transcript is not known for the session it runs, or not read to its end yet.
@@ -108,7 +115,10 @@ export class SessionPlans {
     this.refreshed = true;
     for (const pane of panes) if (pane.agent === "claude" || pane.agent === "codex" || pane.agent === "omo") this.wanted.set(pane.pane_id, keyOf(pane));
     for (const [paneId, tracked] of this.panes) {
-      if (this.wanted.has(paneId)) continue;
+      const wanted = this.wanted.get(paneId);
+      if (wanted === tracked.key) continue;
+      this.tellBackground(paneId, tracked, 0);
+      if (wanted !== undefined) continue;
       this.panes.delete(paneId);
       if (tracked.summary !== null) this.deps.onChange(paneId, null);
       if (tracked.context !== null) this.deps.onContext?.(paneId, null);
@@ -155,8 +165,9 @@ export class SessionPlans {
     const current = this.panes.get(paneId);
     const same = current !== undefined && current.where?.path === where?.path && current.where?.source === where?.source;
     const sameSession = same && current.key === key;
-    this.panes.set(paneId, { key, at: this.now(), where, sig: sameSession ? current.sig : null, summary: current?.summary ?? null, metadata: sameSession ? current.metadata : null, context: current?.key === key ? current.context : null });
+    this.panes.set(paneId, { key, at: this.now(), where, sig: sameSession ? current.sig : null, summary: current?.summary ?? null, metadata: sameSession ? current.metadata : null, context: current?.key === key ? current.context : null, background: sameSession ? current.background : 0 });
     if (current !== undefined && current.key !== key && current.context !== null) this.deps.onContext?.(paneId, null);
+    if (!sameSession && current?.background) this.deps.onBackground?.(paneId, 0);
   }
 
   /** Reads the transcripts that grew, PLAN_BUDGET bytes in all; a pane whose summary or context changed is told. */
@@ -166,6 +177,7 @@ export class SessionPlans {
     // where the last one stopped if that ever shows
     const budget = { left: PLAN_BUDGET };
     for (const [paneId, tracked] of this.panes) {
+      const wanted = this.wanted.get(paneId);
       if (tracked.where === null) {
         tracked.metadata = null;
         this.tellSummary(paneId, tracked, null);
@@ -173,9 +185,12 @@ export class SessionPlans {
         const stat = plain(tracked.where.path);
         const sig = stat === null ? null : `${stat.id}:${stat.size}`;
         if (sig === null || sig !== tracked.sig) {
-          const read = planState(tracked.where.source, tracked.where.path, budget);
+          const read = planState({ ...tracked.where, budget });
           // a file read only in part is read on at the next poll: its size is not taken as seen
-          if (!read.behind) tracked.sig = sig;
+          if (!read.behind) {
+            tracked.sig = sig;
+            if (wanted === undefined || wanted === tracked.key) this.tellBackground(paneId, tracked, read.background);
+          }
           // still on its first read: what it shows is not known yet
           if (read.steps !== null || !read.behind) {
             tracked.metadata = read.metadata;
@@ -186,6 +201,12 @@ export class SessionPlans {
       // a status line capture can name the window without a transcript append: asked at every poll
       this.tellContext(paneId, tracked);
     }
+  }
+
+  private tellBackground(paneId: string, tracked: Tracked, count: number): void {
+    if (tracked.background === count) return;
+    tracked.background = count;
+    this.deps.onBackground?.(paneId, count);
   }
 
   private tellSummary(paneId: string, tracked: Tracked, summary: PlanSummary | null): void {
