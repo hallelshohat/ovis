@@ -305,6 +305,7 @@ export const CHAT_ZH: Record<string, string> = {
   "Sent": "已发送",
   "Show full output": "显示完整输出",
   "Steered the current turn": "已引导当前轮次",
+  "Showing the latest worktree conversation. The live session could not be verified.": "正在显示此工作树中的最新对话。无法验证当前会话。",
   "The agent session is changing.": "代理会话正在切换。",
   "The agent session is changing…": "正在切换代理会话…",
   "The board link could not be read.": "无法读取看板链接。",
