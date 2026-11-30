@@ -156,8 +156,10 @@ export function createChatStore(transport: ChatTransport) {
     let disconnect: (() => void) | undefined;
     entry.connection = () => { active = false; disconnect?.(); };
     entry.timer = setTimeout(() => {
-      if (reconnecting || entry.rosterWorking) { recover({ key, entry }); return; }
-      show({ entry, next: { status: "problem", problem: entry.snapshot.problem ?? "timeout", online: false } });
+      entry.timer = undefined;
+      const problem = entry.snapshot.problem;
+      if (!isTranscriptProblem(problem) && (reconnecting || entry.rosterWorking)) { recover({ key, entry }); return; }
+      show({ entry, next: { status: "problem", problem: problem ?? "timeout", online: false, reconnecting: false } });
     }, DEADLINE_MS);
     const { binding, latest, snapshot: { historyId } } = entry;
     const resume = binding && historyId && latest !== undefined ? { binding, historyId, cursor: latest } : undefined;
@@ -184,7 +186,7 @@ export function createChatStore(transport: ChatTransport) {
   function watchForSilence({ key, entry }: { key: ChatKey; entry: Entry }): void {
     if (!entry.connection) return;
     clearTimeout(entry.recovery);
-    if (!workingBinding(entry) || entry.quietResumed) return;
+    if (!workingBinding(entry) || entry.quietResumed || isTranscriptProblem(entry.snapshot.problem)) return;
     entry.recovery = setTimeout(() => {
       entry.quietResumed = true;
       recover({ key, entry });
@@ -206,13 +208,20 @@ export function createChatStore(transport: ChatTransport) {
     }
     if (event.kind === "problem") {
       if (entry.snapshot.status === "unavailable") return;
+      if (isTranscriptProblem(event.reason)) {
+        clearTimeout(entry.recovery);
+        const stillOpening = event.reason === "pending" && entry.timer !== undefined && entry.snapshot.status === "opening";
+        if (!stillOpening) clearDeadline(entry);
+        show({ entry, next: { status: stillOpening ? "opening" : "problem", problem: event.reason, online: false, reconnecting: false } });
+        return;
+      }
       show({ entry, next: { status: entry.snapshot.rows.length ? "problem" : entry.snapshot.status, online: false, problem: event.reason } });
       return;
     }
     const current = entry.snapshot.space;
     if (current?.status !== "bound" || current.binding !== event.binding || event.revision <= entry.revision) return;
     entry.revision = event.revision;
-    clearTimeout(entry.timer);
+    clearDeadline(entry);
     entry.reconnectAttempts = 0;
     const priorTail = entry.snapshot.rows.at(-1);
     fillPage({ entry, ...event });
@@ -228,11 +237,12 @@ export function createChatStore(transport: ChatTransport) {
       entry.snapshot = { ...entry.snapshot, historyId: undefined, before: undefined, older: "idle" };
     }
     if (space.status !== "bound") {
-      clearTimeout(entry.timer);
+      clearDeadline(entry);
       publish({ entry, next: { space, online: false, reconnecting: false, status: space.status === "no_agent" ? "empty" : "unavailable" } });
       return;
     }
-    publish({ entry, next: { space, online: online && entry.snapshot.online && !changed, ...(changed ? { status: "opening" as const, historyId: undefined, before: undefined } : {}) } });
+    publish({ entry, next: { space, online: online && entry.snapshot.online && !changed,
+      ...(changed ? { status: "opening" as const, historyId: undefined, before: undefined, problem: undefined } : {}) } });
   }
 
   function fillPage({ entry, page, replaceFrom, gap = [], reuse = 0 }: { entry: Entry; page: ChatPage; replaceFrom?: string | null; gap?: ConversationTurn[]; reuse?: number }): void {
@@ -301,12 +311,21 @@ function clearPage(entry: Entry): void {
 }
 
 function close(entry: Entry): void {
-  clearTimeout(entry.timer);
+  clearDeadline(entry);
   clearTimeout(entry.recovery);
   entry.connection?.();
   entry.connection = undefined;
   entry.olderRead?.abort();
   entry.olderRead = undefined;
+}
+
+function clearDeadline(entry: Entry): void {
+  clearTimeout(entry.timer);
+  entry.timer = undefined;
+}
+
+function isTranscriptProblem(problem: Problem | undefined): boolean {
+  return problem === "pending" || problem === "unavailable";
 }
 
 function workingBinding({ rosterWorking, snapshot: { space } }: Entry): string | undefined {

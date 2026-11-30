@@ -12,6 +12,54 @@ const page = ({ text, cursor = "older", history = "history" }: { text: string; c
   turns: [{ role: "assistant", parts: [{ kind: "text", text }], ts: "2026-11-29T10:00:00Z" }],
 });
 
+test.each(["pending", "unavailable"] as const)("shows transcript problem %s without reopening a working chat", (reason) => {
+  jest.useFakeTimers();
+  const attempts: Parameters<ChatTransport["connect"]>[0][] = [];
+  const store = createChatStore({
+    connect: (attempt) => { attempts.push(attempt); return () => {}; },
+    read: async () => ({ reason }),
+  });
+  const close = store.open(key);
+  try {
+    store.setAgentWorking({ key, working: true });
+    attempts[0]?.onEvent({ kind: "binding", space: space("one") });
+    attempts[0]?.onEvent({ kind: "problem", reason });
+    expect(store.getSnapshot(key).status).toBe(reason === "pending" ? "opening" : "problem");
+    jest.advanceTimersByTime(60_000);
+    expect(attempts).toHaveLength(1);
+    expect(store.getSnapshot(key)).toMatchObject({ status: "problem", problem: reason, reconnecting: false, online: false });
+
+    attempts[0]?.onClose("connection");
+    jest.advanceTimersByTime(250);
+    expect(store.getSnapshot(key).reconnecting).toBe(true);
+    attempts[1]?.onEvent({ kind: "binding", space: space("one") });
+    attempts[1]?.onEvent({ kind: "problem", reason });
+    expect(store.getSnapshot(key).reconnecting).toBe(false);
+    store.setAgentWorking({ key, working: false });
+    store.setAgentWorking({ key, working: true });
+    jest.advanceTimersByTime(60_000);
+    expect(attempts).toHaveLength(2);
+    expect(store.getSnapshot(key)).toMatchObject({ status: "problem", problem: reason, reconnecting: false });
+    attempts[1]?.onEvent({ kind: "page", page: page({ text: "late transcript" }), binding: "one", revision: 1 });
+    expect(store.getSnapshot(key)).toMatchObject({ status: "ready", online: true, problem: undefined });
+
+    attempts[1]?.onEvent({ kind: "problem", reason });
+    expect(store.getSnapshot(key).status).toBe("problem");
+    store.retry(key);
+    expect(attempts).toHaveLength(3);
+    attempts[2]?.onEvent({ kind: "binding", space: space("one") });
+    attempts[2]?.onEvent({ kind: "problem", reason });
+    jest.advanceTimersByTime(3_000);
+    attempts[2]?.onEvent({ kind: "binding", space: space("two") });
+    expect(store.getSnapshot(key).problem).toBeUndefined();
+    jest.advanceTimersByTime(4_250);
+    expect(attempts).toHaveLength(4);
+  } finally {
+    close();
+    jest.useRealTimers();
+  }
+});
+
 test("resumes after a disconnect without losing rows or accepting retired frames", () => {
   jest.useFakeTimers();
   const attempts: Parameters<ChatTransport["connect"]>[0][] = [];
