@@ -4,6 +4,7 @@ import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, 
 import { match } from "ts-pattern";
 import { machinePath } from "../../shared/machines.ts";
 import type { ConversationPart } from "../../shared/protocol.ts";
+import { FileChipRootContext } from "../components/FilePathLink.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { useT } from "../lib/i18n.ts";
 import { getTransport, serverResourceUrl } from "../lib/transport.ts";
@@ -23,8 +24,8 @@ type DisplayRow = {
 };
 const STEP_SUMMARY_LIMIT = 120;
 
-export function Transcript({ snapshot, agent, resource, loadOlder, tail }: {
-  snapshot: ChatSnapshot; agent: string; resource: Resource; loadOlder: () => void; tail?: ReactNode;
+export function Transcript({ snapshot, agent, resource, checkoutRoot, loadOlder, tail }: {
+  snapshot: ChatSnapshot; agent: string; resource: Resource; checkoutRoot: string | null; loadOlder: () => void; tail?: ReactNode;
 }) {
   const t = useT();
   const list = useRef<LegendListRef>(null);
@@ -40,9 +41,9 @@ export function Transcript({ snapshot, agent, resource, loadOlder, tail }: {
   const workingTurnId = working && lastTurn && !endedOnAnswer(lastTurn.turn) ? lastTurn.id : undefined;
   const renderFlags = `${newest ?? ""}:${working}:${workingTurnId ?? ""}:${entering ?? ""}`;
   const renderItem = useCallback(({ item }: { item: DisplayRow }) => (
-    <Message item={item} resource={resource} agent={agent} live={working && newest === item.id}
+    <Message item={item} resource={resource} agent={agent} checkoutRoot={checkoutRoot} live={working && newest === item.id}
       workingTurn={workingTurnId === item.row.id} entering={entering === item.id} choices={choices.current} />
-  ), [agent, entering, newest, resource, working, workingTurnId]);
+  ), [agent, checkoutRoot, entering, newest, resource, working, workingTurnId]);
   const onScroll = useCallback((event: Parameters<NonNullable<React.ComponentProps<typeof LegendList>["onScroll"]>>[0]) => {
     const { contentSize, layoutMeasurement, contentOffset } = event.nativeEvent;
     setAway(contentSize.height - layoutMeasurement.height - contentOffset.y > 120);
@@ -108,8 +109,8 @@ function transcriptRows(rows: readonly ChatRow[]): DisplayRow[] {
   });
 }
 
-const Message = memo(function Message({ item, resource, agent, live, workingTurn, entering, choices }: {
-  item: DisplayRow; resource: Resource; agent: string; live: boolean; workingTurn: boolean; entering: boolean; choices: Step["choices"];
+const Message = memo(function Message({ item, resource, agent, checkoutRoot, live, workingTurn, entering, choices }: {
+  item: DisplayRow; resource: Resource; agent: string; checkoutRoot: string | null; live: boolean; workingTurn: boolean; entering: boolean; choices: Step["choices"];
 }) {
   const t = useT();
   const { row, part, first, last } = item;
@@ -126,9 +127,11 @@ const Message = memo(function Message({ item, resource, agent, live, workingTurn
       </div>}
       {live && !mine && <span className="next-chat-streaming">{t("Responding…")}</span>}
       <div className={mine ? "next-chat-bubble" : "next-chat-prose"}>
-        {parts.map((value, index) => <PartView key={index} part={value} resource={resource} live={live}
-          workingTurn={workingTurn} reply={mine || value.kind === "text" && value.phase === "final_answer" || item.legacyReply === true && !workingTurn}
-          step={{ id: `${item.id}:${index}`, active: live && workingTurn, choices }} />)}
+        <FileChipRootContext.Provider value={mine ? undefined : checkoutRoot}>
+          {parts.map((value, index) => <PartView key={index} part={value} resource={resource} live={live}
+            workingTurn={workingTurn} reply={mine || value.kind === "text" && value.phase === "final_answer" || item.legacyReply === true && !workingTurn}
+            step={{ id: `${item.id}:${index}`, active: live && workingTurn, choices }} />)}
+        </FileChipRootContext.Provider>
       </div>
       {mine && row.turn.input_kind === "steering" && <small className="next-chat-steered">{t("Steered the current turn")}</small>}
     </div>

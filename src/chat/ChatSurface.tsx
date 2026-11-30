@@ -12,8 +12,8 @@ import { Transcript } from "./Transcript.tsx";
 import { chatStore } from "./runtime.ts";
 import "./Chat.css";
 
-export function ChatSurface({ machineId, workspaceId, paneId, title, enabled, actions, readOnly = false, inputAvailable = true, searchRequest = 0, backgroundTasks = 0, agentWorking, store = chatStore }: ChatKey & {
-  title?: string | null; enabled: boolean; actions?: ChatActions; readOnly?: boolean; inputAvailable?: boolean; searchRequest?: number; backgroundTasks?: number; agentWorking?: boolean; store?: typeof chatStore;
+export function ChatSurface({ machineId, workspaceId, paneId, title, checkoutRoot = null, enabled, actions, readOnly = false, inputAvailable = true, searchRequest = 0, backgroundTasks = 0, agentWorking, store = chatStore }: ChatKey & {
+  title?: string | null; checkoutRoot?: string | null; enabled: boolean; actions?: ChatActions; readOnly?: boolean; inputAvailable?: boolean; searchRequest?: number; backgroundTasks?: number; agentWorking?: boolean; store?: typeof chatStore;
 }) {
   const t = useT();
   const key = useMemo(() => ({ machineId, workspaceId, paneId }), [machineId, workspaceId, paneId]);
@@ -59,7 +59,7 @@ export function ChatSurface({ machineId, workspaceId, paneId, title, enabled, ac
     <div className="next-chat-body" key={snapshot.historyId ?? workspaceId}>
       {search.shown && bound && <HistorySearch key={bound.binding} paneId={bound.paneId} machineId={machineId}
         historyId={snapshot.historyId} close={() => showSearch(false)} />}
-      {snapshot.rows.length ? <Transcript snapshot={snapshot} agent={agent} resource={resource} loadOlder={loadOlder} /> :
+      {snapshot.rows.length ? <Transcript snapshot={snapshot} agent={agent} resource={resource} checkoutRoot={checkoutRoot} loadOlder={loadOlder} /> :
         <div className="next-chat-empty"><span className="next-chat-avatar"><MessageSquare aria-hidden="true" /></span>
           <strong>{snapshot.status === "empty" ? t("No agent in this space") : t("Conversation")}</strong>
           <p>{match(snapshot.status)

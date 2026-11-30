@@ -7,6 +7,7 @@ import { FileNameLookupContext, useFileNameLookup } from "../lib/fileNameLookup.
 import { MachineContext } from "../lib/machineContext.tsx";
 import { SettingsProvider } from "../lib/settings.ts";
 import { nativeTransport, setTransport } from "../lib/transport.ts";
+import { FileChipRootContext } from "./FilePathLink.tsx";
 import { Markdown } from "./Markdown.tsx";
 
 let renderer: ReactTestRenderer | undefined;
@@ -19,8 +20,8 @@ function ChatNames({ paneId, children }: { paneId: string; children: ReactNode }
   return createElement(FileNameLookupContext.Provider, { value: useFileNameLookup(paneId, "/project", 1), children });
 }
 
-async function draw(text: string, { lookup = true, pane = `w1:p${++panes}` }: { lookup?: boolean; pane?: string } = {}) {
-  const markdown = createElement(Markdown, { children: text });
+async function draw(text: string, { lookup = true, pane = `w1:p${++panes}`, chipRoot }: { lookup?: boolean; pane?: string; chipRoot?: string | null } = {}) {
+  const markdown = createElement(FileChipRootContext.Provider, { value: chipRoot, children: createElement(Markdown, { children: text }) });
   const tree = createElement(SettingsProvider, { children: createElement(MachineContext.Provider, { value: "local", children:
     createElement(OpenFileContext.Provider, { value: (path: string) => { opened.push(path); }, children:
       lookup ? createElement(ChatNames, { paneId: pane, children: markdown }) : markdown }),
@@ -80,6 +81,48 @@ it("draws a bare name the pane's PC has nothing of as code, and keeps the link f
   const readme = renderer!.root.find((node) => node.type === "button" && node.props.title === "Open README.md");
   await act(async () => { readme.props.onClick(); });
   expect(opened).toEqual(["README.md"]);
+});
+
+it("shows the same file chip in prose, inline code, lists, and tables while leaving web links alone", async () => {
+  const checkout = "/Users/me/.herdr/worktrees/main/retry-fix";
+  const component = `${checkout}/apps/dashboard/src/features/session/components/ReconnectNotice.tsx:118:7`;
+  const report = `${checkout}/docs/release notes.md:5`;
+  const plainUri = `file://${checkout}/docs/notes.md:9`;
+  await draw(`See src/auth.ts:42 and ${plainUri}.
+
+- [The reconnect notice](${component})
+- \`src/retry.ts:12:2\`
+
+| Check | File |
+| --- | --- |
+| Notes | [Release notes](file://${checkout}/docs/release%20notes.md:5) |
+
+[Web docs](https://example.test/src/auth.ts:42)`, { lookup: false, chipRoot: checkout });
+
+  const chips = renderer!.root.findAllByProps({ className: "next-chat-file-chip" });
+  const chipText = (className: string) => chips.map((chip) => chip.findAllByProps({ className }).map((part) => part.children.join("")));
+  expect(chipText("next-chat-file-name")).toEqual([["auth.ts"], ["notes.md"], ["ReconnectNotice.tsx"], ["retry.ts"], ["release notes.md"]]);
+  expect(chipText("next-chat-file-folder")).toEqual([["src"], ["docs"], ["apps/…/components"], ["src"], ["docs"]]);
+  expect(chipText("next-chat-file-line")).toEqual([["42"], ["9"], ["118"], ["12"], ["5"]]);
+  const targets = ["src/auth.ts:42", `${checkout}/docs/notes.md:9`, component, "src/retry.ts:12:2", report];
+  const buttons = chips.map((chip) => chip.findByProps({ className: "next-chat-file-open" }));
+  expect(buttons.map((button) => button.props.title)).toEqual(targets);
+  await act(async () => { for (const button of buttons) button.props.onClick(); });
+  expect(opened).toEqual(targets);
+  expect(requests).toEqual([]);
+  expect(chips[0]!.findAllByProps({ "data-kind": "code" }).length).toBeGreaterThan(0);
+  expect(renderer!.root.findByType("table").findAllByProps({ className: "next-chat-file-chip" })).toHaveLength(1);
+  expect(renderer!.root.findAllByType("a").map((anchor) => anchor.props.href)).toEqual(["https://example.test/src/auth.ts:42"]);
+});
+
+it("keeps a directory link's label and target in a reply with file chips enabled", async () => {
+  await draw("Open [dir](src/lib/).", { lookup: false, chipRoot: "/project" });
+
+  expect(renderer!.root.findAllByProps({ className: "next-chat-file-chip" })).toHaveLength(0);
+  const button = renderer!.root.findByProps({ className: "markdown-file" });
+  expect(button.findByType("span").children).toEqual(["dir"]);
+  await act(async () => { button.props.onClick(); });
+  expect(opened).toEqual(["src/lib/"]);
 });
 
 it("draws a name known to be nothing as code at once, without asking again", async () => {
