@@ -1,5 +1,8 @@
 import { z } from "zod";
 
+// The browser policy blocks the eval probe used by JIT validation.
+z.config({ jitless: true });
+
 const image = z.object({ media_type: z.string(), ref: z.string() });
 const skill = z.object({
   name: z.string(), evidence: z.enum(["invocation", "instructions"]),
