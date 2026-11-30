@@ -23,6 +23,8 @@ export function missionControlModel({ snapshot, roster, now, repo }: {
   const midnight = new Date(now).setHours(0, 0, 0, 0);
   const matchesRepo = (key: string) => !repo || repo === key;
   const tasks = snapshot.tasks.filter(task => matchesRepo(task.repo));
+  const partialRepos = snapshot.usagePartialRepos;
+  const usage = partialRepos == null ? [] : snapshot.usage;
   const spaces = missionSpaces({ roster, tasks: snapshot.tasks });
   const rows = tasks.map(task => missionRow({ task, place: spaces.get(task.id), now }));
   const visible = rows.filter(({ task }) => task.lane === "done" ? withinToday({ time: task.merged ?? task.entered, midnight, now }) : !task.archived);
@@ -38,8 +40,8 @@ export function missionControlModel({ snapshot, roster, now, repo }: {
       working: new Set(rows.filter(row => row.working && row.pane).map(row => row.pane?.terminal_id)).size,
       merged: tasks.filter(task => task.merged !== null && withinToday({ time: task.merged, midnight, now })).length,
       waiting: waiting.length,
-      tokens: snapshot.usage.reduce((total, event) => total + (matchesRepo(event.repo) && withinToday({ time: event.at, midnight, now }) ? event.tokens : 0), 0),
-      partial: snapshot.coverageFrom > midnight,
+      tokens: usage.reduce((total, event) => total + (matchesRepo(event.repo) && withinToday({ time: event.at, midnight, now }) ? event.tokens : 0), 0),
+      partial: partialRepos == null || partialRepos.some(matchesRepo),
       slotsUsed: snapshot.slotsUsed, slotsTotal: snapshot.slotsTotal,
     },
   };
@@ -84,7 +86,7 @@ function missionRow({ task, place, now }: { task: MissionControlTask; place: Mis
   const progress = token(pane?.tokens?.["progress"] ?? place?.workspace.tokens?.["progress"]);
   const hint = /^(\d{1,3})%\s*(?:(\d+)m)?/.exec(progress);
   const raw = hint?.[1] === undefined ? null : Number(hint[1]);
-  const working = pane?.agent_status === "working";
+  const working = task.stage !== "stopped" && pane?.agent_status === "working";
   const activity = Math.max(task.activity ?? 0, task.entered);
   return {
     task, pane, working,

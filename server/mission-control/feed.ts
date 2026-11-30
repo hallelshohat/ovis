@@ -5,6 +5,7 @@ import { badRequest, jsonResponse } from "../http.ts";
 import { readStateDocument, writeStateDocument } from "../state-document.ts";
 import { missionHistorySchema, updateMissionHistory } from "./history.ts";
 import { createMissionSource } from "./source.ts";
+import { createMissionUsageReader } from "./usage.ts";
 
 const COALESCE_MS = 150;
 const HEARTBEAT_MS = 20_000;
@@ -19,15 +20,16 @@ export interface MissionControlFeed {
   close(): void;
 }
 
-export function createMissionControlFeed({ dataDir, configDir, historyPath, source = createMissionSource({ dataDir, configDir }) }: {
-  dataDir: string; configDir: string; historyPath: string; source?: ReturnType<typeof createMissionSource>;
+export function createMissionControlFeed({ dataDir, configDir, historyPath, codexHome, source = createMissionSource({ dataDir, configDir }), maxSnapshotBytes = MAX_SNAPSHOT_BYTES }: {
+  dataDir: string; configDir: string; historyPath: string; codexHome?: string | undefined; source?: ReturnType<typeof createMissionSource>; maxSnapshotBytes?: number;
 }): MissionControlFeed {
   const tasksDir = join(dataDir, "tasks");
   const subscribers = new Set<{ notify(): void; close(): void }>();
   const watchers: FSWatcher[] = [];
   const encoder = new TextEncoder();
-  const installed = existsSync(tasksDir);
-  let history = installed ? recoverHistory(historyPath) : null;
+  let installed = false;
+  let history: ReturnType<typeof recoverHistory> = null;
+  const readUsage = createMissionUsageReader(codexHome === undefined ? {} : { codexHome });
   let serialized = "";
   let current: Uint8Array | undefined;
   let pending: ReturnType<typeof setTimeout> | undefined;
@@ -57,26 +59,26 @@ export function createMissionControlFeed({ dataDir, configDir, historyPath, sour
         try { writeStateDocument(historyPath, historyJson, false); }
         catch (error) { console.warn("mission control: could not save history:", error); }
       }
+      if (subscribers.size === 0) return;
       const recent = now - 48 * 60 * 60 * 1_000;
       const visible = tasks.filter(task => !task.attempt && (!task.archived && task.lane !== "done" || Math.max(task.entered, task.merged ?? 0) >= recent))
         .sort((a, b) => b.entered - a.entered).slice(0, MAIN_TASK_LIMIT);
       const ids = new Set(visible.map(task => task.id));
+      const { usage, partialRepos } = await readUsage({ tasks, now });
+      if (closed || subscribers.size === 0) return;
       const snapshot: MissionControlSnapshot = {
-        tasks: visible.map(({ counter, counterEpoch, occupiesSlot, attempt, ...task }) => task),
+        tasks: visible.map(({ transcripts, occupiesSlot, attempt, ...task }) => task),
         events: latest.events.filter(event => ids.has(event.id)),
-        usage: latest.usage, slotsTotal,
+        usage, usagePartialRepos: partialRepos, slotsTotal,
         slotsUsed: tasks.filter(task => task.occupiesSlot).length, coverageFrom: latest.coverageFrom,
       };
       const next = JSON.stringify(snapshot);
-      if (next === serialized) return;
       const bytes = encoder.encode(`data: ${next}\n\n`);
-      if (bytes.byteLength > MAX_SNAPSHOT_BYTES) {
-        console.warn("mission control: board snapshot exceeds stream limit");
-        return;
+      if (bytes.byteLength > maxSnapshotBytes) {
+        publish({ message: JSON.stringify({ unavailable: "snapshot-too-large" }) });
+      } else if (next !== serialized) {
+        publish({ message: next, bytes });
       }
-      serialized = next;
-      current = bytes;
-      for (const client of subscribers) client.notify();
     } catch (error) {
       if (!closed) console.warn("mission control: board refresh failed:", error);
     } finally {
@@ -97,17 +99,31 @@ export function createMissionControlFeed({ dataDir, configDir, historyPath, sour
     }
   }
 
-  if (installed) {
+  function publish({ message, bytes }: { message: string; bytes?: Uint8Array }) {
+    if (message === serialized) return;
+    serialized = message;
+    current = bytes ?? encoder.encode(`data: ${message}\n\n`);
+    for (const client of subscribers) client.notify();
+  }
+
+  function start() {
+    if (closed) return false;
+    if (installed) return true;
+    if (!existsSync(tasksDir)) return false;
+    installed = true;
+    history = recoverHistory(historyPath);
     watchPath({ path: tasksDir, recursive: true, relevant: name => /^[^/]+(?:\/\d+[a-e]?(?:\/task\.json)?)?$/.test(name) });
     watchPath({ path: dataDir, recursive: false, relevant: name => name === "repo-keys.json" });
     watchPath({ path: configDir, recursive: false, relevant: name => name === "config.json" });
     void refresh();
+    return true;
   }
+  start();
 
   return {
     respond(request, endAccess) {
       if (request.method !== "GET") return badRequest("method_not_allowed", "use GET");
-      if (!installed || closed) return jsonResponse({ error: { code: "board_unavailable", message: "the board is unavailable on this PC" } }, 404);
+      if (!start()) return jsonResponse({ error: { code: "board_unavailable", message: "the board is unavailable on this PC" } }, 404);
       if (subscribers.size >= MAX_CLIENTS) return jsonResponse({ error: { code: "board_busy", message: "too many Mission Control viewers" } }, 503);
       const heartbeat = encoder.encode(": heartbeat\n\n");
       let stop = () => {};
@@ -133,6 +149,7 @@ export function createMissionControlFeed({ dataDir, configDir, historyPath, sour
             if (ended) return;
             ended = true;
             subscribers.delete(client);
+            if (subscribers.size === 0) { serialized = ""; current = undefined; }
             clearInterval(timer);
             unbind?.();
             request.signal.removeEventListener("abort", client.close);
@@ -142,6 +159,7 @@ export function createMissionControlFeed({ dataDir, configDir, historyPath, sour
           if (ended) unbind?.();
           if (!ended) request.signal.addEventListener("abort", client.close, { once: true });
           if (request.signal.aborted) client.close();
+          if (!ended && !current && !pending && !reading) void refresh();
           notify();
         },
         pull() { notify(); },

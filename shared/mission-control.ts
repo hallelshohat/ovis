@@ -25,5 +25,8 @@ export const missionUsageSchema = z.object({ repo: z.string(), at: time, tokens:
 export const missionSnapshotSchema = z.object({
   tasks: z.array(missionTaskSchema), events: z.array(missionEventSchema), usage: z.array(missionUsageSchema),
   slotsUsed: time, slotsTotal: time.nullable(), coverageFrom: time,
+  usagePartialRepos: z.array(z.string()).nullable().optional(),
 });
 export type MissionControlSnapshot = z.infer<typeof missionSnapshotSchema>;
+
+export const missionUnavailableSchema = z.object({ unavailable: z.literal("snapshot-too-large") });

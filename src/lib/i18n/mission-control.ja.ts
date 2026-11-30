@@ -47,4 +47,9 @@ export const MISSION_CONTROL_JA: Record<string, string> = {
   "{count} retries": "{count}回再試行",
   "{used} slots in use": "{used}枠使用中",
   "{used}/{total} slots": "{used}/{total}枠",
+  "Board is too large to update": "ボードが大きすぎて更新できません",
+  "Showing the last board update": "最後のボード更新を表示中",
+  "Previous stage": "前の段階",
+  "Jump to stage": "段階に移動",
+  "Next stage": "次の段階",
 };

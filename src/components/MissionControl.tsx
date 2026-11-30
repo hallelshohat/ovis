@@ -1,9 +1,9 @@
 import { match } from "ts-pattern";
-import { ArrowLeft, ArrowUpRight, ChevronRight, CircleAlert, Clock3, GitMerge, GitPullRequest, Layers, MessageCircle, Radio, Timer, UserRound } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, ChevronLeft, ChevronRight, CircleAlert, Clock3, GitMerge, GitPullRequest, Layers, MessageCircle, Radio, Timer, UserRound } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { machinePath } from "../../shared/machines.ts";
-import { missionSnapshotSchema, type MissionControlSnapshot, type MissionControlTask, type MissionLane } from "../../shared/mission-control.ts";
+import { missionSnapshotSchema, missionUnavailableSchema, type MissionControlSnapshot, type MissionControlTask, type MissionLane } from "../../shared/mission-control.ts";
 import type { SessionSnapshot } from "../../shared/protocol.ts";
 import { agentDisplayLabel } from "../lib/compose.ts";
 import { ExternalLink } from "../lib/externalLink.ts";
@@ -23,6 +23,7 @@ const DEFAULT_VISIBLE = 2;
 const ATTENTION_PREVIEW = 2;
 const TIMELINE_PREVIEW = 3;
 const MOVE_MS = 330;
+const REVERSE_LANES = [...MISSION_LANES].reverse();
 
 interface Props {
   machineId: string;
@@ -36,7 +37,7 @@ export default function MissionControl({ machineId, roster, watching, onClose, o
   const t = useT();
   const id = useId();
   const [snapshot, setSnapshot] = useState<MissionControlSnapshot | null>(null);
-  const [connection, setConnection] = useState<"loading" | "live" | "offline">("loading");
+  const [connection, setConnection] = useState<"loading" | "live" | "offline" | "oversize">("loading");
   const [repo, setRepo] = useState("");
   const [now, setNow] = useState(Date.now);
   const [question, setQuestion] = useState<BoardQuestion | null>(null);
@@ -55,7 +56,9 @@ export default function MissionControl({ machineId, roster, watching, onClose, o
     closed: () => setConnection("offline"),
     message(event) {
       try {
-        const parsed = missionSnapshotSchema.safeParse(JSON.parse(event.data));
+        const payload: unknown = JSON.parse(event.data);
+        if (missionUnavailableSchema.safeParse(payload).success) { setConnection("oversize"); return; }
+        const parsed = missionSnapshotSchema.safeParse(payload);
         if (!parsed.success) { setConnection("offline"); return; }
         setSnapshot(parsed.data);
         setNow(Date.now());
@@ -71,6 +74,10 @@ export default function MissionControl({ machineId, roster, watching, onClose, o
     : boardApprovalItem({ task, board, ask: setQuestion, t });
   const liveLabel = {
     live: t("Live"), loading: t("Connecting…"), offline: t("Board disconnected"),
+    oversize: t("Board is too large to update"),
+  }[connection];
+  const emptyText = {
+    loading: t("Loading…"), offline: t("Mission Control is unavailable on this PC."), oversize: liveLabel, live: "",
   }[connection];
   return createPortal(
     <div className="mission-control-wrap">
@@ -89,7 +96,8 @@ export default function MissionControl({ machineId, roster, watching, onClose, o
             </select>}
           </header>
 
-          {!model && <p className="mission-empty" role="status">{connection === "offline" ? t("Mission Control is unavailable on this PC.") : t("Loading…")}</p>}
+          {model && connection !== "live" && <p className="mission-stale">{t("Showing the last board update")}</p>}
+          {!model && <p className="mission-empty" role="status">{emptyText}</p>}
           {model && <>
             <MissionMetrics model={model} />
             <BoardNoteView board={board} />
@@ -97,12 +105,12 @@ export default function MissionControl({ machineId, roster, watching, onClose, o
               <div className="mission-section-header"><h2>{t("Needs you")}</h2>{model.waiting.length > 0 && <span>{model.waiting.length}</span>}</div>
               {model.waiting.length === 0 && <p className="mission-empty">{t("Nothing needs your attention.")}</p>}
               <div className="mission-wait-list">
-                {(expanded ? model.waiting : model.waiting.slice(0, ATTENTION_PREVIEW)).map(row => {
+                {(expanded ? model.waiting : model.waiting.slice(0, ATTENTION_PREVIEW)).map((row, index) => {
                   const action = approval(row.task);
                   const Icon = action?.icon;
                   const pending = board.pending(row.task.id);
                   const need = needText({ need: row.task.need, t });
-                  return <article className="mission-wait" key={row.task.id}>
+                  return <article className="mission-wait" data-oldest={index === 0} key={row.task.id}>
                     <span className="mission-wait-age"><Clock3 aria-hidden="true" />{duration({ since: row.task.entered, now, t })}</span>
                     <span className="mission-wait-title"><span className="mission-key">{row.task.key}</span><strong>{row.task.title}</strong></span>
                     <span className="mission-reason" title={row.reason || need}>
@@ -148,6 +156,11 @@ function MissionFlow({ model, now, onOpenChat }: { model: MissionControlModel; n
   const t = useT();
   const [expanded, setExpanded] = useState<ReadonlySet<MissionLane>>(new Set());
   const root = useRef<HTMLDivElement>(null);
+  const initialLane = model.lanes.building.length ? "building" : MISSION_LANES.find(lane => model.lanes[lane].length > 0) ?? "todo";
+  const [activeLane, setActiveLane] = useState<MissionLane>(initialLane);
+  const visited = useRef(false);
+  const navTarget = useRef<MissionLane | null>(null);
+  const flowId = useId();
   const focused = useRef<string | null>(null);
   const prior = useRef(new Map<string, CardPosition>());
   const active = useRef(new Map<string, { animation: Animation; x: number; y: number }>());
@@ -156,6 +169,10 @@ function MissionFlow({ model, now, onOpenChat }: { model: MissionControlModel; n
   useLayoutEffect(() => {
     const grid = root.current;
     if (!grid) return;
+    if (!visited.current) {
+      visited.current = true;
+      if (window.matchMedia("(max-width: 1050px)").matches) scrollToLane({ grid, lane: initialLane, smooth: false });
+    }
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const bounds = grid.getBoundingClientRect();
     const current = new Map<string, CardPosition>();
@@ -194,11 +211,39 @@ function MissionFlow({ model, now, onOpenChat }: { model: MissionControlModel; n
       const card = Array.from(grid.querySelectorAll<HTMLButtonElement>("[data-mission-card-button]")).find(button => button.dataset.missionCardButton === focused.current);
       card?.focus({ preventScroll: true });
     }
-  }, [layout]);
+  }, [layout, initialLane]);
+
+  function jump(lane: MissionLane | undefined) {
+    const grid = root.current;
+    if (!lane || !grid) return;
+    setActiveLane(lane);
+    navTarget.current = lane;
+    scrollToLane({ grid, lane, smooth: !window.matchMedia("(prefers-reduced-motion: reduce)").matches });
+  }
 
   return <section className="mission-section" aria-label={t("Live flow")}>
-    <div className="mission-section-header"><h2>{t("Live flow")}</h2><ChevronRight className="mission-overflow-hint" aria-hidden="true" /></div>
-    <div className="mission-flow" ref={root} onKeyDown={moveCardFocus}
+    <div className="mission-section-header"><h2>{t("Live flow")}</h2>
+      <div className="mission-lane-nav">
+        <button type="button" className="icon-button" aria-label={t("Previous stage")} disabled={activeLane === "todo"}
+          onClick={() => jump(MISSION_LANES[MISSION_LANES.indexOf(activeLane) - 1])}><ChevronLeft aria-hidden="true" /></button>
+        <select className="input" aria-label={t("Jump to stage")} aria-controls={flowId} value={activeLane} onChange={event => jump(MISSION_LANES.find(lane => lane === event.target.value))}>
+          {MISSION_LANES.map(lane => <option key={lane} value={lane}>{laneText({ lane, t })} · {model.lanes[lane].length}</option>)}
+        </select>
+        <button type="button" className="icon-button" aria-label={t("Next stage")} disabled={activeLane === "done"}
+          onClick={() => jump(MISSION_LANES[MISSION_LANES.indexOf(activeLane) + 1])}><ChevronRight aria-hidden="true" /></button>
+      </div>
+    </div>
+    <div className="mission-flow" id={flowId} ref={root}
+      onPointerDown={() => { navTarget.current = null; }}
+      onWheel={() => { navTarget.current = null; }}
+      onKeyDown={event => { navTarget.current = null; moveCardFocus(event); }}
+      onScroll={event => {
+        const grid = event.currentTarget;
+        if (navTarget.current) return;
+        const edge = grid.scrollWidth > grid.clientWidth && grid.scrollLeft + grid.clientWidth >= grid.scrollWidth - 2;
+        const next = edge ? "done" : REVERSE_LANES.find(lane => (lanePosition({ grid, lane }) ?? Infinity) <= grid.scrollLeft + 8);
+        if (next) setActiveLane(next);
+      }}
       onFocus={event => { focused.current = event.target.dataset["missionCardButton"] ?? null; }}
       onBlur={event => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) focused.current = null; }}>
       {MISSION_LANES.map(lane => {
@@ -218,6 +263,16 @@ function MissionFlow({ model, now, onOpenChat }: { model: MissionControlModel; n
   </section>;
 }
 
+function lanePosition({ grid, lane }: { grid: HTMLElement; lane: MissionLane }) {
+  const first = grid.firstElementChild;
+  const target = grid.querySelector<HTMLElement>(`.mission-lane[data-lane="${lane}"]`);
+  return first instanceof HTMLElement && target ? target.offsetLeft - first.offsetLeft : undefined;
+}
+
+function scrollToLane({ grid, lane, smooth }: { grid: HTMLElement; lane: MissionLane; smooth: boolean }) {
+  grid.scrollTo({ left: lanePosition({ grid, lane }) ?? 0, behavior: smooth ? "smooth" : "instant" });
+}
+
 function MissionCard({ row, now, onOpenChat }: { row: MissionRow; now: number; onOpenChat(row: MissionRow): void }) {
   const t = useT();
   const { task, pane, progress, eta, working, stuck, retrying } = row;
@@ -229,6 +284,7 @@ function MissionCard({ row, now, onOpenChat }: { row: MissionRow; now: number; o
     <div className="mission-card-top"><span className="mission-key">{working && <span className="mission-pulse" title={t("Working")} aria-label={t("Working")} role="img" />}{task.key}</span>
       <span title={t("Time in stage")}>{duration({ since: task.entered, now, t })}</span></div>
     <h4 title={task.title}>{task.title}</h4>
+    {task.stage === "stopped" && <span className="mission-card-stopped">{t("Stopped")}</span>}
     {agent && <div className="mission-agent"><AgentMark agent={agent} size={15} /><span title={task.model ?? agentDisplayLabel(agent)}>{task.model ?? agentDisplayLabel(agent)}</span></div>}
     {(progress !== null || eta !== null) && <div className="mission-card-progress">
       {progress !== null && <span className="mission-ring" style={{ "--mission-progress": `${progress}%` } as CSSProperties} role="img" aria-label={t("Progress {percent}%", { percent: progress })}>{progress}%</span>}
@@ -254,7 +310,7 @@ function MissionTimeline({ model, now, onOpenChat }: { model: MissionControlMode
   const [scrub, setScrub] = useState<number | null>(null);
   const [expanded, setExpanded] = useState(false);
   const range = timelineBounds({ model, now });
-  const cursor = Math.max(range.start, Math.min(range.end, scrub ?? now));
+  const cursor = Math.max(range.start, Math.min(now, scrub ?? now));
   const format = new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" });
   const axis = Array.from({ length: 5 }, (_, i) => range.start + (range.end - range.start) * i / 4);
   const position = (at: number) => `${((at - range.start) / (range.end - range.start)) * 100}%`;
@@ -271,8 +327,12 @@ function MissionTimeline({ model, now, onOpenChat }: { model: MissionControlMode
       {(expanded ? model.timeline : model.timeline.slice(0, TIMELINE_PREVIEW)).map(({ row, segments, merged }) => {
         const atCursor = segments.find(segment => segment.start <= cursor && cursor < segment.end);
         return <div className="mission-timeline-row" key={row.task.id}>
-          {row.pane ? <button type="button" className="mission-timeline-task" onClick={() => onOpenChat(row)} title={row.task.title}><span className="mission-key">{row.task.key}</span><span>{row.task.title}</span></button>
-            : <span className="mission-timeline-task" title={row.task.title}><span className="mission-key">{row.task.key}</span><span>{row.task.title}</span></span>}
+          <div className="mission-timeline-label">
+            {row.pane ? <button type="button" className="mission-timeline-task" onClick={() => onOpenChat(row)} title={row.task.title}>
+              <span className="mission-key">{row.task.key}</span><span>{row.task.title}</span></button>
+              : <span className="mission-timeline-task" title={row.task.title}><span className="mission-key">{row.task.key}</span><span>{row.task.title}</span></span>}
+            {scrub !== null && atCursor && <span className="mission-at-cursor" data-lane={atCursor.lane}>{segmentText({ segment: atCursor, t })}</span>}
+          </div>
           <div className="mission-track" aria-label={atCursor && segmentText({ segment: atCursor, t })}>
             {segments.map(segment => {
               const label = segmentText({ segment, t });
@@ -287,7 +347,7 @@ function MissionTimeline({ model, now, onOpenChat }: { model: MissionControlMode
       })}
       <div className="mission-scrub">
         <output>{format.format(cursor)}</output>
-        <input type="range" aria-label={t("Scrub today’s timeline")} aria-valuetext={format.format(cursor)} min={range.start} max={range.end}
+        <input type="range" aria-label={t("Scrub today’s timeline")} aria-valuetext={format.format(cursor)} min={range.start} max={now} style={{ width: position(now) }}
           value={cursor} step={MINUTE} onChange={event => setScrub(event.target.valueAsNumber)} />
       </div>
       {model.timeline.length > TIMELINE_PREVIEW && <button className="btn btn-ghost mission-more" type="button" onClick={() => setExpanded(!expanded)}>

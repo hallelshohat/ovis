@@ -52,7 +52,7 @@ const patch = `(() => {
       tasks: records, events: records.flatMap(task => [
         { id: task.id, at: now - 90 * minute, lane: "plan", wait: false },
         { id: task.id, at: task.entered, lane: task.lane, wait: Boolean(task.need) },
-      ]), slotsUsed: 5, slotsTotal: 8, usage: [{ repo: "ovis", at: now - minute, tokens: 182000 }], coverageFrom: now - 86400000,
+      ]), slotsUsed: 5, slotsTotal: 8, usage: [{ repo: "ovis", at: now - minute, tokens: 182000 }], coverageFrom: now - 86400000, usagePartialRepos: [],
     };
     source.onmessage?.(new MessageEvent("message", { data: JSON.stringify(snapshot) }));
   };
@@ -70,6 +70,9 @@ const patch = `(() => {
       await Promise.all(Array.from(streams, publish));
     },
     async move(id, fields) { Object.assign((await tasks()).find(task => task.id === id), fields); await Promise.all(Array.from(streams, publish)); },
+    oversize() {
+      for (const source of streams) source.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ unavailable: "snapshot-too-large" }) }));
+    },
     lost() { for (const source of streams) { source.readyState = 0; source.onerror?.(new Event("error")); } },
     async recover() { for (const source of streams) { source.readyState = 1; source.onopen?.(new Event("open")); await publish(source); } },
   };
@@ -100,6 +103,7 @@ declare global {
       chatTarget(): Promise<string>;
       scale(): Promise<void>;
       move(id: string, fields: object): Promise<void>;
+      oversize(): void;
       lost(): void;
       recover(): Promise<void>;
     };
@@ -132,8 +136,17 @@ async function check({ page, phone }: { page: Page; phone: boolean }) {
   assert(matchesWidth, "the entire screen remains inside the viewport");
 
   if (phone) {
-    await flow.evaluate(node => { node.scrollLeft = node.clientWidth * .84; });
+    const stages = dialog.getByRole("combobox", { name: "Jump to stage" });
+    assert.equal(await stages.inputValue(), "building", "phone opens on active work");
+    await stages.selectOption("todo");
+    await page.waitForFunction(() => (document.querySelector(".mission-flow")?.scrollLeft ?? Infinity) <= 4);
+    await dialog.getByRole("button", { name: "Next stage" }).click();
+    assert.equal(await stages.inputValue(), "plan");
+    await stages.selectOption("building");
     assert(await flow.evaluate(node => node.scrollWidth > node.clientWidth));
+    await page.setViewportSize({ width: 320, height: 760 });
+    assert(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth + 1), "narrow phone stays inside the viewport");
+    await page.setViewportSize({ width: 390, height: 844 });
   }
   if (evidence) await page.screenshot({ path: join(evidence, phone ? "mission-phone.png" : "mission-desktop.png"), animations: "disabled", fullPage: false });
 
@@ -144,6 +157,8 @@ async function check({ page, phone }: { page: Page; phone: boolean }) {
   const slider = dialog.getByRole("slider", { name: "Scrub today’s timeline" });
   await slider.focus();
   await slider.press("ArrowLeft");
+  await dialog.locator(".mission-at-cursor").first().waitFor();
+  if (evidence) await page.screenshot({ path: join(evidence, phone ? "mission-scrub-phone.png" : "mission-scrub-desktop.png"), animations: "disabled" });
   await dialog.getByRole("button", { name: "Return to now" }).click();
   const building = dialog.getByRole("button", { name: "Open chat for Inline images" });
   await building.focus();
@@ -155,6 +170,12 @@ async function check({ page, phone }: { page: Page; phone: boolean }) {
   const motions = await moving.evaluate(node => node.getAnimations().map(animation => animation.effect?.getTiming().duration));
   if (phone) assert.equal(motions.length, 0, "reduced motion avoids card animation");
   else assert(motions.some(duration => duration === 330), "a cross-lane move animates for 330ms");
+  await page.evaluate(() => window.__mission.oversize());
+  await dialog.getByText("Board is too large to update", { exact: true }).waitFor();
+  assert.equal(await dialog.getByRole("button", { name: "Approve plan", exact: true }).count(), 0);
+  await dialog.getByText("Showing the last board update", { exact: true }).waitFor();
+  await page.evaluate(() => window.__mission.recover());
+  await dialog.getByText("Live", { exact: true }).waitFor();
   await page.evaluate(() => window.__mission.lost());
   await dialog.getByText("Board disconnected", { exact: true }).waitFor();
   assert.equal(await dialog.getByRole("button", { name: "Approve plan", exact: true }).count(), 0);

@@ -105,11 +105,23 @@
   padding: var(--space-2) var(--space-3);
   min-height: 52px;
   border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--border));
-  border-inline-start: 3px solid var(--accent);
   border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--accent) 5%, var(--bg-panel));
+  background: var(--bg-panel);
   animation: mission-arrive 260ms cubic-bezier(.2,.75,.22,1) both;
 }
+
+.mission-wait[data-oldest="true"] {
+  border-color: color-mix(in srgb, var(--accent) 56%, var(--border));
+  background: color-mix(in srgb, var(--accent) 8%, var(--bg-panel));
+}
+
+.mission-wait[data-oldest="false"] .mission-primary {
+  background: var(--bg-elevated);
+  color: var(--text-strong);
+  border: 1px solid var(--border-strong);
+}
+
+.mission-wait[data-oldest="false"] .mission-primary:hover { background: var(--bg-hover); }
 
 @keyframes mission-arrive {
   from { opacity: 0; transform: translateY(5px); }
@@ -128,9 +140,10 @@
 .mission-key, .mission-no-chat, .mission-more { font-size: var(--fs-xs); color: var(--text-dim); }
 .mission-key { display: inline-flex; gap: var(--space-1); align-items: center; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .mission-more { margin-block-start: var(--space-1); }
-.mission-overflow-hint { display: none; }
+.mission-lane-nav { display: none; align-items: center; gap: var(--space-1); margin-inline-start: auto; }
 
 .mission-flow {
+  position: relative;
   display: grid;
   grid-template-columns: repeat(6, minmax(10rem, 1fr));
   gap: var(--space-2);
@@ -265,11 +278,16 @@ button.mission-timeline-task { cursor: pointer; }
 .mission-scrub input { margin: 0; width: 100%; height: 32px; accent-color: var(--accent); }
 .mission-timeline-time { font-variant-numeric: tabular-nums; }
 
-@media (max-width: 1050px) { .mission-overflow-hint { display: block; margin-inline-start: auto; color: var(--text-dim); width: 16px; } }
+@media (max-width: 1050px) {
+  .mission-lane-nav { display: flex; }
+  .mission-lane-nav .icon-button { min-width: 44px; min-height: 44px; }
+  .mission-lane-nav .input { min-height: 38px; max-width: min(32vw, 12rem); }
+}
 
 @media (max-width: 640px) {
   .mission-inner { padding-inline: var(--space-3); gap: var(--space-3); }
   .mission-header { display: grid; grid-template-columns: auto 1fr auto; gap: var(--space-1) var(--space-2); }
+  .mission-live[data-live="false"] { grid-column: 2 / -1; white-space: normal; }
   .mission-repo { grid-column: 2 / -1; width: 100%; }
   .mission-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .mission-metrics > :nth-child(3) { border-inline-start: 0; }
@@ -288,7 +306,9 @@ button.mission-timeline-task { cursor: pointer; }
   .mission-flow { grid-template-columns: repeat(6, minmax(9rem, 45%)); scroll-snap-type: x proximity; }
   .mission-lane { scroll-snap-align: start; }
   .mission-timeline-body { --mission-label-width: min(26%, 6rem); }
-  .mission-timeline-task > :last-child { display: none; }
+  .mission-timeline-task { flex-direction: column; align-items: flex-start; gap: 1px; }
+  .mission-timeline-task > :last-child { max-width: 100%; }
+  .mission-timeline-task .mission-key { font-size: var(--fs-xs); }
   .mission-timeline-ruler time:nth-child(even) { visibility: hidden; }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -305,3 +325,26 @@ button.mission-timeline-task { cursor: pointer; }
 .mission-legend i { width: 12px; height: 7px; display: inline-block; }
 .mission-legend .mission-legend-wait { background: repeating-linear-gradient(132deg, var(--accent) 0 1px, var(--accent-tint) 2px 6px); }
 .mission-legend .mission-legend-merge { width: 7px; border-radius: 50%; background: var(--status-done); }
+
+.mission-stale {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-panel);
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+}
+.mission-card-stopped { color: var(--text-dim); font-size: var(--fs-xs); }
+.mission-timeline-label { min-width: 0; }
+.mission-at-cursor { display: block; padding-block-end: var(--space-1); color: var(--text-strong); font-size: var(--fs-xs); }
+.mission-timeline-label:has(.mission-at-cursor) .mission-timeline-task { min-height: 24px; }
+.mission-at-cursor::before {
+  display: inline-block;
+  margin-inline-end: var(--space-1);
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--mission-lane-color, var(--accent));
+  content: "";
+}

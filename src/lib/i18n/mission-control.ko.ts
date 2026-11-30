@@ -47,4 +47,9 @@ export const MISSION_CONTROL_KO: Record<string, string> = {
   "{count} retries": "{count}회 재시도",
   "{used} slots in use": "슬롯 {used}개 사용 중",
   "{used}/{total} slots": "슬롯 {used}/{total}",
+  "Board is too large to update": "보드가 너무 커서 업데이트할 수 없음",
+  "Showing the last board update": "마지막 보드 업데이트 표시 중",
+  "Previous stage": "이전 단계",
+  "Jump to stage": "단계로 이동",
+  "Next stage": "다음 단계",
 };

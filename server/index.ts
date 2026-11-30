@@ -873,7 +873,7 @@ export function createServer(
       step2Off: () => accountCatchUp.step2Off() })
     : null;
   const missionBoard = options.missionBoard;
-  const missionControl = missionBoard ? createMissionControlFeed({ ...missionBoard, historyPath: join(stateDir, "mission-control-history.json") }) : null;
+  const missionControl = missionBoard ? createMissionControlFeed({ ...missionBoard, codexHome: options.codexHome, historyPath: join(stateDir, "mission-control-history.json") }) : null;
   const services: RequestServices = {
     checkAccountFreshness: () => accountCatchUp.checkFreshness(),
     runtimeMove: options.runtimeService ? moveService({

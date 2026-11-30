@@ -5,7 +5,7 @@ import { missionSnapshotSchema } from "../../shared/mission-control.ts";
 import { createMissionControlFeed } from "./feed.ts";
 import { expect, mock, test } from "bun:test";
 import { createMissionSource, readMissionControlTask } from "./source.ts";
-import { updateMissionHistory } from "./history.ts";
+import { missionHistorySchema, updateMissionHistory } from "./history.ts";
 
 const base = { id: "test/1", repo: "test", n: 1, title: "Ship", stage: "working", at: 1_000, created: 500 };
 
@@ -18,16 +18,18 @@ test("projects only public board fields and tolerates newer stages", () => {
   expect(readMissionControlTask({ ...base, id: "../../other" })).toBeNull();
 });
 
-test("keeps stage transitions and counts only comparable usage deltas", () => {
-  const first = readMissionControlTask({ ...base, usage: { in: 50, out: 10 }, last: { term: "term1" } })!;
-  const waiting = readMissionControlTask({ ...base, stage: "asks", kind: "question", at: 2_000, usage: { in: 65, out: 15 }, last: { term: "term1" } })!;
-  const after = readMissionControlTask({ ...base, at: 3_000, usage: { in: 250, out: 100 }, last: { term: "term2" } })!;
-  const start = updateMissionHistory({ previous: null, tasks: [first], now: 1_500 });
-  const next = updateMissionHistory({ previous: start, tasks: [waiting], now: 2_100 });
-  const final = updateMissionHistory({ previous: next, tasks: [after], now: 3_100 });
-  expect(final.events.filter(event => event.wait).map(event => event.at)).toEqual([2_000]);
-  expect(final.usage.map(event => event.tokens)).toEqual([20]);
+test("keeps stage transitions from the old history and drops old context growth", () => {
+  const old = missionHistorySchema.parse({
+    version: 1, coverageFrom: 1_500, events: [{ id: base.id, at: base.at, lane: "building", wait: false }],
+    usage: [{ repo: "test", at: 1_000, tokens: 850 }], counters: { "test/1": { value: 850, epoch: "term" } },
+  });
+  const waiting = readMissionControlTask({ ...base, stage: "asks", kind: "question", at: 2_000 })!;
+  const final = updateMissionHistory({ previous: old, tasks: [waiting], now: 2_100 });
+  expect(final.events.map(event => [event.at, event.wait])).toEqual([[1_000, false], [2_000, true]]);
+  expect(final).not.toHaveProperty("usage");
+  expect(final).not.toHaveProperty("counters");
   expect(final.coverageFrom).toBe(1_500);
+  expect(readMissionControlTask({ ...base, stage: "stopped" })?.lane).toBe("building");
 });
 
 test("shares one scan across viewers and observes atomic replacements and new repos", async () => {
@@ -80,7 +82,39 @@ test("shares one scan across viewers and observes atomic replacements and new re
 }, 4_000);
 
 async function readSnapshot(reader: ReadableStreamDefaultReader<Uint8Array>) {
+  return missionSnapshotSchema.parse(await readMessage(reader));
+}
+
+test("starts after a late install and recovers from an oversized snapshot", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "mission-board-late-"));
+  const dataDir = join(dir, "data");
+  const configDir = join(dir, "settings");
+  const folder = join(dataDir, "tasks", "test", "1");
+  const request = new Request("http://localhost/api/board/mission-control");
+  const source = mock(createMissionSource({ dataDir, configDir }));
+  const feed = createMissionControlFeed({ dataDir, configDir, historyPath: join(dir, "history.json"), source, maxSnapshotBytes: 500 });
+  try {
+    expect(feed.respond(request).status).toBe(404);
+    expect(source).not.toHaveBeenCalled();
+    mkdirSync(folder, { recursive: true });
+    mkdirSync(configDir);
+    const path = join(folder, "task.json");
+    writeFileSync(path, JSON.stringify({ ...base, at: Date.now(), title: "x".repeat(240) }));
+    const first = feed.respond(request).body!.getReader();
+    const second = feed.respond(request).body!.getReader();
+    expect(await readMessage(first)).toEqual({ unavailable: "snapshot-too-large" });
+    expect(await readMessage(second)).toEqual({ unavailable: "snapshot-too-large" });
+    expect(source).toHaveBeenCalledTimes(1);
+    rmSync(path);
+    expect((await readSnapshot(first)).tasks).toEqual([]);
+    expect(source).toHaveBeenCalledTimes(2);
+  } finally {
+    feed.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 4_000);
+
+async function readMessage(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<unknown> {
   const line = await reader.read();
-  const text = new TextDecoder().decode(line.value);
-  return missionSnapshotSchema.parse(JSON.parse(text.slice("data: ".length)));
+  return JSON.parse(new TextDecoder().decode(line.value).slice("data: ".length)); // no-smell: The assertion validates the message.
 }

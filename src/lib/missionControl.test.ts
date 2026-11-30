@@ -13,7 +13,7 @@ const task: MissionControlTask = {
 };
 const snapshot = (tasks: MissionControlTask[]): MissionControlSnapshot => ({
   tasks, slotsUsed: 2, slotsTotal: 4, events: [{ id: task.id, at: task.entered, lane: "building", wait: false }],
-  usage: [{ repo: "ovis", at: midnight - 1, tokens: 100 }, { repo: "ovis", at: midnight, tokens: 5 }], coverageFrom: midnight + 250,
+  usage: [{ repo: "ovis", at: midnight - 1, tokens: 100 }, { repo: "ovis", at: midnight, tokens: 5 }], coverageFrom: midnight + 250, usagePartialRepos: ["ovis"],
 });
 
 test("sorts waits by age and counts archived merges in the local day", () => {
@@ -47,6 +47,15 @@ test("only matches the task's working terminal and reads its metadata", () => {
   };
   const build = (tasks: MissionControlTask[]) => missionControlModel({ snapshot: snapshot(tasks), roster, now, repo: "" });
   expect(build([linked]).lanes.building[0]).toMatchObject({ working: true, stuck: true, retrying: true, progress: 62, eta: 12, reason: "Building" });
+  expect(build([{ ...linked, stage: "stopped" }]).lanes.building[0]?.working).toBeFalse();
   expect(build([{ ...linked, terminal: "stale" }]).lanes.building[0]?.pane).toBeNull();
   expect(build([linked, { ...linked, id: "ovis/2" }]).lanes.building.every(row => row.pane === null)).toBeTrue();
+});
+
+test("ignores legacy context deltas and applies partial usage to only affected repos", () => {
+  const { usagePartialRepos, ...legacy } = snapshot([task]);
+  const find = (input: MissionControlSnapshot, repo = "") => missionControlModel({ snapshot: input, roster: null, now, repo }).metrics;
+  expect(find(legacy)).toMatchObject({ tokens: 0, partial: true });
+  expect(find({ ...legacy, usagePartialRepos: [] })).toMatchObject({ tokens: 5, partial: false });
+  expect(find({ ...legacy, usagePartialRepos: ["other"] }, "ovis")).toMatchObject({ tokens: 5, partial: false });
 });

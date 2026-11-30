@@ -1852,9 +1852,12 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   the path from To do through Done today. A confirmed board link and checkout open the agent's
   Chat. The header summarizes agents, slots, waits, merges and measured tokens. Today’s
   scrubber draws stage intervals, hatched human waits and merge dots. Old history is reconstructed
-  only from available board milestones, and the token total marks partial coverage. Desktop keeps
-  the lane rail compact, phones scroll across it, and the timeline range works with touch and
-  keyboard. Cards move with transform animations between confirmed stages. Working pulses and
+  only from available board milestones. The daily token total uses dated Claude and Codex
+  request records linked by the board, including cached input, and marks incomplete coverage.
+  Token reads run while a viewer has Mission Control open.
+  The longest wait takes visual priority. Desktop keeps the lane rail compact, and phones have
+  both swipe and direct stage navigation. The timeline range works with touch and keyboard and
+  names each task's stage at the selected time. Cards move with transform animations between confirmed stages. Working pulses and
   attention entrances respect reduced motion. The design follows the [Codex app's project and
   thread navigation](https://openai.com/index/introducing-the-codex-app/) for jumping into a task.
   Ovis puts approval age and a stage timeline beside that entry point because the board owns

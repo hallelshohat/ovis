@@ -874,6 +874,7 @@ const BASE: Record<string, string> = {
   "{days}d {hours}h": "{days} 天 {hours} 小时",
   "{hours}h {minutes}m": "{hours} 小时 {minutes} 分",
   "{minutes}m": "{minutes} 分",
+  "Stopped": "已停止",
 };
 
 export const ZH_PARTS: Record<string, Record<string, string>> = {

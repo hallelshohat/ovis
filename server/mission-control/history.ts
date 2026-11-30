@@ -1,21 +1,17 @@
 import { z } from "zod";
-import { missionEventSchema, missionUsageSchema } from "../../shared/mission-control.ts";
+import { missionEventSchema } from "../../shared/mission-control.ts";
 import type { SourceTask } from "./source.ts";
 
 const RETAIN_MS = 48 * 60 * 60 * 1_000;
 const MAX_EVENTS = 10_000;
-const counter = z.object({ value: z.number().int().nonnegative(), epoch: z.string() });
 export const missionHistorySchema = z.object({
-  version: z.literal(1), coverageFrom: z.number(), events: z.array(missionEventSchema), usage: z.array(missionUsageSchema),
-  counters: z.record(z.string(), counter),
+  version: z.union([z.literal(1), z.literal(2)]), coverageFrom: z.number(), events: z.array(missionEventSchema),
 });
 type History = z.infer<typeof missionHistorySchema>;
 
 export function updateMissionHistory({ previous, tasks, now }: { previous: History | null; tasks: readonly SourceTask[]; now: number }): History {
   const cutoff = now - RETAIN_MS;
   const events = trimEvents({ events: previous?.events ?? [], cutoff });
-  const usage = (previous?.usage ?? []).filter(item => item.at >= cutoff);
-  const counters: History["counters"] = {};
   const latest = new Map(events.map(event => [event.id, event]));
   const seen = new Set<string>();
 
@@ -28,16 +24,9 @@ export function updateMissionHistory({ previous, tasks, now }: { previous: Histo
     if (task.entered > 0 && (!prior || prior.lane !== task.lane || prior.wait !== current.wait || prior.end)) {
       if (!prior || current.at >= prior.at) events.push(current);
     }
-    const saved = previous?.counters[task.id];
-    if (task.counterEpoch && task.counter !== null) {
-      counters[task.id] = { value: task.counter, epoch: task.counterEpoch };
-      if (saved?.epoch === task.counterEpoch && task.counter > saved.value) {
-        usage.push({ repo: task.repo, at: Math.min(now, task.activity ?? now), tokens: task.counter - saved.value });
-      }
-    }
   }
   for (const [id, event] of latest) if (!event.end && !seen.has(id)) events.push({ ...event, at: now, end: true });
-  return { version: 1, events: trimEvents({ events, cutoff }), usage: usage.slice(-MAX_EVENTS), counters, coverageFrom: previous?.coverageFrom ?? now };
+  return { version: 2, events: trimEvents({ events, cutoff }), coverageFrom: previous?.coverageFrom ?? now };
 }
 
 function milestones(task: SourceTask): History["events"] {

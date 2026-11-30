@@ -869,6 +869,7 @@ const BASE: Record<string, string> = {
   "{days}d {hours}h": "{days}日 {hours}時間",
   "{hours}h {minutes}m": "{hours}時間 {minutes}分",
   "{minutes}m": "{minutes}分",
+  "Stopped": "停止中",
 };
 
 export const JA_PARTS: Record<string, Record<string, string>> = {

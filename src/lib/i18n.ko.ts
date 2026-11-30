@@ -867,6 +867,7 @@ const BASE: Record<string, string> = {
   "{days}d {hours}h": "{days}일 {hours}시간",
   "{hours}h {minutes}m": "{hours}시간 {minutes}분",
   "{minutes}m": "{minutes}분",
+  "Stopped": "멈춤",
 };
 
 export const KO_PARTS: Record<string, Record<string, string>> = {

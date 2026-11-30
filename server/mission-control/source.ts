@@ -9,19 +9,22 @@ import type { MissionControlTask } from "../../shared/mission-control.ts";
 const boardNumber = z.number().int().nonnegative().nullish().catch(null);
 const boardText = z.string().nullish().catch(null);
 const boardFlag = z.boolean().nullish().catch(null);
+const transcriptRef = z.object({ kind: z.string(), file: boardText, session: boardText, cwd: boardText });
+export type MissionTranscript = z.infer<typeof transcriptRef>;
 const rawTask = z.object({
   id: z.string(), repo: z.string().refine(isBoardRepoName), n: z.union([z.number().int(), z.string()]), title: z.string(), stage: z.string(),
   kind: boardText, msg: boardText, agent: boardText, model: boardText, worktree: boardText, reviewedHead: boardText, pr: boardText,
+  root: boardText, transcript: boardText, session: boardText, reviewSession: boardText,
+  spent: z.object({ owed: z.array(transcriptRef).default([]), files: z.record(z.string(), z.unknown()).default({}) }).nullish().catch(null),
   prState: boardText, checkShort: boardText, checkFails: boardNumber, reviewRounds: boardNumber, retried: boardNumber,
   created: boardNumber, at: boardNumber, workedAt: boardNumber, workAt: boardNumber, reviewAt: boardNumber,
   mergedAt: boardNumber, archivedAt: boardNumber, progress: boardNumber, eta: boardNumber, autoMerge: boardFlag,
-  link: z.object({ terminal: boardText, workspace: boardText, space: boardText }).nullish().catch(null),
+  link: z.object({ terminal: boardText, workspace: boardText, space: boardText, reviewer: z.object({ kind: boardText }).nullish().catch(null) }).nullish().catch(null),
   last: z.object({ at: boardNumber, term: boardText }).nullish().catch(null),
   plan: z.object({ asked: boardNumber, approvedAt: boardNumber, built: boardNumber }).nullish().catch(null),
   review: z.object({ pass: boardFlag }).nullish().catch(null),
   failure: z.object({ title: boardText }).nullish().catch(null),
   watch: z.object({ progress: boardNumber, eta: boardNumber }).nullish().catch(null),
-  usage: z.object({ in: boardNumber, out: boardNumber }).nullish().catch(null),
   attemptOf: boardText,
 });
 const keysSchema = z.object({ had: z.record(z.string(), z.string()).default({}), standIn: z.record(z.string(), z.string()).default({}) });
@@ -30,7 +33,7 @@ const SLOT_STAGES = new Set(["starting", "setup", "working", "checking", "pushin
 const MAX_TASK_BYTES = 2 * 1024 * 1024;
 const SCAN_BATCH = 16;
 
-export type SourceTask = MissionControlTask & { counter: number | null; counterEpoch: string | null; occupiesSlot: boolean; attempt: boolean };
+export type SourceTask = MissionControlTask & { transcripts: MissionTranscript[]; occupiesSlot: boolean; attempt: boolean };
 
 export function missionBoardDirectories(env = process.env) {
   const home = env["HERDR_PROJECTS_HOME"] || join(homedir(), ".herdr-projects");
@@ -59,8 +62,7 @@ export function readMissionControlTask(raw: unknown): SourceTask | null {
     reviewAt: task.reviewAt || null, merged: task.mergedAt || null,
     progress: percent(task.progress ?? task.watch?.progress), eta: task.eta ?? task.watch?.eta ?? null,
     rounds: task.reviewRounds ?? 0, retries: task.retried ?? 0, reviewFailed: task.review?.pass === false,
-    counter: task.usage?.in != null || task.usage?.out != null ? (task.usage.in ?? 0) + (task.usage.out ?? 0) : null,
-    counterEpoch: task.last?.term || terminal, occupiesSlot: !task.archivedAt && !task.autoMerge && SLOT_STAGES.has(task.stage),
+    transcripts: taskTranscripts(task), occupiesSlot: !task.archivedAt && !task.autoMerge && SLOT_STAGES.has(task.stage),
     attempt: Boolean(task.attemptOf),
   };
 }
@@ -106,10 +108,26 @@ export function createMissionSource({ dataDir, configDir }: { dataDir: string; c
   };
 }
 
+function taskTranscripts(task: z.infer<typeof rawTask>): MissionTranscript[] {
+  const refs = [...(task.spent?.owed ?? [])];
+  const cwd = task.worktree || task.root;
+  if (task.agent && (task.transcript || task.session)) refs.push({ kind: task.agent, file: task.transcript, session: task.session, cwd });
+  const reviewer = task.link?.reviewer?.kind;
+  if (reviewer && task.reviewSession) refs.push({ kind: reviewer, session: task.reviewSession, cwd });
+  for (const file of Object.keys(task.spent?.files ?? {})) {
+    const known = refs.find(ref => ref.file === file);
+    if (known) continue;
+    const kind = file.split(/[\\/]/).at(-1)?.startsWith("rollout-") ? "codex" : "claude";
+    refs.push({ kind, file, cwd });
+  }
+  return refs;
+}
+
 function laneOf({ stage, planOpen }: { stage: string; planOpen: boolean }): MissionControlTask["lane"] {
   return match(stage)
-    .with("todo", "queued", "after", "stopped", () => "todo" as const)
+    .with("todo", "queued", "after", () => "todo" as const)
     .with("plan", () => "plan" as const)
+    .with("stopped", () => "building" as const)
     .with("checking", "reviewing", "reviewneeds", "pick", () => planOpen ? "plan" as const : "review" as const)
     .with("approval", "pushing", "merging", () => "merging" as const)
     .with("done", () => "done" as const)

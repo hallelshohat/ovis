@@ -47,4 +47,9 @@ export const MISSION_CONTROL_ZH: Record<string, string> = {
   "{count} retries": "已重试 {count} 次",
   "{used} slots in use": "已使用 {used} 个槽位",
   "{used}/{total} slots": "{used}/{total} 个槽位",
+  "Board is too large to update": "看板过大，无法更新",
+  "Showing the last board update": "正在显示上次看板更新",
+  "Previous stage": "上一阶段",
+  "Jump to stage": "跳转到阶段",
+  "Next stage": "下一阶段",
 };
