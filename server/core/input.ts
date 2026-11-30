@@ -18,11 +18,12 @@ const INSERT_DEADLINE_MS = 45_000;
 
 type Frame<T extends ClientMessage["type"]> = Extract<ClientMessage, { type: T }>;
 
-export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, acp, sight, poke, terminalAttach, terminalAttachKnown, mayType, authorizeSocket }: {
+export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, acp, sight, poke, chatInput, terminalAttach, terminalAttachKnown, mayType, authorizeSocket }: {
   acp?: Pick<AcpChildren, "forPane"> | null;
   TYPED_SETTLE_MS: number;
   KEY_SETTLE_MS: number;
   clients: Set<Client>;
+  chatInput?: (guard: unknown, paneId: string, interrupt: boolean) => Promise<boolean>;
   sight: (client: Client, paneId: string) => TerminalSighting;
   poke: (paneId: string) => void;
   terminalAttach: () => Promise<boolean>;
@@ -217,7 +218,7 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, acp, 
         return;
       }
       const waiting = waitingKeys.get(message.pane_id);
-      if (waiting && !waiting.sent && waiting.client === client && waiting.origin === sighting.origin && waiting.pty === sighting.pty && waiting.claim === sighting.claim
+      if (message.chat_guard === undefined && waiting && !waiting.sent && waiting.client === client && waiting.origin === sighting.origin && waiting.pty === sighting.pty && waiting.claim === sighting.claim
         && waiting.roles === roles
         && waiting.run !== null && paneQueues.get(message.pane_id) === waiting.run) {
         if (waiting.keys.length + message.keys.length > MAX_WAITING_KEYS) {
@@ -236,6 +237,11 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, acp, 
         // the attach this chord was pressed in is gone (left, replaced, or left and joined again).
         // `input_failed`, as queued typing answers: `input_not_ready` makes the client drop the
         // pane's readiness, and the attach it holds by now has already been told it is ready
+        if (message.chat_guard !== undefined && (!seen.member || message.keys.length !== 1 || message.keys[0] !== "Escape"
+          || !(await chatInput?.(message.chat_guard, message.pane_id, true)))) {
+          send(client, { type: "error", code: "pending_target_changed", message: "The conversation changed. No interrupt was sent.", pane_id: message.pane_id });
+          return;
+        }
         const facts = sighting.facts();
         if (facts.origin && (!facts.sameAttachment || !facts.samePty || !facts.sameClaim || !facts.member)) {
           if (clients.has(client)) send(client, { type: "error", code: "input_failed", message: "Terminal input could not be confirmed. Check the terminal before typing again.", pane_id: message.pane_id });
@@ -268,7 +274,7 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, acp, 
         if (waitingKeys.get(message.pane_id) === batch) waitingKeys.delete(message.pane_id);
       } });
       batch.run = run;
-      waitingKeys.set(message.pane_id, batch);
+      if (message.chat_guard === undefined) waitingKeys.set(message.pane_id, batch);
       await run;
       return;
     },

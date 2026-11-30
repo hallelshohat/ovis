@@ -64,14 +64,29 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
       && ((client.data.attached.has(paneId) && client.data.conversationInterests.has(paneId)) || client.data.conversationWatches.has(paneId));
   }
 
+  const chatWatches = new Map<string, Set<() => void>>();
   const conversations = new ConversationMonitor((paneId, signature) => {
     transcriptChanged?.(paneId);
+    for (const changed of chatWatches.get(paneId) ?? []) changed();
     for (const client of clients) {
       if (follows(client, paneId)) send(client, { type: "conversation-changed", pane_id: paneId, signature });
     }
   }, options.codexHome, options.devinDbPath, options.opencodeDb, options.hermesHome, options.grokHome, options.museData);
 
+  function watchChat(paneId: string, changed: () => void): () => void {
+    const listeners = chatWatches.get(paneId) ?? new Set<() => void>();
+    listeners.add(changed);
+    chatWatches.set(paneId, listeners);
+    conversations.watch(paneId);
+    return () => {
+      listeners.delete(changed);
+      if (!listeners.size) chatWatches.delete(paneId);
+      releaseConversation(paneId);
+    };
+  }
+
   function releaseConversation(paneId: string): void {
+    if (chatWatches.has(paneId)) return;
     for (const client of clients) if (follows(client, paneId)) return;
     conversations.unwatch(paneId);
   }
@@ -515,5 +530,5 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
   };
 
   const views: ReadonlyMap<string, AttachmentView> = attachments;
-  return { attachments: views, conversations, reconcileOutput, closeAttachment, closeAttachments, paneMoved, detachClaimed, dropClaims, sight, poke, drainOutput, terminalFrames };
+  return { attachments: views, conversations, watchChat, reconcileOutput, closeAttachment, closeAttachments, paneMoved, detachClaimed, dropClaims, sight, poke, drainOutput, terminalFrames };
 }

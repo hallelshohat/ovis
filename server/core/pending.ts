@@ -140,7 +140,8 @@ const LAUNCH_GONE = { code: "first_message_launch_ended", message: "The agent st
 const TYPED_WHILE_WAITING = { code: "typed_while_waiting", message: "Something was typed in this terminal while omp was starting. Check its input line there, then send this message" };
 const FIRST_MESSAGE_RECEIPTS = 8;
 
-export function createPendingDelivery({ options, clients, attachments, sight, serialize, lastTyped, typedInto = () => 0, submitText, authorizeSocket, clientSnapshot, omo, queueHeld = () => false, SUBMIT_DEADLINE_MS, SUBMIT_DELAY_MS, TYPED_SETTLE_MS }: {
+
+export function createPendingDelivery({ options, clients, attachments, sight, serialize, lastTyped, typedInto = () => 0, chatInput, submitText, authorizeSocket, clientSnapshot, omo, queueHeld = () => false, SUBMIT_DEADLINE_MS, SUBMIT_DELAY_MS, TYPED_SETTLE_MS }: {
   options: { acp?: Pick<AcpChildren, "forPane"> | null; pendingStartTimeoutMs?: number; piReceiptLimit?: number; submitDeadlineMs?: number; submitDelayMs?: number; ompReportPollMs?: number; ompStartupMs?: number; openCodeStateDir?: string; codexHome?: string; codexServers?: Pick<CodexServers, "steerTarget">; stateDir?: string; herdrFailure?: HerdrFailureView };
   clients: Set<Client>;
   attachments: ReadonlyMap<string, AttachmentView>;
@@ -152,6 +153,13 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
   authorizeSocket: (client: Client) => void;
   clientSnapshot: () => Promise<SessionSnapshot>;
   omo: Pick<OmoStatus, "sessionOf">;
+  chatInput?: (guard: unknown, paneId: string) => Promise<boolean>;
+  /**
+   * a pane shown at rest whose queue a busy signal or a turn Claude resumed by itself still holds, as the pane's
+   * last poll left it (server/core/status.ts queueStatus): no automatic send. `fresh`: whether such a resumed
+   * turn (a /loop wakeup, a scheduled task, a background task's notice) holds it, read from the pane's
+   * transcript now (#3494)
+   */
   queueHeld?: (paneId: string, fresh: boolean) => boolean;
   SUBMIT_DEADLINE_MS: number;
   SUBMIT_DELAY_MS: number;
@@ -204,7 +212,7 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
     return book;
   };
   const requestFingerprint = (message: Frame<"submit">, agentOnly: boolean): string =>
-    new Bun.CryptoHasher("sha256").update(JSON.stringify([message.pane_id, message.text, message.payload, message.delivery ?? "immediate", agentOnly])).digest("hex");
+    new Bun.CryptoHasher("sha256").update(JSON.stringify([message.pane_id, message.text, message.payload, message.delivery ?? "immediate", agentOnly, message.chat_guard])).digest("hex");
   const draftConfirmations = new WeakMap<Client, Map<string, { draft: string | null; identity: PendingIdentity; box?: string | null }>>();
 
   const codexTyped = new CodexDeliveries<{ identity: PendingIdentity | null; item?: PendingItem }>();
@@ -1615,6 +1623,7 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
           const previous = book.get(message.id, fingerprint);
           const lease = previous ? null : pendingLease(client, message.pane_id);
           const reply = previous ?? book.run(message.id, fingerprint, () => serialize(message.pane_id, async (): Promise<SubmitReply> => {
+            if (message.chat_guard !== undefined && !(await chatInput?.(message.chat_guard, message.pane_id))) throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
             if (child && options.acp?.forPane(message.pane_id) !== child) throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
             const text = pendingText(message.text);
             const mark = pending.mark(message.pane_id);
@@ -1675,6 +1684,8 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
           // a message that was queued after all (below) is answered from its record when its frame comes again, asked in
           // the frame's turn as the choice below is: listed once, and never typed again once it was sent or discarded
           if (queuable && pendingRequests.get(client)?.has(message.id)) { recorded = requestBook(client).get(message.id, fingerprint); return; }
+          if (message.chat_guard !== undefined && !(await chatInput?.(message.chat_guard, message.pane_id))) throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
+          // held while this waited its turn (the attach was refused after the check above)
           if (attachments.get(message.pane_id)?.held) throw new HerdrError("attach_held", ATTACH_HELD_MESSAGE);
           // A chat message sent at once while the pane's queue waits for its omp to take input (a new workspace's first
           // message) would wait for the same report with the pane's lane held, and be typed ahead of what waits there.
@@ -1829,6 +1840,7 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
         }
         const answer = await serialize(message.pane_id, async (): Promise<SubmitReply> => {
           if (marked) withdrawn.delete(marked);
+          if (message.chat_guard !== undefined && !(await chatInput?.(message.chat_guard, message.pane_id))) throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
           authorizeSocket(client);
           if (!clients.has(client) || connectionOf(client).closing) throw new HerdrError("disconnected", "This connection closed");
           // A typed Pi receipt is never sendable again. Once its transcript confirmation became

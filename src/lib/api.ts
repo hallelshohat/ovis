@@ -1522,13 +1522,14 @@ export async function fetchPaneDocuments(paneId: string, machineId = "local", si
   return getJson<PaneDocuments>(machinePath(machineId, `pane/docs?pane_id=${encodeURIComponent(paneId)}`), { signal });
 }
 
-export async function fetchPanePrompt(paneId: string, machineId = "local"): Promise<InteractivePrompt | null> {
-  return (await fetchPanePromptState(paneId, machineId)).prompt;
+/** GET /api/pane/prompt: the agent's interactive menu currently on screen, or null. */
+export async function fetchPanePrompt(paneId: string, machineId = "local", signal?: AbortSignal): Promise<InteractivePrompt | null> {
+  return (await fetchPanePromptState(paneId, machineId, signal)).prompt;
 }
 
-
-export async function fetchPanePromptState(paneId: string, machineId = "local"): Promise<{ prompt: InteractivePrompt | null; suggestion: string | null; restored: string | null; outcomes: CommandOutcome[]; codex_display: CodexDisplay | null }> {
-  const body = await getJson<PanePromptResponse>(machinePath(machineId, `pane/prompt?pane_id=${encodeURIComponent(paneId)}`));
+/** The waiting prompt, and with none, the next prompt the agent suggests; restored is a send the agent put back in its input box when it was cancelled; outcomes are the pane's tracked command sends (older servers send none of the three). */
+export async function fetchPanePromptState(paneId: string, machineId = "local", signal?: AbortSignal): Promise<{ prompt: InteractivePrompt | null; suggestion: string | null; restored: string | null; outcomes: CommandOutcome[]; codex_display: CodexDisplay | null }> {
+  const body = await getJson<PanePromptResponse>(machinePath(machineId, `pane/prompt?pane_id=${encodeURIComponent(paneId)}`), { signal });
   return {
     prompt: body.prompt,
     suggestion: typeof body.suggestion === "string" && body.suggestion !== "" ? body.suggestion : null,

@@ -38,6 +38,11 @@ import { PULL_REQUESTS_JA } from "./i18n/pullRequests.ja.ts";
 const BASE: Record<string, string> = {
   "Type the number": "番号を入力",
   "A key may not have reached the terminal: the connection ended before it was confirmed.": "キーがターミナルに届いていない可能性があります: 確認される前に接続が切れました。",
+  "Next question": "次の質問",
+  "Waiting for input": "入力待ち",
+  "Message {agent}…": "{agent} へのメッセージ…",
+  "Send": "送信",
+  "Edit": "編集",
   "Open PC": "PC を開く",
   "View only": "表示のみ",
   "Not pasted: the file's path holds a line break, which the terminal would take as Enter.": "貼り付けていません: ファイルのパスに改行があり、ターミナルが Enter として受け取ります。",
@@ -849,6 +854,7 @@ const BASE: Record<string, string> = {
   "Memory|notes": "メモリー",
   "Stopped by you. The agent that called it cannot give it new work.": "あなたが停止 · 呼び出したエージェントは新しい作業を渡せません。",
   "Squash and merge": "スカッシュしてマージ",
+  "Waits for Send now": "「今すぐ送信」で送信します",
 };
 
 export const JA_PARTS: Record<string, Record<string, string>> = {

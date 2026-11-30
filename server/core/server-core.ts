@@ -1,9 +1,23 @@
+import { chatSubscribe } from "../../shared/chat.ts";
+import { authorizeChatInput, readChatPage, resolveLiveChat } from "../chat-space.ts";
+import { createChatStream } from "./chat-stream.ts";
+/**
+ * The core of the server: the terminals, input, pending messages and status of every browser connection,
+ * and the WebSocket that carries them. createServer serves HTTP around it (server/index.ts), and reaches it
+ * only through server/core/index.ts.
+ *
+ * Each part is made after the parts it uses, so the order is: the terminal registry, the input lane, the
+ * composer, the pending messages, the connections, then the status hub, which opens the collector and then
+ * starts OmO, gjc, Claude's agents and plans; last the socket that hands each frame to its owner. A part that
+ * calls one made after it gets a same-named wrapper (`end`, `holdPending`, `authorizeSocket`, …). The server
+ * listens once this returns, and calls `start` after that.
+ */
 import type { WebSocketHandler } from "bun";
 import type { SessionSnapshot } from "../../shared/protocol.ts";
 import type { DeviceStore } from "../devices.ts";
 import type { AcpChildren } from "../acp/children.ts";
 import { acpPrompt } from "../approvals/acp.ts";
-import { ping } from "../herdr/client.ts";
+import { ping, sessionSnapshot } from "../herdr/client.ts";
 import { capabilities } from "../runtime/capabilities.ts";
 import type { PreferenceStore } from "../preferences.ts";
 import { type OmpLookups, OpenCodePromptState, shownPromptText } from "../prompt.ts";
@@ -63,13 +77,22 @@ export function createCore({ options, devices, preferences, usage, usageLogin, b
   const clients = new Set<Client>();
   const present = new Set<Client>();
   let stopped = false;
-  const { attachments, conversations, reconcileOutput, closeAttachments, paneMoved, detachClaimed, dropClaims, sight, poke, drainOutput, terminalFrames } = createTerminalRegistry({ options, clients, stopped: () => stopped, terminalAttach, holdFor, heldRetry, retryFor, relookupFor, holdPending: (owner, paneId) => holdPending(owner, paneId), holdPendingPane: (paneId, fault) => holdPendingPane(paneId, fault), attached: (client, paneId) => attached(client, paneId), transcriptChanged: async (paneId) => { await Promise.all([reconcilePiDeliveries(paneId), reconcileCodexDeliveries(paneId)]); }, inputReady: (paneId) => drainPending(paneId), end: (client, reason) => end(client, reason) });
+  const { attachments, conversations, watchChat, reconcileOutput, closeAttachments, paneMoved, detachClaimed, dropClaims, sight, poke, drainOutput, terminalFrames } = createTerminalRegistry({ options, clients, stopped: () => stopped, terminalAttach, holdFor, heldRetry, retryFor, relookupFor, holdPending: (owner, paneId) => holdPending(owner, paneId), holdPendingPane: (paneId, fault) => holdPendingPane(paneId, fault), attached: (client, paneId) => attached(client, paneId), transcriptChanged: async (paneId) => { await Promise.all([reconcilePiDeliveries(paneId), reconcileCodexDeliveries(paneId)]); }, inputReady: (paneId) => drainPending(paneId), end: (client, reason) => end(client, reason) });
 
-  const { serialize, settleAfterTyping, lastTyped, typedInto, inputFrames } = createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, acp: options.acp, sight, poke, terminalAttach, terminalAttachKnown: () => terminalAttachKnown, mayType: (client) => mayType(client), authorizeSocket: (client) => authorizeSocket(client) });
+  const chatSnapshot = async () => {
+    const before = currentHerdrLifetime();
+    const roster = await sessionSnapshot();
+    const lifetime = currentHerdrLifetime();
+    return lifetime && lifetime === before ? { ...roster, herdr_lifetime: lifetime } : roster;
+  };
+  const chatInput = ({ guard, paneId, interrupt = false }: { guard: unknown; paneId: string; interrupt?: boolean }) =>
+    authorizeChatInput({ guard, paneId, interrupt, snapshot: chatSnapshot });
+
+  const { serialize, settleAfterTyping, lastTyped, typedInto, inputFrames } = createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, acp: options.acp, sight, poke, chatInput: (guard, paneId, interrupt) => chatInput({ guard, paneId, interrupt }), terminalAttach, terminalAttachKnown: () => terminalAttachKnown, mayType: (client) => mayType(client), authorizeSocket: (client) => authorizeSocket(client) });
 
   const submitText = createSubmitText({ options, lastTyped, attachments, terminalAttach, SUBMIT_DEADLINE_MS, TYPED_SETTLE_MS, DRAFT_CLEAR_WAIT_MS, DRAFT_CLEAR_POLL_MS, SUBMIT_DELAY_MS });
 
-  const { pending, holdPending, holdPendingPane, movePendingPane, drainPending, pendingFrames, queueFirstMessage, askFirstMessage, attached, closeConnection, reconcilePiDeliveries, reconcileCodexDeliveries } = createPendingDelivery({ options, clients, attachments, sight, serialize, lastTyped, typedInto, submitText, authorizeSocket: (client) => authorizeSocket(client), clientSnapshot: () => deliverySnapshot(), omo: { sessionOf: (paneId) => omo.sessionOf(paneId) }, queueHeld: (paneId, fresh) => queueHeld(paneId, fresh), SUBMIT_DEADLINE_MS, SUBMIT_DELAY_MS, TYPED_SETTLE_MS });
+  const { pending, holdPending, holdPendingPane, movePendingPane, drainPending, pendingFrames, queueFirstMessage, askFirstMessage, attached, closeConnection, reconcilePiDeliveries, reconcileCodexDeliveries } = createPendingDelivery({ options, clients, attachments, sight, serialize, lastTyped, typedInto, chatInput: (guard, paneId) => chatInput({ guard, paneId }), submitText, authorizeSocket: (client) => authorizeSocket(client), clientSnapshot: () => deliverySnapshot(), omo: { sessionOf: (paneId) => omo.sessionOf(paneId) }, queueHeld: (paneId, fresh) => queueHeld(paneId, fresh), SUBMIT_DEADLINE_MS, SUBMIT_DELAY_MS, TYPED_SETTLE_MS });
 
   const watchedOpenCode = new OpenCodePromptState();
   const watchedOmp: OmpLookups = new Map();
@@ -82,10 +105,16 @@ export function createCore({ options, devices, preferences, usage, usageLogin, b
     if (child.client.status === "unknown") holdPendingPane(child.terminal, { code: "input_not_ready", message: "The ACP connection changed; review the pending message before sending" });
   });
   const { mayType, authorizeSocket, admit, setRole, watchPane, unwatchPane, killWatches, end } = createConnections({ clients, present, pending: { close: closeConnection }, devices, detachClaimed,
-    dropClaims: (client) => { dropClaims(client); promptWatch.drop(client); } });
+    dropClaims: (client) => { dropClaims(client); promptWatch.drop(client); chat.close(client); } });
   const { push, alertWebhook, omo, gjc, letta, claudeAgents, opencodeAgents, plans, clientSnapshot, deliverySnapshot, currentHerdrLifetime, queueHeld, countVisit, machines, broadcastAll, logPushError, collector, waitTimer, hookTurn } = createStatusHub({ options, devices, preferences, clients, present, pending, drainPending, holdPendingPane, usage, usageLogin,
     // the messages first: the old ID's terminal closing holds what it still leases
     paneMoved: (from, to) => { movePendingPane(from, to); paneMoved(from, to); } });
+  const chat = createChatStream({
+    resolve: (target) => resolveLiveChat({ target, snapshot: chatSnapshot }),
+    read: (request) => readChatPage({ ...request, stores: options }),
+    watch: watchChat,
+    emit: (client: Client, event) => { send(client, { type: "chat-event", event }); },
+  });
   const socketHandlers = createSocket({
     herdrFailure: options.herdrFailure,
     accountEnabled: options.accountOpensAll,
@@ -94,6 +123,12 @@ export function createCore({ options, devices, preferences, usage, usageLogin, b
     // each frame type by name, with the handler of the module that owns it: anything else on a frame object never
     // becomes a frame a client can send, and a type named twice fails the build instead of replacing a handler
     frames: {
+      "chat-subscribe": (client, message) => {
+        const request = chatSubscribe.safeParse(message);
+        if (!request.success) { send(client, { type: "chat-event", event: { kind: "problem", reason: "connection" } }); return; }
+        return chat.open({ socket: client, target: { workspaceId: request.data.workspace_id, paneId: request.data.pane_id }, resume: request.data.resume });
+      },
+      "chat-unsubscribe": (client) => { chat.close(client); },
       attach: terminalFrames.attach,
       "take-over": terminalFrames["take-over"],
       detach: terminalFrames.detach,
@@ -113,7 +148,7 @@ export function createCore({ options, devices, preferences, usage, usageLogin, b
   // a journal entry goes at once to each connected row it concerns (P10); one not connected hears it at its next connect
   devices.onNotice((entry) => {
     for (const client of clients) {
-      const notice = client.data.deviceId === undefined ? null : devices.noticeFor(client.data.deviceId, entry);
+      const notice = client.data.chatOnly || client.data.deviceId === undefined ? null : devices.noticeFor(client.data.deviceId, entry);
       if (notice) send(client, { type: "device-notice", notice });
     }
   });
@@ -127,7 +162,7 @@ export function createCore({ options, devices, preferences, usage, usageLogin, b
   let outputTimer: ReturnType<typeof setInterval> | undefined;
 
   return {
-    sidecar, serialize, settleAfterTyping, push, alertWebhook, logPushError, omo, claudeAgents, opencodeAgents, plans, clientSnapshot, machines, broadcastAll, collector, websocket, queueFirstMessage, askFirstMessage, hookTurn,
+    sidecar, serialize, settleAfterTyping, push, alertWebhook, logPushError, omo, claudeAgents, opencodeAgents, plans, clientSnapshot, chatSnapshot, machines, broadcastAll, collector, websocket, queueFirstMessage, askFirstMessage, hookTurn,
     holdsPending: (paneId: string): boolean => pending.holds(paneId),
     inputEmpty: async (paneId: string, agent: string): Promise<boolean | null> => {
       if (agent !== "claude") return null;
@@ -145,6 +180,7 @@ export function createCore({ options, devices, preferences, usage, usageLogin, b
     stop(beforeTerminals: () => void): Promise<void> | undefined {
       stopped = true;
       stopAcp?.();
+      chat.stop();
       conversations.stop();
       promptWatch.stop();
       clearInterval(outputTimer);

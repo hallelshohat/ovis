@@ -1,3 +1,4 @@
+import type { ChatClientFrame, ChatInputGuard, ChatStreamEvent } from "./chat.ts";
 import type { HerdrKeys } from "./herdr-keys.ts";
 import type { ACCOUNT_OPENS_ALL_CAPABILITY, BlockReceipt, DeviceNotice, NoticeAnswer, NoticeReplay, NoticeSeen } from "./account-devices-api.ts";
 import type { MachineEvent } from "./machines.ts";
@@ -1309,6 +1310,7 @@ export interface PendingMessage {
 }
 
 export type ClientMessage =
+  | ChatClientFrame
   /** Subscribe to this connection server's authorized machine document; requires machine-events. */
   | { type: "machine-events"; enabled: boolean; compact_agents?: boolean }
   /** keep_size: the grid is covered (the chat lens), so the attach leaves the shared pty's size as it is */
@@ -1335,7 +1337,7 @@ export type ClientMessage =
    * `id` (feature "input-receipt"): a per-connection integer the bridge answers with an input-result once the
    * text was written or refused. Without it no input-result comes, as on an older bridge. */
   | { type: "input"; pane_id: string; text: string; stop?: true; automatic?: true; id?: number }
-  | { type: "keys"; pane_id: string; keys: string[] }
+  | { type: "keys"; pane_id: string; chat_guard?: ChatInputGuard; keys: string[] }
   /** a composer message, sent to servers whose snapshot lists "submit": the server types it and
    * its own Enter after a short gap, and answers with a submit-result of the same id. `text` is
    * the message as written (agent.prompt pastes it itself), `payload` the same shaped for the
@@ -1382,14 +1384,14 @@ export type ClientMessage =
    * The WebSocket upgrade's optional `receipt_resume_id` identifies the browser even before attach.
    * A recent acceptance for this pane, device and browser answers `replayed`; an uncertain result
    * repeats its refusal. Neither writes again. A replayed pending item is a copy, not a lease. */
-  | { type: "submit"; id: number; pane_id: string; text: string; payload: string; typed?: boolean; delivery?: "immediate" | "queue" | "hold"; clear_draft?: string; send_anyway?: true; resend_id?: string; resend_generation?: number; agent_only?: true; command_key?: string }
+  | { type: "submit"; id: number; pane_id: string; chat_guard?: ChatInputGuard; text: string; payload: string; typed?: boolean; delivery?: "immediate" | "queue" | "hold"; clear_draft?: string; send_anyway?: true; resend_id?: string; resend_generation?: number; agent_only?: true; command_key?: string }
   /** `withdrawal_only`: Edit's discard may withdraw only queued/held input; uncertain text stays
    * with its owner and returns pending_uncertain, rather than being dismissed. Older servers ignore
    * this optional field and retain their existing discard behaviour, without this protection.
    * `launch_ended`: the client tells first_message_launch_ended apart; an older one, which would take that
    * unknown code as maybe typed, is answered pending_target_changed for it */
   /** `auto_steer` (feature "pending-auto-steer") steers only while the agent works and preserves restored drafts. */
-  | { type: "pending-action"; id: number; pane_id: string; pending_id: string; action: "steer" | "discard"; resend_generation?: number; launch_ended?: true; withdrawal_only?: true; auto_steer?: true }
+  | { type: "pending-action"; id: number; pane_id: string; chat_guard?: ChatInputGuard; pending_id: string; action: "steer" | "discard"; resend_generation?: number; launch_ended?: true; withdrawal_only?: true; auto_steer?: true }
   /** the terminal's input line typed into the pane without Enter (feature "terminal-insert"), answered
    * with an insert-result of the same id once herdr has the bytes. `text` is one line of the draft,
    * as written: a line break is refused (`unsafe_multiline`), since nothing reports whether the pane's
@@ -1481,9 +1483,10 @@ export interface ClientConnectionTrace {
  * table P10, P15, T57). Only then may the server send `device-notice` and `device-notice-replay`, and only then does a
  * client send `notice-seen` and `notice-answer`.
  */
-export type ServerFeature = typeof ACCOUNT_OPENS_ALL_CAPABILITY | "submit" | "pending-input" | "pending-hold" | "pending-auto-steer" | "secret-input" | "input-ready" | "take-over" | "watch" | "conversation-watch" | "ping" | "terminal-insert" | "agent-only" | "machine-events" | "terminal-history" | "terminal-modes" | "input-receipt" | "conversation-search" | "conversation-watch-detached" | "prompt-watch" | "secret-prompts-2" | "secret-prompts-3";
+export type ServerFeature = typeof ACCOUNT_OPENS_ALL_CAPABILITY | "chat-stream" | "submit" | "pending-input" | "pending-hold" | "pending-auto-steer" | "secret-input" | "input-ready" | "take-over" | "watch" | "conversation-watch" | "ping" | "terminal-insert" | "agent-only" | "machine-events" | "terminal-history" | "terminal-modes" | "input-receipt" | "conversation-search" | "conversation-watch-detached" | "prompt-watch" | "secret-prompts-2" | "secret-prompts-3";
 
 export type ServerMessage =
+  | { type: "chat-event"; event: ChatStreamEvent }
   | { type: "machine-event"; event: MachineEvent }
   /** the subscription ended because a machine event would overrun this socket's output budget: the page takes them over SSE until its next connection */
   | { type: "machine-events-ended" }

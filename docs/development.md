@@ -426,3 +426,28 @@ code wrote; old and new readers and writers side by side, each keeping the other
 corrective write; a too-new document read without being written (its bytes unchanged after a
 write is refused, and for devices the gate still closed); and a failed activation, where the
 previous release serves again and reads, or refuses, what the candidate left on disk.
+
+## Claude Code and Codex Chat
+
+Claude Code and Codex use the new Chat. Add `?chat=classic&view=chat` to a pane link to open
+the classic renderer. The new Chat reads the board's reported pane and terminal before binding
+a board space to the agent's native conversation.
+
+Before merging a change to the rewrite, run both local Playwright checks:
+
+```sh
+bun scripts/chat-benchmark.ts
+OVIS_CHAT_URL=http://127.0.0.1:7317 bun scripts/chat-live-smoke.ts
+```
+
+Use `CHROME_PATH` to point to Chrome if needed. The benchmark checks cold and cached paint and a
+5,000-message scroll on desktop and phone. Set `CHAT_EVIDENCE_DIR` to capture fixture screenshots or
+`CHAT_BENCH_COLD_DELAY=1300` to verify that a delayed load fails the benchmark.
+
+Point the live smoke at the candidate build. It navigates the ten spaces ranked by the server's
+board activity evidence, measures opens from the app shell when a shell-only starting space is
+available, and measures a return to an already visited conversation. It blocks browser writes and
+terminal attach frames. The timing output excludes the contents of conversations. A shell-only
+space is counted separately, using the server's no-agent result. Cold opens must take less than
+1,000 ms and cached opens less than 300 ms. Record timings and any approved exception with the
+change.

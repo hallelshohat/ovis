@@ -36,6 +36,11 @@ import { PULL_REQUESTS_KO } from "./i18n/pullRequests.ko.ts";
 const BASE: Record<string, string> = {
   "Type the number": "숫자 입력",
   "A key may not have reached the terminal: the connection ended before it was confirmed.": "키가 터미널에 닿지 않았을 수 있습니다: 확인되기 전에 연결이 끊겼습니다.",
+  "Next question": "다음 질문",
+  "Waiting for input": "입력을 기다리는 중",
+  "Message {agent}…": "{agent}에게 메시지…",
+  "Send": "보내기",
+  "Edit": "수정",
   "Open PC": "PC 열기",
   "View only": "보기 전용",
   "Not pasted: the file's path holds a line break, which the terminal would take as Enter.": "붙여넣지 않았습니다: 파일 경로에 줄바꿈이 있어 터미널이 Enter로 받아들입니다.",
@@ -847,6 +852,7 @@ const BASE: Record<string, string> = {
   "Memory|notes": "메모리",
   "Stopped by you. The agent that called it cannot give it new work.": "직접 멈춤 · 이 에이전트를 부른 에이전트는 새 일을 줄 수 없습니다.",
   "Squash and merge": "스쿼시 후 머지",
+  "Waits for Send now": "지금 보내기를 누르면 보냅니다",
 };
 
 export const KO_PARTS: Record<string, Record<string, string>> = {
