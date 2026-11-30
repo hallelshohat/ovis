@@ -49,7 +49,7 @@ const store = createChatStore({
     revision = 0;
     const timer = setTimeout(() => {
       onEvent({ kind: "binding", space: {
-        status: "bound", paneId: active, binding: active, agent: "codex", workspaceId: active,
+        status: "bound", paneId: active, binding: active, agent: active === "one" ? "codex" : "claude", workspaceId: active,
         title: active === "one" ? "Fix stale session links" : "Refine phone navigation", board: "Working", progress: "Running tests", recentAt: 1, working: true,
       } });
       publish(turns.slice(-FIRST_PAGE));
@@ -62,16 +62,20 @@ const store = createChatStore({
 function publish(messages: ConversationTurn[]): void {
   visibleTurns = messages;
   broadcast?.({ kind: "page", binding: active, revision: ++revision,
-    page: { source: "codex-transcript", history_id: active, turns: messages, cursor: null } });
+    page: { source: active === "one" ? "codex-transcript" : "claude-transcript", history_id: active, turns: messages, cursor: null } });
 }
 
 function publishLiveStep(state: "running" | "finished" | "native"): void {
-  const tool = { kind: "tool", name: "check", summary: "bun test", input: "bun test", call_id: "live-check" } as const;
+  const tool = { kind: "tool", name: "Bash", summary: "bun test current", input: "bun test current", call_id: "live-check" } as const;
   const before = visibleTurns.at(-1)?.ts === liveStepTs ? visibleTurns.slice(0, -1) : visibleTurns;
   const finished = state !== "running";
-  publish([...before, { role: "assistant", ts: liveStepTs, parts: [
-    { kind: "tool", name: "wrapper", summary: "wrapper", input: "", output: "", ...(state === "native" ? { native_wrapper: true } : {}) },
+  publish([...before, { role: "assistant", ts: liveStepTs, turn_complete: finished, parts: [
+    { kind: "text", text: "First, I’ll check the bindings." },
+    ...(state === "native" ? [] : [{ kind: "tool", name: "Read", summary: "bindings.ts", input: "", output: "", native_wrapper: true } as const]),
+    { kind: "text", text: "The bindings are ready. I’m running the project checks." },
+    ...(!finished ? [{ kind: "tool", name: "Read", summary: "config.ts", input: "config.ts", output: "", state: "pending" } as const] : []),
     { ...tool, output: finished ? "Passed\n" + "A longer final result\n".repeat(16) : "Checking the selected space", state: finished ? "ok" : "pending" },
+    ...(finished ? [{ kind: "text", phase: "final_answer", text: "The project checks passed." } as const] : []),
   ] }]);
 }
 
