@@ -44,6 +44,12 @@ const BASE: Record<string, string> = {
   "Open PC": "PC 열기",
   "View only": "보기 전용",
   "Not pasted: the file's path holds a line break, which the terminal would take as Enter.": "붙여넣지 않았습니다: 파일 경로에 줄바꿈이 있어 터미널이 Enter로 받아들입니다.",
+  "Only the first {count} of {total} files were taken.": "파일 {total}개 중 앞의 {count}개만 가져왔습니다.",
+  "Uploading file…": "파일 올리는 중…",
+  "Attached files": "첨부한 파일",
+  "Remove {file}": "{file} 제거",
+  "{name} could not be attached: {reason}": "{name} 파일을 첨부하지 못했습니다: {reason}",
+  "{name} could not be attached": "{name} 파일을 첨부하지 못했습니다",
   "Attach files": "파일 첨부",
   "Sign out": "로그아웃",
 

@@ -46,6 +46,12 @@ const BASE: Record<string, string> = {
   "Open PC": "PC を開く",
   "View only": "表示のみ",
   "Not pasted: the file's path holds a line break, which the terminal would take as Enter.": "貼り付けていません: ファイルのパスに改行があり、ターミナルが Enter として受け取ります。",
+  "Only the first {count} of {total} files were taken.": "{total} 個のファイルのうち先頭の {count} 個だけを受け取りました。",
+  "Uploading file…": "ファイルをアップロードしています…",
+  "Attached files": "添付ファイル",
+  "Remove {file}": "{file} を削除",
+  "{name} could not be attached: {reason}": "{name} を添付できませんでした: {reason}",
+  "{name} could not be attached": "{name} を添付できませんでした",
   "Attach files": "ファイルを添付",
   "Sign out": "サインアウト",
 

@@ -189,6 +189,11 @@ it("falls back to the original HEIC file without encoding a blank JPEG when canv
   expect(bodies.map(({ content_type, name, data_base64 }) => [content_type, name, Array.from(Uint8Array.from(atob(data_base64), (c) => c.charCodeAt(0)))])).toEqual([["image/heic", "IMG_0001.HEIC", Array.from(stillHeic)]]);
 });
 
+it("rejects a successful upload reply without a usable path", async () => {
+  globalThis.fetch = Object.assign(async () => Response.json({ ok: true, path: "" }), { preconnect: realFetch.preconnect });
+  await expect(uploadPaneImage("p1", new File(["note"], "note.txt"))).rejects.toThrow("saved file path");
+});
+
 it("posts the full safe telemetry snapshot and current notice version", async () => {
   const settings = telemetrySettingsSnapshot({
     ...DEFAULT_SETTINGS,
