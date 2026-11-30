@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { handleBoardRequest, type BoardRun } from "./board-routes.ts";
+import { handleBoardCoordinator, handleBoardRequest, type BoardRun } from "./board-routes.ts";
 
 const post = (body: unknown) => new Request("http://ovis.test/api/board/action", { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json" } });
 const ok = (stdout: string): BoardRun => ({ code: 0, stdout, stderr: "" });
@@ -116,5 +116,33 @@ describe("board routes", () => {
   it("answers 404 where the board is not installed, and leaves other paths alone", async () => {
     expect((await handleBoardRequest(new Request("http://ovis.test/api/board/tasks"), "/api/board/tasks", board([], null).run))!.status).toBe(404);
     expect(await handleBoardRequest(new Request("http://ovis.test/api/other"), "/api/other", board([], null).run)).toBeNull();
+  });
+});
+
+
+describe("Mission Control Coordinator", () => {
+  it("uses the selected socket, never starts on GET and verifies the pane", async () => {
+    const socket = "/fixture/herdr.sock";
+    const request = new Request("http://localhost/api/board/coordinator");
+    const calls: Array<{ args: string[]; socket?: string }> = [];
+    let reply: unknown = { state: "none", pane: "" };
+    const run = async (args: string[], addressed?: string) => {
+      calls.push({ args, ...(addressed === undefined ? {} : { socket: addressed }) });
+      return { code: 0, stdout: JSON.stringify(reply), stderr: "" };
+    };
+    const pane = { pane_id: "w1:p2", terminal_id: "new-terminal", workspace_id: "w1" };
+    const snapshot = async () => ({ panes: [pane] }) as Awaited<ReturnType<Parameters<typeof handleBoardCoordinator>[0]["snapshot"]>>; // no-smell: Only pane identity is read.
+    const get = () => handleBoardCoordinator({ request, socket, snapshot, run });
+    const start = () => handleBoardCoordinator({ request: new Request(request, { method: "POST" }), socket, snapshot, run });
+    expect(await (await get()).json()).toEqual({ state: "stopped" });
+    expect(calls).toEqual([{ args: ["coordinator", "--json"], socket }]);
+    reply = { ok: false, msg: "Starting the Coordinator: enter again in a moment." };
+    expect(await (await start()).json()).toEqual({ state: "starting" });
+    expect(calls[1]).toEqual({ args: ["remote", "do", btoa(JSON.stringify({ action: "coordinator-open", focus: false }))], socket });
+    reply = { state: "idle", pane: "old-pane" };
+    expect(await (await get()).json()).toEqual({ state: "starting" });
+    reply = { state: "idle", pane: "w1:p2" };
+    expect(await (await get()).json()).toEqual({ state: "running", paneId: "w1:p2", workspaceId: "w1", terminalId: "new-terminal", herdrLifetime: null });
+    expect((await handleBoardCoordinator({ request, socket, snapshot, run: async () => null })).status).toBe(404);
   });
 });
