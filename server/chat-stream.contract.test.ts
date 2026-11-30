@@ -90,6 +90,41 @@ test("relink rejects an in-flight page and releases the superseded monitor", asy
   expect(watched.size).toBe(0);
 });
 
+test.each([true, false])("bounds pending and keeps verifying after the deadline (candidate: %s)", async (hasCandidate) => {
+  const socket = {};
+  const first = Promise.withResolvers<void>();
+  const expired = Promise.withResolvers<ChatStreamEvent>();
+  const ready = Promise.withResolvers<ChatStreamEvent>();
+  const page = { source: "codex-transcript", history_id: "newest", turns: [] } satisfies ChatPage;
+  let verified = false;
+  const stream = createChatStream({
+    resolve: async () => bound(),
+    read: async ({ allowFallback }) => {
+      if (verified) return { kind: "page", page, version: "verified" };
+      if (!allowFallback) return { kind: "pending" };
+      return hasCandidate
+        ? { kind: "page", page: { ...page, fallback: true }, version: "fallback" }
+        : { kind: "unavailable" };
+    },
+    watch: () => () => {},
+    emit: (_socket: object, event) => {
+      if (event.kind === "problem" && event.reason === "pending") first.resolve();
+      if ((event.kind === "problem" && event.reason === "unavailable") || (event.kind === "page" && event.page.fallback)) expired.resolve(event);
+      if (event.kind === "page" && !event.page.fallback) ready.resolve(event);
+    },
+  });
+  try {
+    await stream.open({ socket, target: { workspaceId: "w" } });
+    await first.promise;
+    expect(await expired.promise).toMatchObject(hasCandidate
+      ? { kind: "page", page: { history_id: "newest", fallback: true } }
+      : { kind: "problem", reason: "unavailable" });
+    verified = true;
+    await stream.refresh(socket);
+    expect(await ready.promise).toMatchObject({ kind: "page", page });
+  } finally { stream.close(socket); }
+});
+
 test("streams only the changed suffix and restores an existing history anchor on reconnect", async () => {
   const socket = {};
   const events: ChatStreamEvent[] = [];

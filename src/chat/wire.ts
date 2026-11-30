@@ -45,7 +45,7 @@ const page = z.object({
     "omo-transcript", "gjc-transcript", "pi-transcript", "cmd-transcript", "codex-transcript",
     "devin-transcript", "opencode-transcript", "hermes-transcript", "scrollback",
   ]),
-  turns: z.array(turn), cursor: z.string().nullish(), history_id: z.string(),
+  turns: z.array(turn), cursor: z.string().nullish(), history_id: z.string(), fallback: z.literal(true).optional(),
 });
 
 const header = z.object({

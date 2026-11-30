@@ -15,6 +15,7 @@ export type ChatSnapshot = {
   status: Status;
   space?: ChatSpaceResolution;
   problem?: Problem;
+  fallback?: true;
   online: boolean;
   reconnecting: boolean;
   source?: ChatPage["source"];
@@ -85,7 +86,7 @@ export function createChatStore(transport: ChatTransport) {
     const entry = entryFor(key);
     if (!entry.connections) return;
     close(entry);
-    start({ key, entry });
+    start({ key, entry, fresh: true });
   }
 
   function setAgentWorking({ key, working }: { key: ChatKey; working: boolean | undefined }): void {
@@ -140,13 +141,13 @@ export function createChatStore(transport: ChatTransport) {
     }
   }
 
-  function start({ key, entry }: { key: ChatKey; entry: Entry }): void {
+  function start({ key, entry, fresh }: { key: ChatKey; entry: Entry; fresh?: true }): void {
     entry.reconnectAttempts = 0;
     entry.quietResumed = false;
-    activate({ key, entry, reconnecting: false });
+    activate({ key, entry, reconnecting: false, fresh });
   }
 
-  function activate({ key, entry, reconnecting }: { key: ChatKey; entry: Entry; reconnecting: boolean }): void {
+  function activate({ key, entry, reconnecting, fresh }: { key: ChatKey; entry: Entry; reconnecting: boolean; fresh?: true }): void {
     entry.prefetch?.abort();
     entry.prefetch = undefined;
     entry.revision = 0;
@@ -162,7 +163,7 @@ export function createChatStore(transport: ChatTransport) {
       show({ entry, next: { status: "problem", problem: problem ?? "timeout", online: false, reconnecting: false } });
     }, DEADLINE_MS);
     const { binding, latest, snapshot: { historyId } } = entry;
-    const resume = binding && historyId && latest !== undefined ? { binding, historyId, cursor: latest } : undefined;
+    const resume = !fresh && binding && historyId && latest !== undefined ? { binding, historyId, cursor: latest } : undefined;
     disconnect = transport.connect({
       key, resume,
       onEvent: (event) => { if (active) receive({ key, entry, event }); },
@@ -186,7 +187,7 @@ export function createChatStore(transport: ChatTransport) {
   function watchForSilence({ key, entry }: { key: ChatKey; entry: Entry }): void {
     if (!entry.connection) return;
     clearTimeout(entry.recovery);
-    if (!workingBinding(entry) || entry.quietResumed || isTranscriptProblem(entry.snapshot.problem)) return;
+    if (!workingBinding(entry) || entry.quietResumed || entry.snapshot.fallback || isTranscriptProblem(entry.snapshot.problem)) return;
     entry.recovery = setTimeout(() => {
       entry.quietResumed = true;
       recover({ key, entry });
@@ -234,7 +235,7 @@ export function createChatStore(transport: ChatTransport) {
     if (space.status === "bound") entry.binding = space.binding;
     if (changed || space.status === "no_agent" || space.status === "workspace_missing" || space.status === "link_changed") {
       clearPage(entry);
-      entry.snapshot = { ...entry.snapshot, historyId: undefined, before: undefined, older: "idle" };
+      entry.snapshot = { ...entry.snapshot, historyId: undefined, before: undefined, older: "idle", fallback: undefined };
     }
     if (space.status !== "bound") {
       clearDeadline(entry);
@@ -268,7 +269,7 @@ export function createChatStore(transport: ChatTransport) {
     const newest = rows[gap.length];
     if (newest !== undefined) entry.anchors.set(cursor, newest);
     publish({ entry, next: {
-      status: "ready", online: true, reconnecting: false, problem: undefined, source: page.source, historyId: page.history_id,
+      status: "ready", online: true, reconnecting: false, problem: undefined, fallback: page.fallback, source: page.source, historyId: page.history_id,
       before, older: generationChanged ? "idle" : entry.snapshot.older,
     } });
   }

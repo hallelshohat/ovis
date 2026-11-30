@@ -193,7 +193,33 @@ export async function paneConversation(...args: Parameters<typeof readPaneConver
   return { ...conversation, turns: withHcNotes(conversation.turns) };
 }
 
-async function readPaneConversation(paneId: string, codexHome?: string, page: ConversationPage = {}, opencodeDb?: string, hermesHome?: string, grokHome?: string, signal?: AbortSignal): Promise<RecognizedConversation> {
+export async function readBoardCodexConversation({ paneId, terminalId, worktree, codexHome, page }: {
+  paneId: string; terminalId: string; worktree: string; codexHome?: string; page: ConversationPage;
+}): Promise<RecognizedConversation> {
+  const socket = herdrSocketPath();
+  const live = () => herdrSocketPath() === socket;
+  const candidate = await resolve();
+  if (!candidate) throw new ConversationUnavailable("no_session_path");
+  const { home, path, processes } = candidate;
+  const settled = await readSettled({ path, checkWindow: false, live }, () => transcriptPage("codex-transcript", path, page, home));
+  const fresh = settled && await resolve();
+  if (!settled || !fresh || fresh.path !== path || fresh.home !== home || fresh.processes !== processes || !live()) {
+    throw new ConversationUnavailable("no_session_path");
+  }
+  return { ...settled.value, turns: withHcNotes(settled.value.turns) };
+
+  async function resolve() {
+    const { panes } = await sessionSnapshot(socket);
+    const pane = panes.find((entry) => entry.pane_id === paneId && entry.terminal_id === terminalId);
+    if (!pane?.cwd || resolveAgent(pane).agent !== "codex" || !sameDirectory(pane.cwd, worktree)) return null;
+    if (codexPeersIn(panes, paneId, worktree).length > 0) return null;
+    return boardCodexCandidate({ paneId, cwd: pane.cwd, configured: codexHome });
+  }
+}
+
+async function readPaneConversation(
+  paneId: string, codexHome?: string, page: ConversationPage = {},
+  opencodeDb?: string, hermesHome?: string, grokHome?: string, signal?: AbortSignal): Promise<RecognizedConversation> {
   const socket = herdrSocketPath();
   const snapshot = await sessionSnapshot();
   let resolved: NativeTranscript;
