@@ -209,7 +209,35 @@ export async function paneConversation(...args: Parameters<typeof readPaneConver
   return { ...conversation, turns: withHcNotes(conversation.turns) };
 }
 
-async function readPaneConversation(paneId: string, codexHome?: string, page: ConversationPage = {}, devinDbPath?: string, opencodeDb?: string, hermesHome?: string, grokHome?: string, museData?: string): Promise<RecognizedConversation> {
+export async function readBoardCodexConversation({ paneId, terminalId, worktree, codexHome, page }: {
+  paneId: string; terminalId: string; worktree: string; codexHome?: string; page: ConversationPage;
+}): Promise<RecognizedConversation> {
+  const socket = herdrSocketPath();
+  const live = () => herdrSocketPath() === socket;
+  const candidate = await resolve();
+  if (!candidate) throw new ConversationUnavailable("no_session_path");
+  const { home, path, processes } = candidate;
+  const settled = await readSettled({ path, checkWindow: false, live }, () => transcriptPage("codex-transcript", path, page, home));
+  const fresh = settled && await resolve();
+  if (!settled || !fresh || fresh.path !== path || fresh.home !== home || fresh.processes !== processes || !live()) {
+    throw new ConversationUnavailable("no_session_path");
+  }
+  return { ...settled.value, turns: withHcNotes(settled.value.turns) };
+
+  async function resolve() {
+    const { panes } = await sessionSnapshot(socket);
+    const pane = panes.find((entry) => entry.pane_id === paneId && entry.terminal_id === terminalId);
+    if (!pane?.cwd || resolveAgent(pane).agent !== "codex" || !sameDirectory(pane.cwd, worktree)) return null;
+    if (codexPeersIn(panes, paneId, worktree).length > 0) return null;
+    return boardCodexCandidate({ paneId, cwd: pane.cwd, configured: codexHome });
+  }
+}
+
+async function readPaneConversation(
+  paneId: string, codexHome?: string, page: ConversationPage = {}, devinDbPath?: string,
+  opencodeDb?: string, hermesHome?: string, grokHome?: string, museData?: string,
+  boardCodex?: BoardCodexEvidence,
+): Promise<RecognizedConversation> {
   const socket = herdrSocketPath();
   const snapshot = await sessionSnapshot();
   let resolved: NativeTranscript;
@@ -249,7 +277,7 @@ async function readPaneConversation(paneId: string, codexHome?: string, page: Co
   };
 
   try {
-    resolved = await paneTranscript(paneId, codexHome, snapshot, devinDbPath, opencodeDb, hermesHome, grokHome, museData, undefined, page.history_id);
+    resolved = await paneTranscript(paneId, codexHome, snapshot, devinDbPath, opencodeDb, hermesHome, grokHome, museData, undefined, page.history_id, false, undefined, boardCodex);
     launchedAgents.forget(paneId);
   } catch (error) {
     if (error instanceof ConversationNotStarted) { launchedAgents.forget(paneId); return await onNotStarted(error); }
@@ -448,7 +476,7 @@ async function readPaneConversation(paneId: string, codexHome?: string, page: Co
     if (!live() || rebound(paneId, transcript)) throw new ConversationUnavailable("no_session_id");
     let fresh: NativeTranscript;
     const kimiFreshAfter = transcript.source === "kimi-transcript" ? windowsTableWatermark() : undefined;
-    try { fresh = await paneTranscript(paneId, codexHome, undefined, devinDbPath, opencodeDb, hermesHome, grokHome, museData, undefined, undefined, true, kimiFreshAfter); }
+    try { fresh = await paneTranscript(paneId, codexHome, undefined, devinDbPath, opencodeDb, hermesHome, grokHome, museData, undefined, undefined, true, kimiFreshAfter, boardCodex); }
     catch (error) {
       if (error instanceof ConversationNotStarted) return await onNotStarted(error);
       // Tool output may change during the read; an unproved Codex recheck is not an empty chat.
