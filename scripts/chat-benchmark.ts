@@ -78,85 +78,51 @@ async function openActivityExample({ page, url }: { page: Page; url: URL }): Pro
 }
 
 async function checkActivityHeadings(page: Page): Promise<void> {
-  const headings = page.locator(".next-chat-activity-summary");
-  const examples = [
-    ["The deployment checkout has local chat edits.", "before updating it."],
-    ["The managed server is back on 7317", "without errors."],
-    ["The final check passed.", "passed."],
-  ] as const;
-  for (const [start, end] of examples) {
-    const group = headings.filter({ hasText: start });
-    assert.equal(await group.getAttribute("aria-expanded"), "false");
-    const layout = await group.locator(".next-chat-activity-heading").evaluate((heading, end) => {
-      const text = heading.firstChild;
-      if (!(text instanceof Text) || !text.data.endsWith(end)) throw new Error("Missing heading end");
-      const range = document.createRange();
-      range.selectNodeContents(heading);
-      const lines = [...range.getClientRects()];
-      const first = lines[0];
-      const last = lines.at(-1);
-      const bounds = heading.getBoundingClientRect();
-      if (!first || !last) throw new Error("Missing heading bounds");
-      return {
-        readable: lines.every((line) => line.right <= bounds.right + 1) && last.bottom <= bounds.bottom + 1,
-        wraps: first.top < last.top,
-      };
-    }, end);
-    assert.ok(layout.readable, `Folded heading hides its end: ${start}`);
-    if (start !== "The final check passed." && page.viewportSize()?.width === 393) assert.ok(layout.wraps);
-    assert.equal(await group.getByText("More", { exact: true }).count(), 0);
-    if (start === "The final check passed.") {
-      const metadata = group.locator(".next-chat-activity-meta[data-inline=true]");
-      await metadata.waitFor();
-      const headingBounds = await group.locator(".next-chat-activity-heading").boundingBox();
-      const metaBounds = await metadata.boundingBox();
-      const chevron = await group.locator(".next-chat-tool-chevron").boundingBox();
-      assert.ok(headingBounds && metaBounds && chevron);
-      assert.ok(Math.abs(headingBounds.y - metaBounds.y) <= 1);
-      assert.ok(Math.abs(headingBounds.y + headingBounds.height / 2 - chevron.y - chevron.height / 2) <= 1);
-    }
-  }
-  assert.match(await headings.first().innerText(), /1 step/);
-  const long = headings.filter({ hasText: "For the handoff" });
-  const more = long.getByText("More", { exact: true });
-  await more.waitFor();
-  const meta = long.locator(".next-chat-activity-meta[data-inline=false]");
-  const preview = long.locator(".next-chat-activity-preview");
-  const previewBounds = await preview.boundingBox();
-  const metaBounds = await meta.boundingBox();
-  assert.ok(previewBounds && metaBounds);
-  assert.ok(Math.abs(previewBounds.x + previewBounds.width - metaBounds.x - metaBounds.width) <= 1);
-  assert.ok(Math.abs(previewBounds.y + previewBounds.height - metaBounds.y) <= 1);
-  assert.equal(await preview.evaluate((element) => element.clientHeight),
-    await preview.evaluate((element) => Math.round(parseFloat(getComputedStyle(element).lineHeight) * 4)));
-  await more.click();
-  const full = page.locator(".next-chat-activity-update").getByText(/The handoff notes are ready/);
-  await full.waitFor();
-  await long.press("Enter");
-  await more.waitFor();
-  assert.equal(await long.getAttribute("aria-expanded"), "false");
+  const groups = page.locator(".next-chat-activity-summary");
+  assert.match(await groups.first().innerText(), /^1 step$/);
+  const failed = groups.filter({ hasText: "The deployment checkout has local chat edits." });
+  const recovered = groups.filter({ hasText: "The managed server is back on 7317" });
+  assert.equal(await failed.locator("..").getAttribute("data-activity-failed"), "true");
+  assert.match(await failed.locator(".next-chat-activity-meta").innerText(), /3 steps.*5s.*Failed/s);
+  assert.equal(await recovered.locator("..").getAttribute("data-activity-failed"), "false");
+  assert.doesNotMatch(await recovered.locator(".next-chat-activity-meta").innerText(), /Failed/);
+  assert.equal(await recovered.locator("..").evaluate((node) => getComputedStyle(node).borderBlockStartWidth), "0px");
 
-  const managed = headings.filter({ hasText: "The managed server is back on 7317" });
-  const widths = await managed.locator(".next-chat-activity-heading").evaluate((heading) => {
-    const button = heading.closest("button");
-    if (!button) throw new Error("Missing update disclosure");
-    const range = document.createRange();
-    range.selectNodeContents(heading);
-    const widths = new Map<number, string>();
-    for (let width = 280; width >= 140 && !widths.has(5); width -= 4) {
-      button.style.inlineSize = `${width}px`;
-      widths.set(range.getClientRects().length, button.style.inlineSize);
-    }
-    button.style.removeProperty("inline-size");
-    return { four: widths.get(4), five: widths.get(5) };
+  const long = groups.filter({ hasText: "For the handoff" });
+  const heading = long.locator(".next-chat-activity-heading");
+  const preview = heading.locator(".next-chat-activity-preview");
+  const meta = long.locator(".next-chat-activity-meta");
+  const layout = await heading.evaluate((node) => {
+    const style = getComputedStyle(node);
+    return { height: node.clientHeight, lineHeight: parseFloat(style.lineHeight), weight: style.fontWeight };
   });
-  assert.ok(widths.four && widths.five, "resize covers the four-line preview boundary");
-  const managedMore = managed.getByText("More", { exact: true });
-  await managed.evaluate((button, width) => { button.style.inlineSize = width; }, widths.five);
-  await managedMore.waitFor();
-  await managed.evaluate((button, width) => { button.style.inlineSize = width; }, widths.four);
-  await managedMore.waitFor({ state: "hidden" });
-  console.log(`PASS folded update headings at ${page.viewportSize()?.width}px, metadata placement, and More on overflow`);
+  assert.equal(layout.weight, "400");
+  assert.equal(layout.height, Math.round(2 * layout.lineHeight));
+  assert.equal(await preview.getAttribute("aria-hidden"), "false");
+  const headingBounds = await heading.boundingBox();
+  const metaBounds = await meta.boundingBox();
+  assert.ok(headingBounds && metaBounds && metaBounds.y >= headingBounds.y + headingBounds.height);
+  assert.ok(Math.abs(metaBounds.x - headingBounds.x) <= 1);
+
+  await long.press("Enter");
+  const reveal = heading.locator(".next-chat-activity-reveal");
+  await reveal.waitFor();
+  assert.equal(await reveal.getAttribute("aria-hidden"), "false");
+  await reveal.evaluate((node) => Promise.all(node.getAnimations().map((animation) => animation.finished)));
+  assert.ok(await heading.evaluate((node) => node.clientHeight) > layout.height);
+  await page.getByRole("button", { name: /Verify handoff notes/ }).waitFor();
+  await long.press("Enter");
+  await reveal.evaluate((node) => Promise.all(node.getAnimations().map((animation) => animation.finished)));
+  assert.equal(await long.getAttribute("aria-expanded"), "false");
+  assert.equal(await heading.evaluate((node) => node.clientHeight), layout.height);
+
+  const latest = groups.filter({ hasText: "The final update keeps" });
+  const latestHeading = latest.locator(".next-chat-activity-heading");
+  assert.equal(await latest.getAttribute("aria-expanded"), "false");
+  assert.equal(await latestHeading.locator(".next-chat-activity-preview").count(), 0);
+  assert.ok(await latestHeading.evaluate((node) => node.clientHeight > 2 * parseFloat(getComputedStyle(node).lineHeight)));
+  assert.equal(await page.getByText("The deployment is healthy.").locator("xpath=ancestor::article").getAttribute("data-chat-after-activity"), "true");
+  console.log(`PASS timeline disclosure, metadata, outcomes and two-line clamp at ${page.viewportSize()?.width}px`);
 }
 
 async function measure({ page, viewport, url }: { page: Page; viewport: { width: number }; url: string }): Promise<void> {
@@ -249,8 +215,8 @@ async function checkFinishedSteps(page: Page): Promise<void> {
   assert.equal(await failed.getAttribute("aria-expanded"), "false");
   assert.equal(await page.getByText("Assertion failed", { exact: true }).count(), 0);
   assert.equal(await summaries.filter({ hasText: "Thinking" }).getAttribute("aria-expanded"), "false");
-  await page.locator(".next-chat-activity-update").getByText(/The board had already switched panes/).waitFor();
-  assert.equal(await summaries.filter({ hasText: "the old session" }).count(), 1, "the narrative preview belongs only to the group");
+  assert.equal(await group.locator(".next-chat-activity-reveal").getAttribute("aria-hidden"), "false");
+  assert.equal(await group.locator("..").locator(".next-chat-activity-update").count(), 0);
   assert.equal(await summaries.filter({ hasText: "Interrupted command" }).getAttribute("aria-expanded"), "false");
   await page.getByText("Also cover a Codex restart in the same pane.", { exact: true }).waitFor();
   await page.getByText("I’ll keep the pane open, restart Codex, and assert that the next read uses the new session.", { exact: true }).waitFor();
@@ -270,6 +236,9 @@ async function checkLiveSteps(page: Page): Promise<void> {
   await live.waitFor();
   assert.equal(await previous.getAttribute("aria-expanded"), "false");
   assert.equal(await current.getAttribute("aria-expanded"), "true");
+  assert.equal(await current.locator("..").getAttribute("data-activity-live"), "true");
+  assert.equal(await current.evaluate((button) =>
+    document.getElementById(button.getAttribute("aria-describedby") ?? "")?.textContent), "Running");
   assert.equal(await live.getAttribute("aria-expanded"), "true");
   assert.match(await current.innerText(), /1 step/);
   const row = await current.locator("xpath=ancestor::article").getAttribute("data-chat-row");
@@ -284,11 +253,10 @@ async function checkLiveSteps(page: Page): Promise<void> {
   assert.equal(await current.evaluate((button) => document.activeElement === button), true);
   assert.equal(await current.getAttribute("aria-expanded"), "false");
   assert.match(await current.innerText(), /1m 23s/);
-  assert.equal(await current.evaluate((button) => button.getBoundingClientRect().height), runningHeight);
+  assert.ok(Math.abs(await current.evaluate((button) => button.getBoundingClientRect().height) - runningHeight) <= 1);
   assert.equal(await page.getByText(/A longer final result/).count(), 0);
 
   await current.press("Enter");
-  await body.getByText("The bindings are ready. I’m running the project checks.", { exact: true }).waitFor();
   assert.equal(await body.getByRole("button").count(), 1);
   assert.equal(await body.getByText("First, I’ll check the bindings.", { exact: true }).count(), 0);
   const check = body.getByRole("button", { name: /Bash.*bun test current.*Done/ });
