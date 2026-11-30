@@ -441,7 +441,7 @@ const otherUrl = `data:image/png;base64,${otherPng.toString("base64")}`;
 
 it("serves no prompt picture from a parent rollout another session's header names, swapped in around the chain's discovery", async () => {
   const ref = codexImageParts(response("", otherUrl))[0]!.ref;
-  const { answered, swaps } = await coldChainSwap([response("", otherUrl)], (path, home) => codexPromptImage(path, ref, "/", home));
+  const { answered, swaps } = await coldChainSwap([response("", otherUrl)], (path, home) => codexPromptImage({ path, ref, cwd: "/", codexHome: home }));
   expect(swaps).toBe(1);
   expect(answered !== null && Buffer.from(answered.bytes).equals(otherPng) ? "FOREIGN" : answered).toBeNull();
 });
