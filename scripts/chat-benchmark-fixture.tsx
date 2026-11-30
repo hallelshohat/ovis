@@ -23,11 +23,14 @@ const sampleTail: ConversationTurn[] = [
     { kind: "text", text: "When a task resumes, open the conversation linked to its current agent. Add a regression for the stale link." },
   ] },
   { role: "assistant", ts: "2026-01-02T10:42:01Z", parts: [
+    { kind: "tool", name: "Read", summary: "Chat configuration", input: "", output: "" },
     { kind: "text", phase: "commentary", text: "The board had already switched panes while Chat was still using the old session. I’ll verify the pane and terminal before opening the transcript." },
     { kind: "thinking", text: "A pane can outlive the session that originally ran in it." },
     { kind: "tool", name: "Edited", summary: "server/chat-space.ts", input: "", output: "@@ -41 +41,2 @@\n-return openConversation(previousPane);\n+const pane = await verifyBoardLink(task.link);\n+return openConversation(pane);" },
     { kind: "tool", name: "Ran", summary: "bun test server/chat-space.test.ts", input: "bun test server/chat-space.test.ts", output: "Assertion failed", state: "error", duration_ms: 2000 },
     { kind: "tool", name: "Interrupted command", summary: "git status", input: "git status", output: "", state: "pending" },
+    { kind: "text", phase: "commentary", text: "Checking the active link again." },
+    { kind: "tool", name: "Ran", summary: "Verify board link", input: "", output: "" },
     { kind: "text", text: "The regression passes in [chat-space.ts](server/chat-space.ts:42). I’m checking that the resolver also handles a relink while both panes are open." },
   ] },
   { role: "user", ts: "2026-01-02T10:44:00Z", input_kind: "steering", parts: [
@@ -75,16 +78,18 @@ function publish(messages: ConversationTurn[]): void {
     page: { source: active === "one" ? "codex-transcript" : "claude-transcript", history_id: active, turns: messages, cursor: null } });
 }
 
-function publishLiveStep(state: "running" | "finished" | "native"): void {
+function publishLiveStep(state: "starting" | "running" | "finished" | "native"): void {
   const tool = { kind: "tool", name: "Bash", summary: "bun test current", input: "bun test current", call_id: "live-check" } as const;
   const before = visibleTurns.at(-1)?.ts === liveStepTs ? visibleTurns.slice(0, -1) : visibleTurns;
-  const finished = state !== "running";
+  const finished = state === "finished" || state === "native";
   publish([...before, { role: "assistant", ts: liveStepTs, turn_complete: finished, parts: [
     { kind: "text", text: "First, I’ll check the bindings." },
+    { kind: "tool", name: "Read", summary: "Inspect bindings", input: "", output: "", state: "ok" },
     ...(state === "native" ? [] : [{ kind: "tool", name: "Read", summary: "bindings.ts", input: "", output: "", native_wrapper: true } as const]),
-    { kind: "text", text: "The bindings are ready. I’m running the project checks." },
-    ...(!finished ? [{ kind: "tool", name: "Read", summary: "config.ts", input: "config.ts", output: "", state: "pending" } as const] : []),
-    { ...tool, output: finished ? "Passed\n" + "A longer final result\n".repeat(16) : "Checking the selected space", state: finished ? "ok" : "pending" },
+    ...(state === "starting" ? [] : [
+      { kind: "text", text: "The bindings are ready. I’m running the project checks." } as const,
+      { ...tool, output: finished ? "Passed\n" + "A longer final result\n".repeat(16) : "Checking the selected space", state: finished ? "ok" : "pending" } as const,
+    ]),
     ...(finished ? [{ kind: "text", phase: "final_answer", text: "The project checks passed." } as const] : []),
   ] }]);
 }
@@ -127,6 +132,7 @@ function Fixture() {
       <button type="button" onClick={() => setWorkspace("one")}>Space one</button>
       <button type="button" onClick={() => setWorkspace("two")}>Space two</button>
       <button type="button" onClick={() => publish(turns)}>Use 5,000 messages</button>
+      <button type="button" onClick={() => publishLiveStep("starting")}>Inspect bindings</button>
       <button type="button" onClick={() => publishLiveStep("running")}>Start check</button>
       <button type="button" onClick={() => publishLiveStep("finished")}>Finish check</button>
       <button type="button" onClick={() => publishLiveStep("native")}>Hide wrapper</button>
