@@ -41,7 +41,7 @@ try {
     await user.locator(".next-chat-image").waitFor();
     assert.equal(await user.locator(".next-chat-image").evaluate((image) => image instanceof HTMLImageElement && image.loading), "lazy");
     assert.doesNotMatch(await user.innerText(), /@\/.*\.ovis/);
-    const toolImage = desktop.locator(".next-chat-tool + .next-chat-image-gallery .next-chat-image");
+    const toolImage = desktop.locator('.next-chat-activity:has(> [aria-expanded="false"]) + .next-chat-image-gallery .next-chat-image');
     await toolImage.waitFor();
     assert.equal(await toolImage.evaluate((node) => getComputedStyle(node).objectFit), "contain");
     await desktop.screenshot({ path: join(evidence, "desktop-after.png"), animations: "disabled" });

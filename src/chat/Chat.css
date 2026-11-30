@@ -46,6 +46,7 @@
 }
 .next-chat-live svg, .next-chat-delivery svg { width: 1em; height: 1em; }
 .next-chat-live { animation: next-chat-enter 220ms var(--next-chat-ease) both; }
+.next-chat-reconnecting { color: var(--text-dim); font-size: var(--fs-sm); white-space: nowrap; }
 .next-chat-notice {
   grid-row: 2;
   display: flex;
@@ -188,7 +189,7 @@
 .next-chat-tool-icon { width: 1.25rem; height: 1.25rem; }
 .next-chat-tool-icon svg, .next-chat-tool-chevron { width: .82rem; height: .82rem; flex: none; }
 .next-chat-tool-chevron { margin-inline-start: auto; transition: transform 200ms var(--next-chat-ease); }
-.next-chat-tool[data-open=true] .next-chat-tool-chevron { transform: rotate(90deg); }
+.next-chat-tool[data-open=true] > .next-chat-tool-summary > .next-chat-tool-chevron { transform: rotate(90deg); }
 .next-chat-tool-label { min-width: 0; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .next-chat-step-status, .next-chat-step-duration { flex: none; white-space: nowrap; }
 .next-chat-step-status.next-chat-error { font-weight: 650; }
@@ -198,9 +199,21 @@
   opacity: 0;
   transition: grid-template-rows 260ms var(--next-chat-ease), opacity 180ms ease;
 }
-.next-chat-tool[data-open=true] .next-chat-tool-content { grid-template-rows: 1fr; opacity: 1; }
+.next-chat-tool[data-open=true] > .next-chat-tool-content, .next-chat-live-steps[data-open=true] { grid-template-rows: 1fr; opacity: 1; }
 .next-chat-tool-clip { min-height: 0; overflow: hidden; }
 .next-chat-tool-body { padding: .55rem .65rem; border-top: var(--hairline) solid var(--border); }
+.next-chat-activity > .next-chat-tool-content > .next-chat-tool-clip > .next-chat-tool-body { padding: .1rem .5rem; }
+.next-chat-activity-icons { flex: none; display: flex; gap: .22rem; color: var(--text-dim); }
+.next-chat-activity-icons svg { width: .82rem; height: .82rem; }
+.next-chat-activity-summary[aria-disabled=true] { cursor: default; }
+.next-chat-activity-summary[aria-disabled=true] .next-chat-tool-chevron { visibility: hidden; }
+.next-chat-update {
+  margin-block: .55rem;
+  border-inline-start: 2px solid var(--next-chat-seam);
+  padding: .2rem .65rem;
+  color: var(--text-dim);
+}
+.next-chat-update[data-failed=true] { border-inline-start-color: var(--danger-text); }
 .next-chat-tool-body pre { margin: .25rem 0 .5rem; overflow: auto; max-height: 25rem; font: var(--fs-sm)/1.55 var(--font-mono); }
 .next-chat-tool-section + .next-chat-tool-section { margin-top: .5rem; }
 .next-chat-diff code { display: block; padding-inline: .4rem; white-space: pre-wrap; overflow-wrap: anywhere; }
