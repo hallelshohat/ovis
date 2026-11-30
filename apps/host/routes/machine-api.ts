@@ -605,3 +605,35 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
     return fail("machine_request_failed", e instanceof Error ? e.message : String(e), 400);
   }
 }
+
+async function proxyMissionControl({ url, headers, request, onRevoke, id }: {
+  url: string; headers: Headers; request: Request; onRevoke?: ((end: () => void) => () => void) | undefined; id: string;
+}): Promise<Response> {
+  const abort = new AbortController();
+  const signal = AbortSignal.any([request.signal, abort.signal]);
+  const unbind = onRevoke?.(() => abort.abort());
+  const timer = setTimeout(() => abort.abort(), 15_000);
+  try {
+    const upstream = await fetch(url, { headers, signal, redirect: "error" });
+    const type = upstream.headers.get("content-type");
+    if (!upstream.ok || type !== "text/event-stream" || !upstream.body) {
+      abort.abort();
+      unbind?.();
+      return fail("board_unavailable", "Mission Control is unavailable on that PC", upstream.ok ? 502 : upstream.status);
+    }
+    const reader = upstream.body.getReader();
+    const stream = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        try {
+          const next = await reader.read();
+          if (next.done) { unbind?.(); controller.close(); } else controller.enqueue(next.value);
+        } catch (error) { unbind?.(); controller.error(error); }
+      },
+      cancel() { unbind?.(); abort.abort(); return reader.cancel().catch(() => undefined); },
+    });
+    return new Response(stream, { headers: { "content-type": type, "cache-control": "no-store", "x-accel-buffering": "no", "x-content-type-options": "nosniff" } });
+  } catch (error) {
+    unbind?.();
+    return transportFailure(id, "board/mission-control", error);
+  } finally { clearTimeout(timer); }
+}
