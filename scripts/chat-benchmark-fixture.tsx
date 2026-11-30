@@ -16,7 +16,7 @@ const turns: ConversationTurn[] = Array.from({ length: 5_000 }, (_, index) => ({
   ts: new Date(Date.UTC(2026, 0, 2, 0, 0, index)).toISOString(),
   parts: index % 13 === 0
     ? [{ kind: "tool", name: "Edit file", input: "config.ts", output: "@@ -1 +1 @@\n-old\n+new", summary: "Update cache settings" }]
-    : [{ kind: "text", text: index % 4 === 0 ? `Message ${index}: review the change.\n\n- Check startup\n- Check relinks` : `Message ${index}: the checks passed in src/session.ts:42.` }],
+    : [{ kind: "text", text: index % 4 === 0 ? `Message ${index}: review the change.\n\n- Check startup\n- Check relinks` : `Message ${index}: the focused checks passed.` }],
 }));
 const sampleTail: ConversationTurn[] = [
   { role: "user", ts: "2026-01-02T10:42:00Z", parts: [

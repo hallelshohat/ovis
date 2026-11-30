@@ -4,7 +4,7 @@ import { BookOpen, Check, Copy, ImageOff, Maximize2 } from "lucide-react";
 
 import { foldCode, mathNestsTooDeep, parseInline, parseMarkdown, type InlineNode, type ListBlock, type MarkdownBlock } from "../../shared/markdown.ts";
 import { codeIsFilePath, OpenFileContext, splitFilePaths } from "../lib/filePaths.ts";
-import { CodeFileName, FileChip, FileChipRootContext, FilePathLink } from "./FilePathLink.tsx";
+import { CodeFileName, FileChipRootContext, FilePathLink } from "./FilePathLink.tsx";
 import { fileUriPath } from "../../shared/fileUri.ts";
 import { shouldOpenWebPage, WebPanelContext } from "../lib/webPanel.ts";
 import { MachineContext } from "../lib/machineContext.tsx";
@@ -302,7 +302,6 @@ function Inline({ nodes, interactive = true, standalone = false }: { nodes: Inli
   const context = useContext(OpenFileContext);
   const open = interactive ? context : null;
   const chipRoot = useContext(FileChipRootContext);
-  const t = useT();
   const imageResolver = useContext(MarkdownImageContext);
   const skillMatcher = useContext(SkillMatcherContext);
   const openWebPage = useContext(WebPanelContext);
@@ -347,10 +346,9 @@ function Inline({ nodes, interactive = true, standalone = false }: { nodes: Inli
       case "link": return <a key={key} href={node.href} target="_blank" rel="noopener noreferrer" onClick={webClick(node.href)}><Inline nodes={node.children} interactive={false} standalone={standalone} /></a>;
       // the label opens the file; where nothing can open one, the path shows after it, as Codex's terminal does
       case "file": {
-        if (open !== null && chipRoot !== undefined) return <FileChip key={key} path={node.path} root={chipRoot} open={open} />;
         const label = <Inline nodes={node.children} interactive={false} />;
         return open !== null
-          ? <button key={key} type="button" className="markdown-file" title={t("Open {path}", { path: node.path })} onClick={() => open(node.path)}>{label}</button>
+          ? <FilePathLink key={key} path={node.path} code={false} open={open} chipRoot={chipRoot} label={label} />
           : <span key={key}>{label} (<code>{node.path}</code>)</span>;
       }
     }

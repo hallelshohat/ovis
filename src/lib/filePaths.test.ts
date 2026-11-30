@@ -100,6 +100,7 @@ describe("file chip labels", () => {
     expect(filePathLabel({ path: "/work/projects/src/auth.ts", root })).toBe("/work/projects/src/auth.ts");
     expect(filePathLabel({ path: "/work/project/../other/src/auth.ts", root })).toBe("/work/project/../other/src/auth.ts");
     expect(filePathLabel({ path: "/Users/me/.herdr/worktrees/main/fix/apps/web/File.tsx", root: null })).toBe("apps/web/File.tsx");
+    expect(filePathLabel({ path: "~/.herdr/worktrees/ovis/feat-x/src/d.ts", root: "/Users/me/.herdr/worktrees/ovis/feat-x" })).toBe("src/d.ts");
     expect(filePathLabel({ path: "src/auth.ts", root })).toBe("src/auth.ts");
   });
 

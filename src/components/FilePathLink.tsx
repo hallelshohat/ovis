@@ -24,14 +24,14 @@ export function linksFilePaths(text: string): boolean {
 }
 
 /** A file path the viewer opens: a button that reads as the text or code it replaced. */
-export function FilePathLink({ path, code, open, chipRoot }: { path: string; code: boolean; open: (path: string) => void; chipRoot?: string | null }) {
+export function FilePathLink({ path, code, open, chipRoot, label }: { path: string; code: boolean; open: (path: string) => void; chipRoot?: string | null; label?: ReactNode }) {
   const t = useT();
-  if (chipRoot !== undefined) return <FileChip path={path} root={chipRoot} open={open} />;
-  const label = code ? <code>{path}</code> : path;
-  return <button type="button" className={`markdown-file${code ? " is-code" : ""}`} title={t("Open {path}", { path })} onClick={() => open(path)}>{label}</button>;
+  if (chipRoot !== undefined && !/[\\/]$/.test(path)) return <FileChip path={path} root={chipRoot} open={open} />;
+  const text = code ? <code>{path}</code> : path;
+  return <button type="button" className={`markdown-file${code ? " is-code" : ""}`} title={t("Open {path}", { path })} onClick={() => open(path)}>{label ?? text}</button>;
 }
 
-export function FileChip({ path, root, open }: { path: string; root: string | null; open: (path: string) => void }) {
+function FileChip({ path, root, open }: { path: string; root: string | null; open: (path: string) => void }) {
   const t = useT();
   const source = fileLineTarget(path);
   const { folder, stem, extension } = pathParts(filePathLabel({ path: source.path, root }));

@@ -113,7 +113,7 @@ export function fileLineTarget(target: string): { path: string; line: number | n
   return { path: target.slice(0, suffix.index), line: Number.isSafeInteger(line) && line >= 1 ? line : null };
 }
 
-const HERDR_CHECKOUT = /^(?:\/[^/]+)*\/\.herdr\/worktrees\/[^/]+\/[^/]+\//;
+const HERDR_CHECKOUT = /^(?:~|(?:\/[^/]+)*)\/\.herdr\/worktrees\/[^/]+\/[^/]+\//;
 const DIRECTORY_LABEL_LIMIT = 24;
 
 /** A label may omit its checkout root. The viewer still receives the original reference. */

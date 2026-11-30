@@ -120,6 +120,16 @@ it("shows the same file chip in prose, inline code, lists, and tables while leav
   expect(renderer!.root.findAllByType("a").map((anchor) => anchor.props.href)).toEqual(["https://example.test/src/auth.ts:42"]);
 });
 
+it("keeps a directory link's label and target in a reply with file chips enabled", async () => {
+  await draw("Open [dir](src/lib/).", { lookup: false, chipRoot: "/project" });
+
+  expect(renderer!.root.findAllByProps({ className: "next-chat-file-chip" })).toHaveLength(0);
+  const button = renderer!.root.findByProps({ className: "markdown-file" });
+  expect(button.findByType("span").children).toEqual(["dir"]);
+  await act(async () => { button.props.onClick(); });
+  expect(opened).toEqual(["src/lib/"]);
+});
+
 it("draws a name known to be nothing as code at once, without asking again", async () => {
   await draw("`foo.service`", { pane: "w1:p2" });
   await answer(0, { error: { code: "not_found", message: "no" } }, 404);
