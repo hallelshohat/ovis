@@ -219,7 +219,50 @@
 .next-chat-diff code { display: block; padding-inline: .4rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 .next-chat-diff [data-diff=add] { background: var(--next-chat-soft); color: var(--next-chat-green); }
 .next-chat-diff [data-diff=remove], .next-chat-error { background: var(--danger-tint); color: var(--danger-text); }
-.next-chat-image { display: block; max-width: 100%; max-height: 22rem; object-fit: contain; margin-block: .4rem; }
+.next-chat-image-box {
+  position: relative;
+  display: block;
+  width: 22rem;
+  max-width: 100%;
+  aspect-ratio: 16 / 9;
+  margin-block: .4rem;
+  overflow: clip;
+  border: var(--hairline) solid var(--next-chat-seam);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+}
+.next-chat-image-gallery { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.next-chat-bubble .next-chat-image-box,
+.next-chat-tool + .next-chat-image-gallery .next-chat-image-box { width: 11rem; }
+.next-chat-image-open { display: block; width: 100%; height: 100%; padding: 0; border: 0; background: none; cursor: zoom-in; }
+.next-chat-image-open:disabled { cursor: default; opacity: 1; }
+.next-chat-image-open:focus-visible { outline-offset: calc(-2 * var(--hairline)); }
+.next-chat-image-box .image-slot.is-loading, .next-chat-image-box .image-slot.is-failed {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: transparent;
+}
+.next-chat-image-box .next-chat-image {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  object-fit: contain;
+}
+.next-chat-image-box .image-slot-note > span:last-child {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
 .next-chat-note { color: var(--text-dim); }
 .next-chat-history { text-align: center; padding: .15rem 0 .5rem; }
 .next-chat-jump { position: absolute; bottom: .65rem; inset-inline-end: var(--next-chat-inset); display: flex; align-items: center; gap: .35rem; box-shadow: var(--shadow-card); }
