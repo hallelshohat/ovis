@@ -13,6 +13,27 @@ import { visibleWorkParts } from "../src/lib/workBlocks.ts";
 const fixture = (version: string) => join(import.meta.dir, "fixtures/codex-chat-parity", `${version}.jsonl`);
 const isNativeTool = (part: ConversationPart): part is Extract<ConversationPart, { kind: "tool" }> => part.kind === "tool" && part.native === true;
 
+it("keeps measured durations for legacy calls and completed native steps", () => {
+  const parser = createCodexTranscriptParser();
+  const response = ({ timestamp, payload }: { timestamp: string; payload: object }) => JSON.stringify({ type: "response_item", timestamp, payload });
+  parser.write(response({ timestamp: "2026-01-01T00:00:00Z", payload: { type: "function_call", call_id: "legacy", name: "search", arguments: '{"query":"retry session"}' } }));
+  expect(parser.snapshot()[0]?.parts[0]).toMatchObject({ state: "pending", summary: "retry session" });
+  expect(parser.snapshot()[0]?.parts[0]).not.toHaveProperty("duration_ms");
+  parser.write(response({ timestamp: "2026-01-01T00:00:01.250Z", payload: { type: "function_call_output", call_id: "legacy", output: "" } }));
+  for (const item of [
+    { type: "FileChange", id: "edit", changes: {}, status: "completed" },
+    { type: "Reasoning", id: "thought", summary_text: ["Run the tests."] },
+  ]) {
+    parser.write(JSON.stringify({ type: "event_msg", payload: { type: "item_completed", started_at_ms: 1000, completed_at_ms: 2250, item } }));
+  }
+  parser.write(JSON.stringify({ type: "event_msg", payload: { type: "item_completed", item: {
+    type: "Reasoning", id: "untimed", summary_text: ["Check the result."],
+  } } }));
+  const parts = parser.snapshot()[0]?.parts;
+  expect(parts?.map((part) => part.kind === "tool" || part.kind === "thinking" ? part.duration_ms : undefined)).toEqual([1250, 1250, 1250, undefined]);
+  expect(parts?.at(-1)).toMatchObject({ kind: "thinking", completed: true });
+});
+
 it("keeps the returned image and native action when a recorded exec also runs a command", async () => {
   const path = fixture("0.167.0-mixed-image");
   const text = readFileSync(path, "utf8");

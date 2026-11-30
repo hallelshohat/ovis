@@ -1512,8 +1512,10 @@ export async function fetchAgentCommands(agent: string, cwd: string | null, mach
   return (await getJson<{ commands: SlashCommand[] }>(`${machinePath(machineId, "agent/commands")}?${query.toString()}`)).commands;
 }
 
-export async function fetchPaneOmoActivity(paneId: string, machineId = "local"): Promise<{ tasks: OmoActivity["tasks"]; runs: OmoActivity["runs"]; serverTime: string | null; moreRunning: number }> {
-  const activity = await getJson<Partial<OmoActivity>>(machinePath(machineId, `pane/omo-tasks?pane_id=${encodeURIComponent(paneId)}`));
+
+export async function fetchPaneOmoActivity({ paneId, machineId = "local", preview = false }: { paneId: string; machineId?: string; preview?: boolean }): Promise<{ tasks: OmoActivity["tasks"]; runs: OmoActivity["runs"]; serverTime: string | null; moreRunning: number }> {
+  const query = new URLSearchParams({ pane_id: paneId, ...(preview ? { preview: "1" } : {}) });
+  const activity = await getJson<Partial<OmoActivity>>(machinePath(machineId, `pane/omo-tasks?${query}`));
   return { tasks: activity.tasks ?? [], runs: activity.runs ?? [], serverTime: activity.server_time ?? null, moreRunning: typeof activity.more_running === "number" && activity.more_running > 0 ? activity.more_running : 0 };
 }
 

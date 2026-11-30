@@ -2,6 +2,7 @@ import type { ConversationMetadata, PlanStep } from "../shared/protocol.ts";
 import { parseTodoAnswer, type TodoStatus } from "../shared/todos.ts";
 import { plain, readLines, remember } from "./claude-subagents.ts";
 import { withoutPictureBytes } from "./claude-transcript.ts";
+import { codexBackgroundCount, codexBackgroundState, feedCodexLine, type CodexBackground } from "./codex-background.ts";
 import { contextOf, parseConversationMetadata } from "./conversation-metadata.ts";
 import { isContextClear } from "./transcript-records.ts";
 import { claudeCommandEchoRecord, opensTurn } from "./transcript-turns.ts";
@@ -43,6 +44,7 @@ interface Read {
   calls: Map<string, { name: string; input: Row }>;
   metadata: ConversationMetadata;
   claude?: ClaudeChain;
+  codex?: CodexBackground;
 }
 
 const CHAIN_LINE = 1024 * 1024;
@@ -66,22 +68,29 @@ interface ClaudeChain {
 const reads = new Map<string, Read>();
 
 export function readPlan(source: PlanSource, path: string, budget = { left: PLAN_BUDGET }): PlanStep[] | null {
-  return planState(source, path, budget).steps;
+  return planState({ source, path, budget }).steps;
 }
 
-export function planState(source: PlanSource, path: string, budget: { left: number }): { steps: PlanStep[] | null; behind: boolean; metadata: ConversationMetadata | null } {
+export function planState({ source, path, budget }: { source: PlanSource; path: string; budget: { left: number } }): {
+  steps: PlanStep[] | null; behind: boolean; metadata: ConversationMetadata | null; background: number;
+} {
   const stat = plain(path);
-  if (stat === null) return { steps: null, behind: false, metadata: null };
+  if (stat === null) return { steps: null, behind: false, metadata: null, background: 0 };
   const key = `${source}\0${path}`;
   let state = reads.get(key);
   if (!state || state.id !== stat.id || state.offset > stat.size) {
     state = { id: stat.id, offset: 0, skipping: false, catching: true, behind: true, steps: new Map(), calls: new Map(), metadata: { model: null, reasoning_effort: null } };
     if (source === "claude-transcript") state.claude = { since: new Set([null]), forked: null, last: null, count: 0, places: new Map(), figures: [] };
+    if (source === "codex-transcript") state.codex = codexBackgroundState({ keepOutput: false });
   }
   remember(reads, key, state, MAX_FILES);
   const read = state;
   const readers = { "claude-transcript": claudeLine, "codex-transcript": codexLine, "omo-session": omoLine } satisfies Record<PlanSource, (read: Read, line: string) => void>;
-  const each = (line: string) => { readers[source](read, line); contextLine(read, source, line); };
+  const each = (line: string) => {
+    readers[source](read, line);
+    contextLine(read, source, line);
+    if (read.codex) feedCodexLine(read.codex, line);
+  };
   read.behind = read.offset < stat.size;
   while (read.offset < stat.size && budget.left > 0) {
     const done = readLines(path, read.offset, stat, LINE_BUDGET, each, read.skipping);
@@ -95,7 +104,11 @@ export function planState(source: PlanSource, path: string, budget: { left: numb
     if (consumed === 0 || !done.more) break;
   }
   if (!read.behind) read.catching = false;
-  return { steps: read.catching || read.steps.size === 0 ? null : [...read.steps.values()].map((step) => ({ ...step, blocked_by: [...step.blocked_by] })), behind: read.behind, metadata: read.catching ? null : onBranch(read) };
+  return {
+    steps: read.catching || read.steps.size === 0 ? null : [...read.steps.values()].map((step) => ({ ...step, blocked_by: [...step.blocked_by] })),
+    behind: read.behind, metadata: read.catching ? null : onBranch(read),
+    background: read.catching || !read.codex ? 0 : codexBackgroundCount(read.codex),
+  };
 }
 
 function onBranch(read: Read): ConversationMetadata {

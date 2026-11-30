@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentType } from "react";
-import { ChevronDown, ChevronRight, Circle, CircleAlert, CircleCheck, CircleDot, CircleSlash, CircleX, Layers, ListChecks, Workflow, type LucideProps } from "lucide-react";
+import { ChevronDown, ChevronRight, Circle, CircleAlert, CircleCheck, CircleDot, CircleSlash, CircleX, Layers, ListChecks, Workflow, X, type LucideProps } from "lucide-react";
 
 import "./BackgroundTasks.css";
 
@@ -9,7 +9,9 @@ import { useMachineApi, useMachineId } from "../lib/machineContext.tsx";
 import { clockOffsetMs, endedSummary, formatElapsed, runGoing, spanMs, taskElapsedMs } from "../lib/omoTasks.ts";
 import { formatTokens } from "../lib/compose.ts";
 import { planWaves } from "../lib/plan.ts";
-import { useT } from "../lib/i18n.ts";
+import { useLocale, useT } from "../lib/i18n.ts";
+import { ansiLines } from "../lib/ansi.ts";
+import { formatChatTimestamp } from "../lib/chatTimestamp.ts";
 import { usePhoneSheetBack } from "../lib/sheetHistory.ts";
 import type { OmoRun, OmoRunNode, OmoTask, PlanStep, PlanSummary } from "../../shared/protocol.ts";
 
@@ -28,8 +30,12 @@ const NODE_ICONS: Record<OmoRunNode["state"], ComponentType<LucideProps>> = {
  * keeps (Claude Code's task list, Codex's checklist: `plan`, read again while open) and its
  * background tasks. A Claude Code, OpenCode, pi or agy pane's tasks are its subagents or background tasks (`subagents`).
  */
-export function BackgroundTasks({ paneId, count, omo, subagents = false, plan = null }: { paneId: string; count: number; omo: boolean; subagents?: boolean; plan?: PlanSummary | null }) {
+export function BackgroundTasks({ paneId, count, omo = false, subagents = false, plan = null, placement = "composer" }: {
+  paneId: string; count: number; omo?: boolean; subagents?: boolean; plan?: PlanSummary | null; placement?: "composer" | "chat-header";
+}) {
   const t = useT();
+  const locale = useLocale();
+  const inHeader = placement === "chat-header";
   const { fetchPaneOmoActivity, fetchPanePlan } = useMachineApi();
   const machineId = useMachineId();
   const [open, setOpen] = useState(false);
@@ -42,12 +48,12 @@ export function BackgroundTasks({ paneId, count, omo, subagents = false, plan = 
   usePhoneSheetBack(() => setOpen(false), open && detail === null);
   useEffect(() => { if (!open) setDetail(null); }, [open]);
   useEffect(() => { setDetail(null); setWanted(null); }, [paneId, machineId]);
-  useEffect(() => onOpenBackgroundTask((pane, task) => {
+  useEffect(() => inHeader ? undefined : onOpenBackgroundTask((pane, task) => {
     if (pane !== paneId) return;
     setSeen(true); setOpen(true); setWanted(task);
-  }), [paneId]);
+  }), [inHeader, paneId]);
   const [seen, setSeen] = useState(count > 0);
-  useEffect(() => { if (count > 0) setSeen(true); }, [count]);
+  useEffect(() => { if (!inHeader && count > 0) setSeen(true); }, [inHeader, count]);
   useEffect(() => {
     if (!subagents || count > 0) return;
     let alive = true;
@@ -57,7 +63,7 @@ export function BackgroundTasks({ paneId, count, omo, subagents = false, plan = 
     // ended before that are told by nothing else, as the count changes only for running ones.
     const ask = (left: number): void => {
       const again = (): void => { if (alive && left > 0) timer = setTimeout(() => ask(left - 1), POLL_MS); };
-      fetchPaneOmoActivity(paneId).then((found) => { if (!alive) return; if (found.tasks.length > 0) setSeen(true); else again(); }, again);
+      fetchPaneOmoActivity({ paneId }).then((found) => { if (!alive) return; if (found.tasks.length > 0) setSeen(true); else again(); }, again);
     };
     ask(3);
     return () => { alive = false; clearTimeout(timer); };
@@ -76,14 +82,14 @@ export function BackgroundTasks({ paneId, count, omo, subagents = false, plan = 
   const endedId = useId();
   useEffect(() => { if (!open) setShowEnded(false); }, [open]);
 
-  const tasksShown = count > 0 || seen || omo;
+  const tasksShown = inHeader ? count > 0 || open : count > 0 || seen || omo;
   useEffect(() => {
     if (!open || !tasksShown) return;
     let alive = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const load = async (): Promise<void> => {
       try {
-        const next = await fetchPaneOmoActivity(paneId);
+        const next = await fetchPaneOmoActivity({ paneId, preview: inHeader });
         if (!alive) return;
         const received = Date.now();
         setTasks(next.tasks); setRuns(next.runs); setMoreRunning(next.moreRunning); setFailed(false); setOffset(clockOffsetMs(next.serverTime, received)); setNow(received);
@@ -95,7 +101,7 @@ export function BackgroundTasks({ paneId, count, omo, subagents = false, plan = 
     };
     void load();
     return () => { alive = false; clearTimeout(timer); };
-  }, [open, tasksShown, paneId, fetchPaneOmoActivity]);
+  }, [open, tasksShown, paneId, fetchPaneOmoActivity, inHeader]);
 
   const [steps, setSteps] = useState<PlanStep[] | null | undefined>(undefined);
   const [planFailed, setPlanFailed] = useState(false);
@@ -139,6 +145,7 @@ export function BackgroundTasks({ paneId, count, omo, subagents = false, plan = 
   }, [open]);
 
   useLayoutEffect(() => {
+    if (inHeader) return;
     const list = menu.current;
     const anchor = list?.offsetParent;
     const composer = anchor?.closest(".composer") ?? null;
@@ -151,7 +158,7 @@ export function BackgroundTasks({ paneId, count, omo, subagents = false, plan = 
     observer.observe(frame);
     if (composer) observer.observe(composer);
     return () => observer.disconnect();
-  }, [open]);
+  }, [inHeader, open]);
 
   // a task a chat card asked for opens once the list holds it
   useEffect(() => {
@@ -172,17 +179,22 @@ export function BackgroundTasks({ paneId, count, omo, subagents = false, plan = 
     const Icon = ICONS[task.status];
     const elapsed = taskElapsedMs(task, now + offset);
     const kind = taskKind(task);
+    const started = inHeader && task.started_at !== null && Number.isFinite(Date.parse(task.started_at))
+      ? formatChatTimestamp(new Date(Date.parse(task.started_at) - offset).toISOString(), now, locale, t) : null;
     const kindWords: Record<NonNullable<typeof kind>, string> = { subagent: t("Subagent"), command: t("Background command"), exec: t("Background terminal"), monitor: t("Monitor"), workflow: t("Workflow") };
     const meta = [
-      kind === null || kind === "subagent" ? task.category : kindWords[kind], task.model, elapsed === null ? null : formatElapsed(elapsed),
+      kind === null || kind === "subagent" ? task.category : kindWords[kind], task.model,
+      started === null ? null : t("started {time}", { time: started.label }), elapsed === null ? null : formatElapsed(elapsed),
       task.exit_code === null || task.exit_code === undefined ? null : t("exit {n}", { n: task.exit_code }),
       task.turns === null ? null : t(task.turns === 1 ? "{n} turn" : "{n} turns", { n: task.turns }),
       task.tool_calls === null ? null : t(task.tool_calls === 1 ? "{n} tool call" : "{n} tool calls", { n: task.tool_calls }),
       task.tokens === null ? null : t("{n} tokens", { n: formatTokens(task.tokens) }),
     ].filter((item) => item !== null).join(" · ");
     const main = <span className="bg-task-main">
-      <span className="bg-task-title">{task.title}<span className="sr-only"> ({words[task.status]})</span></span>
-      {(meta.length > 0 || (task.status !== "running" && task.status !== "completed")) && <span className="bg-task-meta">{[task.status !== "running" && task.status !== "completed" ? words[task.status] : null, meta || null].filter((item) => item !== null).join(" · ")}</span>}
+      <span className="bg-task-title">{task.title}{!inHeader && <span className="sr-only"> ({words[task.status]})</span>}</span>
+      {inHeader && task.command && task.title !== task.command && <code className="bg-task-command">{task.command}</code>}
+      {(inHeader || meta.length > 0 || (task.status !== "running" && task.status !== "completed")) && <span className="bg-task-meta" title={started?.full}>{[inHeader || (task.status !== "running" && task.status !== "completed") ? words[task.status] : null, meta || null].filter((item) => item !== null).join(" · ")}</span>}
+      {inHeader && task.output_tail && <code className="bg-task-preview">{ansiLines(task.output_tail).lines.map((line) => line.map((span) => span.text).join("")).join("\n")}</code>}
     </span>;
     // a task opens its detail: a Claude subagent's conversation, a command's output, or why this PC cannot say
     if (task.status === "running" || (task.detail_kind !== undefined && task.detail_kind !== null)) {
@@ -241,6 +253,11 @@ export function BackgroundTasks({ paneId, count, omo, subagents = false, plan = 
   const planLabel = plan ? t("Plan: {done} of {total} done", { done: plan.done, total: plan.total }) : null;
   const current = plan?.current ? plan.current : null;
   const name = [planLabel, current, tasksShown ? tasksLabel : null].filter((part) => part !== null).join(" · ");
+  const jobsLabel = t(count === 1 ? "{n} background job" : "{n} background jobs", { n: count });
+  const label = inHeader ? jobsLabel : name;
+  const jobsHeading = t("Background jobs");
+  let listLabel = t("Background tasks");
+  if (planShown) listLabel = t(tasksShown ? "Plan and background tasks" : "Plan");
   const busy = count > 0 || (plan !== null && plan.done < plan.total);
   const stepWords: Record<PlanStep["status"], string> = { pending: t("waiting"), in_progress: t("running"), completed: t("done") };
   const stepRow = (step: PlanStep) => {
@@ -257,12 +274,16 @@ export function BackgroundTasks({ paneId, count, omo, subagents = false, plan = 
     </li>;
   };
   return <span className="bg-tasks" ref={root}>
-    <button type="button" ref={toggle} className={`bg-tasks-toggle${busy ? "" : " is-idle"}`} aria-label={name} title={name} aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
+    {(!inHeader || count > 0) && <button type="button" ref={toggle} className={`bg-tasks-toggle${busy ? "" : " is-idle"}`} aria-label={label} title={label} aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
       {plan && <><ListChecks aria-hidden="true" /><span className="bg-tasks-label">{t("Plan")}</span><span className="bg-tasks-plan" aria-hidden="true">{plan.done}/{plan.total}</span>{current && <span className="bg-tasks-current" aria-hidden="true">{current}</span>}</>}
       {plan && tasksShown && count > 0 && <span className="bg-tasks-sep" aria-hidden="true" />}
-      {(!plan || count > 0) && tasksShown && <><Layers aria-hidden="true" /><span className={`bg-tasks-label${plan ? " is-secondary" : ""}`}>{tasksLabel}</span>{count > 0 && <span className="bg-tasks-count" aria-hidden="true">{count}</span>}</>}
-    </button>
-    {open && <div id={id} ref={menu} className="menu bg-tasks-menu" role="dialog" aria-live="off" aria-label={planShown && tasksShown ? t("Plan and background tasks") : planShown ? t("Plan") : t("Background tasks")}>
+      {inHeader && <><span className="bg-jobs-dot" aria-hidden="true" /><span>{jobsLabel}</span></>}
+      {!inHeader && (!plan || count > 0) && tasksShown && <><Layers aria-hidden="true" /><span className={`bg-tasks-label${plan ? " is-secondary" : ""}`}>{tasksLabel}</span>{count > 0 && <span className="bg-tasks-count" aria-hidden="true">{count}</span>}</>}
+    </button>}
+    {open && <div id={id} ref={menu} className="menu bg-tasks-menu" role="dialog" aria-live="off" aria-label={inHeader ? jobsHeading : listLabel}>
+      {inHeader && <div className="bg-jobs-heading menu-heading">{jobsHeading}
+        <button className="icon-button" type="button" aria-label={t("Close")} onClick={() => { toggle.current?.focus(); setOpen(false); }}><X aria-hidden="true" /></button>
+      </div>}
       {planShown && <>
         <div className="menu-heading">{t("Plan")}{plan && <span className="bg-plan-progress">{t("{done} of {total} done", { done: plan.done, total: plan.total })}</span>}</div>
         {steps === undefined && !planFailed && <p className="bg-tasks-note">{t("Reading the plan…")}</p>}
@@ -280,14 +301,17 @@ export function BackgroundTasks({ paneId, count, omo, subagents = false, plan = 
       {goingRuns.length > 0 && <><div className="menu-heading">{t("Workflows")}</div><ul className="bg-task-list">{goingRuns.map(runView)}</ul></>}
       {running.length > 0 && <><div className="menu-heading">{t("Running")}</div><ul className="bg-task-list">{running.map(row)}</ul></>}
       {running.length > 0 && moreRunning > 0 && <p className="bg-tasks-note">{t("{n} more running", { n: moreRunning })}</p>}
-      {summary.ended > 0 && <>
+      {summary.ended > 0 && (inHeader ? <>
+        <div className="menu-heading">{t("{n} recently ended", { n: summary.ended })}</div>
+        <ul id={endedId} className="bg-task-list">{endedRuns.map(runView)}{ended.map(row)}</ul>
+      </> : <>
         <button type="button" className="bg-ended-toggle" aria-expanded={showEnded} aria-controls={endedId} onClick={() => setShowEnded(!showEnded)}>
           {showEnded ? <ChevronDown aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}
           <span>{t("{n} recently ended", { n: summary.ended })}</span>
           {summary.failed > 0 && <span className="bg-ended-failed">{t("{n} failed", { n: summary.failed })}</span>}
         </button>
         <ul id={endedId} className="bg-task-list" hidden={!showEnded}>{endedRuns.map(runView)}{ended.map(row)}</ul>
-      </>}
+      </>)}
       </>}
     </div>}
     {shown !== null && <BackgroundAgentDetail key={`${machineId}\0${paneId}\0${shown.id}`} paneId={paneId} task={shown} onClose={closeDetail} clockOffset={offset} />}

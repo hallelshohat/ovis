@@ -408,6 +408,12 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
     codexServed: servedStatus,
     onChange: (paneId, summary) => planChanged(paneId, summary),
     onContext: (paneId, context) => contextChanged(paneId, context),
+    onBackground: (paneId, count) => {
+      if (count > 0 && agentNow.get(paneId) !== "codex") return;
+      const status = completions.current(paneId);
+      if (status !== undefined) broadcastAll(paneStatus(paneId, status, { background_tasks: backgroundOf(paneId) }));
+    },
+    // the window the chat's ring takes for a Claude session (conversation.ts)
     claudeWindow: (path, model) => readStatuslineContext(userHome(), basename(path, ".jsonl"), model, path),
   });
   // Hook/app-server failures are an overlay for clients and alerts only. The completion tracker also feeds delivery.
@@ -653,6 +659,7 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
     if (isTaskAgent(agent)) return taskAgents.countOf(paneId, agent);
     if (agent === "claude") return claudeAgents.countOf(paneId);
     if (agent === "opencode") return opencodeAgents.countOf(paneId);
+    if (agent === "codex") return plans.backgroundOf(paneId);
     return 0;
   };
   /**

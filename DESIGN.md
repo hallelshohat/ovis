@@ -4541,6 +4541,15 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   thread) and Claude Code's `/btw`, whose side answers also stay out of the transcript; the chip
   itself is the Artifacts chip's pattern.
 
+### Background jobs in Chat
+
+- The Chat header shows a count with a pulsing dot while the bound pane has running background
+  jobs. The workspace row shows the same count for the pane it opens. Both counts use the live
+  roster and disappear when it reports zero. The dot is steady with reduced motion.
+- The list follows Claude Code’s background task disclosure. Open the count to read each job’s
+  description or command, start time, elapsed time, status and recent output where available.
+  The list refreshes while open and keeps recent results visible as the jobs finish.
+
 ### Background tasks ended (`.chat-task-results`)
 - Where OmO reports background tasks that ended, or a Claude Code subagent ends (its
   `<task-notification>`, drawn once however many records carry it), the transcript shows one `--bg-elevated` card
@@ -7305,6 +7314,8 @@ when Send is pressed. If a save fails, the draft stays in the composer. The same
 reply row appears above both composers and sends its own text without clearing the draft.
 
 Message arrivals, reply updates, and view changes use brief opacity and position transitions.
-Tool disclosures keep their own expansion animation and respect the browser's reduced-motion
-preference. Transcript rows outside the viewport are virtualized so scrolling does not animate
-or lay out the rest of the history.
+Finished activity folds like the [Codex app activity log](https://github.com/openai/codex/issues/19891).
+Ovis keeps a row for each step so its tool name, target, outcome, and recorded duration remain
+visible. The current step starts open. User messages and final replies stay in the conversation
+lane. A manual choice survives scrolling while the conversation is open. The disclosure animates
+its height with reduced-motion support, and the virtual list anchors the reader during the change.

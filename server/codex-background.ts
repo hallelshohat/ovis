@@ -40,6 +40,7 @@ interface NativeExecution { id: string; startedAt: number; endedAt: number | nul
 interface ExecCall { command: string | null; session: string | null; poll: boolean; polled?: Session }
 
 export interface CodexBackground {
+  keepOutput: boolean;
   /** the tool calls each exec call made, in order, by call id, until its answer */
   calls: Map<string, { startedAt: number | null; calls: ExecCall[] }>;
   sessions: Map<string, Session>;
@@ -47,7 +48,8 @@ export interface CodexBackground {
   nativeExecutions: Map<string, NativeExecution>;
 }
 
-export const codexBackgroundState = (): CodexBackground => ({ calls: new Map(), sessions: new Map(), nativeExecutions: new Map() });
+export const codexBackgroundState = ({ keepOutput = true } = {}): CodexBackground =>
+  ({ keepOutput, calls: new Map(), sessions: new Map(), nativeExecutions: new Map() });
 
 /** A tool answer's text: a string, or the text blocks of a list. */
 function outputText(value: unknown): string {
@@ -120,7 +122,7 @@ export function feedCodexLine(state: CodexBackground, line: string): void {
       const execution = state.nativeExecutions.get(id);
       if (execution !== undefined) applyNativeExecution({ session, execution });
     }
-    session.output = (session.output + chunk.text).slice(-OUTPUT_KEEP);
+    if (state.keepOutput) session.output = (session.output + chunk.text).slice(-OUTPUT_KEEP);
     if (chunk.exitCode !== null) finishCodexSession({ session, completion: { exitCode: chunk.exitCode, endedAt: when } });
   });
 }
@@ -178,6 +180,12 @@ function finishCodexSession({ session, completion }: { session: Session; complet
 }
 
 const iso = (at: number | null): string | null => at === null ? null : new Date(at).toISOString();
+
+export function codexBackgroundCount(state: CodexBackground): number {
+  let count = 0;
+  for (const session of state.sessions.values()) if (session.endedAt === null) count++;
+  return count;
+}
 
 /** The sessions as tasks: running ones first (oldest first), then up to ten that ended in the last day, newest first. */
 export function codexBackgroundTasks(state: CodexBackground, live: boolean, now = Date.now()): OmoTask[] {
@@ -244,9 +252,12 @@ const LOCATE_WAIT_MS = 1000;
  * `locate`: the rollout of a Codex pane (codex.ts codexTranscriptPath), injected so the route's
  * tests need no Codex.
  */
-export async function paneCodexBackground(paneId: string, locate: (paneId: string) => Promise<string | null>, now = Date.now()): Promise<CodexBackground | null> {
+export async function paneCodexBackground({ paneId, locate, fresh = false }: {
+  paneId: string; locate: (paneId: string) => Promise<string | null>; fresh?: boolean;
+}): Promise<CodexBackground | null> {
+  const now = Date.now();
   let known = located.get(paneId);
-  if (known === undefined || now - known.at > LOCATE_MS) {
+  if (fresh || known === undefined || now - known.at > LOCATE_MS) {
     // herdr slow to answer: no Codex list this time, the next ask looks again
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), LOCATE_WAIT_MS); });
