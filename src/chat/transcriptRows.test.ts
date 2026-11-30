@@ -47,3 +47,12 @@ test("uses a stable group ID and exposes only the latest pending tool when work 
   expect(settled?.kind === "activity" && settled.current).toBeUndefined();
   expect(settled?.kind === "activity" && settled.update).toBeUndefined();
 });
+
+test("keeps a legacy reply beside its trailing standalone picture", () => {
+  const reply = { kind: "text", text: "Here is the generated picture" } as const;
+  const picture = { kind: "image", ref: "generated", media_type: "image/png" } as const;
+  const rows = transcriptRows({ rows: [assistant([tool(), reply, picture])] });
+  expect(rows.map((row) => row.kind)).toEqual(["activity", "message", "message"]);
+  expect(rows[1]).toMatchObject({ part: reply, reply: true });
+  expect(rows[2]).toMatchObject({ part: picture, last: true });
+});

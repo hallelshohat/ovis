@@ -6787,8 +6787,9 @@ The empty composer follows Claude Code's [prompt suggestion model](https://code.
 The new conversation surface follows [Happy](https://happy.engineering/) in keeping the text lane
 quiet and tool details one tap away. Ovis uses right-aligned prompt bubbles, a byline for replies,
 compact tool disclosures, and a fixed composer beneath the transcript. Board status and progress
-appear under the space name. Reconnect and read failures show a reason and a Retry action inside
-the same surface.
+appear under the space name. Chat follows the [Codex TUI's stream recovery](https://github.com/openai/codex/blob/main/codex-rs/tui/src/app/tests/disconnect_tests.rs)
+with a quiet Reconnecting status in the header. The transcript stays visible while Chat resumes
+from its last cursor. Read failures show a reason and a Retry action inside the same surface.
 
 The composer follows Claude Code for pasting or dropping files into the prompt and Codex mobile
 for choosing files on a phone. It shows removable previews, then saves the files with the pane
@@ -6803,3 +6804,17 @@ group and the latest update becomes its preview. While the agent works, the late
 current tool or thinking step appear in the flow. User messages and final replies stay in the
 conversation lane. Manual disclosure choices survive list virtualization. Reduced motion disables
 disclosure transitions, and the virtual list anchors the reader while the live step folds.
+
+### Inline pictures in the rewritten Chat
+
+Codex mobile's attachment thumbnails and rendered image controls are the precedent. The
+rewritten Chat puts pasted pictures in the prompt bubble, Markdown pictures in the reply,
+and tool previews below their activity summary, where they stay visible when details fold. Thumbnails fit whole pictures into fixed 16:9 boxes. A failed image keeps
+its box and names the source. The existing viewer supplies the original image, zoom,
+download, and focus return. No new control or setting is needed.
+
+The server reads local images within the pane's worktree or its allowed attachment and
+scratch folders. Public HTTP(S) destinations use the same conversation image route, which
+bounds the response and checks each redirect before connecting. The transcript carries
+references for embedded agent images and Codex's generated pictures. The UI fetches the
+bytes only near the viewport.

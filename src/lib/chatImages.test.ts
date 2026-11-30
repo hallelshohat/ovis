@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { userGalleryImages } from "./chatImages.ts";
+import { splitImageMentions, userGalleryImages } from "./chatImages.ts";
 import { imageMention } from "./compose.ts";
 import { setPasteFolder } from "./pasteFolders.ts";
 
@@ -83,5 +83,16 @@ describe("mentioned chat images", () => {
     const gallery = userGalleryImages("local", "p:1", [{ kind: "image", ref: "codex-example", media_type: "image/jpeg" }], "@/My Images/.ovis/one-20261103-065352-8f69b25b.png", t);
     expect(gallery.map((image) => image.file)).toEqual(["image-1.jpg", "one-20261103-065352-8f69b25b.png"]);
     expect(new URL(gallery[0]!.src, "http://fixture").searchParams.get("ref")).toBe("codex-example");
+  });
+});
+
+it("strips repeated attachment tokens and preserves surrounding prompt text", () => {
+  const folder = "/My Screens.png folder";
+  const path = `${folder}/paste-20261130-120000-deadbeef.png`;
+  expect(splitImageMentions({ text: `@${path}\nCompare the layout\n@${path}`, folder })).toEqual({
+    text: "\nCompare the layout\n", paths: [path],
+  });
+  expect(splitImageMentions({ text: "Ask person@example.png about layout." })).toEqual({
+    text: "Ask person@example.png about layout.", paths: [],
   });
 });
