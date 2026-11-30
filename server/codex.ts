@@ -10,7 +10,7 @@ import { parseMarkdown, shownText, type InlineNode } from "../shared/markdown.ts
 import type { ConversationPart, ConversationTurn, HerdrPane } from "../shared/protocol.ts";
 import { patchFiles, patchText } from "../shared/patch.ts";
 import { processStartedAt, processStartLowerBound, processStartUpperBound, unixProcessArgv } from "./process-start.ts";
-import { CODEX_TOOL_IMAGE_REF, codexImageParts, codexOutputPictures } from "./codex-images.ts";
+import { CODEX_TOOL_IMAGE_REF, codexGeneratedImagePart, codexImageParts, codexOutputPictures } from "./codex-images.ts";
 import { codexReadCall, codexReadSkills, selectedSkill } from "./skill-activity.ts";
 import { trimOutput } from "./tool-output.ts";
 import type { TranscriptParser } from "./transcript-records.ts";
@@ -200,6 +200,9 @@ export function codexCallFailed(output: string): boolean {
 /** Input outcome carried from settled tasks into the separately parsed live task. */
 export interface CodexInputState { interrupted?: boolean }
 
+type CodexToolPart = Extract<ConversationPart, { kind: "tool" }>;
+type NativeCall = { at: number; end?: number; part: CodexToolPart; imageViews?: Set<string> };
+
 interface CodexParseState extends CodexInputState {
   turns: ConversationTurn[];
   tools: Map<string, Extract<ConversationPart, { kind: "tool" }>>;
@@ -210,7 +213,16 @@ interface CodexParseState extends CodexInputState {
   nativeItems?: Map<string, ConversationPart>;
   nativeItemStarts?: Map<string, number>;
   userTurnId?: string;
-  nativeCalls?: { at: number; end?: number; part: Extract<ConversationPart, { kind: "tool" }> }[];
+  nativeCalls?: NativeCall[];
+}
+
+function moveCodexViewImage({ call, items }: { call: NativeCall; items: CodexParseState["nativeItems"] }): void {
+  if (call.imageViews?.size !== 1 || call.part.images?.length !== 1) return;
+  const id = [...call.imageViews][0];
+  const view = id === undefined ? undefined : items?.get(id);
+  if (view?.kind !== "tool") return;
+  view.images = call.part.images;
+  delete call.part.images;
 }
 
 export function createCodexTranscriptParser(state: CodexParseState = { turns: [], tools: new Map(), messages: [] }): TranscriptParser {
@@ -275,10 +287,14 @@ export function createCodexTranscriptParser(state: CodexParseState = { turns: []
               if (duration !== undefined) part.duration_ms = duration;
               state.nativeItemStarts?.delete(id);
             }
-            if (part.kind === "tool" && typeof payload.started_at_ms === "number") {
-              const started = payload.started_at_ms;
-              const wrapper = [...state.nativeCalls ?? []].reverse().find((call) => call.at <= started && (call.end === undefined || started <= call.end));
-              if (wrapper) wrapper.part.native_wrapper = true;
+            const wrapper = part.kind === "tool" && started !== undefined
+              ? [...state.nativeCalls ?? []].reverse().find((call) => call.at <= started && (call.end === undefined || started <= call.end))
+              : undefined;
+            if (wrapper) {
+              wrapper.part.native_wrapper = true;
+              if (part.kind === "tool" && part.name === "view_image") (wrapper.imageViews ??= new Set()).add(id);
+            }
+            if (part.kind === "tool" && started !== undefined) {
               if (display.processId) for (const call of state.nativeCalls ?? []) {
                 if (codexInputSessions(call.part.input).includes(display.processId)) call.part.native_wrapper = true;
               }
@@ -293,6 +309,14 @@ export function createCodexTranscriptParser(state: CodexParseState = { turns: []
               else turn.parts.push(part);
               (state.nativeItems ??= new Map()).set(id, duplicate ?? part);
             }
+            if (wrapper) moveCodexViewImage({ call: wrapper, items: state.nativeItems });
+          }
+        }
+        if (payload.type === "image_generation_end") {
+          const image = codexGeneratedImagePart(entry);
+          if (image !== null) {
+            const turn = assistant(ts);
+            if (!turn.parts.some((part) => part.kind === "image" && part.ref === image.ref)) turn.parts.push(image);
           }
         }
         const event = codexDisplayEvent(payload);
@@ -415,7 +439,10 @@ export function createCodexTranscriptParser(state: CodexParseState = { turns: []
         if (codexCallFailed(output)) tool.error = true;
         const pictures = codexOutputPictures(payload.output).map(({ mediaType }, index) => ({ media_type: mediaType, ref: `codex-tool:${string(payload.call_id)}:${index}` }))
           .filter(({ ref }) => CODEX_TOOL_IMAGE_REF.test(ref));
-        if (pictures.length > 0) tool.images = pictures;
+        if (pictures.length > 0) {
+          tool.images = pictures;
+          if (call) moveCodexViewImage({ call, items: state.nativeItems });
+        }
         if (tool.skill) tool.skill.status = tool.error ? "failed" : "loaded";
         // done, outcome unknown: Codex records no failure flag, and the output text is no verdict
         delete tool.state;

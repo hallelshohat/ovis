@@ -1,13 +1,16 @@
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { Braces, ChevronDown, ChevronRight, CircleAlert, FileCode, MessageSquare, Terminal } from "lucide-react";
-import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { match } from "ts-pattern";
 import { machinePath } from "../../shared/machines.ts";
 import type { ConversationPart } from "../../shared/protocol.ts";
 import { FileChipRootContext } from "../components/FilePathLink.tsx";
-import { Markdown } from "../components/Markdown.tsx";
+import { Markdown, MarkdownImageRenderContext } from "../components/Markdown.tsx";
 import { useT } from "../lib/i18n.ts";
-import { getTransport, serverResourceUrl } from "../lib/transport.ts";
+import type { GalleryImage } from "../lib/imageViewer.ts";
+import { ChatImage, ChatImageGallery } from "./ChatImage.tsx";
+import { chatImageReference, chatImageSource, chatPromptImages, splitImagePaths, toolImagePaths } from "./imageSources.ts";
+import { getTransport } from "../lib/transport.ts";
 import { endedOnAnswer, formatWorkDurationMs } from "../lib/workBlocks.ts";
 import type { ChatRow, ChatSnapshot } from "./store.ts";
 
@@ -31,6 +34,13 @@ export function Transcript({ snapshot, agent, resource, checkoutRoot, loadOlder,
   const list = useRef<LegendListRef>(null);
   const choices = useRef(new Map<string, boolean>());
   const [away, setAway] = useState(false);
+  const markdownImages = useMemo(() => ({
+    render: ({ interactive, ...source }: { src: string; alt?: string; destination?: boolean; explicit?: boolean; interactive: boolean }) => {
+      const image = chatImageSource({ resource, ...source });
+      return image === null ? null : <ChatImage image={image} interactive={interactive} />;
+    },
+    splitPaths: splitImagePaths,
+  }), [resource]);
   const display = useMemo(() => transcriptRows(snapshot.rows), [snapshot.rows]);
   const newest = display.at(-1)?.id;
   const previousNewest = useRef(newest);
@@ -48,7 +58,8 @@ export function Transcript({ snapshot, agent, resource, checkoutRoot, loadOlder,
     const { contentSize, layoutMeasurement, contentOffset } = event.nativeEvent;
     setAway(contentSize.height - layoutMeasurement.height - contentOffset.y > 120);
   }, []);
-  return <div className="next-chat-transcript">
+  return <MarkdownImageRenderContext.Provider value={markdownImages}>
+    <div className="next-chat-transcript">
     <LegendList
       ref={list}
       className="next-chat-scroll"
@@ -81,7 +92,8 @@ export function Transcript({ snapshot, agent, resource, checkoutRoot, loadOlder,
     {away && <button type="button" className="next-chat-jump" onClick={() => {
       void list.current?.scrollToEnd({ animated: !matchMedia("(prefers-reduced-motion: reduce)").matches });
     }}><ChevronDown aria-hidden="true" />{t("Jump to latest")}</button>}
-  </div>;
+    </div>
+  </MarkdownImageRenderContext.Provider>;
 }
 
 function transcriptRows(rows: readonly ChatRow[]): DisplayRow[] {
@@ -93,7 +105,7 @@ function transcriptRows(rows: readonly ChatRow[]): DisplayRow[] {
     let replyStart = parts.length;
     while (replyStart > 0) {
       const part = parts[replyStart - 1];
-      if (part?.kind !== "text" || part.phase === "commentary") break;
+      if (part?.kind !== "image" && (part?.kind !== "text" || part.phase === "commentary")) break;
       replyStart--;
     }
     const occurrences = new Map<string, number>();
@@ -128,8 +140,10 @@ const Message = memo(function Message({ item, resource, agent, checkoutRoot, liv
       {live && !mine && <span className="next-chat-streaming">{t("Responding…")}</span>}
       <div className={mine ? "next-chat-bubble" : "next-chat-prose"}>
         <FileChipRootContext.Provider value={mine ? undefined : checkoutRoot}>
-          {parts.map((value, index) => <PartView key={index} part={value} resource={resource} live={live}
-            workingTurn={workingTurn} reply={mine || value.kind === "text" && value.phase === "final_answer" || item.legacyReply === true && !workingTurn}
+          {mine ? <MarkdownImageRenderContext.Provider value={null}>
+            <UserParts parts={parts} resource={resource} />
+          </MarkdownImageRenderContext.Provider> : parts.map((value, index) => <PartView key={index} part={value} resource={resource} live={live}
+            workingTurn={workingTurn} reply={value.kind === "text" && value.phase === "final_answer" || item.legacyReply === true && !workingTurn}
             step={{ id: `${item.id}:${index}`, active: live && workingTurn, choices }} />)}
         </FileChipRootContext.Provider>
       </div>
@@ -137,6 +151,22 @@ const Message = memo(function Message({ item, resource, agent, checkoutRoot, liv
     </div>
   </article>;
 });
+
+function UserParts({ parts, resource }: { parts: readonly ConversationPart[]; resource: Resource }) {
+  const t = useT();
+  const images = new Map<string, GalleryImage>();
+  const prose = parts.map((part, index) => {
+    if (part.kind === "image") {
+      const image = chatImageReference({ resource, image: part, name: t("Attached image"), index });
+      images.set(image.src, image);
+    }
+    if (part.kind !== "text") return null;
+    const prompt = chatPromptImages({ resource, text: part.text });
+    for (const image of prompt.images) images.set(image.src, image);
+    return prompt.text.trim() ? <Markdown key={index}>{prompt.text}</Markdown> : null;
+  });
+  return <>{prose}<ChatImageGallery images={images.values()} /></>;
+}
 
 function PartView({ part, resource, live, workingTurn, reply, step }: Part) {
   const t = useT();
@@ -156,7 +186,7 @@ function PartView({ part, resource, live, workingTurn, reply, step }: Part) {
         state={active ? t("Running") : t("Done")} durationMs={duration_ms ?? null}><Markdown>{text}</Markdown></Disclosure>;
     })
     .with({ kind: "tool" }, (tool) => <Tool tool={tool} resource={resource} step={step} workingTurn={workingTurn} />)
-    .with({ kind: "image" }, ({ ref }) => <TranscriptImage resource={resource} reference={ref} />)
+    .with({ kind: "image" }, (image) => <ChatImage image={chatImageReference({ resource, image, index: 0, name: t("Conversation image") })} />)
     .with({ kind: "skill" }, ({ skill }) => <Disclosure step={{ ...step, active: false }} icon={<FileCode />} label={skill.name} summary={skill.status}><code>{skill.path}</code></Disclosure>)
     .with({ kind: "compact" }, ({ text }) => <Disclosure step={{ ...step, active: false }} icon={<FileCode />} label={t("Context summary")}><Markdown>{text}</Markdown></Disclosure>)
     .with({ kind: "notice" }, ({ text }) => <div className="next-chat-note"><Markdown>{text}</Markdown></div>)
@@ -216,19 +246,21 @@ function Tool({ tool, resource, step, workingTurn }: { tool: Extract<Conversatio
     .with({ failed: false, phase: "ok" }, { failed: false, phase: "error" }, { failed: false, phase: undefined }, () => t("Done"))
     .exhaustive();
   const outputLabel = { problem: t("Try again"), loading: t("Reading output…"), idle: t("Show full output") };
-  return <Disclosure step={{ ...step, active: step.active && tool.state === "pending" && !failed }}
+  const images = useMemo(() => tool.images?.length
+    ? tool.images.map((image, index) => chatImageReference({ resource, image, index, name: t("Conversation image") }))
+    : toolImagePaths(tool).flatMap((path) => chatImageSource({ resource, src: path }) ?? []), [resource, t, tool]);
+  return <><Disclosure step={{ ...step, active: step.active && tool.state === "pending" && !failed }}
     icon={icon} label={tool.name} summary={tool.summary === tool.name ? undefined : firstLine(tool.summary)}
     state={state} failed={failed} durationMs={tool.duration_ms ?? null}>
     {tool.input && <div className="next-chat-tool-section"><strong>{inputDiff ? t("Diff") : t("Input")}</strong>
       {inputDiff ? <Diff text={tool.input} /> : <pre>{tool.input}</pre>}</div>}
     {output && <div className="next-chat-tool-section"><strong>{outputDiff ? t("Diff") : t("Output")}</strong>
       {outputDiff ? <Diff text={output} /> : <pre>{output}</pre>}</div>}
-    {tool.images?.map((image) => <TranscriptImage key={image.ref} resource={resource} reference={image.ref} />)}
     {tool.output_ref && full === undefined && <button type="button" disabled={outputStatus === "loading"}
       onClick={() => { if (tool.output_ref) void readOutput(tool.output_ref); }}>
       {outputLabel[outputStatus]}
     </button>}
-  </Disclosure>;
+  </Disclosure><ChatImageGallery images={images} /></>;
 }
 
 function Disclosure({ step, icon, label, summary, state, failed, durationMs, children }: {
@@ -279,20 +311,7 @@ function lineTone(line: string): "add" | "remove" | undefined {
   return undefined;
 }
 
-function TranscriptImage({ resource, reference }: { resource: Resource; reference: string }) {
-  const t = useT();
-  const [url, setUrl] = useState<string>();
-  useEffect(() => {
-    const request = new AbortController();
-    void Promise.resolve(serverResourceUrl(resourcePath({ resource, reference, kind: "image" }), undefined, request.signal)).then((path) => {
-      if (!request.signal.aborted) setUrl(path);
-    }).catch(() => {});
-    return () => request.abort();
-  }, [resource, reference]);
-  return url ? <img className="next-chat-image" src={url} alt={t("Conversation image")} loading="lazy" /> : null;
-}
-
-function resourcePath({ resource, reference, kind }: { resource: Resource; reference: string; kind: "image" | "tool-output" }): string {
+function resourcePath({ resource, reference, kind }: { resource: Resource; reference: string; kind: "tool-output" }): string {
   const params = new URLSearchParams({ pane_id: resource.paneId, ref: reference });
   return `${machinePath(resource.machineId, `pane/conversation/${kind}`)}?${params}`;
 }

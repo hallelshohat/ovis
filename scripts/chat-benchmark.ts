@@ -226,9 +226,20 @@ async function checkComposer({ page, url, phone }: { page: Page; url: URL; phone
   assert.equal(requests.length, 0, "staging files or sending a quick reply must not upload them");
   const evidence = process.env["CHAT_EVIDENCE_DIR"];
   if (evidence) await page.screenshot({ path: join(evidence, phone ? "chat-composer-phone.png" : "chat-composer-desktop.png") });
+  await page.route("**/api/pane/conversation/image?*", async (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    assert.equal(query.get("pane_id"), "one");
+    assert.equal(query.get("path"), imagePath);
+    await route.fulfill({ body: screenshot, contentType: "image/png" });
+  });
   await page.getByRole("button", { name: "Send", exact: true }).click();
-  const text = `@${imagePath} @${filePath} Look at these attachments`;
-  await page.locator(".next-chat-pending").getByText(text, { exact: true }).waitFor();
+  const pending = page.locator(".next-chat-pending");
+  await pending.getByText(`@${filePath} Look at these attachments`, { exact: true }).waitFor();
+  const pendingImage = pending.getByRole("img", { name: imagePath });
+  await pendingImage.evaluate((image) => {
+    if (!(image instanceof HTMLImageElement)) throw new Error("Expected an image preview");
+    return image.decode();
+  });
   await attachments.waitFor({ state: "detached" });
   assert.deepEqual(requests.map(({ pane_id, content_type }) => ({ pane_id, content_type })), [
     { pane_id: "one", content_type: "image/png" },

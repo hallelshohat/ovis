@@ -6788,3 +6788,18 @@ Ovis keeps a row for each step so its tool name, target, outcome, and recorded d
 visible. The current step starts open. User messages and final replies stay in the conversation
 lane. A manual choice survives scrolling while the conversation is open. The disclosure animates
 its height with reduced-motion support, and the virtual list anchors the reader during the change.
+
+### Inline pictures in the rewritten Chat
+
+Codex mobile's attachment thumbnails and rendered image controls are the precedent. The
+rewritten Chat puts pasted pictures in the prompt bubble, Markdown pictures in the reply,
+and previews immediately below the tool step that produced them. Tool details still fold
+independently. Thumbnails fit whole pictures into fixed 16:9 boxes. A failed image keeps
+its box and names the source. The existing viewer supplies the original image, zoom,
+download, and focus return. No new control or setting is needed.
+
+The server reads local images within the pane's worktree or its allowed attachment and
+scratch folders. Public HTTP(S) destinations use the same conversation image route, which
+bounds the response and checks each redirect before connecting. The transcript carries
+references for embedded agent images and Codex's generated pictures. The UI fetches the
+bytes only near the viewport.
