@@ -1,5 +1,6 @@
 import "./adopt-legacy-env.ts";
 import { createServer } from "./index.ts";
+import { missionBoardDirectories } from "./mission-control/source.ts";
 import { ROOT } from "./entries.ts";
 import { bridgeIdentity, descriptorLive, descriptorPath, registerBridge } from "./bridge.ts";
 import { acquireOwnerDirectory } from "./owner-guard.ts";
@@ -147,7 +148,7 @@ try {
   const token = randomBytes(32).toString("hex");
   // a folder a machine profile marked is its own: createServer refuses it (server/profile-marker.ts)
   // started over SSH with a bare PATH: omo and gjc are often only on the login shell's
-  const server = createServer({ port: 0, hostname: "127.0.0.1", token, machines: false, bridgeOnly: true, stateDir: descriptor + ".state", shellAgents: new ShellAgentLocator(), agentDetector: new AgentDetector({ locate: catalogLocator({ probe: defaultLoginProbe() }) }) });
+  const server = createServer({ port: 0, hostname: "127.0.0.1", token, machines: false, bridgeOnly: true, missionBoard: missionBoardDirectories(), stateDir: descriptor + ".state", shellAgents: new ShellAgentLocator(), agentDetector: new AgentDetector({ locate: catalogLocator({ probe: defaultLoginProbe() }) }) });
   const registration = registerBridge(server.port, token);
   if (!registration.registered) {
     // the app finds a bridge only through its descriptor: an unregistered one serves nobody, and

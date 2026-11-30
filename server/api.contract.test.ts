@@ -76,6 +76,93 @@ afterAll(() => {
 
 const base = () => `http://localhost:${server.port}`;
 
+describe("Mission Control board stream", () => {
+  it("requires access and sends a projected read-only snapshot", async () => {
+    const root = mkdtempSync(join(tmpdir(), "ovis-mission-contract-"));
+    const dataDir = join(root, "board", "data");
+    const configDir = join(root, "board", "settings");
+    const saved = join(dataDir, "tasks", "example", "1");
+    mkdirSync(saved, { recursive: true });
+    mkdirSync(configDir, { recursive: true });
+    writeFileSync(join(saved, "task.json"), JSON.stringify({
+      id: "example/1", repo: "example", n: 1, title: "Verify the feed", stage: "working", secret: "not-in-the-feed", at: Date.now(),
+    }));
+    const token = "mission-control-contract-token";
+    const bridgeToken = "mission-control-contract-bridge";
+    const app = createServer({ port: 0, token, bridgeToken, stateDir: join(root, "ovis"), missionBoard: { dataDir, configDir } });
+    try {
+      const url = `http://localhost:${app.port}/api/board/mission-control`;
+      expect((await fetch(url)).status).toBe(401);
+      const headers = { authorization: `Bearer ${token}` };
+      const originRefused = await fetch(url, { headers: { ...headers, "sec-fetch-site": "cross-site" } });
+      expect(originRefused.status).toBe(403);
+      expect((await fetch(url, { method: "POST", headers })).ok).toBeFalse();
+      const response = await fetch(url, { headers });
+      expect(response.headers.get("content-type")).toBe("text/event-stream");
+      const reader = response.body!.getReader();
+      try {
+        const chunk = new TextDecoder().decode((await reader.read()).value);
+        expect(chunk).toContain("Verify the feed");
+        expect(chunk).not.toContain("not-in-the-feed");
+      } finally { await reader.cancel(); }
+      // no-smell: This contract exercises the proxy with one known PC endpoint.
+      const manager = { endpoint: () => ({ url: `http://localhost:${app.port}`, token: bridgeToken }) } as unknown as MachineManager;
+      const proxied = await handleMachineRequest(new Request("http://localhost/api/machines/remote/board/mission-control"), manager);
+      expect(proxied.headers.get("content-type")).toBe("text/event-stream");
+      const forwarded = proxied.body!.getReader();
+      try { expect(new TextDecoder().decode((await forwarded.read()).value)).toContain("Verify the feed"); }
+      finally { await forwarded.cancel(); }
+    } finally {
+      await app.stop();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+  it("guards Coordinator Start and proxies it only for a driving device", async () => {
+    const root = mkdtempSync(join(tmpdir(), "ovis-coordinator-contract-"));
+    const cli = join(root, "board-cli");
+    const token = "coordinator-contract-token";
+    const bridgeToken = "coordinator-contract-bridge";
+    const devices = new DeviceStore(root);
+    const watch = devices.pair(devices.startPairing().code, "Watch", "watch")!;
+    devices.match(watch.token);
+    const previous = process.env["HERDR_PROJECTS_BIN"];
+    process.env["HERDR_PROJECTS_BIN"] = cli;
+    writeFileSync(cli, [
+      "#!/bin/sh",
+      'if [ "$HERDR_SOCKET_PATH" != "$HERDR_SOCKET" ]; then exit 17; fi',
+      'if [ "$1 $2" = "coordinator --json" ]; then',
+      `  echo '{"state":"none","pane":""}'`,
+      'elif [ "$1 $2" = "remote do" ]; then',
+      `  echo '{"ok":false,"msg":"Starting the Coordinator: enter again in a moment."}'`,
+      'else exit 18; fi',
+    ].join("\n"), { mode: 0o700 });
+    const app = createServer({ port: 0, token, bridgeToken, stateDir: root });
+    try {
+      const host = `http://localhost:${app.port}`;
+      const url = `${host}/api/board/coordinator`;
+      const device = { cookie: `ovis_device=${watch.token}`, origin: host };
+      expect((await fetch(url)).status).toBe(401);
+      expect(await (await fetch(url, { headers: device })).json()).toEqual({ state: "stopped" });
+      expect((await fetch(url, { method: "POST", headers: device })).status).toBe(403);
+      expect((await fetch(url, { method: "POST", headers: { authorization: `Bearer ${bridgeToken}` } })).status).toBe(401);
+      // no-smell: This contract exercises the proxy with one known PC endpoint.
+      const manager = { endpoint: () => ({ url: host, token: bridgeToken }), trackTerminal: () => () => {} } as unknown as MachineManager;
+      const startRemote = new Request("http://localhost/api/machines/remote/board/coordinator", { method: "POST", headers: { "x-herdr-machine": "1" } });
+      const proxied = await handleMachineRequest(startRemote, manager);
+      const proxiedChat = await handleMachineRequest(new Request("http://localhost/api/machines/remote/chat/space"), manager);
+      expect(proxiedChat.status).toBe(400);
+      expect(await proxiedChat.json()).toEqual({ reason: "invalid_target" });
+      expect(await proxied.json()).toEqual({ state: "starting" });
+    } finally {
+      await app.stop();
+      if (previous === undefined) delete process.env["HERDR_PROJECTS_BIN"];
+      else process.env["HERDR_PROJECTS_BIN"] = previous;
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+});
+
 describe("removed Chat rewind API", () => {
   it("returns 404 for local and machine-prefixed rewind requests", async () => {
     for (const path of ["/api/pane/rewind", "/api/machines/local/pane/rewind"]) {

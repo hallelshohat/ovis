@@ -1,3 +1,4 @@
+import { MISSION_CONTROL_JA } from "./i18n/mission-control.ja.ts";
 import { SETTINGS_JA } from "./i18n/settings.ja.ts";
 import { SETTINGS_ACCESS_JA } from "./i18n/settings-access.ja.ts";
 import { SETTINGS_AGENTS_JA } from "./i18n/settings-agents.ja.ts";
@@ -861,10 +862,19 @@ const BASE: Record<string, string> = {
   "Stopped by you. The agent that called it cannot give it new work.": "あなたが停止 · 呼び出したエージェントは新しい作業を渡せません。",
   "Squash and merge": "スカッシュしてマージ",
   "Waits for Send now": "「今すぐ送信」で送信します",
+  "Live": "ライブ",
+  "Permission request": "権限のリクエスト",
+  "Progress {percent}%": "進捗 {percent}%",
+  "Working": "実行中",
+  "{days}d {hours}h": "{days}日 {hours}時間",
+  "{hours}h {minutes}m": "{hours}時間 {minutes}分",
+  "{minutes}m": "{minutes}分",
+  "Stopped": "停止中",
 };
 
 export const JA_PARTS: Record<string, Record<string, string>> = {
   base: BASE,
+  "mission-control": MISSION_CONTROL_JA,
   settings: { ...SETTINGS_JA, ...SETTINGS_ACCESS_JA, ...SETTINGS_COMPOSER_JA, ...SETTINGS_LAYOUT_JA, ...SETTINGS_AGENTS_JA, ...SETTINGS_HELP_JA },
   terminal: TERMINAL_JA,
   composer: COMPOSER_JA,

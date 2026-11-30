@@ -292,7 +292,6 @@ export const CHAT_JA: Record<string, string> = {
   "Conversation image": "会話の画像",
   "Delivery could not be confirmed": "送信を確認できませんでした",
   "Diff": "差分",
-  "Live": "ライブ",
   "Load older messages": "以前のメッセージを読み込む",
   "Message failed to send": "メッセージを送信できませんでした",
   "No agent in this space": "このスペースにエージェントがいません",

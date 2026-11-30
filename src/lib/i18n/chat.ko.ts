@@ -292,7 +292,6 @@ export const CHAT_KO: Record<string, string> = {
   "Conversation image": "대화 이미지",
   "Delivery could not be confirmed": "전송 여부를 확인할 수 없습니다",
   "Diff": "변경 내역",
-  "Live": "실시간",
   "Load older messages": "이전 메시지 불러오기",
   "Message failed to send": "메시지를 보내지 못했습니다",
   "No agent in this space": "이 스페이스에 에이전트가 없습니다",
