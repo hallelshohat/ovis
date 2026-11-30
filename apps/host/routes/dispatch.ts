@@ -59,6 +59,7 @@ import { handlePushRequest } from "../services/notify/push-requests.ts";
 type PortalStartup = { ok: true } | { ok: false; error: unknown };
 
 export interface RequestServices {
+  readonly missionControl?: MissionControlFeed | null;
   readonly runtimeMove: MoveService | null;
   readonly relay: RelayService;
   readonly relayReceiptIds: RelayReceiptIds;

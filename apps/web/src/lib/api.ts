@@ -437,6 +437,15 @@ export async function fetchBoardTasks(machineId = "local"): Promise<BoardTask[]>
   return (await getJson<{ tasks: BoardTask[] }>(machinePath(machineId, "board/tasks"), { cache: "no-store" })).tasks;
 }
 
+export async function fetchBoardCoordinator({ machineId, signal }: { machineId: string; signal: AbortSignal }) {
+  return boardCoordinatorSchema.parse(await getJson(machinePath(machineId, "board/coordinator"), { cache: "no-store", signal }));
+}
+
+export async function startBoardCoordinator(machineId: string) {
+  const response = await sendJson(machinePath(machineId, "board/coordinator"), "POST", {});
+  return boardCoordinatorSchema.parse(await response.json());
+}
+
 /** POST /api/board/action: the board archives, restores, removes, stops or approves; its own message comes back. */
 export async function boardAction(request: BoardActionRequest, machineId = "local"): Promise<BoardActionResult> {
   const response = await sendJson(machinePath(machineId, "board/action"), "POST", request);
