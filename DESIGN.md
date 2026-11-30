@@ -6431,6 +6431,11 @@ compact tool disclosures, and a fixed composer beneath the transcript. Board sta
 appear under the space name. Reconnect and read failures show a reason and a Retry action inside
 the same surface.
 
+The composer follows Claude Code for pasting or dropping files into the prompt and Codex mobile
+for choosing files on a phone. It shows removable previews, then saves the files with the pane
+when Send is pressed. If a save fails, the draft stays in the composer. The same opt-in quick
+reply row appears above both composers and sends its own text without clearing the draft.
+
 Message arrivals, reply updates, and view changes use brief opacity and position transitions.
 Tool disclosures keep their own expansion animation and respect the browser's reduced-motion
 preference. Transcript rows outside the viewport are virtualized so scrolling does not animate

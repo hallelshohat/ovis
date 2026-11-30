@@ -307,6 +307,7 @@ export const CHAT_KO: Record<string, string> = {
   "Update the server to use Chat.": "채팅을 사용하려면 서버를 업데이트하세요.",
   "Waiting for background work": "백그라운드 작업을 기다리는 중",
   "Your messages and replies will appear here.": "메시지와 답변이 여기에 표시됩니다.",
+  "Shorten the message or remove a file so the attachment paths fit.": "첨부 파일 경로가 들어갈 수 있도록 메시지를 줄이거나 파일을 삭제하세요.",
   "Terminal input is not ready. Nothing was sent.": "터미널에 입력할 수 없습니다. 아무것도 보내지 않았습니다.",
   "Previous question": "이전 질문",
   "Your answer": "답변",
