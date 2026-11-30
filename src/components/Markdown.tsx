@@ -155,9 +155,14 @@ export type MarkdownImageResolver = ((src: string) => Promise<MarkdownImagePrevi
 export const MarkdownImageContext = createContext<MarkdownImageResolver | null>(null);
 export const MarkdownImageOpenContext = createContext<((image: GalleryImage) => void) | null>(null);
 export const MarkdownImageRetryContext = createContext(0);
+export const MarkdownImageRenderContext = createContext<{
+  render: (source: { src: string; alt?: string; destination?: boolean; explicit?: boolean; interactive: boolean }) => ReactNode;
+  splitPaths: (text: string) => (string | { path: string })[];
+} | null>(null);
 
-export function ReservedImage({ src: address, alt, width, className, slot, slotStyle, fallback, onError, retry = 0, renderImage, size, onDecoded }: {
-  src: string | null; alt: string; width?: number; className?: string; slot: boolean; slotStyle?: CSSProperties; fallback?: ReactNode; onError?: () => void; retry?: number;
+
+export function ReservedImage({ src: address, alt, width, className, slot, slotStyle, fallback, failureLabel, onError, retry = 0, renderImage, size, onDecoded }: {
+  src: string | null; alt: string; width?: number; className?: string; slot: boolean; slotStyle?: CSSProperties; fallback?: ReactNode; failureLabel?: string | undefined; onError?: () => void; retry?: number;
   renderImage?: (image: ReactNode) => ReactNode; size?: ImageSize; onDecoded?: (size: ImageSize) => void;
 }) {
   const t = useT();
@@ -190,7 +195,7 @@ export function ReservedImage({ src: address, alt, width, className, slot, slotS
   } as CSSProperties;
   const content = !slot ? image : phase === "failed"
     ? <span className="image-slot is-failed" style={slotStyle}>
-      <span className="image-slot-note"><ImageOff aria-hidden="true" /><span>{t("Image unavailable")}</span>{alt !== "" && <span>{alt}</span>}</span>
+      <span className="image-slot-note"><ImageOff aria-hidden="true" /><span>{t("Image unavailable")}</span>{(failureLabel ?? alt) !== "" && <span>{failureLabel ?? alt}</span>}</span>
     </span>
     : phase === "loading"
       ? <span className={`image-slot is-loading${size === undefined ? "" : " is-sized"}`} style={sized} role="status" aria-label={t("Loading image")}>{image}</span>
@@ -262,6 +267,7 @@ function Inline({ nodes, interactive = true, standalone = false }: { nodes: Inli
   const open = interactive ? context : null;
   const chipRoot = useContext(FileChipRootContext);
   const imageResolver = useContext(MarkdownImageContext);
+  const chatImages = useContext(MarkdownImageRenderContext);
   const skillMatcher = useContext(SkillMatcherContext);
   const openWebPage = useContext(WebPanelContext);
   const machineId = useContext(MachineContext);
@@ -279,11 +285,18 @@ function Inline({ nodes, interactive = true, standalone = false }: { nodes: Inli
       case "text":
         return <span key={key}>{(interactive && skillMatcher !== null ? skillMatcher(node.value) : [node.value]).map((piece, p) => {
           if (typeof piece !== "string") return <span key={p} className="markdown-skill"><BookOpen aria-hidden="true" />{piece.raw}</span>;
-          if (open === null) return piece;
-          return <Fragment key={p}>{splitFilePaths(piece).map((part, n) => typeof part === "string" ? part : <FilePathLink key={n} path={part.path} code={false} open={open} chipRoot={chipRoot} />)}</Fragment>;
+          const textWithFiles = (text: string) => open === null ? text
+            : splitFilePaths(text).map((part, n) => typeof part === "string" ? part : <FilePathLink key={n} path={part.path} code={false} open={open} chipRoot={chipRoot} />);
+          if (!interactive || chatImages === null) return <Fragment key={p}>{textWithFiles(piece)}</Fragment>;
+          return <Fragment key={p}>{chatImages.splitPaths(piece).map((part, n) => <Fragment key={n}>
+            {typeof part === "string" ? textWithFiles(part) : chatImages.render({ src: part.path, interactive })}
+          </Fragment>)}</Fragment>;
         })}</span>;
       case "code": {
         const file = fileUriPath(node.value);
+        const image = interactive && (file !== null || codeIsFilePath(node.value) || /^[A-Za-z]:[\\/]/.test(node.value) || /^https?:\/\//i.test(node.value))
+          ? chatImages?.render({ src: file ?? node.value, interactive }) : null;
+        if (image != null) return <Fragment key={key}>{image}</Fragment>;
         if (open !== null && file !== null) return <FilePathLink key={key} path={file} code open={open} chipRoot={chipRoot} />;
         if (interactive && /^https?:\/\/\S+$/i.test(node.value)) return <ExternalLink kind="link" key={key} className="markdown-code-link" href={node.value} onClick={webClick(node.value)}><code>{node.value}</code></ExternalLink>;
         if (open === null || !codeIsFilePath(node.value)) return <code key={key}>{node.value}</code>;
@@ -291,6 +304,8 @@ function Inline({ nodes, interactive = true, standalone = false }: { nodes: Inli
       }
       case "math": return <MathExpression key={key} value={node.value} dollar={node.dollar} />;
       case "image": {
+        const image = chatImages?.render({ src: node.src, alt: node.alt, destination: true, explicit: true, interactive });
+        if (image != null) return <Fragment key={key}>{image}</Fragment>;
         return <span key={key}>{imageResolver === null
           ? <Inline key={key} nodes={node.fallback} interactive={interactive} />
           : <MarkdownImage src={node.src} alt={node.alt} width={node.width} resolve={imageResolver} interactive={interactive} standalone={standalone} fallback={<Inline nodes={node.fallback} interactive={interactive} />} />}</span>;
@@ -298,8 +313,17 @@ function Inline({ nodes, interactive = true, standalone = false }: { nodes: Inli
       case "strong": return <strong key={key}><Inline nodes={node.children} interactive={interactive} /></strong>;
       case "em": return <em key={key}><Inline nodes={node.children} interactive={interactive} /></em>;
       case "del": return <del key={key}><Inline nodes={node.children} interactive={interactive} /></del>;
-      case "link": return <ExternalLink kind="link" key={key} href={node.href} title={node.title} onClick={webClick(node.href)}><Inline nodes={node.children} interactive={false} standalone={standalone} /></ExternalLink>;
+      case "link": {
+        if (interactive && chatImages !== null) {
+          if (standaloneImage(node.children)) return <Inline key={key} nodes={node.children} standalone={standalone} />;
+          const image = chatImages.render({ src: node.href, destination: true, interactive });
+          if (image != null) return <Fragment key={key}>{image}</Fragment>;
+        }
+        return <ExternalLink kind="link" key={key} href={node.href} title={node.title} onClick={webClick(node.href)}><Inline nodes={node.children} interactive={false} standalone={standalone} /></ExternalLink>;
+      }
       case "file": {
+        const image = interactive ? chatImages?.render({ src: node.path, interactive }) : null;
+        if (image != null) return <Fragment key={key}>{image}</Fragment>;
         const label = <Inline nodes={node.children} interactive={false} />;
         return open !== null
           ? <FilePathLink key={key} path={node.path} code={false} open={open} chipRoot={chipRoot} label={label} />
