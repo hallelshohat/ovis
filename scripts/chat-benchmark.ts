@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium, type Page } from "playwright-core";
+import { z } from "zod";
 import { chromePath } from "./chrome-path.ts";
 
 const out = await mkdtemp(join(tmpdir(), "ovis-chat-benchmark-"));
@@ -31,6 +32,10 @@ try {
         const page = await browser.newPage({ viewport, reducedMotion: "no-preference" });
         try { await measure({ page, viewport, url: server.url.toString() }); }
         finally { await page.close(); }
+        const phone = viewport.width < 500;
+        const composer = await browser.newPage({ viewport, isMobile: phone, hasTouch: phone });
+        try { await checkComposer({ page: composer, url: server.url, phone }); }
+        finally { await composer.close(); }
       }
     } finally { await browser.close(); }
   } finally { server.stop(true); }
@@ -165,6 +170,68 @@ async function checkVirtualDisclosures(page: Page): Promise<void> {
   await content.waitFor({ state: "hidden" });
   const gap = await scroll.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop);
   assert.ok(gap <= 2, `collapse left the reader ${gap}px from the end`);
+}
+
+async function checkComposer({ page, url, phone }: { page: Page; url: URL; phone: boolean }): Promise<void> {
+  const upload = z.object({ pane_id: z.string(), name: z.string(), content_type: z.string(), data_base64: z.string().min(1) });
+  const requests: z.infer<typeof upload>[] = [];
+  const imagePath = "/fixture/With Space/.ovis/paste-20261130-120000-12345678.png";
+  const filePath = "/fixture/With Space/.ovis/notes-20261130-120001-12345678.txt";
+  await page.route("**/api/pane/image", async (route) => {
+    const request = upload.parse(route.request().postDataJSON());
+    requests.push(request);
+    await route.fulfill({ json: { ok: true, path: request.content_type === "image/png" ? imagePath : filePath } });
+  });
+  await page.addInitScript(() => {
+    localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", theme: "dark", showQuickReplies: true, quickReplies: ["Check the build"] }));
+  });
+  await page.goto(url.href);
+  const box = page.getByRole("textbox", { name: "Message Codex…" });
+  await box.fill("Look at these attachments");
+  const screenshot = await page.getByRole("heading", { name: "Fix stale session links" }).screenshot();
+  if (phone) {
+    const chosen = page.waitForEvent("filechooser");
+    await page.getByRole("button", { name: "Attach files" }).tap();
+    await (await chosen).setFiles([
+      { name: "image.png", mimeType: "image/png", buffer: screenshot },
+      { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("some notes") },
+    ]);
+  } else {
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: url.origin });
+    await box.evaluate(async (element, base64) => {
+      element.focus();
+      const image = new Blob([Uint8Array.from(atob(base64), (char) => char.charCodeAt(0))], { type: "image/png" });
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": image })]);
+    }, screenshot.toString("base64"));
+    await page.keyboard.press(process.platform === "darwin" ? "Meta+v" : "Control+v");
+    await box.evaluate((element) => {
+      const data = new DataTransfer();
+      data.items.add(new File(["some notes"], "notes.txt", { type: "text/plain" }));
+      data.items.add(new File(["discard"], "discard.txt", { type: "text/plain" }));
+      element.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: data }));
+    });
+    await page.getByRole("button", { name: "Remove discard.txt", exact: true }).click();
+  }
+  const attachments = page.getByRole("group", { name: "Attached files" });
+  const preview = attachments.getByRole("img");
+  await preview.waitFor();
+  await page.waitForFunction(() => document.querySelector<HTMLImageElement>(".next-chat-attachment img")?.naturalWidth);
+  await attachments.getByRole("button", { name: "Remove notes.txt", exact: true }).waitFor();
+  await page.getByRole("group", { name: "Quick replies" }).getByRole("button", { name: "Check the build", exact: true }).click();
+  await page.locator("[data-chat-row]").getByText("Check the build", { exact: true }).waitFor();
+  assert.equal(await box.inputValue(), "Look at these attachments");
+  assert.equal(requests.length, 0, "staging files or sending a quick reply must not upload them");
+  const evidence = process.env["CHAT_EVIDENCE_DIR"];
+  if (evidence) await page.screenshot({ path: join(evidence, phone ? "chat-composer-phone.png" : "chat-composer-desktop.png") });
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  const text = `@${imagePath} @${filePath} Look at these attachments`;
+  await page.locator(".next-chat-pending").getByText(text, { exact: true }).waitFor();
+  await attachments.waitFor({ state: "detached" });
+  assert.deepEqual(requests.map(({ pane_id, content_type }) => ({ pane_id, content_type })), [
+    { pane_id: "one", content_type: "image/png" },
+    { pane_id: "one", content_type: "text/plain" },
+  ]);
+  console.log(`PASS ${phone ? "phone picker" : "desktop screenshot paste and mixed drop"}, guarded send and quick replies`);
 }
 
 async function visibleChat(page: Page): Promise<number> {

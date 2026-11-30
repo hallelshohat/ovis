@@ -57,12 +57,14 @@ import { composerStrip } from "../lib/composerStrip.ts";
 import { composerLabelDraw } from "../lib/composerLabelFit.ts";
 import { composerFull, formatChars, pasteOverflow } from "../lib/composerLength.ts";
 import { normalizeComposerImageFile } from "../lib/composerImageMime.ts";
+import { MAX_COMPOSER_ATTACHMENTS } from "../../shared/attachments.ts";
 import { paneStatus } from "../lib/status.ts";
 import { modelLabel } from "../lib/modelName.ts";
 import { useFacesArrived } from "../lib/fontFaces.ts";
 import { activeTrigger, applyCompletion, type ActiveTrigger } from "../lib/mentions.ts";
 import { resolveComposerMenuActiveItemId } from "../lib/composerMenuHighlight.ts";
-import { enterSendsOn, quickReplyButtons, useSettings } from "../lib/settings.ts";
+import { enterSendsOn, useSettings } from "../lib/settings.ts";
+import { QuickReplies } from "./QuickReplies.tsx";
 import { composerUsage, formatPercent, formatResetIn, HIGH_PERCENT, isCurrent, meterPercent, meterText, planForPane, recordedNote, statusWindows, usageName, useUsage, windowLabel } from "../lib/usage.ts";
 import { AgentMark } from "./AgentMark.tsx";
 import { Artifacts } from "./Artifacts.tsx";
@@ -134,8 +136,6 @@ export interface ComposerProps {
 }
 
 const UPLOADS_AT_ONCE = 3;
-/** files one paste, pick or drop takes; the rest are left out with a note */
-const ATTACH_LIMIT = 100;
 /**
  * Any file can be attached (an icon, a PDF, a log): the server stores it beside the pane
  * and the message mentions its path. These image types also get a thumbnail.
@@ -326,9 +326,6 @@ export function Composer({
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [dragging, setDragging] = useState(false);
   const [note, setNote] = useState<string | DraftRefusal | UploadFailure | null>(null);
-  // shown only when chosen in Settings → Quick replies: a button beside the box was one more thing to read
-  const quickOpen = settings.showQuickReplies;
-  const quickReplies = quickReplyButtons(settings);
   /** the box's width: its text rewraps when the lane does (Settings → Chat width, a resized pane), and the automatic height with it */
   const [boxWidth, setBoxWidth] = useState(0);
 
@@ -787,7 +784,7 @@ export function Composer({
 
   const uploadImages = useCallback(
     (incoming: readonly File[]) => {
-      const images = incoming.slice(0, ATTACH_LIMIT);
+      const images = incoming.slice(0, MAX_COMPOSER_ATTACHMENTS);
       if (images.length === 0) return;
 
       // the files left out of this pick: told now, and again beside an upload error of this batch
@@ -1269,22 +1266,7 @@ export function Composer({
         </div>
       )}
 
-      {quickOpen && quickReplies.length > 0 && (
-        <div className="composer-quick" role="group" aria-label={t("Quick replies")}>
-          {quickReplies.map((reply, index) => (
-            <button
-              key={`${index}:${reply}`}
-              type="button"
-              className="composer-quick-reply"
-              title={t("Send “{reply}”", { reply })}
-              disabled={viewOnly || !connected || sending}
-              onClick={() => sendQuick(reply)}
-            >
-              {reply}
-            </button>
-          ))}
-        </div>
-      )}
+      <QuickReplies disabled={viewOnly || !connected || sending} onSend={sendQuick} />
 
       <ReplyCommentsChip comments={comments} storageKey={commentsKey} waiting={commentsHeld} />
 
