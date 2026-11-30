@@ -21,7 +21,7 @@ export type ChatSpaceResolution = ChatSpaceHeader & (
 
 export const CHAT_TAIL_PROMPTS = 6;
 export const CHAT_PAGE_PROMPTS = 12;
-export type ChatPage = Pick<ConversationResponse, "source" | "turns" | "cursor" | "history_id" | "metadata">;
+export type ChatPage = Pick<ConversationResponse, "source" | "turns" | "cursor" | "history_id" | "metadata"> & { fallback?: true };
 
 export type ChatStreamEvent =
   | { kind: "binding"; space: ChatSpaceResolution }

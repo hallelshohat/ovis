@@ -4,7 +4,8 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "./index.ts";
-import { herdrRpc, paneRead, workspaceClose, workspaceCreate } from "./herdr/client.ts";
+import { herdrRpc, paneRead, sessionSnapshot, workspaceClose, workspaceCreate } from "./herdr/client.ts";
+import { readChatPage, resolveLiveChat } from "./chat-space.ts";
 import type { ConversationResponse } from "../shared/protocol.ts";
 import rolloutHeaders from "./fixtures/codex-rollout-headers.json";
 
@@ -136,6 +137,65 @@ afterAll(async () => {
   for (const id of workspaces) await workspaceClose(id);
   rmSync(root, { recursive: true, force: true });
 });
+
+it("recovers a board space with a stale session ID and several worktree rollouts", async () => {
+  const worktree = join(root, "board-worktree");
+  mkdirSync(worktree);
+  const opened = workspaces.length;
+  const previousBoard = process.env["HERDR_PROJECTS_BIN"];
+  try {
+    const paneId = await pane("board-fallback", join(root, "bin", "codex"), worktree);
+    const targetPane = (await sessionSnapshot()).panes.find((entry) => entry.pane_id === paneId);
+    if (!targetPane) throw new Error("Missing board pane");
+    const board = join(worktree, "board");
+    writeFileSync(board, `#!/bin/sh\ncat '${join(worktree, "board.json")}'\n`, { mode: 0o755 });
+    writeFileSync(join(worktree, "board.json"), JSON.stringify({ tasks: [{
+      id: "repo/82", worktree, session: threads.resumed,
+      link: { workspace: targetPane.workspace_id, pane: paneId, terminal: targetPane.terminal_id },
+    }] }));
+    process.env["HERDR_PROJECTS_BIN"] = board;
+    const entries = [
+      { text: "Earlier interactive conversation", updated: 1 },
+      { text: "Current worktree conversation", updated: 2 },
+      { text: "Exec run", updated: 3, source: "exec" },
+      { text: "Subagent run", updated: 4, source: '{"subagent":"review"}' },
+      { text: "Archived conversation", updated: 5, archived: 1 },
+      { text: "Rollout from another worktree", updated: 6, headerCwd: root },
+      { text: "Rollout outside the store", updated: 7, outside: true },
+      { text: "Missing rollout", updated: 8, missing: true },
+    ];
+    using db = new Database(join(codexHome, "state_5.sqlite"));
+    const insert = db.query("INSERT INTO threads VALUES (?, ?, ?, ?, NULL, 1, ?, ?, NULL)");
+    for (const entry of entries) {
+      const id = `01a0c7a1-56d9-7e20-9f08-f7a2d973bf0${entry.updated}`;
+      const path = join(entry.outside ? worktree : join(codexHome, "sessions"), `rollout-2026-09-24T00-00-00-${id}.jsonl`);
+      if (!entry.missing) writeFileSync(path, [
+        { type: "session_meta", payload: { id, cwd: entry.headerCwd ?? worktree } },
+        { type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: "Open a conversation." }] } },
+        { type: "response_item", payload: { type: "message", role: "assistant", phase: "final_answer", content: [{ type: "output_text", text: entry.text }] } },
+      ].map((record) => JSON.stringify(record)).join("\n") + "\n");
+      insert.run(id, path, worktree, entry.archived ?? 0, entry.updated, entry.source ?? "cli");
+    }
+    await reportThread(paneId, threads.resumed);
+    const target = { workspaceId: targetPane.workspace_id };
+    const snapshot = () => sessionSnapshot();
+    const space = await resolveLiveChat({ target, snapshot });
+    if (space.status !== "bound") throw new Error(`Unexpected space status ${space.status}`);
+    const request = { paneId, binding: space.binding, stores: { codexHome }, snapshot };
+    expect(await readChatPage(request)).toEqual({ kind: "pending" });
+    expect(await readChatPage({ ...request, allowFallback: true })).toMatchObject({
+      kind: "page", page: { fallback: true, source: "codex-transcript", turns: [
+        { role: "user" }, { role: "assistant", parts: [{ text: "Current worktree conversation" }] },
+      ] },
+    });
+    await pane("board-peer", join(root, "bin", "codex"), worktree);
+    expect(await readChatPage({ ...request, allowFallback: true })).toEqual({ kind: "unavailable" });
+  } finally {
+    if (previousBoard === undefined) delete process.env["HERDR_PROJECTS_BIN"];
+    else process.env["HERDR_PROJECTS_BIN"] = previousBoard;
+    for (const workspace of workspaces.splice(opened)) await workspaceClose(workspace);
+  }
+}, 12_000);
 
 it.each([false, true])("reads a resumed rollout by its interactive header (answer visible: %s) (#4691)", async (visible) => {
   const cwd = join(root, `classifier-${visible}`);

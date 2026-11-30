@@ -41,7 +41,7 @@ import type { ConversationMetadata, ConversationTurn, HerdrPane, SessionSnapshot
 import { herdrRpc, herdrSocketPath, paneProcessInfo, paneRead, paneScrollInfo, sessionSnapshot, type ProcessInfo } from "./herdr/client.ts";
 import { resolveAgent } from "./pane-context.ts";
 import { servedStatus } from "./approvals/codex.ts";
-import { codexFreshSession, codexHistorySegments, createCodexTranscriptParser, type CodexInputState, type HistorySegment, codexOutputText, codexTranscriptPath, defaultCodexHome, forgetAllCodexState, forgetCodexStateFor, paneCodexHomePlaced, paneCodexProcess, parseCodexTranscript, readRange, rolloutThread } from "./codex.ts";
+import { boardCodexCandidate, codexFreshSession, codexHistorySegments, codexPeersIn, createCodexTranscriptParser, type CodexInputState, type HistorySegment, codexOutputText, codexTranscriptPath, defaultCodexHome, forgetAllCodexState, forgetCodexStateFor, paneCodexHomePlaced, paneCodexProcess, parseCodexTranscript, readRange, rolloutThread, sameDirectory } from "./codex.ts";
 import { codexNativeItem } from "./codex-items.ts";
 import { awaited, CODEX_IMAGE_REF, CODEX_TOOL_IMAGE_REF, codexOutputPicture, codexTranscriptImage, DataUrlPictureScan, finish, finishAsync, forgetOmpBlobTypes, InlinePictureScan, MAX_IMAGE_BYTES, ompBlobAnchor, ompBlobDigest, ompBlobPictureSteps, type Steps } from "./codex-images.ts";
 import { type Held, heldOpenPlatform, openHeldDirectory } from "./held-open.ts";
@@ -2230,6 +2230,30 @@ const CODEX_SESSION_UNVERIFIED = "Ovis could not verify which Codex session this
 export async function paneConversation(...args: Parameters<typeof readPaneConversation>): Promise<RecognizedConversation> {
   const conversation = await readPaneConversation(...args);
   return conversation.source === "acp" ? conversation : { ...conversation, turns: withHcNotes(conversation.turns) };
+}
+
+export async function readBoardCodexConversation({ paneId, terminalId, worktree, codexHome, page }: {
+  paneId: string; terminalId: string; worktree: string; codexHome?: string; page: ConversationPage;
+}): Promise<RecognizedConversation> {
+  const socket = herdrSocketPath();
+  const live = () => herdrSocketPath() === socket;
+  const candidate = await resolve();
+  if (!candidate) throw new ConversationUnavailable("no_session_path");
+  const { home, path, processes } = candidate;
+  const settled = await readSettled({ path, checkWindow: false, live }, () => transcriptPage("codex-transcript", path, page, home));
+  const fresh = settled && await resolve();
+  if (!settled || !fresh || fresh.path !== path || fresh.home !== home || fresh.processes !== processes || !live()) {
+    throw new ConversationUnavailable("no_session_path");
+  }
+  return { ...settled.value, turns: withHcNotes(settled.value.turns) };
+
+  async function resolve() {
+    const { panes } = await sessionSnapshot(socket);
+    const pane = panes.find((entry) => entry.pane_id === paneId && entry.terminal_id === terminalId);
+    if (!pane?.cwd || resolveAgent(pane).agent !== "codex" || !sameDirectory(pane.cwd, worktree)) return null;
+    if (codexPeersIn(panes, paneId, worktree).length > 0) return null;
+    return boardCodexCandidate({ paneId, cwd: pane.cwd, configured: codexHome });
+  }
 }
 
 async function readPaneConversation(paneId: string, codexHome?: string, page: ConversationPage = {}, devinDbPath?: string, opencodeDb?: string, hermesHome?: string, grokHome?: string, museData?: string): Promise<RecognizedConversation> {

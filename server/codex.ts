@@ -834,6 +834,42 @@ export function codexRolloutPath(path: string, codexHome: string): string | null
   }
 }
 
+export async function boardCodexCandidate({ paneId, cwd, configured }: {
+  paneId: string; cwd: string; configured?: string;
+}): Promise<{ home: string; path: string; processes: string } | null> {
+  const { list, key } = await codexProcessesOf(paneId);
+  const first = list[0];
+  if (!first || key.startsWith("kiro:") || list.some(({ argv = [] }) => execRun(argv) || argv.some((arg) => arg === "--remote" || arg.startsWith("--remote=")))) return null;
+  const home = configured ?? (await processCodexHome(first.pid, first.argv)) ?? defaultCodexHome();
+  const path = latestBoardCodexRollout({ cwd, home });
+  return path === null ? null : { home, path, processes: JSON.stringify(list.map(({ pid, argv }) => [pid, processStartedAt(pid), argv])) };
+}
+
+export function latestBoardCodexRollout({ cwd, home }: { cwd: string; home: string }): string | null {
+  try {
+    const { db, settled } = openCodexStore(home);
+    try {
+      for (const { id, rollout_path } of worktreeRollouts({ db, cwd })) {
+        const path = codexRolloutPath(rollout_path, home);
+        if (path === null || rolloutThread(path) !== id.toLowerCase()) continue;
+        const recorded = rolloutHeader(path)?.cwd;
+        if (typeof recorded !== "string" || !sameDirectory(recorded, cwd)) continue;
+        settled();
+        return path;
+      }
+      return null;
+    } finally { db.close(); }
+  } catch { return null; }
+}
+
+function worktreeRollouts({ db, cwd }: { db: Database; cwd: string }): { id: string; rollout_path: string }[] {
+  const { where, params } = storedCwdCondition(cwd);
+  return db.query<{ id: string; rollout_path: string }, string[]>(
+    `SELECT id, rollout_path FROM threads WHERE ${where} AND archived = 0 AND agent_role IS NULL${interactive(db)}
+     ORDER BY updated_at DESC, created_at DESC, id DESC LIMIT 33`,
+  ).all(...params);
+}
+
 export function readRange(path: string, start: number, end: number): string {
   // refused where a read bound the path to another file (openBound)
   const fd = openBound(path);
@@ -3811,11 +3847,7 @@ export async function codexTranscriptPath(paneId: string, cwd: string, home = de
       resumedPath = row ? codexRolloutPath(row.rollout_path, home) : null;
       resumedNewer = newerThreads(db, cwd, since, resumed, paneId, home, firsts);
     }
-    const { where, params } = storedCwdCondition(cwd);
-    const rows = db.query<{ rollout_path: string }, string[]>(
-      // a burst of `codex exec` runs must not push the pane's own thread out of the 32
-      `SELECT rollout_path FROM threads WHERE ${where} AND archived = 0 AND agent_role IS NULL${interactive(db)} ORDER BY updated_at DESC LIMIT 33`,
-    ).all(...params);
+    const rows = worktreeRollouts({ db, cwd });
     const rollouts = rows.slice(0, 32).map((row) => codexRolloutPath(row.rollout_path, home));
     listed = rows.length <= 32 && !rollouts.includes(null);
     folderRollouts = new Set(rollouts.filter((path): path is string => path !== null));

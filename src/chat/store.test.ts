@@ -60,6 +60,27 @@ test.each(["pending", "unavailable"] as const)("shows transcript problem %s with
   }
 });
 
+test("tries again without a saved cursor and clears the provisional state on verification", () => {
+  const attempts: Parameters<ChatTransport["connect"]>[0][] = [];
+  const store = createChatStore({
+    connect: (attempt) => { attempts.push(attempt); return () => {}; },
+    read: async () => ({ reason: "pending" }),
+  });
+  const close = store.open(key);
+  try {
+    attempts[0]?.onEvent({ kind: "binding", space: space("one") });
+    const candidate = page({ text: "latest" });
+    attempts[0]?.onEvent({ kind: "page", page: { ...candidate, fallback: true }, binding: "one", revision: 1 });
+    expect(attempts[0]?.resume).toBeUndefined();
+    store.retry(key);
+    expect(attempts[1]?.resume).toBeUndefined();
+    expect(store.getSnapshot(key)).toMatchObject({ status: "ready", fallback: true, online: false });
+    attempts[1]?.onEvent({ kind: "binding", space: space("one") });
+    attempts[1]?.onEvent({ kind: "page", page: candidate, binding: "one", revision: 1 });
+    expect(store.getSnapshot(key)).toMatchObject({ status: "ready", fallback: undefined, online: true });
+  } finally { close(); }
+});
+
 test("resumes after a disconnect without losing rows or accepting retired frames", () => {
   jest.useFakeTimers();
   const attempts: Parameters<ChatTransport["connect"]>[0][] = [];

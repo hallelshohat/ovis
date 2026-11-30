@@ -35,7 +35,8 @@ export function ChatSurface({ machineId, workspaceId, paneId, title, checkoutRoo
   const showSearch = (shown: boolean) => setSearch({ request: searchRequest, shown });
   const composerScope = JSON.stringify(key);
   const guard = bound && { workspaceId, paneId, binding: bound.binding };
-  const canAct = enabled && snapshot.online && inputAvailable && !readOnly && !!actions;
+  const conversationReadOnly = readOnly || snapshot.fallback === true;
+  const canAct = enabled && snapshot.online && inputAvailable && !conversationReadOnly && !!actions;
 
   return <section className="next-chat" data-chat-workspace={workspaceId} data-chat-status={snapshot.status} data-chat-pane={currentPane} data-chat-source={snapshot.source} aria-label={t("Chat")}>
     <header className="next-chat-header">
@@ -44,11 +45,11 @@ export function ChatSurface({ machineId, workspaceId, paneId, title, checkoutRoo
         {details.length > 0 && <p>{details.join(" · ")}</p>}
       </div>
       <div className="next-chat-header-actions">
-        {snapshot.online && <span className="next-chat-live"><Radio aria-hidden="true" />{t("Live")}</span>}
+        {snapshot.online && !snapshot.fallback && <span className="next-chat-live"><Radio aria-hidden="true" />{t("Live")}</span>}
         {snapshot.reconnecting && <span className="next-chat-reconnecting" role="status">{t("Reconnecting…")}</span>}
         {enabled && snapshot.online && bound && bound.paneId === paneId && <BackgroundTasks key={bound.binding}
           paneId={bound.paneId} count={backgroundTasks} placement="chat-header" />}
-        {bound && <button type="button" className="next-chat-search-toggle" aria-label={t("Search conversation")}
+        {bound && !snapshot.fallback && <button type="button" className="next-chat-search-toggle" aria-label={t("Search conversation")}
           aria-expanded={search.shown} onClick={() => showSearch(!search.shown)}><Search aria-hidden="true" /></button>}
       </div>
     </header>
@@ -57,7 +58,7 @@ export function ChatSurface({ machineId, workspaceId, paneId, title, checkoutRoo
       {snapshot.status !== "opening" && <button type="button" onClick={() => store.retry(key)}>{t("Try again")}</button>}
     </div>}
     <div className="next-chat-body" key={snapshot.historyId ?? workspaceId}>
-      {search.shown && bound && <HistorySearch key={bound.binding} paneId={bound.paneId} machineId={machineId}
+      {search.shown && bound && !snapshot.fallback && <HistorySearch key={bound.binding} paneId={bound.paneId} machineId={machineId}
         historyId={snapshot.historyId} close={() => showSearch(false)} />}
       {snapshot.rows.length ? <Transcript snapshot={snapshot} agent={agent} resource={resource} checkoutRoot={checkoutRoot} loadOlder={loadOlder} /> :
         <div className="next-chat-empty"><span className="next-chat-avatar"><MessageSquare aria-hidden="true" /></span>
@@ -70,9 +71,9 @@ export function ChatSurface({ machineId, workspaceId, paneId, title, checkoutRoo
         </div>}
     </div>
     <div className="next-chat-input">
-      {bound?.blocked && enabled && <ChatPrompt key={bound.binding} machineId={machineId} paneId={bound.paneId} readOnly={readOnly || !snapshot.online} />}
+      {bound?.blocked && enabled && <ChatPrompt key={bound.binding} machineId={machineId} paneId={bound.paneId} readOnly={conversationReadOnly || !snapshot.online} />}
       <Composer key={composerScope} scope={composerScope} guard={guard} machineId={machineId} paneId={currentPane} agent={agent} rows={snapshot.rows}
-      working={bound?.working ?? false} canSend={canAct && !bound?.blocked} canDiscard={canAct} readOnly={readOnly}
+      working={bound?.working ?? false} canSend={canAct && !bound?.blocked} canDiscard={canAct} readOnly={conversationReadOnly}
       actions={actions} />
     </div>
   </section>;
@@ -82,7 +83,8 @@ function messageFor({ snapshot, t }: { snapshot: ChatSnapshot; t: ReturnType<typ
   if (snapshot.reconnecting) return null;
   const status = snapshot.space?.status;
   return match(snapshot.status)
-    .with("ready", "empty", () => null)
+    .with("ready", () => snapshot.fallback ? t("Showing the latest worktree conversation. The live session could not be verified.") : null)
+    .with("empty", () => null)
     .with("opening", () => snapshot.problem === "pending" ? t("The agent session is changing…") : t("Opening conversation…"))
     .with("unavailable", () => {
       if (status === "link_changed") return t("The board’s agent link changed.");
