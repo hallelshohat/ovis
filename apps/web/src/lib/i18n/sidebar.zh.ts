@@ -25,7 +25,6 @@ export const SIDEBAR_ZH: Record<string, string> = {
   "Agent waiting on background work": "Agent 正在等待后台工作",
   "Has a question": "有问题",
   "Needs sign-in": "需要登录",
-  "Progress {percent}%": "进度 {percent}%",
   "Agents in {name}": "{name} 中的代理",
   "Panes in {name}": "{name} 中的窗格",
   "Started by {name}": "由 {name} 启动",

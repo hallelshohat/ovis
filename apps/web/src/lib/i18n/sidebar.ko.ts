@@ -25,7 +25,6 @@ export const SIDEBAR_KO: Record<string, string> = {
   "Agent waiting on background work": "에이전트가 백그라운드 작업을 기다리는 중",
   "Has a question": "질문 있음",
   "Needs sign-in": "로그인 필요",
-  "Progress {percent}%": "진행률 {percent}%",
   "Agents in {name}": "{name}의 에이전트",
   "Panes in {name}": "{name}의 패널",
   "Started by {name}": "{name}이(가) 시작함",

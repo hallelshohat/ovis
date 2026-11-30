@@ -205,7 +205,10 @@ function RosterActivity({ listed, shown, selectedMachineId, selectedPaneId, pres
   </SessionSummaryContext.Provider></SidebarActivityProvider>;
 }
 
+const MissionControl = lazy(() => import("./components/MissionControl.tsx"));
+
 export function App() {
+  const [missionMachineId, setMissionMachineId] = useState<string | null>(null);
   const t = useT();
   const apple = /Mac|iPhone|iPad/.test(navigator.platform);
   const { settings, resolvedTheme, resolvedEntry, resolvedLanguage, update: updateSettings } = useSettings();
