@@ -50,7 +50,7 @@ async function measure({ page, viewport, url }: { page: Page; viewport: { width:
   const evidence = process.env["CHAT_EVIDENCE_DIR"];
   if (evidence) {
     await mkdir(evidence, { recursive: true });
-    await page.locator(".next-chat-activity-summary").filter({ hasText: "5 steps" }).click();
+    await page.locator(".next-chat-activity-summary").filter({ hasText: "The board had already switched panes" }).click();
     const diff = page.locator(".next-chat-tool-summary").filter({ hasText: "server/chat-space.ts" });
     await diff.click();
     await page.locator(".next-chat-diff").waitFor();
@@ -114,9 +114,13 @@ async function measure({ page, viewport, url }: { page: Page; viewport: { width:
 
 async function checkFinishedSteps(page: Page): Promise<void> {
   const groups = page.locator(".next-chat-activity-summary");
-  const group = groups.filter({ hasText: "5 steps" });
+  const group = groups.filter({ hasText: "The board had already switched panes" });
   await group.waitFor({ timeout: 3_000 });
-  assert.match(await group.innerText(), /5 steps.*2s.*Failed/s);
+  assert.match(await group.innerText(), /The board had already.*4 steps.*2s.*Failed/s);
+  const next = groups.filter({ hasText: "Checking the active link again." });
+  await next.waitFor();
+  assert.match(await next.innerText(), /Checking the active link again.*1 step/s);
+  assert.equal(await next.getAttribute("aria-expanded"), "false");
   assert.equal(await group.getAttribute("aria-expanded"), "false");
   const summaries = page.locator(".next-chat-tool-summary");
   assert.equal(await summaries.filter({ hasText: "bun test server/chat-space.test.ts" }).count(), 0);
@@ -127,7 +131,7 @@ async function checkFinishedSteps(page: Page): Promise<void> {
   assert.equal(await failed.getAttribute("aria-expanded"), "false");
   assert.equal(await page.getByText("Assertion failed", { exact: true }).count(), 0);
   assert.equal(await summaries.filter({ hasText: "Thinking" }).getAttribute("aria-expanded"), "false");
-  await page.getByText(/The board had already switched panes/).filter({ visible: true }).last().waitFor();
+  await page.locator(".next-chat-activity-update").getByText(/The board had already switched panes/).waitFor();
   assert.equal(await summaries.filter({ hasText: "the old session" }).count(), 1, "the narrative preview belongs only to the group");
   assert.equal(await summaries.filter({ hasText: "Interrupted command" }).getAttribute("aria-expanded"), "false");
   await page.getByText("Also cover a Codex restart in the same pane.", { exact: true }).waitFor();
@@ -136,34 +140,36 @@ async function checkFinishedSteps(page: Page): Promise<void> {
 }
 
 async function checkLiveSteps(page: Page): Promise<void> {
-  const group = page.locator(".next-chat-activity-summary");
+  const groups = page.locator(".next-chat-activity-summary");
+  await page.getByRole("button", { name: "Inspect bindings", exact: true }).click();
+  const previous = groups.filter({ hasText: "First, I’ll check the bindings." });
+  await previous.waitFor();
+  assert.equal(await previous.getAttribute("aria-expanded"), "true");
   await page.getByRole("button", { name: "Start check" }).click();
-  const region = page.locator(".next-chat-live-steps[data-open=true]");
-  const liveGroup = group.filter({ hasText: "2 steps" });
-  const live = region.getByRole("button", { name: /Bash.*bun test current.*Running/ });
-  const latest = "The bindings are ready. I’m running the project checks.";
-  await region.getByText(latest).waitFor();
-  assert.equal(await region.getByRole("button").count(), 1);
+  const current = groups.filter({ hasText: "The bindings are ready." });
+  const body = current.locator("xpath=..").locator(":scope > .next-chat-tool-content");
+  const live = body.getByRole("button", { name: /Bash.*bun test current.*Running/ });
+  await live.waitFor();
+  assert.equal(await previous.getAttribute("aria-expanded"), "false");
+  assert.equal(await current.getAttribute("aria-expanded"), "true");
   assert.equal(await live.getAttribute("aria-expanded"), "true");
-  assert.equal(await page.getByText("First, I’ll check the bindings.", { exact: true }).count(), 0);
-  const row = await liveGroup.locator("xpath=ancestor::article").getAttribute("data-chat-row");
+  assert.match(await current.innerText(), /1 step/);
+  const row = await current.locator("xpath=ancestor::article").getAttribute("data-chat-row");
   await live.focus();
   await page.getByRole("button", { name: "Finish check" }).evaluate((button) => {
     if (button instanceof HTMLButtonElement) button.click();
   });
-  const finished = group.filter({ hasText: "3 steps" });
   await page.getByText("The project checks passed.", { exact: true }).waitFor();
   await page.getByText("Checking the selected space", { exact: true }).waitFor({ state: "detached" });
-  assert.equal(await finished.locator("xpath=ancestor::article").getAttribute("data-chat-row"), row);
-  assert.equal(await finished.evaluate((button) => document.activeElement === button), true);
-  assert.match(await finished.innerText(), /The bindings are ready/);
+  assert.equal(await current.locator("xpath=ancestor::article").getAttribute("data-chat-row"), row);
+  assert.equal(await current.evaluate((button) => document.activeElement === button), true);
+  assert.equal(await current.getAttribute("aria-expanded"), "false");
   assert.equal(await page.getByText(/A longer final result/).count(), 0);
 
-  await finished.press("Enter");
-  const body = finished.locator("xpath=..").locator(":scope > .next-chat-tool-content");
-  await body.getByText("First, I’ll check the bindings.", { exact: true }).waitFor();
-  await body.getByText(latest, { exact: true }).waitFor();
-  assert.equal(await body.getByRole("button").count(), 1, "updates expand as prose");
+  await current.press("Enter");
+  await body.getByText("The bindings are ready. I’m running the project checks.", { exact: true }).waitFor();
+  assert.equal(await body.getByRole("button").count(), 1);
+  assert.equal(await body.getByText("First, I’ll check the bindings.", { exact: true }).count(), 0);
   const check = body.getByRole("button", { name: /Bash.*bun test current.*Done/ });
   assert.equal(await check.getAttribute("aria-expanded"), "false");
   await check.press("Enter");
@@ -173,8 +179,9 @@ async function checkLiveSteps(page: Page): Promise<void> {
 
   await page.emulateMedia({ reducedMotion: "reduce" });
   assert.equal(await body.evaluate((element) => getComputedStyle(element).transitionDuration), "0s");
-  await finished.press("Enter");
-  assert.equal(await finished.getAttribute("aria-expanded"), "false");
+  await current.press("Enter");
+  assert.equal(await current.getAttribute("aria-expanded"), "false");
+  await check.waitFor({ state: "detached" });
   await page.emulateMedia({ reducedMotion: "no-preference" });
 }
 
@@ -182,7 +189,7 @@ async function checkVirtualDisclosures(page: Page): Promise<void> {
   const scroll = page.locator(".next-chat-scroll");
   const read = page.locator(".next-chat-tool-summary").filter({ hasText: "server/chat-space.ts" });
   await scroll.evaluate((element) => { element.scrollTop = element.scrollHeight; });
-  await page.locator(".next-chat-activity-summary").filter({ hasText: "5 steps" }).click();
+  await page.locator(".next-chat-activity-summary").filter({ hasText: "The board had already switched panes" }).click();
   await read.click();
   await page.locator(".next-chat-diff").waitFor();
   await scroll.evaluate((element) => { element.scrollTop = element.scrollHeight - element.clientHeight - 10_000; });
