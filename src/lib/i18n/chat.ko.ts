@@ -306,6 +306,7 @@ export const CHAT_KO: Record<string, string> = {
   "Sent": "보냈습니다",
   "Show full output": "전체 출력 보기",
   "Steered the current turn": "현재 응답에 메시지를 추가했습니다",
+  "Showing the latest worktree conversation. The live session could not be verified.": "이 작업 트리의 최신 대화를 표시합니다. 현재 세션을 확인하지 못했습니다.",
   "The agent session is changing.": "에이전트 세션이 바뀌고 있습니다.",
   "The agent session is changing…": "에이전트 세션이 바뀌는 중…",
   "The board link could not be read.": "보드의 연결 정보를 읽을 수 없습니다.",
