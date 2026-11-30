@@ -7,6 +7,7 @@ import { taskNotification, type SubagentDetail } from "./claude-subagents.ts";
 import { trimOutput } from "./tool-output.ts";
 import { base64Size, inlineImageType, MAX_IMAGE_BYTES } from "./codex-images.ts";
 import { POLL_TOOL, REPL_TOOL, replDeliveries, replDispatched, replOutput, virtualCallOutput, type ReplOutput } from "./claude-code-mode.ts";
+import { transcriptDurationMs } from "./conversation-shared.ts";
 
 /**
  * Claude Code's mark of a stop (Esc), which it records in the person's seat: "for tool use" after the call it refused,
@@ -538,6 +539,7 @@ interface ClaudeTranscriptOptions {
 interface ClaudeParseState {
   turns: ConversationTurn[];
   pending: Map<string, Extract<ConversationPart, { kind: "tool" }>>;
+  toolStarts: Map<Extract<ConversationPart, { kind: "tool" }>, number>;
   /** Every tool part by its tool_use id: a host tool result answers its call after Claude Code's own result did. */
   calls: Map<string, Extract<ConversationPart, { kind: "tool" }>>;
   atWork: boolean;
@@ -561,7 +563,7 @@ function fillCard(card: OmoTaskResult, report: string): void {
 
 function claudeParseState(options: ClaudeTranscriptOptions): ClaudeParseState {
   return {
-    turns: [], pending: new Map(), calls: new Map(), atWork: false, completed: false,
+    turns: [], pending: new Map(), calls: new Map(), toolStarts: new Map(), atWork: false, completed: false,
     noticed: options.noticed ?? new Set(), lastPrompt: null, peersSeen: new Set(), handbacks: new Map(),
     codeMode: false, scripts: new Map(), polls: new Map(),
   };
@@ -582,7 +584,7 @@ export function createClaudeTranscriptParser(options: ClaudeTranscriptOptions = 
 }
 
 function claudeTranscriptParser(options: ClaudeTranscriptOptions, state: ClaudeParseState): TranscriptParser {
-  const { turns, pending, calls, noticed, peersSeen, handbacks, scripts, polls } = state;
+  const { turns, pending, calls, toolStarts, noticed, peersSeen, handbacks, scripts, polls } = state;
   /** A script's output, into the REPL row that started it; late output under its number is added after it. */
   const deliver = (output: ReplOutput): void => {
     const script = scripts.get(output.eval);
@@ -598,6 +600,12 @@ function claudeTranscriptParser(options: ClaudeTranscriptOptions, state: ClaudeP
     if (output.error) part.error = true;
     part.state = part.error === true ? "error" : "ok";
   };
+  const finishTiming = ({ tool, timestamp }: { tool: Extract<ConversationPart, { kind: "tool" }>; timestamp?: string }): void => {
+    const duration = transcriptDurationMs({ startMs: toolStarts.get(tool), endMs: Date.parse(timestamp ?? "") });
+    toolStarts.delete(tool);
+    if (duration !== undefined) tool.duration_ms = duration;
+  };
+  /** Where a notice goes: before the turn at work it was written in, else at the end. */
   const noticeAt = (): number => state.atWork && turns.at(-1)?.role === "assistant" ? turns.length - 1 : turns.length;
   /** a stop ends the turn it cut short and stands as one notice where it was */
   const stopped = (ts: string | null): void => {
@@ -693,7 +701,7 @@ function claudeTranscriptParser(options: ClaudeTranscriptOptions, state: ClaudeP
       return;
     }
     if (entry.isMeta) return;
-    if (isContextClear(entry, "claude-transcript")) { turns.length = 0; pending.clear(); calls.clear(); handbacks.clear(); scripts.clear(); polls.clear(); state.lastPrompt = null; return; }
+    if (isContextClear(entry, "claude-transcript")) { turns.length = 0; pending.clear(); calls.clear(); toolStarts.clear(); handbacks.clear(); scripts.clear(); polls.clear(); state.lastPrompt = null; return; }
     const content = entry.message?.content;
     if (entry.isCompactSummary) {
       const summary = typeof content === "string" ? content
@@ -794,6 +802,7 @@ function claudeTranscriptParser(options: ClaudeTranscriptOptions, state: ClaudeP
         const blocks = content.slice(host.header + 1, host.end);
         delete tool.output_ref; delete tool.output_size; delete tool.error;
         trimOutput(tool, claudeResultText(blocks), host.id);
+        finishTiming({ tool, timestamp: entry.timestamp });
         // senpi sends no failure flag with the result: like an empty result, it reads as done
         tool.state = "ok";
         if (tool.skill) tool.skill.status = "loaded";
@@ -832,6 +841,7 @@ function claudeTranscriptParser(options: ClaudeTranscriptOptions, state: ClaudeP
         pending.delete(result.tool_use_id);
         // senpi took the call to its host: no outcome yet, and its output arrives as a host tool result
         if (isHostHandoff(result)) continue;
+        finishTiming({ tool, timestamp: entry.timestamp });
         const text = claudeResultText(result.content);
         // Code Mode: a Poll result is the scripts' output, drawn in their REPL rows; the Poll row itself only
         // when it brought something else too
@@ -922,6 +932,7 @@ function claudeTranscriptParser(options: ClaudeTranscriptOptions, state: ClaudeP
           // holds something else
           if (b.name === POLL_TOOL && state.codeMode && entry.isVirtual !== true && typeof id === "string" && id.length > 0) polls.set(id, { part, turn });
           else turn.parts.push(part);
+          if (entry.timestamp) toolStarts.set(part, Date.parse(entry.timestamp));
           pending.set(String(id ?? ""), part);
           if (typeof id === "string" && id.length > 0) calls.set(id, part);
         }

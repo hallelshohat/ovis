@@ -350,6 +350,12 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
     codexServed: servedStatus,
     onChange: (paneId, summary) => planChanged(paneId, summary),
     onContext: (paneId, context) => contextChanged(paneId, context),
+    onBackground: (paneId, count) => {
+      if (count > 0 && agentNow.get(paneId) !== "codex") return;
+      const status = completions.current(paneId);
+      if (status !== undefined) broadcastAll(paneStatus(paneId, status, { background_tasks: backgroundOf(paneId) }));
+    },
+    // the window the chat's ring takes for a Claude session (conversation.ts)
     claudeWindow: (path, model) => readStatuslineContext(userHome(), basename(path, ".jsonl"), model, path),
   });
   const stopServed = onServedStatus((paneId) => plans.servedChanged(paneId));
@@ -539,7 +545,9 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
     options.openCodeState?.reconcile(named.panes, promptCheckpoint);
     return named;
   };
-  const backgroundOf = (paneId: string): number => omo.backgroundOf(paneId) || claudeAgents.countOf(paneId) || opencodeAgents.countOf(paneId) || taskAgents.countOf(paneId);
+  const backgroundOf = (paneId: string): number =>
+    omo.backgroundOf(paneId) || claudeAgents.countOf(paneId) || opencodeAgents.countOf(paneId) || taskAgents.countOf(paneId)
+    || (agentNow.get(paneId) === "codex" ? plans.backgroundOf(paneId) : 0);
   /**
    * The snapshot a send is checked against, each status as its agent reported it. A card's wait is not in it: the send
    * reads the screen itself (server/core/pending.ts), and a wait outlives its card by a read or more.

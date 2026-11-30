@@ -3,6 +3,12 @@ import { closeSync, constants, fstatSync, openSync } from "node:fs";
 
 import type { ConversationMetadata, ConversationResponse, ConversationTurn } from "../shared/protocol.ts";
 
+export function transcriptDurationMs({ startMs, endMs }: { startMs?: number; endMs: number }): number | undefined {
+  if (startMs === undefined) return undefined;
+  const elapsed = endMs - startMs;
+  return Number.isFinite(elapsed) && elapsed >= 0 ? elapsed : undefined;
+}
+
 /**
  * A transcript is read a page at a time, the newest page re-read on every append
  * while an agent works: Codex rollouts reach hundreds of MB (a 400MB one took 1.1s

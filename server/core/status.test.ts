@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, jest, setSystemTime, spyOn } from "bun:test";
-import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { HerdrPane } from "../../shared/protocol.ts";
 import * as claudeStore from "../claude-store.ts";
+import * as codex from "../codex.ts";
 import * as conversation from "../conversation.ts";
 import * as herdr from "../herdr/client.ts";
 import * as gjc from "../gjc-status.ts";
@@ -18,6 +19,28 @@ import { connectionData, type Client } from "./connections.ts";
 import { createPendingDelivery } from "./pending.ts";
 import { at, claude, collectorSnapshot, handlers, hub, line, opencode, originalCollector, root, workingClaude } from "./status.fake.ts";
 import { notePaneFolders, otherHostsShare } from "../windows-share.ts";
+
+it("publishes Codex background counts without changing the pane's turn or sending alerts", async () => {
+  const h = hub();
+  const pane: HerdrPane = { ...claude, agent: "codex", agent_status: "idle", agent_session: null, focused: false, revision: 0, terminal_id: "codex-background" };
+  const path = join(root, "codex-background.jsonl");
+  const [start, answer, completed] = readFileSync(new URL("../fixtures/codex-background/0.166.0-unpolled.jsonl", import.meta.url), "utf8").trimEnd().split("\n");
+  writeFileSync(path, `${start}\n${answer}\n`);
+  const lookup = spyOn(codex, "codexOpenRollout").mockResolvedValue(path);
+  try {
+    h.herdrSays(pane);
+    handlers.onStatus(pane.pane_id, "idle", "codex");
+    await h.status.plans.ensure(pane);
+    const alerts = [...h.alerts];
+    h.status.plans.poll();
+    expect(h.last()).toEqual({ status: "idle", tasks: 1, bg: false });
+    expect((await h.snapshot()).panes[0]?.background_tasks).toBe(1);
+    appendFileSync(path, `${completed}\n`);
+    h.status.plans.poll();
+    expect(h.last()).toEqual({ status: "idle", tasks: 0, bg: false });
+    expect(h.alerts).toEqual(alerts);
+  } finally { lookup.mockRestore(); }
+});
 
 describe.each(["baseline", "gap", "resync", "newer-event"] as const)("native OpenCode ownership reconciliation (%s)", (mode) => {
   it.each([

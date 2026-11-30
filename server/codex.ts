@@ -14,7 +14,7 @@ import { CODEX_TOOL_IMAGE_REF, codexImageParts, codexOutputPictures } from "./co
 import { codexReadCall, codexReadSkills, selectedSkill } from "./skill-activity.ts";
 import { trimOutput } from "./tool-output.ts";
 import type { TranscriptParser } from "./transcript-records.ts";
-import { ConversationReadPending, type FileIdentity, openBound, readBound } from "./conversation-shared.ts";
+import { ConversationReadPending, type FileIdentity, openBound, readBound, transcriptDurationMs } from "./conversation-shared.ts";
 import type { AgentInfo } from "../shared/herdr-api.generated.ts";
 import { agentGet, HerdrError, paneGet, paneProcessInfo, paneRead, sessionSnapshot, type ProcessInfo } from "./herdr/client.ts";
 import { kiroCodexProcess, kiroNested, kiroWrapper } from "./kiro-terminal.ts";
@@ -208,6 +208,7 @@ interface CodexParseState extends CodexInputState {
   skillEvents?: Set<string>;
   activeTurnId?: string;
   nativeItems?: Map<string, ConversationPart>;
+  nativeItemStarts?: Map<string, number>;
   userTurnId?: string;
   nativeCalls?: { at: number; end?: number; part: Extract<ConversationPart, { kind: "tool" }> }[];
 }
@@ -263,6 +264,17 @@ export function createCodexTranscriptParser(state: CodexParseState = { turns: []
           const display = native?.display;
           if (display) {
             const { id, part } = display;
+            const started = typeof payload.started_at_ms === "number" ? payload.started_at_ms : undefined;
+            if (payload.type === "item_started") (state.nativeItemStarts ??= new Map()).set(id, started ?? Date.parse(ts));
+            if (payload.type === "item_completed" && (part.kind === "tool" || part.kind === "thinking")) {
+              if (part.kind === "thinking") part.completed = true;
+              const duration = transcriptDurationMs({
+                startMs: started ?? state.nativeItemStarts?.get(id),
+                endMs: typeof payload.completed_at_ms === "number" ? payload.completed_at_ms : Date.parse(ts),
+              });
+              if (duration !== undefined) part.duration_ms = duration;
+              state.nativeItemStarts?.delete(id);
+            }
             if (part.kind === "tool" && typeof payload.started_at_ms === "number") {
               const started = payload.started_at_ms;
               const wrapper = [...state.nativeCalls ?? []].reverse().find((call) => call.at <= started && (call.end === undefined || started <= call.end));
@@ -277,7 +289,7 @@ export function createCodexTranscriptParser(state: CodexParseState = { turns: []
             else if (!(part.kind === "thinking" && !part.text.trim())) {
               const turn = assistant(ts);
               const duplicate = part.kind === "thinking" ? [...turn.parts].reverse().find((other) => other.kind === "thinking" && !other.native && other.text === part.text) : undefined;
-              if (duplicate?.kind === "thinking") duplicate.native = true;
+              if (duplicate?.kind === "thinking") Object.assign(duplicate, part);
               else turn.parts.push(part);
               (state.nativeItems ??= new Map()).set(id, duplicate ?? part);
             }
@@ -309,6 +321,7 @@ export function createCodexTranscriptParser(state: CodexParseState = { turns: []
           state.startedAt = string(payload.started_at) || ts;
           state.activeTurnId = string(payload.turn_id) || undefined;
           state.nativeItems = new Map();
+          state.nativeItemStarts = new Map();
           state.nativeCalls = [];
         }
         // a turn that failed (a usage limit, a refused request) records why on its end, and nothing else: no answer
@@ -377,7 +390,7 @@ export function createCodexTranscriptParser(state: CodexParseState = { turns: []
         const summary = patch !== null && patchFiles(patch).length > 0 ? patchFiles(patch).join(", ")
           : /^request_user_input/.test(name) && questionTitles(args).length > 0
           ? questionTitles(args).join(" · ")
-          : [args.cmd, args.command, args.file_path, args.path, args.pattern, args.description, args.url].find((v) => typeof v === "string");
+          : [args.cmd, args.command, args.file_path, args.path, args.pattern, args.query, args.description, args.url].find((v) => typeof v === "string");
         const part: Extract<ConversationPart, { kind: "tool" }> = {
           kind: "tool", name, summary: (string(summary) || name).slice(0, 120),
           input: Object.keys(args).length ? JSON.stringify(args, null, 2) : string(raw), output: "",
@@ -392,7 +405,11 @@ export function createCodexTranscriptParser(state: CodexParseState = { turns: []
         const tool = tools.get(string(payload.call_id));
         if (!tool) continue;
         const call = state.nativeCalls?.find((call) => call.part === tool);
-        if (call) call.end = Date.parse(ts);
+        if (call) {
+          call.end = Date.parse(ts);
+          const duration = transcriptDurationMs({ startMs: call.at, endMs: call.end });
+          if (duration !== undefined) tool.duration_ms = duration;
+        }
         const output = contentText(payload.output);
         trimOutput(tool, output, string(payload.call_id));
         if (codexCallFailed(output)) tool.error = true;

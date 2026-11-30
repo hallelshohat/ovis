@@ -21,7 +21,7 @@ export function toolSummary(name: string, input: Record<string, unknown>): strin
     : typeof input["command"] === "string" || typeof input["prompt"] === "string" ? label(input["description"]) : null;
   if (said !== null) return said.slice(0, 120);
   // pi names a file `path` where Claude names it `file_path`, and a notebook `notebook_path`.
-  const first = input["command"] ?? input["file_path"] ?? input["notebook_path"] ?? input["path"] ?? input["pattern"] ?? input["description"] ?? input["url"];
+  const first = input["command"] ?? input["file_path"] ?? input["notebook_path"] ?? input["path"] ?? input["pattern"] ?? input["query"] ?? input["description"] ?? input["url"];
   return typeof first === "string" ? first.slice(0, 120) : name;
 }
 

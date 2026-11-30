@@ -46,6 +46,9 @@ describe("senpi host tool results in a Claude Code transcript", () => {
     const call = tools(parser.snapshot()).find((tool) => tool.call_id === "toolu_012w5d2nn5pdAknCBscThLjd");
     expect(call).toMatchObject({ state: "pending", output: "" });
     expect(call?.error).toBeUndefined();
+    expect(call?.duration_ms).toBeUndefined();
+    const completed = tools(parseClaudeTranscript(recorded)).find((tool) => tool.call_id === call?.call_id);
+    expect(completed?.duration_ms).toBeGreaterThan(0);
   });
 
   describe("read in pages, as the chat reads a file", () => {
