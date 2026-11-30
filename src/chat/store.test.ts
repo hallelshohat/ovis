@@ -1,15 +1,85 @@
-import { expect, test } from "bun:test";
+import { expect, jest, test } from "bun:test";
 import type { ChatPage, ChatSpaceResolution, ChatStreamEvent } from "../../shared/chat.ts";
 import { createChatStore, type ChatKey, type ChatTransport } from "./store.ts";
 
 const key: ChatKey = { workspaceId: "workspace", machineId: "local" };
-const space = (binding: string): ChatSpaceResolution => ({
+const space = (binding: string): Extract<ChatSpaceResolution, { status: "bound" }> => ({
   status: "bound", binding, paneId: "pane", workspaceId: key.workspaceId, agent: "codex",
   title: "Workspace", board: null, progress: null, recentAt: null, working: true,
 });
 const page = ({ text, cursor = "older", history = "history" }: { text: string; cursor?: string | null; history?: string }): ChatPage => ({
   source: "codex-transcript", history_id: history, cursor,
   turns: [{ role: "assistant", parts: [{ kind: "text", text }], ts: "2026-11-29T10:00:00Z" }],
+});
+
+test("resumes after a disconnect without losing rows or accepting retired frames", () => {
+  jest.useFakeTimers();
+  const attempts: Parameters<ChatTransport["connect"]>[0][] = [];
+  const store = createChatStore({
+    connect: (attempt) => { attempts.push(attempt); return () => {}; },
+    read: async () => ({ reason: "pending" }),
+  });
+  const close = store.open(key);
+  try {
+    attempts[0]?.onEvent({ kind: "binding", space: space("one") });
+    attempts[0]?.onEvent({ kind: "page", page: page({ text: "existing" }), binding: "one", revision: 1 });
+    const rows = store.getSnapshot(key).rows;
+    attempts[0]?.onClose("connection");
+    expect(store.getSnapshot(key)).toMatchObject({ online: false, reconnecting: true, rows });
+    jest.advanceTimersByTime(250);
+    expect(attempts[1]?.resume).toEqual({ binding: "one", historyId: "history", cursor: "older" });
+    attempts[0]?.onEvent({ kind: "page", page: page({ text: "retired" }), binding: "one", revision: 2 });
+    expect(store.getSnapshot(key).rows).toBe(rows);
+    attempts[1]?.onEvent({ kind: "binding", space: space("one") });
+    attempts[1]?.onEvent({ kind: "page", page: page({ text: "after reconnect" }), binding: "one", revision: 1 });
+    expect(store.getSnapshot(key)).toMatchObject({ online: true, reconnecting: false, rows: [{ turn: { parts: [{ text: "after reconnect" }] } }] });
+    attempts[1]?.onClose("unsupported");
+    jest.advanceTimersByTime(10_000);
+    expect(attempts).toHaveLength(2);
+  } finally {
+    close();
+    jest.useRealTimers();
+  }
+});
+
+test("resumes a quiet busy chat once until transcript activity or a new turn", () => {
+  jest.useFakeTimers();
+  const attempts: Parameters<ChatTransport["connect"]>[0][] = [];
+  const store = createChatStore({
+    connect: (attempt) => { attempts.push(attempt); return () => {}; },
+    read: async () => ({ reason: "pending" }),
+  });
+  let close: (() => void) | undefined = store.open(key);
+  const sendPage = ({ attempt, revision, text = "latest" }: { attempt: number; revision: number; text?: string }) => attempts[attempt]?.onEvent({
+    kind: "page", page: page({ text }), binding: "one", revision,
+  });
+  try {
+    attempts[0]?.onEvent({ kind: "binding", space: { ...space("one"), working: false } });
+    sendPage({ attempt: 0, revision: 1 });
+    jest.advanceTimersByTime(8_000);
+    attempts[0]?.onEvent({ kind: "binding", space: { ...space("one"), blocked: true } });
+    jest.advanceTimersByTime(8_000);
+    expect(attempts).toHaveLength(1);
+    store.setAgentWorking({ key, working: true });
+    jest.advanceTimersByTime(4_000);
+    expect(store.getSnapshot(key).reconnecting).toBe(true);
+    jest.advanceTimersByTime(250);
+    attempts[1]?.onEvent({ kind: "binding", space: { ...space("one"), working: false } });
+    sendPage({ attempt: 1, revision: 1 });
+    jest.advanceTimersByTime(8_000);
+    expect(attempts).toHaveLength(2);
+    sendPage({ attempt: 1, revision: 2, text: "new agent event" });
+    jest.advanceTimersByTime(4_250);
+    expect(attempts).toHaveLength(3);
+    attempts[2]?.onClose("connection");
+    close();
+    close = undefined;
+    jest.advanceTimersByTime(10_000);
+    expect(attempts).toHaveLength(3);
+  } finally {
+    close?.();
+    jest.useRealTimers();
+  }
 });
 
 test("switching back paints the cache and ignores a late page from a replaced connection", () => {

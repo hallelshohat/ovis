@@ -2,19 +2,76 @@ import { expect, test } from "bun:test";
 import type { ChatPage, ChatSpaceResolution, ChatStreamEvent } from "../shared/chat.ts";
 import { createChatStream } from "./core/chat-stream.ts";
 
+const bound = ({ paneId = "pane", binding = "binding" }: { paneId?: string; binding?: string } = {}): ChatSpaceResolution => ({
+  status: "bound", paneId, workspaceId: "w", title: "Work", agent: "codex", binding, working: true,
+  board: null, progress: null, recentAt: null,
+});
+
+test("watches before reading the initial tail", async () => {
+  const socket = {};
+  const firstRead = Promise.withResolvers<void>();
+  const began = Promise.withResolvers<void>();
+  const reply = Promise.withResolvers<ChatPage>();
+  let invalidate: (() => void) | undefined;
+  let text = "before send";
+  const stream = createChatStream({
+    resolve: async () => bound(),
+    read: async () => {
+      const captured = text;
+      began.resolve();
+      await firstRead.promise;
+      return { kind: "page", version: captured, page: { source: "codex-transcript", history_id: "history",
+        turns: [{ role: "assistant", ts: null, parts: [{ kind: "text", text: captured }] }] } };
+    },
+    watch: (_pane, changed) => { invalidate = changed; return () => {}; },
+    emit: (_socket: object, event) => { if (event.kind === "page" && event.revision === 2) reply.resolve(event.page); },
+  });
+  try {
+    await stream.open({ socket, target: { workspaceId: "w" } });
+    await began.promise;
+    expect(invalidate).toBeDefined();
+    text = "after send";
+    invalidate?.();
+    firstRead.resolve();
+    expect((await reply.promise).turns[0]?.parts).toEqual([{ kind: "text", text: "after send" }]);
+  } finally { stream.close(socket); }
+});
+
+test("follows the transcript while the first page is pending", async () => {
+  const socket = {};
+  const pending = Promise.withResolvers<void>();
+  const ready = Promise.withResolvers<ChatPage>();
+  let invalidate: (() => void) | undefined;
+  let available = false;
+  const page = { source: "codex-transcript", turns: [], history_id: "new rollout" } satisfies ChatPage;
+  const stream = createChatStream({
+    resolve: async () => bound(),
+    read: async () => available ? { kind: "page", page, version: "1" } : { kind: "pending" },
+    watch: (_pane, changed) => { invalidate = changed; return () => {}; },
+    emit: (_socket: object, event) => {
+      if (event.kind === "problem" && event.reason === "pending") pending.resolve();
+      if (event.kind === "page") ready.resolve(event.page);
+    },
+  });
+  try {
+    await stream.open({ socket, target: { workspaceId: "w" } });
+    await pending.promise;
+    expect(invalidate).toBeDefined();
+    available = true;
+    invalidate?.();
+    expect(await ready.promise).toEqual(page);
+  } finally { stream.close(socket); }
+});
+
 test("relink rejects an in-flight page and releases the superseded monitor", async () => {
   const socket = {};
   const changes: ChatStreamEvent[] = [];
   const watched = new Set<string>();
   const firstRead = Promise.withResolvers<{ kind: "page"; page: ChatPage; version: string }>();
   const began = Promise.withResolvers<void>();
-  const bound = (paneId: string): ChatSpaceResolution => ({
-    status: "bound", paneId, workspaceId: "w", title: "Work", agent: "codex", binding: paneId, working: true,
-    board: null, progress: null, recentAt: null,
-  });
   const page = { source: "codex-transcript", turns: [], history_id: "native" } satisfies ChatPage;
   const stream = createChatStream({
-    resolve: async ({ paneId }) => bound(paneId ?? "p1"),
+    resolve: async ({ paneId = "p1" }) => bound({ paneId, binding: paneId }),
     read: async ({ paneId }) => {
       if (paneId === "p1") { began.resolve(); return firstRead.promise; }
       return { kind: "page", page, version: "2" };
@@ -44,8 +101,7 @@ test("streams only the changed suffix and restores an existing history anchor on
   let revision = 0;
   let invalidated: (() => void) | undefined;
   const stream = createChatStream({
-    resolve: async () => ({ status: "bound", paneId: "pane", workspaceId: "w", title: "Work", agent: "codex", binding: "binding",
-      working: true, board: null, progress: null, recentAt: null }),
+    resolve: async () => bound(),
     read: async ({ page }) => {
       if (revision === 0) expect(page?.from).toBe("start");
       const turns: ChatPage["turns"] = [first, { role: "assistant", ts: null, parts: [{ kind: "text", text: String(++revision) }] }];

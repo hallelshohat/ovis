@@ -12,8 +12,8 @@ import { Transcript } from "./Transcript.tsx";
 import { chatStore } from "./runtime.ts";
 import "./Chat.css";
 
-export function ChatSurface({ machineId, workspaceId, paneId, title, enabled, actions, readOnly = false, inputAvailable = true, searchRequest = 0, backgroundTasks = 0, store = chatStore }: ChatKey & {
-  title?: string | null; enabled: boolean; actions?: ChatActions; readOnly?: boolean; inputAvailable?: boolean; searchRequest?: number; backgroundTasks?: number; store?: typeof chatStore;
+export function ChatSurface({ machineId, workspaceId, paneId, title, enabled, actions, readOnly = false, inputAvailable = true, searchRequest = 0, backgroundTasks = 0, agentWorking, store = chatStore }: ChatKey & {
+  title?: string | null; enabled: boolean; actions?: ChatActions; readOnly?: boolean; inputAvailable?: boolean; searchRequest?: number; backgroundTasks?: number; agentWorking?: boolean; store?: typeof chatStore;
 }) {
   const t = useT();
   const key = useMemo(() => ({ machineId, workspaceId, paneId }), [machineId, workspaceId, paneId]);
@@ -21,6 +21,7 @@ export function ChatSurface({ machineId, workspaceId, paneId, title, enabled, ac
   const getSnapshot = useCallback(() => store.getSnapshot(key), [key, store]);
   const snapshot = useSyncExternalStore(subscribe, getSnapshot);
   useEffect(() => enabled ? store.open(key) : undefined, [enabled, key, store]);
+  useEffect(() => { if (enabled) store.setAgentWorking({ key, working: agentWorking }); }, [agentWorking, enabled, key, store]);
   const loadOlder = useCallback(() => { void store.loadOlder(key); }, [key, store]);
   const space = snapshot.space;
   const bound = space?.status === "bound" ? space : undefined;
@@ -44,6 +45,7 @@ export function ChatSurface({ machineId, workspaceId, paneId, title, enabled, ac
       </div>
       <div className="next-chat-header-actions">
         {snapshot.online && <span className="next-chat-live"><Radio aria-hidden="true" />{t("Live")}</span>}
+        {snapshot.reconnecting && <span className="next-chat-reconnecting" role="status">{t("Reconnecting…")}</span>}
         {enabled && snapshot.online && bound && bound.paneId === paneId && <BackgroundTasks key={bound.binding}
           paneId={bound.paneId} count={backgroundTasks} placement="chat-header" />}
         {bound && <button type="button" className="next-chat-search-toggle" aria-label={t("Search conversation")}
@@ -77,6 +79,7 @@ export function ChatSurface({ machineId, workspaceId, paneId, title, enabled, ac
 }
 
 function messageFor({ snapshot, t }: { snapshot: ChatSnapshot; t: ReturnType<typeof useT> }): string | null {
+  if (snapshot.reconnecting) return null;
   const status = snapshot.space?.status;
   return match(snapshot.status)
     .with("ready", "empty", () => null)
