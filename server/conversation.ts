@@ -41,7 +41,7 @@ import type { ConversationMetadata, ConversationTurn, HerdrPane, SessionSnapshot
 import { herdrRpc, herdrSocketPath, paneProcessInfo, paneRead, paneScrollInfo, sessionSnapshot, type ProcessInfo } from "./herdr/client.ts";
 import { resolveAgent } from "./pane-context.ts";
 import { servedStatus } from "./approvals/codex.ts";
-import { boardCodexCandidate, codexFreshSession, codexHistorySegments, codexPeersIn, createCodexTranscriptParser, type CodexInputState, type HistorySegment, codexOutputText, codexTranscriptPath, defaultCodexHome, forgetAllCodexState, forgetCodexStateFor, paneCodexHomePlaced, paneCodexProcess, parseCodexTranscript, readRange, rolloutThread, sameDirectory } from "./codex.ts";
+import { boardCodexCandidate, type BoardCodexEvidence, codexFreshSession, codexHistorySegments, codexPeersIn, createCodexTranscriptParser, type CodexInputState, type HistorySegment, codexOutputText, codexTranscriptPath, defaultCodexHome, forgetAllCodexState, forgetCodexStateFor, paneCodexHomePlaced, paneCodexProcess, parseCodexTranscript, readRange, rolloutThread, sameDirectory } from "./codex.ts";
 import { codexNativeItem } from "./codex-items.ts";
 import { awaited, CODEX_IMAGE_REF, CODEX_TOOL_IMAGE_REF, codexOutputPicture, codexTranscriptImage, DataUrlPictureScan, finish, finishAsync, forgetOmpBlobTypes, InlinePictureScan, MAX_IMAGE_BYTES, ompBlobAnchor, ompBlobDigest, ompBlobPictureSteps, type Steps } from "./codex-images.ts";
 import { type Held, heldOpenPlatform, openHeldDirectory } from "./held-open.ts";
@@ -2017,7 +2017,12 @@ async function dshForeground(known: KnownProcesses): Promise<{ foreground_proces
  * label: omo's own store is read only when omo is really running
  * in that pane, never on a matching cwd alone.
  */
-async function resolveTranscript(pane: HerdrPane, cwd: string, codexHome?: string, panes?: HerdrPane[], opencodeDb?: string, hermesHome?: string, grokHome?: string, museData?: string, known?: KnownProcesses, agyHistoryId?: string, freshKimi = false, kimiFreshAfter?: number): Promise<ResolvedTranscript> {
+async function resolveTranscript(
+  pane: HerdrPane, cwd: string, codexHome?: string, panes?: HerdrPane[],
+  opencodeDb?: string, hermesHome?: string, grokHome?: string, museData?: string,
+  known?: KnownProcesses, agyHistoryId?: string, freshKimi = false, kimiFreshAfter?: number,
+  boardCodex?: BoardCodexEvidence,
+): Promise<ResolvedTranscript> {
   const paneId = pane.pane_id;
   let agent = resolveAgent(pane).agent ?? "";
   // herdr names no agent for this pane: a session report an earlier agent left behind says
@@ -2095,7 +2100,7 @@ async function resolveTranscript(pane: HerdrPane, cwd: string, codexHome?: strin
     if (agent === "codex") {
       const { home, placed } = await paneCodexHomePlaced(paneId, codexHome, known);
       const proofs = new Map<string, string>();
-      const path = await codexTranscriptPath(paneId, cwd, home, panes, !placed, placed && !codexHome, proofs);
+      const path = await codexTranscriptPath(paneId, cwd, home, panes, !placed, placed && !codexHome, proofs, boardCodex);
       if (!path) throw new ConversationUnavailable("no_session_path");
       const codexFile = proofs.get(path);
       return { source: "codex-transcript", path, codexHome: home, ...(codexFile === undefined ? {} : { codexFile }) };
@@ -2158,7 +2163,12 @@ async function omoTranscriptPath(paneId: string, cwd: string, panes?: HerdrPane[
   return { path: session.path, ...(session.identity === undefined ? {} : { identity: session.identity }) };
 }
 
-export async function paneTranscript(paneId: string, codexHome?: string, snapshot?: SessionSnapshot, devinDbPath?: string, opencodeDb?: string, hermesHome?: string, grokHome?: string, museData?: string, known?: KnownProcesses, agyHistoryId?: string, freshKimi = false, kimiFreshAfter?: number): Promise<NativeTranscript> {
+export async function paneTranscript(
+  paneId: string, codexHome?: string, snapshot?: SessionSnapshot, devinDbPath?: string,
+  opencodeDb?: string, hermesHome?: string, grokHome?: string, museData?: string,
+  known?: KnownProcesses, agyHistoryId?: string, freshKimi = false, kimiFreshAfter?: number,
+  boardCodex?: BoardCodexEvidence,
+): Promise<NativeTranscript> {
   const socket = herdrSocketPath();
   const panes = (snapshot ?? await sessionSnapshot()).panes;
   const pane = panes.find((candidate) => candidate.pane_id === paneId);
@@ -2200,7 +2210,7 @@ export async function paneTranscript(paneId: string, codexHome?: string, snapsho
     }
   }
 
-  return noteBinding(paneId, await resolveTranscript(pane, pane.cwd, codexHome, panes, opencodeDb, hermesHome, grokHome, museData, known, agyHistoryId, freshKimi, kimiFreshAfter));
+  return noteBinding(paneId, await resolveTranscript(pane, pane.cwd, codexHome, panes, opencodeDb, hermesHome, grokHome, museData, known, agyHistoryId, freshKimi, kimiFreshAfter, boardCodex));
 }
 
 const AGY_WRITE_RACE_MS = 5000;
@@ -2256,7 +2266,11 @@ export async function readBoardCodexConversation({ paneId, terminalId, worktree,
   }
 }
 
-async function readPaneConversation(paneId: string, codexHome?: string, page: ConversationPage = {}, devinDbPath?: string, opencodeDb?: string, hermesHome?: string, grokHome?: string, museData?: string): Promise<RecognizedConversation> {
+async function readPaneConversation(
+  paneId: string, codexHome?: string, page: ConversationPage = {}, devinDbPath?: string,
+  opencodeDb?: string, hermesHome?: string, grokHome?: string, museData?: string,
+  boardCodex?: BoardCodexEvidence,
+): Promise<RecognizedConversation> {
   const socket = herdrSocketPath();
   const snapshot = await sessionSnapshot();
   let resolved: NativeTranscript;
@@ -2287,7 +2301,7 @@ async function readPaneConversation(paneId: string, codexHome?: string, page: Co
   };
 
   try {
-    resolved = await paneTranscript(paneId, codexHome, snapshot, devinDbPath, opencodeDb, hermesHome, grokHome, museData, undefined, page.history_id);
+    resolved = await paneTranscript(paneId, codexHome, snapshot, devinDbPath, opencodeDb, hermesHome, grokHome, museData, undefined, page.history_id, false, undefined, boardCodex);
     launchedAgents.forget(paneId);
   } catch (error) {
     if (error instanceof ConversationNotStarted) { launchedAgents.forget(paneId); return await onNotStarted(error); }
@@ -2487,7 +2501,7 @@ async function readPaneConversation(paneId: string, codexHome?: string, page: Co
     if (!live() || rebound(paneId, transcript)) throw new ConversationUnavailable("no_session_id");
     let fresh: NativeTranscript;
     const kimiFreshAfter = transcript.source === "kimi-transcript" ? windowsTableWatermark() : undefined;
-    try { fresh = await paneTranscript(paneId, codexHome, undefined, devinDbPath, opencodeDb, hermesHome, grokHome, museData, undefined, undefined, true, kimiFreshAfter); }
+    try { fresh = await paneTranscript(paneId, codexHome, undefined, devinDbPath, opencodeDb, hermesHome, grokHome, museData, undefined, undefined, true, kimiFreshAfter, boardCodex); }
     catch (error) {
       if (error instanceof ConversationNotStarted) return await onNotStarted(error);
       // Tool output may change during the read; an unproved Codex recheck is not an empty chat.

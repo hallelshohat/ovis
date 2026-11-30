@@ -836,13 +836,16 @@ export function codexRolloutPath(path: string, codexHome: string): string | null
 
 export async function boardCodexCandidate({ paneId, cwd, configured }: {
   paneId: string; cwd: string; configured?: string;
-}): Promise<{ home: string; path: string; processes: string } | null> {
+}): Promise<{ home: string; path: string; processes: string; resumed: string | null } | null> {
   const { list, key } = await codexProcessesOf(paneId);
   const first = list[0];
   if (!first || key.startsWith("kiro:") || list.some(({ argv = [] }) => execRun(argv) || argv.some((arg) => arg === "--remote" || arg.startsWith("--remote=")))) return null;
   const home = configured ?? (await processCodexHome(first.pid, first.argv)) ?? defaultCodexHome();
   const path = latestBoardCodexRollout({ cwd, home });
-  return path === null ? null : { home, path, processes: JSON.stringify(list.map(({ pid, argv }) => [pid, processStartedAt(pid), argv])) };
+  return path === null ? null : {
+    home, path, processes: JSON.stringify(list.map(({ pid, argv }) => [pid, processStartedAt(pid), argv])),
+    resumed: resumedThread([first.argv ?? []]),
+  };
 }
 
 export function latestBoardCodexRollout({ cwd, home }: { cwd: string; home: string }): string | null {
@@ -3764,6 +3767,45 @@ async function withoutStartedThreads(paneId: string, processes: string, screen: 
   } catch { return null; }
 }
 
+export type BoardCodexEvidence = { terminalId: string; worktree: string; transcript: string };
+
+export async function codexTranscriptPath(paneId: string, cwd: string, home = defaultCodexHome(), panes?: HerdrPane[], homeUnplaced = false, homeFromEarlierRead = false,
+  proofs?: Map<string, string>, board?: BoardCodexEvidence): Promise<string | null> {
+  const path = await screenCodexTranscriptPath({ paneId, cwd, home, panes, homeUnplaced, homeFromEarlierRead, proofs });
+  if (path !== null || !board || !panes) return path;
+  return corroboratedBoardResume({ paneId, cwd, home, panes, board, verifyHome: homeUnplaced || homeFromEarlierRead });
+}
+
+async function corroboratedBoardResume({ paneId, cwd, home, panes, board, verifyHome }: {
+  paneId: string; cwd: string; home: string; panes: HerdrPane[]; board: BoardCodexEvidence; verifyHome: boolean;
+}): Promise<string | null> {
+  const pane = panes.find((entry) => entry.pane_id === paneId && entry.terminal_id === board.terminalId);
+  if (!pane || resolveAgent(pane).agent !== "codex" || !sameDirectory(cwd, board.worktree) || codexPeersIn(panes, paneId, cwd).length > 0) return null;
+  try {
+    const path = codexRolloutPath(board.transcript, home);
+    if (path === null) return null;
+    const thread = rolloutThread(path);
+    if (thread === null) return null;
+    const candidateRequest = { paneId, cwd, configured: verifyHome ? undefined : home };
+    const current = await boardCodexCandidate(candidateRequest);
+    if (current?.home !== home || current.path !== path || current.resumed !== thread) return null;
+    const live = await codexAgentInfo(paneId);
+    if (live.nestedTerminal || live.unlabelled || !live.processRead) return null;
+    const title = titledThread(live.terminal_title_stripped ?? live.terminal_title);
+    if (title !== null && !thread.startsWith(title)) return null;
+    const loaded = await loadedRollouts({ home, paneId });
+    if (!loaded?.get(path)?.offered || [...loaded.keys()].some((other) => {
+      if (other === path) return false;
+      const folder = rolloutHeader(other)?.cwd;
+      return typeof folder === "string" && sameDirectory(folder, cwd);
+    })) return null;
+    const { text } = await paneRead({ paneId, source: "recent", lines: 400, stripAnsi: true });
+    if (codexComposer(text) === null || shownAnswers(text).trim() !== "") return null;
+    const rechecked = await boardCodexCandidate(candidateRequest);
+    return rechecked?.path === path && rechecked.home === home && rechecked.processes === current.processes ? path : null;
+  } catch { return null; }
+}
+
 /**
  * The rollout a pane's Codex writes, or null when nothing tells. `panes`: the session's
  * panes, when the caller has them (saves a snapshot, and closed panes' bindings go).
@@ -3782,8 +3824,9 @@ async function withoutStartedThreads(paneId: string, processes: string, screen: 
  * conversation a TUI shows: when nothing of this folder tells, the screen is matched against
  * all of them (loadedConversation).
  */
-export async function codexTranscriptPath(paneId: string, cwd: string, home = defaultCodexHome(), panes?: HerdrPane[], homeUnplaced = false, homeFromEarlierRead = false,
-  proofs?: Map<string, string>): Promise<string | null> {
+async function screenCodexTranscriptPath({ paneId, cwd, home, panes, homeUnplaced, homeFromEarlierRead, proofs }: {
+  paneId: string; cwd: string; home: string; panes?: HerdrPane[]; homeUnplaced: boolean; homeFromEarlierRead: boolean; proofs?: Map<string, string>;
+}): Promise<string | null> {
   if (panes !== undefined) {
     const open = new Set(panes.map((pane) => pane.pane_id));
     for (const pane of [...boundRollouts.keys()]) if (!open.has(pane)) boundRollouts.delete(pane);

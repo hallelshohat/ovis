@@ -188,8 +188,16 @@ it("recovers a board space with a stale session ID and several worktree rollouts
         { role: "user" }, { role: "assistant", parts: [{ text: "Current worktree conversation" }] },
       ] },
     });
+    const url = new URL("/api/chat/space", `http://127.0.0.1:${server.port}`);
+    url.searchParams.set("workspace_id", target.workspaceId);
+    const response = await fetch(url);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ page: { fallback: true, source: "codex-transcript" } });
     await pane("board-peer", join(root, "bin", "codex"), worktree);
     expect(await readChatPage({ ...request, allowFallback: true })).toEqual({ kind: "unavailable" });
+    const unavailable = await fetch(url);
+    expect(unavailable.status).toBe(503);
+    expect(await unavailable.json()).toMatchObject({ reason: "unavailable" });
   } finally {
     if (previousBoard === undefined) delete process.env["HERDR_PROJECTS_BIN"];
     else process.env["HERDR_PROJECTS_BIN"] = previousBoard;

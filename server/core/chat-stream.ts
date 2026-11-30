@@ -1,11 +1,10 @@
-import type { ChatPage, ChatResume, ChatSpaceResolution, ChatStreamEvent, ChatTarget } from "../../shared/chat.ts";
+import { CHAT_PENDING_TIMEOUT_MS, type ChatPage, type ChatResume, type ChatSpaceResolution, type ChatStreamEvent, type ChatTarget } from "../../shared/chat.ts";
 import type { readChatPage } from "../chat-space.ts";
 import type { ConversationPage } from "../conversation.ts";
 
 const MAX_CATCHUP_PAGES = 8;
 const REBIND_MS = 1_500;
 const PENDING_RETRY_MS = 160;
-const PENDING_TIMEOUT_MS = 1_500;
 const INITIAL_RETRIES = 2;
 type BoundSpace = Extract<ChatSpaceResolution, { status: "bound" }>;
 type Read = ReturnType<typeof readChatPage>;
@@ -144,7 +143,7 @@ export function createChatStream<Socket>({ resolve, read, watch, emit }: {
         const pending = response.kind === "pending" && !request.allowFallback;
         report({ socket, sub, reason: pending ? "pending" : "unavailable" });
         if (pending && !sub.retry) {
-          sub.pendingUntil ??= started + PENDING_TIMEOUT_MS;
+          sub.pendingUntil ??= started + CHAT_PENDING_TIMEOUT_MS;
           const remaining = Math.max(0, sub.pendingUntil - Date.now());
           const delay = sub.retries++ < INITIAL_RETRIES ? Math.min(PENDING_RETRY_MS, remaining) : remaining;
           sub.retry = setTimeout(() => { sub.retry = undefined; scheduleRead({ socket, sub }); }, delay);

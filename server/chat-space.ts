@@ -1,16 +1,18 @@
 import { createHash } from "node:crypto";
+import { setTimeout as wait } from "node:timers/promises";
 import { z } from "zod";
-import { chatBinding, chatInputGuard, chatTarget, CHAT_PAGE_PROMPTS, CHAT_TAIL_PROMPTS, type ChatPage, type ChatSpaceResolution, type ChatTarget } from "../shared/chat.ts";
+import { chatBinding, chatInputGuard, chatTarget, CHAT_PAGE_PROMPTS, CHAT_PENDING_TIMEOUT_MS, CHAT_TAIL_PROMPTS, type ChatPage, type ChatSpaceResolution, type ChatTarget } from "../shared/chat.ts";
 import { workspaceTokenParts } from "../shared/pane-tokens.ts";
 import type { SessionSnapshot } from "../shared/protocol.ts";
 import { readBoardRows } from "./board-routes.ts";
+import type { BoardCodexEvidence } from "./codex.ts";
 import { ConversationReadPending, ConversationUnavailable, HistoryChanged, paneConversation, readBoardCodexConversation, type ConversationPage, type RecognizedConversation } from "./conversation.ts";
 import { jsonResponse, setRequestRoute } from "./http.ts";
 
 type Roster = Pick<SessionSnapshot, "workspaces" | "panes" | "agents" | "herdr_lifetime">;
 type Stores = Parameters<typeof paneConversation>;
 export type ChatStores = { codexHome?: Stores[1]; devinDbPath?: Stores[3]; opencodeDb?: Stores[4]; hermesHome?: Stores[5]; grokHome?: Stores[6]; museData?: Stores[7] };
-export type ChatBoardLink = { taskId: string; workspaceId: string; paneId: string; terminalId: string; worktree?: string; session: string | null; activeAt: number | null };
+export type ChatBoardLink = { taskId: string; workspaceId: string; paneId: string; terminalId: string; worktree?: string; transcript?: string; session: string | null; activeAt: number | null };
 type BoardLinks = readonly ChatBoardLink[] | null;
 
 export function resolveChatSpace({ workspaceId, paneId, snapshot, boardLinks }: ChatTarget & { snapshot: Roster; boardLinks: BoardLinks }): ChatSpaceResolution {
@@ -37,7 +39,7 @@ export function resolveChatSpace({ workspaceId, paneId, snapshot, boardLinks }: 
   const session = report?.agent_session ?? pane.agent_session;
   const owner = link?.paneId === pane.pane_id && link.terminalId === pane.terminal_id ? link : undefined;
   const binding = createHash("sha256").update(JSON.stringify([
-    snapshot.herdr_lifetime, workspaceId, pane.pane_id, pane.terminal_id, agent, session?.value, owner?.taskId, owner?.session, owner?.worktree,
+    snapshot.herdr_lifetime, workspaceId, pane.pane_id, pane.terminal_id, agent, session?.value, owner?.taskId, owner?.session, owner?.worktree, owner?.transcript,
   ])).digest("hex");
   const activity = report?.agent_status ?? pane.agent_status;
   return { ...header, status: "bound", paneId: pane.pane_id, binding, agent, working: activity === "working" || activity === "blocked", blocked: activity === "blocked" };
@@ -60,27 +62,54 @@ export function readChatPage(request: PageRead): Promise<ChatPageResult> {
 }
 
 async function readFreshPage(request: PageRead): Promise<ChatPageResult> {
-  const { paneId, stores, page, allowFallback } = request;
+  const { paneId, stores, page } = request;
   const { codexHome, devinDbPath, opencodeDb, hermesHome, grokHome, museData } = stores;
   const prompts = page?.before === undefined ? CHAT_TAIL_PROMPTS : CHAT_PAGE_PROMPTS;
-  const verified = (page: ConversationPage) => paneConversation(paneId, codexHome, page, devinDbPath, opencodeDb, hermesHome, grokHome, museData);
+  const verified: VerifiedPage = ({ page, board }) =>
+    paneConversation(paneId, codexHome, page, devinDbPath, opencodeDb, hermesHome, grokHome, museData, board);
   const query = { prompts, ...page };
   try {
-    return chatPage({ conversation: await verified(query) });
+    return chatPage({ conversation: await verified({ page: query }) });
   } catch (error) {
-    if (error instanceof HistoryChanged) {
-      if (!allowFallback || page?.before === undefined) return { kind: "changed" };
-      try { await verified({ prompts: CHAT_TAIL_PROMPTS }); }
-      catch (cause) {
-        if (cause instanceof ConversationReadPending) return readProvisionalPage({ ...request, page: query });
-        if (!(cause instanceof ConversationUnavailable)) throw cause;
-      }
-      return { kind: "changed" };
-    }
-    if (error instanceof ConversationReadPending) return allowFallback ? readProvisionalPage({ ...request, page: query }) : { kind: "pending" };
     if (error instanceof ConversationUnavailable) return { kind: "unavailable" };
-    throw error;
+    if (!(error instanceof ConversationReadPending) && !(error instanceof HistoryChanged)) throw error;
+    return recoverBoardPage({ request, query, verified, changed: error instanceof HistoryChanged });
   }
+}
+
+type VerifiedPage = (request: { page: ConversationPage; board?: BoardCodexEvidence }) => Promise<RecognizedConversation>;
+
+async function recoverBoardPage({ request, query, verified, changed }: {
+  request: PageRead; query: ConversationPage; verified: VerifiedPage; changed: boolean;
+}): Promise<ChatPageResult> {
+  if (changed && query.before === undefined) return { kind: "changed" };
+  const { snapshot, allowFallback, stores: { codexHome } } = request;
+  const owner = await boardOwner(request);
+  if (!owner) {
+    if (changed) return { kind: "changed" };
+    return { kind: allowFallback ? "unavailable" : "pending" };
+  }
+  const { link, binding } = owner;
+  const board = link.transcript ? { ...link, transcript: link.transcript } : undefined;
+  if (board) {
+    try {
+      const conversation = await verified({ page: query, board });
+      const fresh = await resolveLiveChat({ target: link, snapshot });
+      return fresh.status === "bound" && fresh.binding === binding ? chatPage({ conversation }) : { kind: "changed" };
+    } catch (error) {
+      if (!(error instanceof HistoryChanged) && !(error instanceof ConversationReadPending) && !(error instanceof ConversationUnavailable)) throw error;
+    }
+  }
+  if (!allowFallback) return { kind: changed ? "changed" : "pending" };
+  if (changed) {
+    try { await verified({ page: { prompts: CHAT_TAIL_PROMPTS }, board }); }
+    catch (error) {
+      if (error instanceof ConversationReadPending) return readProvisionalPage({ owner, snapshot, codexHome, page: query });
+      if (!(error instanceof ConversationUnavailable)) throw error;
+    }
+    return { kind: "changed" };
+  }
+  return readProvisionalPage({ owner, snapshot, codexHome, page: query });
 }
 
 function chatPage({ conversation, fallback }: { conversation: RecognizedConversation; fallback?: true }): ChatPageResult {
@@ -93,19 +122,27 @@ function chatPage({ conversation, fallback }: { conversation: RecognizedConversa
     version: fallback ? `fallback:${version}` : version };
 }
 
-async function readProvisionalPage({ paneId, binding, snapshot, stores, page }: PageRead): Promise<ChatPageResult> {
+type BoardOwner = { link: ChatBoardLink & { worktree: string }; binding: string };
+
+async function boardOwner({ paneId, binding, snapshot }: PageRead): Promise<BoardOwner | null> {
+  if (!binding) return null;
   const [roster, boardLinks] = await Promise.all([snapshot(), chatBoardLinks()]);
   const entry = roster.panes.find((pane) => pane.pane_id === paneId);
-  if (!entry || !binding) return { kind: "unavailable" };
+  if (!entry) return null;
   const links = boardLinks?.filter((link) => link.workspaceId === entry.workspace_id);
   const [link] = links ?? [];
-  if (links?.length !== 1 || !link?.worktree || link.paneId !== paneId || link.terminalId !== entry.terminal_id) return { kind: "unavailable" };
-  const target = { workspaceId: link.workspaceId, paneId };
-  const space = resolveChatSpace({ ...target, snapshot: roster, boardLinks });
-  if (space.status !== "bound" || space.agent !== "codex" || space.binding !== binding) return { kind: "unavailable" };
+  if (links?.length !== 1 || !link?.worktree || link.paneId !== paneId || link.terminalId !== entry.terminal_id) return null;
+  const space = resolveChatSpace({ ...link, snapshot: roster, boardLinks });
+  if (space.status !== "bound" || space.agent !== "codex" || space.binding !== binding) return null;
+  return { link: { ...link, worktree: link.worktree }, binding };
+}
+
+async function readProvisionalPage({ owner: { link, binding }, snapshot, codexHome, page }: {
+  owner: BoardOwner; snapshot: PageRead["snapshot"]; codexHome?: string; page: ConversationPage;
+}): Promise<ChatPageResult> {
   try {
-    const result = await readBoardCodexConversation({ paneId, terminalId: link.terminalId, worktree: link.worktree, codexHome: stores.codexHome, page: page ?? {} });
-    const fresh = await resolveLiveChat({ target, snapshot });
+    const result = await readBoardCodexConversation({ ...link, codexHome, page });
+    const fresh = await resolveLiveChat({ target: link, snapshot });
     return fresh.status === "bound" && fresh.binding === binding ? chatPage({ conversation: result, fallback: true }) : { kind: "changed" };
   } catch (error) {
     if (error instanceof HistoryChanged) return { kind: "changed" };
@@ -119,6 +156,7 @@ const linkRow = z.object({
   archivedAt: z.coerce.number().nullish(),
   session: z.string().nullish(),
   worktree: z.string().nullish(),
+  transcript: z.string().nullish(),
   workAt: z.number().nullish(),
   created: z.number().nullish(),
   last: z.object({ at: z.number().nullish() }).nullish(),
@@ -135,9 +173,9 @@ export function chatBoardLinks(): Promise<BoardLinks> {
     return rows.flatMap((row) => {
       const entry = linkRow.safeParse(row);
       if (!entry.success || entry.data.archivedAt) return [];
-      const { link, id, session, workAt, created, last, worktree } = entry.data;
+      const { link, id, session, workAt, created, last, worktree, transcript } = entry.data;
       return [{ taskId: id, workspaceId: link.workspace, paneId: link.pane, terminalId: link.terminal,
-        worktree: worktree ?? undefined, session: session || null, activeAt: Math.max(workAt ?? 0, created ?? 0, last?.at ?? 0) || null }];
+        worktree: worktree ?? undefined, transcript: transcript ?? undefined, session: session || null, activeAt: Math.max(workAt ?? 0, created ?? 0, last?.at ?? 0) || null }];
     });
   });
   boardRead = { expires: Date.now() + BOARD_LINK_CACHE_MS, value };
@@ -194,7 +232,17 @@ export async function handleChatSpace({ request, url, snapshot, stores }: {
   const space = resolveChatSpace({ ...target, snapshot: roster, boardLinks });
   if (binding && (space.status !== "bound" || binding !== space.binding)) return jsonResponse({ reason: "changed", space }, 409, noStore);
   if (space.status !== "bound") return jsonResponse({ space }, 200, noStore);
-  const result = await readChatPage({ paneId: space.paneId, binding: space.binding, stores, snapshot, allowFallback: before !== undefined, page: { before, history_id: historyId } });
+  const read = { paneId: space.paneId, binding: space.binding, stores, snapshot, page: { before, history_id: historyId } };
+  const deadline = performance.now() + CHAT_PENDING_TIMEOUT_MS;
+  let result = await readChatPage({ ...read, allowFallback: before !== undefined });
+  if (before === undefined && result.kind === "pending") {
+    try { await wait(Math.max(0, deadline - performance.now()), undefined, { signal: request.signal }); }
+    catch (error) { if (!request.signal.aborted) throw error; }
+    if (request.signal.aborted) return jsonResponse({ space, reason: "unavailable" }, 503, noStore);
+    const fresh = await resolveLiveChat({ target, snapshot });
+    if (fresh.status !== "bound" || fresh.binding !== space.binding) return jsonResponse({ reason: "changed", space: fresh }, 409, noStore);
+    result = await readChatPage({ ...read, allowFallback: true });
+  }
   if (result.kind === "page") return jsonResponse({ space, page: result.page }, 200, noStore);
   return jsonResponse({ space, reason: result.kind }, result.kind === "changed" ? 409 : 503, noStore);
 }

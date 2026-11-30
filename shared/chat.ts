@@ -21,6 +21,7 @@ export type ChatSpaceResolution = ChatSpaceHeader & (
 
 export const CHAT_TAIL_PROMPTS = 6;
 export const CHAT_PAGE_PROMPTS = 12;
+export const CHAT_PENDING_TIMEOUT_MS = 1_500;
 export type ChatPage = Pick<ConversationResponse, "source" | "turns" | "cursor" | "history_id" | "metadata"> & { fallback?: true };
 
 export type ChatStreamEvent =
