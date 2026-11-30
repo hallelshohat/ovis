@@ -1,8 +1,14 @@
-import { useContext, useEffect, useState, type ReactNode } from "react";
+import { Check, Copy } from "lucide-react";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 
-import { splitFilePaths } from "../lib/filePaths.ts";
+import { copyText } from "../lib/clipboard.ts";
+import { fileLineTarget, filePathLabel, pathParts, shortFileDirectory, splitFilePaths } from "../lib/filePaths.ts";
 import { FileNameLookupContext } from "../lib/fileNameLookup.ts";
 import { useT } from "../lib/i18n.ts";
+import { FileGlyph } from "./FileGlyph.tsx";
+
+/** Undefined uses plain Markdown links. Null enables chips without a checkout root. */
+export const FileChipRootContext = createContext<string | null | undefined>(undefined);
 
 /**
  * Text past this many characters stays plain: a whole tool output can be megabytes, and every
@@ -18,10 +24,37 @@ export function linksFilePaths(text: string): boolean {
 }
 
 /** A file path the viewer opens: a button that reads as the text or code it replaced. */
-export function FilePathLink({ path, code, open }: { path: string; code: boolean; open: (path: string) => void }) {
+export function FilePathLink({ path, code, open, chipRoot }: { path: string; code: boolean; open: (path: string) => void; chipRoot?: string | null }) {
   const t = useT();
+  if (chipRoot !== undefined) return <FileChip path={path} root={chipRoot} open={open} />;
   const label = code ? <code>{path}</code> : path;
   return <button type="button" className={`markdown-file${code ? " is-code" : ""}`} title={t("Open {path}", { path })} onClick={() => open(path)}>{label}</button>;
+}
+
+export function FileChip({ path, root, open }: { path: string; root: string | null; open: (path: string) => void }) {
+  const t = useT();
+  const source = fileLineTarget(path);
+  const { folder, stem, extension } = pathParts(filePathLabel({ path: source.path, root }));
+  const name = stem + extension;
+  const [copied, setCopied] = useState<string>();
+  useEffect(() => {
+    if (copied === undefined) return;
+    const timer = window.setTimeout(() => setCopied(undefined), 1500);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+  const done = copied === path;
+  return <span className="next-chat-file-chip">
+    <button type="button" className="next-chat-file-open" title={path} aria-label={t("Open {path}", { path })} onClick={() => open(path)}>
+      <FileGlyph name={name} /><strong className="next-chat-file-name">{name}</strong>
+      {folder !== "" && <span className="next-chat-file-folder">{shortFileDirectory(folder)}</span>}
+      {source.line !== null && <span className="next-chat-file-line">{source.line}</span>}
+    </button>
+    <button type="button" className="next-chat-file-copy" title={t("Copy path")} aria-label={t("Copy path")}
+      onClick={() => { void copyText(path).then((ok) => setCopied(ok ? path : undefined)); }}>
+      {done ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+    </button>
+    <span className="visually-hidden" role="status">{done ? t("Path copied") : ""}</span>
+  </span>;
 }
 
 /**
@@ -29,7 +62,7 @@ export function FilePathLink({ path, code, open }: { path: string; code: boolean
  * once it has nothing of that name (lib/fileNameLookup.ts). An answer asked again keeps the last
  * one shown until it comes.
  */
-export function CodeFileName({ name, open }: { name: string; open: (path: string) => void }) {
+export function CodeFileName({ name, open, chipRoot }: { name: string; open: (path: string) => void; chipRoot?: string | null }) {
   const lookup = useContext(FileNameLookupContext);
   const [missing, setMissing] = useState(() => lookup?.known(name) === false);
   useEffect(() => {
@@ -38,7 +71,7 @@ export function CodeFileName({ name, open }: { name: string; open: (path: string
     void lookup.ask(name).then((found) => { if (live) setMissing(!found); });
     return () => { live = false; };
   }, [lookup, name]);
-  return missing && lookup !== null ? <code>{name}</code> : <FilePathLink path={name} code open={open} />;
+  return missing && lookup !== null ? <code>{name}</code> : <FilePathLink path={name} code open={open} chipRoot={chipRoot} />;
 }
 
 /**

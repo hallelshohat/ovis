@@ -5,6 +5,7 @@ import type { ConversationTurn } from "../shared/protocol.ts";
 import type { ChatActions } from "../src/chat/Composer.tsx";
 import { ChatSurface } from "../src/chat/ChatSurface.tsx";
 import { createChatStore } from "../src/chat/store.ts";
+import { OpenFileContext } from "../src/lib/filePaths.ts";
 import { SettingsProvider } from "../src/lib/settings.ts";
 import "../src/styles.css";
 
@@ -15,7 +16,7 @@ const turns: ConversationTurn[] = Array.from({ length: 5_000 }, (_, index) => ({
   ts: new Date(Date.UTC(2026, 0, 2, 0, 0, index)).toISOString(),
   parts: index % 13 === 0
     ? [{ kind: "tool", name: "Edit file", input: "config.ts", output: "@@ -1 +1 @@\n-old\n+new", summary: "Update cache settings" }]
-    : [{ kind: "text", text: index % 4 === 0 ? `Message ${index}: review the change.\n\n- Check startup\n- Check relinks` : `Message ${index}: the focused checks passed.` }],
+    : [{ kind: "text", text: index % 4 === 0 ? `Message ${index}: review the change.\n\n- Check startup\n- Check relinks` : `Message ${index}: the checks passed in src/session.ts:42.` }],
 }));
 const sampleTail: ConversationTurn[] = [
   { role: "user", ts: "2026-01-02T10:42:00Z", parts: [
@@ -26,7 +27,7 @@ const sampleTail: ConversationTurn[] = [
     { kind: "thinking", text: "A pane can outlive the session that originally ran in it." },
     { kind: "tool", name: "Edited", summary: "server/chat-space.ts", input: "", output: "@@ -41 +41,2 @@\n-return openConversation(previousPane);\n+const pane = await verifyBoardLink(task.link);\n+return openConversation(pane);" },
     { kind: "tool", name: "Ran", summary: "bun test server/chat-space.test.ts", input: "bun test server/chat-space.test.ts", output: "✓ Opens the linked task pane\n✓ Rejects a stale terminal binding\n2 passed" },
-    { kind: "text", text: "The regression passes. I’m checking that the resolver also handles a relink while both panes are open." },
+    { kind: "text", text: "The regression passes in [chat-space.ts](server/chat-space.ts:42). I’m checking that the resolver also handles a relink while both panes are open." },
   ] },
   { role: "user", ts: "2026-01-02T10:44:00Z", input_kind: "steering", parts: [
     { kind: "text", text: "Also cover a Codex restart in the same pane." },
@@ -102,9 +103,13 @@ function Fixture() {
       <button type="button" onClick={() => setWorkspace("two")}>Space two</button>
       <button type="button" onClick={() => publish(turns)}>Use 5,000 messages</button>
     </nav>
-    <ChatSurface machineId="local" workspaceId={workspace} enabled store={store} actions={actions} />
+    <OpenFileContext.Provider value={ignoreFile}>
+      <ChatSurface machineId="local" workspaceId={workspace} enabled store={store} actions={actions} />
+    </OpenFileContext.Provider>
   </div></SettingsProvider>;
 }
+
+function ignoreFile(): void {}
 
 const root = document.getElementById("root");
 if (root) createRoot(root).render(<Fixture />);

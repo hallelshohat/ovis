@@ -4,7 +4,7 @@ import { BookOpen, Check, Copy, ImageOff, Maximize2 } from "lucide-react";
 
 import { foldCode, mathNestsTooDeep, parseInline, parseMarkdown, type InlineNode, type ListBlock, type MarkdownBlock } from "../../shared/markdown.ts";
 import { codeIsFilePath, OpenFileContext, splitFilePaths } from "../lib/filePaths.ts";
-import { CodeFileName, FilePathLink } from "./FilePathLink.tsx";
+import { CodeFileName, FileChip, FileChipRootContext, FilePathLink } from "./FilePathLink.tsx";
 import { fileUriPath } from "../../shared/fileUri.ts";
 import { shouldOpenWebPage, WebPanelContext } from "../lib/webPanel.ts";
 import { MachineContext } from "../lib/machineContext.tsx";
@@ -301,6 +301,7 @@ function MarkdownImage({ src, alt, width, fallback, resolve, interactive, standa
 function Inline({ nodes, interactive = true, standalone = false }: { nodes: InlineNode[]; interactive?: boolean; standalone?: boolean }) {
   const context = useContext(OpenFileContext);
   const open = interactive ? context : null;
+  const chipRoot = useContext(FileChipRootContext);
   const t = useT();
   const imageResolver = useContext(MarkdownImageContext);
   const skillMatcher = useContext(SkillMatcherContext);
@@ -323,16 +324,16 @@ function Inline({ nodes, interactive = true, standalone = false }: { nodes: Inli
         return <span key={key}>{(interactive && skillMatcher !== null ? skillMatcher(node.value) : [node.value]).map((piece, p) => {
           if (typeof piece !== "string") return <span key={p} className="markdown-skill"><BookOpen aria-hidden="true" />{piece.raw}</span>;
           if (open === null) return piece;
-          return <Fragment key={p}>{splitFilePaths(piece).map((part, n) => typeof part === "string" ? part : <FilePathLink key={n} path={part.path} code={false} open={open} />)}</Fragment>;
+          return <Fragment key={p}>{splitFilePaths(piece).map((part, n) => typeof part === "string" ? part : <FilePathLink key={n} path={part.path} code={false} open={open} chipRoot={chipRoot} />)}</Fragment>;
         })}</span>;
       case "code": {
         const file = fileUriPath(node.value);
-        if (open !== null && file !== null) return <FilePathLink key={key} path={file} code open={open} />;
+        if (open !== null && file !== null) return <FilePathLink key={key} path={file} code open={open} chipRoot={chipRoot} />;
         // agents often put an address in backticks: it stays code to the eye, and opens
         if (interactive && /^https?:\/\/\S+$/i.test(node.value)) return <a key={key} className="markdown-code-link" href={node.value} target="_blank" rel="noopener noreferrer" onClick={webClick(node.value)}><code>{node.value}</code></a>;
         if (open === null || !codeIsFilePath(node.value)) return <code key={key}>{node.value}</code>;
         // a bare name may be a unit, a host or a key: it stays a link only while the pane's PC may have it
-        return node.value.includes("/") ? <FilePathLink key={key} path={node.value} code open={open} /> : <CodeFileName key={key} name={node.value} open={open} />;
+        return node.value.includes("/") ? <FilePathLink key={key} path={node.value} code open={open} chipRoot={chipRoot} /> : <CodeFileName key={key} name={node.value} open={open} chipRoot={chipRoot} />;
       }
       case "math": return <MathExpression key={key} value={node.value} dollar={node.dollar} />;
       case "image": {
@@ -346,6 +347,7 @@ function Inline({ nodes, interactive = true, standalone = false }: { nodes: Inli
       case "link": return <a key={key} href={node.href} target="_blank" rel="noopener noreferrer" onClick={webClick(node.href)}><Inline nodes={node.children} interactive={false} standalone={standalone} /></a>;
       // the label opens the file; where nothing can open one, the path shows after it, as Codex's terminal does
       case "file": {
+        if (open !== null && chipRoot !== undefined) return <FileChip key={key} path={node.path} root={chipRoot} open={open} />;
         const label = <Inline nodes={node.children} interactive={false} />;
         return open !== null
           ? <button key={key} type="button" className="markdown-file" title={t("Open {path}", { path: node.path })} onClick={() => open(node.path)}>{label}</button>

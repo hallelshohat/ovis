@@ -1490,7 +1490,9 @@ export function App() {
                     tabsInHeader={tabsInHeader || threadDrawn} solo={threadDrawn}
                     renameRequest={active && pane && renameRequest?.machineId === machineId && renameRequest.paneId === pane.pane_id ? renameRequest : null}
                     closeTabRequest={active && pane && closeTabRequest?.machineId === machineId && closeTabRequest.paneId === pane.pane_id ? closeTabRequest : null}
-                    renderPane={(item, itemActive, herdrSplit) => <OpenFileContext.Provider value={item ? (path) => openFile({ path, paneId: item.pane_id, machineId }) : null}>
+                    renderPane={(item, itemActive, herdrSplit) => {
+                      const workspace = slotSnapshot?.workspaces.find((entry) => entry.workspace_id === item?.workspace_id);
+                      return <OpenFileContext.Provider value={item ? (path) => openFile({ path, paneId: item.pane_id, machineId }) : null}>
                       <PaneTerminal
                         presentationKey={paneContentKey(machine, item, item ? lensOf(item) : slotView)}
                         deviceWatching={auth?.role === "watch"}
@@ -1512,8 +1514,9 @@ export function App() {
                         backgroundWait={item?.background_wait === true}
                         cwd={item?.cwd ?? null}
                         workspaceId={item?.workspace_id ?? null}
-                        workspaceLabel={slotSnapshot?.workspaces.find((workspace) => workspace.workspace_id === item?.workspace_id)?.label ?? null}
-                        worktreeRepo={worktreeRepoName(item === null ? undefined : slotSnapshot?.workspaces.find((workspace) => workspace.workspace_id === item.workspace_id))}
+                        workspaceLabel={workspace?.label ?? null}
+                        workspaceCheckout={workspace?.worktree?.checkout_path ?? null}
+                        worktreeRepo={worktreeRepoName(workspace)}
                         machineName={machine?.name ?? machineId}
                         view={item ? lensOf(item) : slotView}
                         // the composer's way to the terminal: the selected pane's lens, or the pane's own remembered one
@@ -1539,7 +1542,8 @@ export function App() {
                         onConnectionChange={active && itemActive ? (next, before) => { setConnected(next); setConnectedBefore(before); setReportedBy(`${slot}:${machineId}`); if (next) setOutputStopped(false); } : undefined}
                         onServerMessage={active && itemActive ? handleServerMessage : undefined}
                       />
-                    </OpenFileContext.Provider>} />
+                    </OpenFileContext.Provider>;
+                    }} />
                   </div>
                 </main>
                 </RenderBoundary>

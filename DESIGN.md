@@ -925,6 +925,11 @@ floor of `--fs-meta` holds at scale 1 and only grows with it.
   explicit header notice, never a misleading jump. Markdown reader tabs retain the requested line.
   Copy file copies the loaded text; when the clipboard is out of reach it selects the source
   `<pre>`, or shows a virtualized source as one readonly text box, selected.
+- Rewritten Chat uses file chips in agent replies, following Codex's clickable file references.
+  The chip shows the file glyph and bold filename, the shortened checkout-relative folder in
+  `--text-dim`, and the referenced line on `--accent-tint`. Opening uses the original reference
+  in the pane's file viewer. The adjacent copy button copies the full reference shown in the
+  open button's tooltip.
 - Mod+Shift+E focuses the selected pane's existing composer, terminal input line or xterm input,
   preferring a mounted secret-input field. The callback is synchronous with the hardware key
   event, scoped to the active, presented pane and its PC; a modal or observe mode blocks it.

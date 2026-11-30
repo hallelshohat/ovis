@@ -121,6 +121,7 @@ export interface PaneTerminalProps {
   workspaceId?: string | null;
   /** the workspace's displayed label for the prompt card's accessible context */
   workspaceLabel?: string | null;
+  workspaceCheckout?: string | null;
   /** that workspace is a linked worktree of this repository (its name, as herdr gives it); null: it is not one */
   worktreeRepo?: string | null;
   machineName?: string;
@@ -202,6 +203,7 @@ export function PaneTerminal({
   cwd = null,
   workspaceId = null,
   workspaceLabel = null,
+  workspaceCheckout = null,
   worktreeRepo = null,
   machineName = "",
   view,
@@ -1341,7 +1343,7 @@ export function PaneTerminal({
           interactive={!viewOnly && !secretActive && !viewportSearching} search={searchState} onError={setInputError} />}
         {paneId !== null && workspaceId !== null && nextChat && <Suspense fallback={<p className="pane-terminal-note" role="status">{workspaceLabel ?? title}</p>}>
           <ChatSurface machineId={machineId} workspaceId={workspaceId} paneId={paneId}
-            title={workspaceLabel ?? title} enabled={presented && shown && peek === null} actions={nextChatActions}
+            title={workspaceLabel ?? title} checkoutRoot={workspaceCheckout ?? cwd} enabled={presented && shown && peek === null} actions={nextChatActions}
             searchRequest={searchRequest} readOnly={viewOnly || secretActive} inputAvailable={!held && !ended && inputReady} />
         </Suspense>}
         {paneId !== null && chatMounted && !nextChat && (

@@ -4,6 +4,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { match } from "ts-pattern";
 import { machinePath } from "../../shared/machines.ts";
 import type { ConversationPart } from "../../shared/protocol.ts";
+import { FileChipRootContext } from "../components/FilePathLink.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { useT } from "../lib/i18n.ts";
 import { getTransport, serverResourceUrl } from "../lib/transport.ts";
@@ -19,8 +20,8 @@ type DisplayRow = {
   last: boolean;
 };
 
-export function Transcript({ snapshot, agent, resource, loadOlder, tail }: {
-  snapshot: ChatSnapshot; agent: string; resource: Resource; loadOlder: () => void; tail?: ReactNode;
+export function Transcript({ snapshot, agent, resource, checkoutRoot, loadOlder, tail }: {
+  snapshot: ChatSnapshot; agent: string; resource: Resource; checkoutRoot: string | null; loadOlder: () => void; tail?: ReactNode;
 }) {
   const t = useT();
   const list = useRef<LegendListRef>(null);
@@ -33,8 +34,8 @@ export function Transcript({ snapshot, agent, resource, loadOlder, tail }: {
   const working = snapshot.space?.status === "bound" && snapshot.space.working;
   const renderFlags = `${newest ?? ""}:${working}:${entering ?? ""}`;
   const renderItem = useCallback(({ item }: { item: DisplayRow }) => (
-    <Message item={item} resource={resource} agent={agent} live={working && newest === item.id} entering={entering === item.id} />
-  ), [agent, entering, newest, resource, working]);
+    <Message item={item} resource={resource} agent={agent} checkoutRoot={checkoutRoot} live={working && newest === item.id} entering={entering === item.id} />
+  ), [agent, checkoutRoot, entering, newest, resource, working]);
   const onScroll = useCallback((event: Parameters<NonNullable<React.ComponentProps<typeof LegendList>["onScroll"]>>[0]) => {
     const { contentSize, layoutMeasurement, contentOffset } = event.nativeEvent;
     setAway(contentSize.height - layoutMeasurement.height - contentOffset.y > 120);
@@ -87,8 +88,8 @@ function transcriptRows(rows: readonly ChatRow[]): DisplayRow[] {
   });
 }
 
-const Message = memo(function Message({ item, resource, agent, live, entering }: {
-  item: DisplayRow; resource: Resource; agent: string; live: boolean; entering: boolean;
+const Message = memo(function Message({ item, resource, agent, checkoutRoot, live, entering }: {
+  item: DisplayRow; resource: Resource; agent: string; checkoutRoot: string | null; live: boolean; entering: boolean;
 }) {
   const t = useT();
   const { row, part, first, last } = item;
@@ -105,7 +106,9 @@ const Message = memo(function Message({ item, resource, agent, live, entering }:
       </div>}
       {live && !mine && <span className="next-chat-streaming">{t("Responding…")}</span>}
       <div className={mine ? "next-chat-bubble" : "next-chat-prose"}>
-        {parts.map((value, index) => <PartView key={index} part={value} resource={resource} live={live && index === parts.length - 1} />)}
+        <FileChipRootContext.Provider value={mine ? undefined : checkoutRoot}>
+          {parts.map((value, index) => <PartView key={index} part={value} resource={resource} live={live && index === parts.length - 1} />)}
+        </FileChipRootContext.Provider>
       </div>
       {mine && row.turn.input_kind === "steering" && <small className="next-chat-steered">{t("Steered the current turn")}</small>}
     </div>
