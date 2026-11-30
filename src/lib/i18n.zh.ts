@@ -54,6 +54,11 @@ const BASE: Record<string, string> = {
   "{agent} finished in {workspace}": "{workspace} 中的 {agent} 已完成工作",
   "Type the number": "输入数字",
   "A key may not have reached the terminal: the connection ended before it was confirmed.": "按键可能未送达终端：确认之前连接已断开。",
+  "Next question": "下一个问题",
+  "Waiting for input": "等待输入",
+  "Message {agent}…": "给 {agent} 发消息…",
+  "Send": "发送",
+  "Edit": "编辑",
   "Open PC": "打开 PC",
   "View only": "仅查看",
   "Not pasted: the file's path holds a line break, which the terminal would take as Enter.": "未粘贴：文件路径中含有换行，终端会将其当作 Enter。",
@@ -803,6 +808,7 @@ const BASE: Record<string, string> = {
   "Stopped by you. The agent that called it cannot give it new work.": "已由你停止 · 调用它的 Agent 无法再给它新任务。",
   "History": "历史",
   "Squash and merge": "压缩并合并",
+  "Waits for Send now": "按“立即发送”后发送",
 };
 
 export const ZH_PARTS: Record<string, Record<string, string>> = {

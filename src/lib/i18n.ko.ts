@@ -50,6 +50,11 @@ const BASE: Record<string, string> = {
   "{agent} finished in {workspace}": "{workspace}에서 {agent}의 작업이 끝났습니다",
   "Type the number": "숫자 입력",
   "A key may not have reached the terminal: the connection ended before it was confirmed.": "키가 터미널에 닿지 않았을 수 있습니다: 확인되기 전에 연결이 끊겼습니다.",
+  "Next question": "다음 질문",
+  "Waiting for input": "입력을 기다리는 중",
+  "Message {agent}…": "{agent}에게 메시지…",
+  "Send": "보내기",
+  "Edit": "수정",
   "Open PC": "PC 열기",
   "View only": "보기 전용",
   "Not pasted: the file's path holds a line break, which the terminal would take as Enter.": "붙여넣지 않았습니다: 파일 경로에 줄바꿈이 있어 터미널이 Enter로 받아들입니다.",
@@ -796,6 +801,7 @@ const BASE: Record<string, string> = {
   "Stopped by you. The agent that called it cannot give it new work.": "직접 멈춤 · 이 에이전트를 부른 에이전트는 새 일을 줄 수 없습니다.",
   "History": "기록",
   "Squash and merge": "스쿼시 후 머지",
+  "Waits for Send now": "지금 보내기를 누르면 보냅니다",
 };
 
 export const KO_PARTS: Record<string, Record<string, string>> = {

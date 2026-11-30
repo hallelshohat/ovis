@@ -7,7 +7,6 @@
  * Register and fixed terms follow ../i18n.ko.ts; a key another feature also uses goes there.
  */
 export const COMPOSER_KO: Record<string, string> = {
-  "Next question": "다음 질문",
   "Edit queued message": "대기 중인 메시지 편집",
   "Sent to Pi · waiting for transcript": "Pi로 보냄 · 대화 기록을 기다리는 중",
   "Sent to Pi · transcript confirmation unavailable": "Pi로 보냄 · 대화 기록을 확인할 수 없음",
@@ -46,7 +45,6 @@ export const COMPOSER_KO: Record<string, string> = {
   "Custom answer": "직접 입력한 답",
   "Send {answer}?": "{answer} 보낼까요?",
   "Sending your answer…": "답을 보내는 중…",
-  "Message {agent}…": "{agent}에게 메시지…",
   "Sent as it was. Your changes made while it was sending stayed here and were not sent.": "원래 내용대로 보냈습니다. 보내는 동안 고친 부분은 여기 남아 있고 전송되지 않았습니다.",
   "Message composer": "메시지 입력창",
   "Model and reasoning": "모델과 추론",
@@ -74,7 +72,6 @@ export const COMPOSER_KO: Record<string, string> = {
   "Attach": "첨부",
   "Waiting for omp to start…": "omp가 시작되기를 기다리는 중…",
   "Next turn": "다음 차례",
-  "Waits for Send now": "지금 보내기를 누르면 보냅니다",
   "Discard saved copy": "저장된 사본 버리기",
   "Update this PC to send messages in the next turn. Your draft stayed here.": "다음 차례에 메시지를 보내려면 이 PC를 업데이트하세요. 작성한 메시지는 여기에 남아 있습니다.",
   "Update this PC to hold messages. Your draft stayed here.": "메시지를 보류하려면 이 PC를 업데이트하세요. 작성한 메시지는 여기에 남아 있습니다.",
@@ -110,7 +107,6 @@ export const COMPOSER_KO: Record<string, string> = {
   "{name} could not be attached": "{name} 파일을 첨부하지 못했습니다",
   "Not sent: Claude Code's rewind dialog is open in the terminal. Finish or close it there (Esc), then send this message.": "보내지 않음: 터미널에 Claude Code의 되감기 대화상자가 열려 있습니다. 그곳에서 마치거나 닫은(Esc) 뒤 이 메시지를 보내세요.",
   "Not updated: the question on screen may have changed.": "갱신되지 않음: 화면의 질문이 바뀌었을 수 있습니다.",
-  "Send": "보내기",
   "The dictation does not fit in the box": "받아쓴 내용이 입력창 한도를 넘어 넣지 않았습니다",
   "No speech was heard": "말소리가 들리지 않았습니다",
   "Add an OpenAI API key in Settings > Voice input": "설정 > 음성 입력에서 OpenAI API 키를 추가하세요",
@@ -197,7 +193,6 @@ export const COMPOSER_KO: Record<string, string> = {
   "This request cannot be shown in full. Press F4 in the terminal to read it.": "이 요청을 카드에 전부 표시할 수 없습니다. 터미널에서 F4를 눌러 확인하세요.",
   "Show all choices": "모든 선택지 보기",
   "Permission request": "권한 요청",
-  "Waiting for input": "입력을 기다리는 중",
   "Submit these answers?": "이 답을 제출할까요?",
   "Submit your answers?": "답을 제출할까요?",
   "The message waits in its input. Send it as it is now?": "메시지가 입력란에서 기다리고 있습니다. 지금 모습 그대로 보낼까요?",

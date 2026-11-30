@@ -11,7 +11,7 @@ import { type Client, connectionOf, presenceOf, relayClient, send, setMachineEve
 import { type AttachmentView, validGeometry } from "./terminals.ts";
 import type { TelemetryIngress, TelemetrySurface } from "../../shared/telemetry.ts";
 
-const SERVER_FEATURES: ServerFeature[] = ["submit", "pending-input", "pending-hold", "pending-auto-steer", "secret-input", "input-ready", "take-over", "watch", "conversation-watch", "ping", "terminal-insert", "agent-only", "input-receipt", "conversation-search", "conversation-watch-detached", "prompt-watch", "secret-prompts-2", "secret-prompts-3", "fap-events"];
+const SERVER_FEATURES: ServerFeature[] = ["chat-stream", "submit", "pending-input", "pending-hold", "pending-auto-steer", "secret-input", "input-ready", "take-over", "watch", "conversation-watch", "ping", "terminal-insert", "agent-only", "input-receipt", "conversation-search", "conversation-watch-detached", "prompt-watch", "secret-prompts-2", "secret-prompts-3", "fap-events"];
 
 type Frame<K extends ClientMessage["type"]> = Extract<ClientMessage, { type: K }>;
 
@@ -161,7 +161,7 @@ export function createSocket({ clients, present, stopped, admit, setRole, watcha
     const lifetime = herdrLifetime();
     // a folder OVIS_PASTE_DIR names lets the page read an upload's path whole through it (#2771); a
     // watch-only connection, which may list no folder, is not told where it is
-    const pasteDir = client.data.readOnly ? undefined : pasteDirectoryForAll();
+    const pasteDir = client.data.readOnly || client.data.chatOnly ? undefined : pasteDirectoryForAll();
     send(client, { type: "features", features, connection: client.data.connectionId, server_time: Date.now(), ...(lifetime === undefined ? {} : { herdr_lifetime: lifetime }), ...(pasteDir === undefined ? {} : { paste_dir: pasteDir }) });
   };
 
@@ -183,6 +183,7 @@ export function createSocket({ clients, present, stopped, admit, setRole, watcha
       if (client.data.browserLive) { client.data.browserLive.open(client); return; }
       clients.add(client);
       sendFeatures(client, featuresOf(client));
+      if (client.data.chatOnly) return;
       // what this device has not seen, before anything else on its stream (T57)
       const replay = client.data.deviceId === undefined ? null : notices?.replay(client.data.deviceId);
       if (replay) send(client, { type: "device-notice-replay", replay });
@@ -215,6 +216,7 @@ export function createSocket({ clients, present, stopped, admit, setRole, watcha
         send(client, { type: "error", code: "invalid_json", message: "message must be JSON" });
         return;
       }
+      if (client.data.chatOnly && message.type !== "chat-subscribe" && message.type !== "chat-unsubscribe" && message.type !== "ping") return;
       if (message.type === "notice-seen") {
         // an acknowledgement moves this device's `seen` and decides nothing (T57)
         if (client.data.deviceId !== undefined && Number.isSafeInteger(message.seq)) notices?.seen(client.data.deviceId, message.seq);

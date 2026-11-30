@@ -54,7 +54,6 @@ export const TERMINAL_JA: Record<string, string> = {
   "Some input was too long to hold and was left out.": "一部の入力は長すぎて保持できず、省かれました。",
   "Some input could not be held and was left out.": "一部の入力は保持できなかったため、含まれていません。",
   "An Enter or line break was left out: Send never presses Enter.": "Enter と改行は保持していません。送信しても Enter は押されません。",
-  "Held until the agent is ready": "エージェントの準備ができるまで保持",
   "Codex has a question open in the terminal: answer it above first": "Codex がターミナルで質問を表示しています。先に上で回答してください",
   "Confirm your answer in the card above, or type another…": "上のカードで回答を確認するか、別の回答を入力してください…",
   "Terminal ended": "ターミナルが終了しました",

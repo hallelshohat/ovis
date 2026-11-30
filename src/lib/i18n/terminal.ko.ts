@@ -54,7 +54,6 @@ export const TERMINAL_KO: Record<string, string> = {
   "Some input was too long to hold and was left out.": "일부 입력은 너무 길어 보관하지 못하고 빠졌습니다.",
   "Some input could not be held and was left out.": "일부 입력은 보관하지 못해 빠졌습니다.",
   "An Enter or line break was left out: Send never presses Enter.": "Enter나 줄바꿈은 보관하지 않았습니다. 보내기는 Enter를 누르지 않습니다.",
-  "Held until the agent is ready": "에이전트가 준비될 때까지 보관",
   "Codex has a question open in the terminal: answer it above first": "Codex가 터미널에 질문을 열어 두었습니다. 먼저 위에서 답하세요",
   "Confirm your answer in the card above, or type another…": "위 카드에서 답을 확인하거나 다른 답을 입력하세요…",
   "Terminal ended": "터미널 종료됨",
