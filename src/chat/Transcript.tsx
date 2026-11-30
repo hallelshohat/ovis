@@ -20,7 +20,6 @@ type Resource = { machineId: string; paneId: string };
 type Step = { id: string; active: boolean; choices: Map<string, boolean> };
 type Part = { part: ConversationPart; resource: Resource; live: boolean; workingTurn: boolean; reply: boolean; step: Step };
 const STEP_SUMMARY_LIMIT = 120;
-const ACTIVITY_DURATION_WIDTH_SAMPLE_MS = 3_599_940_000;
 
 export function Transcript({ snapshot, agent, resource, checkoutRoot, loadOlder, tail }: {
   snapshot: ChatSnapshot; agent: string; resource: Resource; checkoutRoot: string | null; loadOlder: () => void; tail?: ReactNode;
@@ -100,18 +99,21 @@ const Message = memo(function Message({ item, resource, agent, checkoutRoot, liv
   const date = row.turn.ts === null ? null : new Date(row.turn.ts);
   const parts = item.kind === "message" && item.part ? [item.part] : row.turn.parts;
   const reply = mine || (item.kind === "message" && item.reply === true);
+  const activity = item.kind === "activity" ? item : undefined;
   const renderPart = ({ part, index }: { part: ConversationPart; index: number }) => <PartView key={index} part={part} resource={resource}
     live={live} workingTurn={workingTurn} reply={reply} step={{ id: `${item.id}:${index}`, active: live && workingTurn, choices }} />;
   return <article className={`next-chat-message ${mine ? "next-chat-mine" : "next-chat-reply"}`}
-    data-chat-row={item.id} data-chat-entering={entering || undefined} data-chat-first={first} data-chat-last={last}>
+    data-chat-row={item.id} data-chat-entering={entering || undefined} data-chat-first={first} data-chat-last={last}
+    data-chat-activity={!!activity} data-chat-after-activity={item.kind === "message" && item.afterActivity}>
     {!mine && <span className="next-chat-avatar" aria-hidden="true">{agent === "Claude Code" ? "✳" : "⌘"}</span>}
     <div className="next-chat-message-body">
       {first && <div className="next-chat-byline">
         <strong>{mine ? t("You") : agent}</strong>
         {date && Number.isFinite(date.getTime()) && <time dateTime={row.turn.ts ?? undefined}>{date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</time>}
       </div>}
-      {live && !mine && <span className="next-chat-streaming">{t("Responding…")}</span>}
-      <div className={mine ? "next-chat-bubble" : "next-chat-prose"}>
+      {live && !mine && !activity && <span className="next-chat-streaming">{t("Responding…")}</span>}
+      <div className={mine ? "next-chat-bubble" : "next-chat-prose"}
+        data-connect-before={activity?.connectBefore} data-connect-after={activity?.connectAfter}>
         <FileChipRootContext.Provider value={mine ? undefined : checkoutRoot}>
           {item.kind === "activity" ? <ActivityGroup item={item} resource={resource} workingTurn={workingTurn} choices={choices} /> :
             mine ? <MarkdownImageRenderContext.Provider value={null}>
@@ -147,8 +149,9 @@ function ActivityGroup({ item, resource, workingTurn, choices }: {
   item: ActivityRow; resource: Resource; workingTurn: boolean; choices: Step["choices"];
 }) {
   const t = useT();
-  const { failed, durationMs, terminal, edit } = activitySummary(item.steps);
-  const heading = item.heading?.text;
+  const { durationMs, terminal, edit } = activitySummary(item.steps);
+  const markdown = item.heading?.text;
+  const heading = markdown && plainText(markdown).replace(/\s+/g, " ").trim();
   const images = useMemo(() => {
     const pictures = new Map<string, GalleryImage>();
     for (const { part } of item.steps) {
@@ -163,10 +166,10 @@ function ActivityGroup({ item, resource, workingTurn, choices }: {
 
   return <>
     <Disclosure step={{ id: item.id, active: item.live, choices }}
-      activity={{ heading: heading && plainText(heading).replace(/\s+/g, " ").trim(), terminal, edit }}
+      activity={{ heading, full: item.latest || item.live, terminal, edit }}
       label={item.steps.length === 1 ? t("1 step") : t("{count} steps", { count: item.steps.length })}
-      state={failed ? t("Failed") : undefined} failed={failed} durationMs={durationMs}>
-      {heading && <div className="next-chat-activity-update"><Markdown>{heading}</Markdown></div>}
+      state={item.failed ? t("Failed") : undefined} failed={item.failed} durationMs={durationMs}>
+      {markdown && markdown !== heading && <div className="next-chat-activity-update"><Markdown>{markdown}</Markdown></div>}
       {item.steps.map((step) => {
         const active = step === item.current;
         return <PartView key={step.id} part={step.part} resource={resource} live={active}
@@ -178,23 +181,20 @@ function ActivityGroup({ item, resource, workingTurn, choices }: {
 }
 
 function activitySummary(steps: readonly ActivityRow["steps"][number][]) {
-  let failed = false;
   let durationMs: number | undefined;
   let terminal = false;
   let edit = false;
   for (const { part } of steps) {
     if (part.kind === "tool") {
-      failed ||= toolFailed(part);
       if (toolHasDiff(part)) edit = true;
       else terminal = true;
     }
-    if (part.kind === "text" && part.failed) failed = true;
     if ((part.kind === "tool" || part.kind === "thinking") && part.duration_ms !== undefined
       && Number.isFinite(part.duration_ms) && part.duration_ms >= 0) {
       durationMs = (durationMs ?? 0) + part.duration_ms;
     }
   }
-  return { failed, durationMs, terminal, edit };
+  return { durationMs, terminal, edit };
 }
 
 function PartView({ part, resource, live, workingTurn, reply, step }: Part) {
@@ -284,7 +284,7 @@ function Tool({ tool, resource, step, workingTurn }: { tool: Extract<Conversatio
 
 function Disclosure({ step, icon, label, summary, state, failed, durationMs, children, activity }: {
   step: Step; icon?: ReactNode; label: string; summary?: string; state?: string; failed?: boolean; durationMs?: number | null; children: ReactNode;
-  activity?: { heading?: string; terminal: boolean; edit: boolean };
+  activity?: { heading?: string; full: boolean; terminal: boolean; edit: boolean };
 }) {
   const t = useT();
   const bodyId = useId();
@@ -310,13 +310,15 @@ function Disclosure({ step, icon, label, summary, state, failed, durationMs, chi
   const retainedContent = !activity || retained ? openContent.current : null;
   const content = open ? children : retainedContent;
   const duration = typeof durationMs === "number" ? formatWorkDurationMs(durationMs) : null;
-  return <div className={activity ? "next-chat-tool next-chat-activity" : "next-chat-tool"} data-open={open}>
+  const runningStatusId = activity && step.active ? `${bodyId}-status` : undefined;
+  return <div className={activity ? "next-chat-tool next-chat-activity" : "next-chat-tool"} data-open={open}
+    data-activity-live={activity && step.active} data-activity-failed={activity && !!failed}>
     <button className={activity ? "next-chat-tool-summary next-chat-activity-summary" : "next-chat-tool-summary"}
-      type="button" ref={button} aria-expanded={open} aria-controls={bodyId} onClick={() => {
+      type="button" ref={button} aria-expanded={open} aria-controls={bodyId} aria-describedby={runningStatusId} onClick={() => {
       step.choices.set(step.id, !open);
       setChoice(!open);
     }}>
-      {activity ? <ActivitySummary {...activity} label={label} duration={duration} state={state} failed={failed} open={open} live={step.active} /> : <>
+      {activity ? <ActivitySummary {...activity} label={label} duration={duration} state={state} open={open} /> : <>
         {icon && <span className="next-chat-tool-icon" aria-hidden="true">{icon}</span>}
         <strong>{label}</strong>
         {summary && <span className="next-chat-tool-label">{summary}</span>}
@@ -325,6 +327,7 @@ function Disclosure({ step, icon, label, summary, state, failed, durationMs, chi
       </>}
       <ChevronRight className="next-chat-tool-chevron" aria-hidden="true" />
     </button>
+    {runningStatusId && <span id={runningStatusId} hidden>{t("Running")}</span>}
     <div className="next-chat-tool-content" id={bodyId} ref={body} inert={!open}
       onTransitionEnd={activity ? (event) => {
         if (event.target === event.currentTarget && event.propertyName === "grid-template-rows" && !open) {
@@ -337,81 +340,25 @@ function Disclosure({ step, icon, label, summary, state, failed, durationMs, chi
   </div>;
 }
 
-type ActivityDetails = { label?: string; duration: string | null; state?: string; failed?: boolean; terminal: boolean; edit: boolean };
-type ActivityHeadingLayout = { offset: number | null; overflow: boolean };
-
-function ActivitySummary({ heading, label, open, live, ...details }: ActivityDetails & {
-  heading?: string; label: string; open: boolean; live: boolean;
+function ActivitySummary({ heading, label, duration, state, open, full, terminal, edit }: {
+  heading?: string; label: string; duration: string | null; state?: string; open: boolean; full: boolean; terminal: boolean; edit: boolean;
 }) {
-  const t = useT();
-  const preview = useRef<HTMLSpanElement>(null);
-  const text = useRef<HTMLElement>(null);
-  const metadata = useRef<HTMLSpanElement>(null);
-  const reserved = useRef<HTMLSpanElement>(null);
-  const wasLive = useRef(live);
-  const [layout, setLayout] = useState<ActivityHeadingLayout>({ offset: null, overflow: false });
-  const steps = heading ? label : undefined;
-
-  useLayoutEffect(() => {
-    wasLive.current ||= live;
-    if (!preview.current || !text.current || !metadata.current) return;
-    return observeActivityHeading({
-      preview: preview.current, text: text.current, metadata: metadata.current,
-      reserved: wasLive.current ? reserved.current : null, setLayout,
-    });
-  }, [heading, label, live]);
-
   return <span className="next-chat-activity-title">
-    <span className="next-chat-activity-preview" ref={preview}>
-      <strong className="next-chat-activity-heading" ref={text}>{heading || label}</strong>
-      {layout.overflow && <span className="next-chat-activity-more">{!open && t("More")}</span>}
-    </span>
-    <span className="next-chat-activity-meta" ref={metadata} data-inline={layout.offset !== null}
-      style={{ insetInlineStart: layout.offset ?? undefined }}>
-      <ActivityMetadata {...details} label={steps} />
-    </span>
-    <span className="next-chat-activity-meta next-chat-activity-meta-reserved" ref={reserved} aria-hidden="true">
-      <ActivityMetadata label={steps} duration={formatWorkDurationMs(ACTIVITY_DURATION_WIDTH_SAMPLE_MS)}
-        state={t("Failed")} failed terminal edit />
-    </span>
-  </span>;
-}
-
-function observeActivityHeading({ preview, text, metadata, reserved, setLayout }: {
-  preview: HTMLElement; text: HTMLElement; metadata: HTMLElement; reserved: HTMLElement | null;
-  setLayout: (update: (previous: ActivityHeadingLayout) => ActivityHeadingLayout) => void;
-}): () => void {
-  const range = document.createRange();
-  const measure = () => {
-    const bounds = text.getBoundingClientRect();
-    const overflow = bounds.height > preview.getBoundingClientRect().height + 1;
-    range.selectNodeContents(text);
-    const lines = Array.from(range.getClientRects());
-    const last = lines.at(-1);
-    const end = last ? Math.max(...lines.filter((line) => line.bottom > last.top && line.top < last.bottom)
-      .map((line) => line.right)) - bounds.left : 0;
-    const width = Math.max(metadata.scrollWidth, reserved?.scrollWidth ?? 0);
-    // Leave room for completion metadata without taking columns away from the text.
-    const offset = !overflow && end + width <= bounds.width ? end : null;
-    setLayout((previous) => previous.offset === offset && previous.overflow === overflow ? previous : { offset, overflow });
-  };
-  measure();
-  const observer = new ResizeObserver(measure);
-  observer.observe(text);
-  observer.observe(metadata);
-  if (reserved) observer.observe(reserved);
-  return () => observer.disconnect();
-}
-
-function ActivityMetadata({ label, duration, state, failed, terminal, edit }: ActivityDetails) {
-  return <>
-    {label && <small className="next-chat-step-status">· {label}</small>}
-    {duration && <small className="next-chat-step-duration">· {duration}</small>}
-    {(terminal || edit) && <span className="next-chat-activity-icons" aria-hidden="true">
-      {terminal && <Terminal />}{edit && <FileCode />}
+    {heading && <span className="next-chat-activity-heading" title={full || open ? undefined : heading}>
+      {full ? heading : <>
+        <span className="next-chat-activity-preview" aria-hidden={open}>{heading}</span>
+        <span className="next-chat-activity-reveal" aria-hidden={!open}><span>{heading}</span></span>
+      </>}
     </span>}
-    {state && <small className={failed ? "next-chat-step-status next-chat-error" : "next-chat-step-status"}>· {state}</small>}
-  </>;
+    <small className="next-chat-activity-meta">
+      <span>{label}</span>
+      {duration && <span>· {duration}</span>}
+      {(terminal || edit) && <span className="next-chat-activity-icons" aria-hidden="true">
+        {terminal && <Terminal />}{edit && <FileCode />}
+      </span>}
+      {state && <span className="next-chat-activity-failed">{state}</span>}
+    </small>
+  </span>;
 }
 
 function toolHasDiff(tool: Extract<ConversationPart, { kind: "tool" }>): boolean {
