@@ -1,10 +1,12 @@
 import { createHash } from "node:crypto";
-import { closeSync, createReadStream, fstatSync, lstatSync, read, statSync } from "node:fs";
-import { extname, join, resolve } from "node:path";
+import { closeSync, createReadStream, lstatSync, realpathSync, statSync } from "node:fs";
+import { extname, join } from "node:path";
 import { createInterface } from "node:readline";
-import { CODEX_IMAGE_REF } from "../shared/codex-image-refs.ts";
+import { z } from "zod";
+import { CODEX_GENERATED_IMAGE_REF, CODEX_IMAGE_REF } from "../shared/codex-image-refs.ts";
 import type { ConversationPart } from "../shared/protocol.ts";
 import { type FileIdentity, openBound, readBound } from "./conversation-shared.ts";
+import { readFileInFolders, resolveFilePath } from "./file-view.ts";
 import { type Held, heldOpenPlatform, openHeldDirectory } from "./held-open.ts";
 
 type ImagePart = Extract<ConversationPart, { kind: "image" }>;
@@ -297,6 +299,48 @@ export function codexOutputPictures(output: unknown): { mediaType: string; data:
 }
 
 /** Only native user records name attachments; tool output and remote URLs never do. */
+const generatedImageEvent = z.object({
+  call_id: z.string(), status: z.literal("completed"),
+  result: z.string().nullish(), saved_path: z.string().nullish(),
+});
+
+function generatedImage(entry: RecordValue) {
+  const payload = record(entry.payload);
+  if (entry.type !== "event_msg" || payload.type !== "image_generation_end") return null;
+  const parsed = generatedImageEvent.safeParse(payload);
+  if (!parsed.success) return null;
+  const { call_id, result, saved_path } = parsed.data;
+  const ref = `codex-generated:${call_id}`;
+  if (!CODEX_GENERATED_IMAGE_REF.test(ref)) return null;
+  const inlineType = result && base64Size(result) <= MAX_IMAGE_BYTES
+    ? imageType(Buffer.from(result.slice(0, 16), "base64")) : null;
+  const mediaType = inlineType ?? (saved_path ? TYPES[extname(saved_path).toLowerCase()] : undefined);
+  return mediaType ? { ref, mediaType, result: inlineType ? result ?? undefined : undefined, savedPath: saved_path ?? undefined } : null;
+}
+
+export function codexGeneratedImagePart(entry: RecordValue): ImagePart | null {
+  const image = generatedImage(entry);
+  return image === null ? null : { kind: "image", ref: image.ref, media_type: image.mediaType };
+}
+
+async function generatedImageBytes({ image, cwd, folders, codexHome, thread }: {
+  image: NonNullable<ReturnType<typeof generatedImage>>; cwd: string; folders: readonly string[];
+  codexHome: string | undefined; thread: string | undefined;
+}): Promise<Buffer<ArrayBuffer> | null> {
+  if (image.result !== undefined) return Buffer.from(image.result, "base64");
+  if (image.savedPath === undefined) return null;
+  const folder = generatedImageFolder({ home: codexHome, thread });
+  return imageBytes({ value: image.savedPath, cwd, folders: folder === null ? folders : [...folders, folder] });
+}
+
+function generatedImageFolder({ home, thread }: { home: string | undefined; thread: string | undefined }): string | null {
+  if (home === undefined || thread === undefined || !z.uuid().safeParse(thread).success) return null;
+  try {
+    const folder = join(realpathSync(home), "generated_images", thread);
+    return realpathSync(folder) === folder ? folder : null;
+  } catch { return null; }
+}
+
 function imageValues(entry: RecordValue): string[] {
   const payload = record(entry.payload);
   if (entry.type === "event_msg" && payload.type === "user_message" && (!payload.kind || payload.kind === "plain")) {
@@ -340,34 +384,24 @@ export function imageType(bytes: Buffer): string | null {
   return null;
 }
 
-async function imageBytes(value: string, cwd: string): Promise<Buffer | null> {
+async function imageBytes({ value, cwd, folders }: { value: string; cwd: string; folders: readonly string[] }): Promise<Buffer<ArrayBuffer> | null> {
   const inline = DATA_IMAGE.exec(value);
   if (inline) {
     const bytes = Buffer.from(inline[2]!, "base64");
     return bytes.length <= MAX_IMAGE_BYTES ? bytes : null;
   }
-  // the file the path names as its record is found, opened at once and held to it: another put there around
-  // the open (a folder swapped in) is refused, not read (openBound, non-blocking: a FIFO there is not waited on)
-  const target = resolve(cwd, value);
-  const identity = statSync(target, { throwIfNoEntry: false });
-  if (identity === undefined || !identity.isFile()) return null;
-  const fd = readBound([[target, identity]], () => openBound(target));
-  try {
-    const stat = fstatSync(fd);
-    if (!stat.isFile() || stat.size > MAX_IMAGE_BYTES) return null;
-    const bytes = Buffer.alloc(stat.size);
-    for (let got = 0; got < bytes.length;) {
-      const more = await new Promise<number>((done, fail) => read(fd, bytes, got, bytes.length - got, got, (error, count) => error ? fail(error) : done(count)));
-      if (more === 0) return null;
-      got += more;
-    }
-    return bytes;
-  } finally { closeSync(fd); }
+  const path = resolveFilePath(value, cwd);
+  if (path === null) return null;
+  return (await readFileInFolders({ path, folders, limit: MAX_IMAGE_BYTES }))?.bytes ?? null;
 }
 
 /** Scan the bound history only, including inherited rollouts but excluding backtracked bytes. */
-export async function codexTranscriptImage(segments: { path: string; end: number; identity?: FileIdentity }[], ref: string, cwd: string): Promise<{ mediaType: string; bytes: Uint8Array<ArrayBuffer> } | null> {
-  if (!CODEX_IMAGE_REF.test(ref)) return null;
+export async function codexTranscriptImage({ segments, ref, cwd, folders = [cwd], codexHome }: {
+  segments: { path: string; end: number; identity?: FileIdentity }[]; ref: string; cwd: string;
+  folders?: readonly string[] | undefined; codexHome?: string | undefined;
+}): Promise<{ mediaType: string; bytes: Uint8Array<ArrayBuffer> } | null> {
+  const generated = CODEX_GENERATED_IMAGE_REF.test(ref);
+  if (!generated && !CODEX_IMAGE_REF.test(ref)) return null;
   // each rollout is read as the file it was when its chain was resolved (an earlier one's `identity`), the live
   // one as its path names it as the lookup begins: an open after an await that finds another file there (a
   // folder swapped in around it) answers nothing
@@ -382,13 +416,25 @@ export async function codexTranscriptImage(segments: { path: string; end: number
     let stream: ReturnType<typeof createReadStream>;
     try { stream = createReadStream(segment.path, { fd, end: segment.end - 1, encoding: "utf8" }); } catch { closeSync(fd); return null; }
     const lines = createInterface({ input: stream, crlfDelay: Infinity });
+    let thread: string | undefined;
     try {
       for await (const line of lines) {
         let entry: RecordValue;
         try { entry = record(JSON.parse(line)); } catch { continue; }
+        if (generated) {
+          if (entry.type === "session_meta") {
+            const id = record(entry.payload).id;
+            if (thread === undefined && typeof id === "string") thread = id;
+          }
+          const image = generatedImage(entry);
+          if (image?.ref !== ref) continue;
+          const bytes = await generatedImageBytes({ image, cwd, folders, codexHome, thread });
+          const mediaType = bytes === null ? null : imageType(bytes);
+          return bytes && mediaType ? { mediaType, bytes: new Uint8Array(bytes) } : null;
+        }
         for (const value of imageValues(entry)) {
           if (imagePart(value)?.ref !== ref) continue;
-          const bytes = await imageBytes(value, cwd);
+          const bytes = await imageBytes({ value, cwd, folders });
           const mediaType = bytes === null ? null : imageType(bytes);
           return bytes && mediaType ? { mediaType, bytes: new Uint8Array(bytes) } : null;
         }

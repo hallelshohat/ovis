@@ -2,6 +2,9 @@ import { MessageSquare, Radio, Search } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { match } from "ts-pattern";
 import { agentDisplayLabel } from "../lib/compose.ts";
+import { ImageLightbox } from "../components/ImageLightbox.tsx";
+import { MarkdownImageOpenContext } from "../components/Markdown.tsx";
+import type { GalleryImage } from "../lib/imageViewer.ts";
 import { BackgroundTasks } from "../components/BackgroundTasks.tsx";
 import { HistorySearch } from "./HistorySearch.tsx";
 import { ChatPrompt } from "./ChatPrompt.tsx";
@@ -27,6 +30,9 @@ export function ChatSurface({ machineId, workspaceId, paneId, title, checkoutRoo
   const bound = space?.status === "bound" ? space : undefined;
   const currentPane = bound?.paneId ?? paneId ?? "";
   const resource = useMemo(() => ({ machineId, paneId: currentPane }), [machineId, currentPane]);
+  const [viewer, setViewer] = useState<{ resource: typeof resource; historyId: ChatSnapshot["historyId"]; images: GalleryImage[] } | null>(null);
+  const openImage = useCallback((image: GalleryImage) => setViewer({ resource, historyId: snapshot.historyId, images: [image] }), [resource, snapshot.historyId]);
+  const closeImage = useCallback(() => setViewer(null), []);
   const agent = bound?.agent === "claude" ? "Claude Code" : bound ? agentDisplayLabel(bound.agent) : t("Agent");
   const issue = messageFor({ snapshot, t });
   const details = [space?.board, space?.progress].filter(Boolean);
@@ -38,7 +44,7 @@ export function ChatSurface({ machineId, workspaceId, paneId, title, checkoutRoo
   const conversationReadOnly = readOnly || snapshot.fallback === true;
   const canAct = enabled && snapshot.online && inputAvailable && !conversationReadOnly && !!actions;
 
-  return <section className="next-chat" data-chat-workspace={workspaceId} data-chat-status={snapshot.status} data-chat-pane={currentPane} data-chat-source={snapshot.source} aria-label={t("Chat")}>
+  return <MarkdownImageOpenContext.Provider value={openImage}><section className="next-chat" data-chat-workspace={workspaceId} data-chat-status={snapshot.status} data-chat-pane={currentPane} data-chat-source={snapshot.source} aria-label={t("Chat")}>
     <header className="next-chat-header">
       <div className="next-chat-heading">
         <h2>{space?.title || title || t("Chat")}</h2>
@@ -76,7 +82,9 @@ export function ChatSurface({ machineId, workspaceId, paneId, title, checkoutRoo
       working={bound?.working ?? false} canSend={canAct && !bound?.blocked} canDiscard={canAct} readOnly={conversationReadOnly}
       actions={actions} />
     </div>
-  </section>;
+    {viewer?.resource === resource && viewer.historyId === snapshot.historyId
+      && <ImageLightbox images={viewer.images} index={0} onClose={closeImage} />}
+  </section></MarkdownImageOpenContext.Provider>;
 }
 
 function messageFor({ snapshot, t }: { snapshot: ChatSnapshot; t: ReturnType<typeof useT> }): string | null {

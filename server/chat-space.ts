@@ -3,7 +3,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { z } from "zod";
 import { chatBinding, chatInputGuard, chatTarget, CHAT_PAGE_PROMPTS, CHAT_PENDING_TIMEOUT_MS, CHAT_TAIL_PROMPTS, type ChatPage, type ChatSpaceResolution, type ChatTarget } from "../shared/chat.ts";
 import { workspaceTokenParts } from "../shared/pane-tokens.ts";
-import type { SessionSnapshot } from "../shared/protocol.ts";
+import type { ConversationPart, SessionSnapshot } from "../shared/protocol.ts";
 import { readBoardRows } from "./board-routes.ts";
 import type { BoardCodexEvidence } from "./codex.ts";
 import { ConversationReadPending, ConversationUnavailable, HistoryChanged, paneConversation, readBoardCodexConversation, type ConversationPage, type RecognizedConversation } from "./conversation.ts";
@@ -112,11 +112,13 @@ async function recoverBoardPage({ request, query, verified, changed }: {
   return readProvisionalPage({ owner, snapshot, codexHome, page: query });
 }
 
-function chatPage({ conversation, fallback }: { conversation: RecognizedConversation; fallback?: true }): ChatPageResult {
+ function chatPage({ conversation, fallback }: { conversation: RecognizedConversation; fallback?: true }): ChatPageResult {
   const { version, source, turns, cursor, history_id, metadata } = conversation;
   if (!history_id) return { kind: "unavailable" };
   const visible = turns.map((turn) => ({
-    ...turn, parts: turn.parts.filter((part) => part.kind !== "tool" || !part.native_wrapper),
+    ...turn, parts: turn.parts.flatMap<ConversationPart>((part) => part.kind === "tool" && part.native_wrapper
+      ? part.images?.map((image) => ({ kind: "image", ...image })) ?? []
+      : [part]),
   }));
   return { kind: "page", page: { source, turns: visible, cursor, history_id, metadata, ...(fallback ? { fallback } : {}) },
     version: fallback ? `fallback:${version}` : version };

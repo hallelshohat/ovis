@@ -534,6 +534,37 @@ export function release(fd: number): void {
   pageFileHooks.closed?.(fd);
 }
 
+/** Read bounded bytes from a file held to an allowed folder, including hidden attachments. */
+export async function readFileInFolders({ path, folders, limit, signal }: {
+  path: string; folders: readonly string[]; limit: number; signal?: AbortSignal;
+}): Promise<{ bytes: Buffer<ArrayBuffer>; mime: string } | null> {
+  if (signal?.aborted) return null;
+  const file = openFileInFolders({ path, folders });
+  if (file === null) return null;
+  try {
+    if (file.size === 0 || file.size > limit) return null;
+    const bytes = Buffer.alloc(file.size);
+    for (let offset = 0; offset < bytes.length;) {
+      if (signal?.aborted) return null;
+      const count = await new Promise<number>((done, fail) => read(file.fd, bytes, offset, bytes.length - offset, offset, (error, size) => error ? fail(error) : done(size)));
+      if (count === 0) return null;
+      offset += count;
+    }
+    return { bytes, mime: file.mime };
+  } catch { return null; }
+  finally { release(file.fd); }
+}
+
+function openFileInFolders({ path, folders }: { path: string; folders: readonly string[] }): Authorized | null {
+  const roots = folders.flatMap((folder) => {
+    try {
+      const root = realpathSync(folder);
+      return rootOf(path, [resolve(folder), root], true) === undefined ? [] : [root];
+    } catch { return []; }
+  });
+  return roots.length === 0 ? null : openAuthorized(path, roots, true);
+}
+
 /** A file a page may read, open: its descriptor, what it was asked as and allowed under, and the file's type, identity, size and modification time. */
 export interface Authorized { fd: number; requested: string; file: string; roots: readonly string[]; mime: string; dev: bigint; ino: bigint; size: number; mtimeNs: bigint }
 

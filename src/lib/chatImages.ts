@@ -16,27 +16,40 @@ export function toolGalleryImage(machineId: string, paneId: string, image: WorkI
   };
 }
 
-const MENTION = /(?:^|\s)@((?:\/|[a-z]:[\\/])(?:(?:(?!\s(?:@\S|[\\/]|~[\\/]|[a-z]:[\\/]))[^\r\n\t]){0,1024}?[\\/]\.ovis[\\/][^\s\\/]*-\d{8}-\d{6}-[0-9a-f]{8}\.(?:png|jpe?g|gif|webp)(?=\s|$)|(?:(?!\s(?:@\S|[\\/]|~[\\/]|[a-z]:[\\/])|\.(?:png|jpe?g|gif|webp)\s)[^\r\n\t]){0,1024}?[\\/][^\s\\/]*-\d{8}-\d{6}-[0-9a-f]{8}\.(?:png|jpe?g|gif|webp)(?=\s|$))|\S+\.(?:png|jpe?g|gif|webp)(?=\s|$))/gi;
+const MENTION = /(?:^|\s)@((?:\/|[a-z]:[\\/])(?:(?:(?!\s(?:@\S|[\\/]|~[\\/]|[a-z]:[\\/]))[^\r\n\t]){0,1024}?[\\/]\.ovis[\\/][^\s\\/]*-\d{8}-\d{6}-[0-9a-f]{8}\.(?:png|jpe?g|gif|webp|svg)(?=\s|$)|(?:(?!\s(?:@\S|[\\/]|~[\\/]|[a-z]:[\\/])|\.(?:png|jpe?g|gif|webp|svg)\s)[^\r\n\t]){0,1024}?[\\/][^\s\\/]*-\d{8}-\d{6}-[0-9a-f]{8}\.(?:png|jpe?g|gif|webp|svg)(?=\s|$))|\S+\.(?:png|jpe?g|gif|webp|svg)(?=\s|$))/gi;
 const uploadsUnder = new Map<string, RegExp>();
 
 /** The folder is matched as its server wrote it, case and all: MENTION's `i` would let a different folder in. */
 function uploadPattern(folder: string): RegExp {
   let pattern = uploadsUnder.get(folder);
   if (pattern === undefined) {
-    pattern = new RegExp(String.raw`(^|\s)@(${folderPattern(folder)}[\\/][^\s\\/]*-\d{8}-\d{6}-[0-9a-f]{8}\.(?:png|jpe?g|gif|webp))(?=\s|$)`, "g");
+    pattern = new RegExp(String.raw`(^|\s)@(${folderPattern(folder)}[\\/][^\s\\/]*-\d{8}-\d{6}-[0-9a-f]{8}\.(?:png|jpe?g|gif|webp|svg))(?=\s|$)`, "g");
     uploadsUnder.set(folder, pattern);
   }
   return pattern;
 }
 
-function mentionedPaths(text: string, folder: string | undefined): string[] {
-  const found: { at: number; path: string }[] = [];
+export function splitImageMentions({ text, folder }: { text: string; folder?: string | undefined }): { text: string; paths: string[] } {
+  if (!text.includes("@")) return { text, paths: [] };
+  const found: { start: number; end: number; path: string }[] = [];
   const rest = folder ? text.replace(uploadPattern(folder), (whole: string, lead: string, path: string, at: number) => {
-    found.push({ at, path });
+    found.push({ start: at + lead.length, end: at + whole.length, path });
     return lead + " ".repeat(whole.length - lead.length);
   }) : text;
-  for (const match of rest.matchAll(MENTION)) found.push({ at: match.index, path: match[1] ?? "" });
-  return found.sort((a, b) => a.at - b.at).map(({ path }) => path);
+  for (const match of rest.matchAll(MENTION)) {
+    const path = match[1]!;
+    const end = match.index + match[0].length;
+    found.push({ start: end - path.length - 1, end, path });
+  }
+  found.sort((a, b) => a.start - b.start);
+  let offset = 0;
+  const prose = found.map(({ start, end }) => {
+    const portion = text.slice(offset, start);
+    offset = end;
+    return portion;
+  });
+  prose.push(text.slice(offset));
+  return { text: prose.join(""), paths: [...new Set(found.map(({ path }) => path))] };
 }
 
 export function userGalleryImages(machineId: string, paneId: string, parts: readonly ConversationPart[], text: string, t: Translate): GalleryImage[] {
@@ -46,7 +59,7 @@ export function userGalleryImages(machineId: string, paneId: string, parts: read
   // <HHMMSS>-<8 hex>.<ext>`), so prose after another @mention never reads as a file; it stops at a
   // line break, the next mention or path (a folder's " @" followed by a space is part of it), as
   // lib/tabLabels.ts reads it, and is bounded so a long line stays quick to scan.
-  const mentioned = [...new Set(mentionedPaths(text, pasteFolder(machineId)))];
+  const { paths: mentioned } = splitImageMentions({ text, folder: pasteFolder(machineId) });
   return [
     ...pasted.map((part, index): GalleryImage => ({
       src: machinePath(machineId, `pane/conversation/image?${new URLSearchParams({ pane_id: paneId, ref: part.ref }).toString()}`),

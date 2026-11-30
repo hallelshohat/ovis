@@ -30,6 +30,8 @@
 import { createHash, randomUUID, type Hash } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync, realpathSync, statSync, type Stats } from "node:fs";
 import { open as openHandle, readdir, readFile, type FileHandle } from "node:fs/promises";
+import { CODEX_GENERATED_IMAGE_REF } from "../shared/codex-image-refs.ts";
+import { paneImageFolders } from "./chat-image-folders.ts";
 import { readStatuslineContext } from "./statusline.ts";
 import { transcriptReader, type TranscriptFile } from "./transcript-reader.ts";
 import nodePath, { basename, dirname, relative, sep, type PlatformPath } from "node:path";
@@ -2908,7 +2910,7 @@ export async function conversationImage(paneId: string, ref: string, codexHome?:
     const asset = await child.client.history.asset(ref);
     return typeof asset === "string" ? null : asset;
   }
-  if (!CLAUDE_IMAGE_REF.test(ref) && !CODEX_IMAGE_REF.test(ref) && !CODEX_TOOL_IMAGE_REF.test(ref) && !PI_IMAGE_REF.test(ref) && !PI_PROMPT_IMAGE_REF.test(ref) && !OPENCODE_IMAGE_REF.test(ref) && !GROK_IMAGE_REF.test(ref) && !COPILOT_IMAGE_REF.test(ref)) return null;
+  if (!CLAUDE_IMAGE_REF.test(ref) && !CODEX_IMAGE_REF.test(ref) && !CODEX_GENERATED_IMAGE_REF.test(ref) && !CODEX_TOOL_IMAGE_REF.test(ref) && !PI_IMAGE_REF.test(ref) && !PI_PROMPT_IMAGE_REF.test(ref) && !OPENCODE_IMAGE_REF.test(ref) && !GROK_IMAGE_REF.test(ref) && !COPILOT_IMAGE_REF.test(ref)) return null;
   const snapshot = await sessionSnapshot();
   const pane = snapshot.panes.find((candidate) => candidate.pane_id === paneId);
   if (pane === undefined || typeof pane.cwd !== "string" || pane.cwd.length === 0) return null;
@@ -2919,7 +2921,7 @@ export async function conversationImage(paneId: string, ref: string, codexHome?:
   rememberPaneRead(paneId, resolved.path);
   if (resolved.source === "codex-transcript") {
     if (CODEX_TOOL_IMAGE_REF.test(ref)) return codexToolImage(resolved.path, ref, resolved.codexHome ?? codexHome ?? defaultCodexHome());
-    return codexPromptImage(resolved.path, ref, pane.cwd, resolved.codexHome ?? codexHome);
+    return codexPromptImage({ path: resolved.path, ref, cwd: pane.cwd, codexHome: resolved.codexHome ?? codexHome, folders: paneImageFolders({ pane, snapshot }) });
   }
   if (resolved.source === "pi-transcript" || resolved.source === "cmd-transcript") return readAuthorized(resolved.path, () => piTranscriptImage(resolved.path, ref));
   if (resolved.source === "omo-transcript") {
@@ -2939,12 +2941,14 @@ export async function conversationImage(paneId: string, ref: string, codexHome?:
  * lookup begins: its chain is discovered with that rollout bound (another file at its path, swapped in around
  * an open, names no parent), and every rollout is then read as the file it was then.
  */
-export async function codexPromptImage(path: string, ref: string, cwd: string, codexHome?: string): Promise<{ mediaType: string; bytes: Uint8Array<ArrayBuffer> } | null> {
+export async function codexPromptImage({ path, ref, cwd, codexHome, folders }: {
+  path: string; ref: string; cwd: string; codexHome?: string | undefined; folders?: readonly string[] | undefined;
+}): Promise<{ mediaType: string; bytes: Uint8Array<ArrayBuffer> } | null> {
   const authorized = authorizedFile(path);
   if (authorized === null) return null;
   let segments: HistorySegment[];
   try { segments = readBound([[path, authorized]], () => codexHistorySegments(path, codexHome)); } catch { return null; }
-  return codexTranscriptImage(segments.map((segment) => segment.path === path ? { ...segment, identity: authorized } : segment), ref, cwd);
+  return codexTranscriptImage({ segments: segments.map((segment) => segment.path === path ? { ...segment, identity: authorized } : segment), ref, cwd, folders, codexHome: codexHome ?? defaultCodexHome() });
 }
 
 const IMAGE_SEARCH_WINDOW = 1024 * 1024;
