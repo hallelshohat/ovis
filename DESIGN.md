@@ -6437,6 +6437,8 @@ when Send is pressed. If a save fails, the draft stays in the composer. The same
 reply row appears above both composers and sends its own text without clearing the draft.
 
 Message arrivals, reply updates, and view changes use brief opacity and position transitions.
-Tool disclosures keep their own expansion animation and respect the browser's reduced-motion
-preference. Transcript rows outside the viewport are virtualized so scrolling does not animate
-or lay out the rest of the history.
+Finished activity folds like the [Codex app activity log](https://github.com/openai/codex/issues/19891).
+Ovis keeps a row for each step so its tool name, target, outcome, and recorded duration remain
+visible. The current step starts open. User messages and final replies stay in the conversation
+lane. A manual choice survives scrolling while the conversation is open. The disclosure animates
+its height with reduced-motion support, and the virtual list anchors the reader during the change.

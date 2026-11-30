@@ -188,6 +188,8 @@ export const CHAT_KO: Record<string, string> = {
   "Couldn't load the background tasks": "백그라운드 작업을 불러오지 못했습니다",
   "No background tasks to show yet": "아직 보여줄 백그라운드 작업이 없습니다",
   "Running": "실행 중",
+  "Incomplete": "미완료",
+  "Duration unavailable": "소요 시간 알 수 없음",
   "{n} recently ended": "최근 끝난 작업 {n}개",
   "{n} more running": "그 밖에 {n}개 실행 중",
   "Nothing running right now": "지금 실행 중인 작업이 없습니다",
