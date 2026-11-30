@@ -4,6 +4,7 @@ import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, 
 import { match } from "ts-pattern";
 import { machinePath } from "../../shared/machines.ts";
 import type { ConversationPart } from "../../shared/protocol.ts";
+import { FileChipRootContext } from "../components/FilePathLink.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { useT } from "../lib/i18n.ts";
 import { plainText } from "../lib/plainText.ts";
@@ -17,8 +18,8 @@ type Step = { id: string; active: boolean; choices: Map<string, boolean> };
 type Part = { part: ConversationPart; resource: Resource; live: boolean; workingTurn: boolean; reply: boolean; step: Step };
 const STEP_SUMMARY_LIMIT = 120;
 
-export function Transcript({ snapshot, agent, resource, loadOlder, tail }: {
-  snapshot: ChatSnapshot; agent: string; resource: Resource; loadOlder: () => void; tail?: ReactNode;
+export function Transcript({ snapshot, agent, resource, checkoutRoot, loadOlder, tail }: {
+  snapshot: ChatSnapshot; agent: string; resource: Resource; checkoutRoot: string | null; loadOlder: () => void; tail?: ReactNode;
 }) {
   const t = useT();
   const list = useRef<LegendListRef>(null);
@@ -34,9 +35,9 @@ export function Transcript({ snapshot, agent, resource, loadOlder, tail }: {
   useLayoutEffect(() => { previousNewest.current = newest; }, [newest]);
   const renderFlags = `${newest ?? ""}:${working}:${workingTurnId ?? ""}:${entering ?? ""}`;
   const renderItem = useCallback(({ item }: { item: DisplayRow }) => (
-    <Message item={item} resource={resource} agent={agent} live={working && lastTurn?.id === item.row.id && newest === item.id}
+    <Message item={item} resource={resource} agent={agent} checkoutRoot={checkoutRoot} live={working && lastTurn?.id === item.row.id && newest === item.id}
       workingTurn={workingTurnId === item.row.id} entering={entering === item.id} choices={choices.current} />
-  ), [agent, entering, lastTurn?.id, newest, resource, working, workingTurnId]);
+  ), [agent, checkoutRoot, entering, lastTurn?.id, newest, resource, working, workingTurnId]);
   const onScroll = useCallback((event: Parameters<NonNullable<React.ComponentProps<typeof LegendList>["onScroll"]>>[0]) => {
     const { contentSize, layoutMeasurement, contentOffset } = event.nativeEvent;
     setAway(contentSize.height - layoutMeasurement.height - contentOffset.y > 120);
@@ -77,8 +78,8 @@ export function Transcript({ snapshot, agent, resource, loadOlder, tail }: {
   </div>;
 }
 
-const Message = memo(function Message({ item, resource, agent, live, workingTurn, entering, choices }: {
-  item: DisplayRow; resource: Resource; agent: string; live: boolean; workingTurn: boolean; entering: boolean; choices: Step["choices"];
+const Message = memo(function Message({ item, resource, agent, checkoutRoot, live, workingTurn, entering, choices }: {
+  item: DisplayRow; resource: Resource; agent: string; checkoutRoot: string | null; live: boolean; workingTurn: boolean; entering: boolean; choices: Step["choices"];
 }) {
   const t = useT();
   const { row, first, last } = item;
@@ -95,10 +96,12 @@ const Message = memo(function Message({ item, resource, agent, live, workingTurn
       </div>}
       {live && !mine && <span className="next-chat-streaming">{t("Responding…")}</span>}
       <div className={mine ? "next-chat-bubble" : "next-chat-prose"}>
-        {item.kind === "activity" ? <ActivityGroup item={item} resource={resource} workingTurn={workingTurn} choices={choices} /> :
-          parts.map((part, index) => <PartView key={index} part={part} resource={resource} live={live}
-            workingTurn={workingTurn} reply={mine || item.reply === true}
-            step={{ id: `${item.id}:${index}`, active: live && workingTurn, choices }} />)}
+        <FileChipRootContext.Provider value={mine ? undefined : checkoutRoot}>
+          {item.kind === "activity" ? <ActivityGroup item={item} resource={resource} workingTurn={workingTurn} choices={choices} /> :
+            parts.map((part, index) => <PartView key={index} part={part} resource={resource} live={live}
+              workingTurn={workingTurn} reply={mine || item.reply === true}
+              step={{ id: `${item.id}:${index}`, active: live && workingTurn, choices }} />)}
+        </FileChipRootContext.Provider>
       </div>
       {mine && row.turn.input_kind === "steering" && <small className="next-chat-steered">{t("Steered the current turn")}</small>}
     </div>
