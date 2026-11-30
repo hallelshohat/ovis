@@ -7347,8 +7347,10 @@ reply row appears above both composers and sends its own text without clearing t
 Message arrivals, reply updates, and view changes use brief opacity and position transitions.
 Agent activity uses the compact disclosure of the [Codex app activity log](https://github.com/openai/codex/issues/19891).
 Each agent update heads a separate block, with an initial block for steps before the first update.
-A folded block shows its heading, step count, recorded step time, tool icons, and any failure.
-Opening it reveals the full update and its tool and thinking rows, each with its own disclosure.
+A folded block gives the heading the full text width and aligns the chevron to its first line.
+The step count, recorded step time, tool icons, and failure fit after the last line or sit
+right-aligned below. Headings longer than four lines fade into More. Opening the disclosure
+reveals the full update and its tool and thinking rows, each with its own disclosure.
 The current block opens as the agent works and shows the live step. Final replies stay visible
 below the blocks. Manual disclosure choices survive list virtualization. Reduced motion disables
 disclosure transitions, and the virtual list anchors the reader while the live block folds.
