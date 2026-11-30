@@ -6,8 +6,11 @@ import type { ChatRow } from "./store.ts";
 type Row = { id: string; row: ChatRow; first: boolean; last: boolean };
 export type Activity = Extract<ConversationPart, { kind: "text" | "thinking" | "tool" }>;
 export type ActivityStep = { id: string; part: Activity };
-export type ActivityRow = Row & { kind: "activity"; heading?: TextPart; steps: ActivityStep[]; live: boolean; current?: ActivityStep };
-type MessageRow = Row & { kind: "message"; part?: ConversationPart; reply?: boolean };
+export type ActivityRow = Row & {
+  kind: "activity"; heading?: TextPart; steps: ActivityStep[]; live: boolean; current?: ActivityStep;
+  latest: boolean; failed: boolean; connectBefore: boolean; connectAfter: boolean;
+};
+type MessageRow = Row & { kind: "message"; part?: ConversationPart; reply?: boolean; afterActivity?: boolean };
 export type DisplayRow = ActivityRow | MessageRow;
 
 export function transcriptRows({ rows, workingTurnId }: { rows: readonly ChatRow[]; workingTurnId?: number }): DisplayRow[] {
@@ -32,6 +35,7 @@ function projectTurn({ row, working }: { row: ChatRow; working: boolean }): Disp
   const result: DisplayRow[] = [];
   const occurrences = new Map<string, number>();
   let run: ActivityRow | undefined;
+  let latest: ActivityRow | undefined;
 
   for (const [index, part] of parts.entries()) {
     const key = part.kind === "tool" ? `tool:${part.call_id ?? part.name}` : part.kind;
@@ -43,13 +47,25 @@ function projectTurn({ row, working }: { row: ChatRow; working: boolean }): Disp
       const heading = part.kind === "text" && !part.failed ? part : undefined;
       if (heading?.text.trim() === "") continue;
       if (!run || heading) {
-        run = { kind: "activity", id: `${id}:activity`, row, first: result.length === 0, last: false, heading, steps: [], live: false };
+        const connectBefore = run !== undefined;
+        if (run) run.connectAfter = true;
+        run = { kind: "activity", id: `${id}:activity`, row, first: result.length === 0, last: false, heading, steps: [],
+          live: false, latest: false, failed: false, connectBefore, connectAfter: false };
+        if (heading || !latest?.heading) {
+          if (latest) latest.latest = false;
+          run.latest = true;
+          latest = run;
+        }
         result.push(run);
       }
-      if (!heading) run.steps.push({ id, part });
+      if (!heading) {
+        run.steps.push({ id, part });
+        if (part.kind === "text" && part.failed) run.failed = true;
+        if (part.kind === "tool" && !toolRunning(part)) run.failed = toolFailed(part);
+      }
     } else {
+      result.push({ kind: "message", id, row, part, reply, first: result.length === 0, last: false, afterActivity: run !== undefined });
       run = undefined;
-      result.push({ kind: "message", id, row, part, reply, first: result.length === 0, last: false });
     }
   }
 
@@ -82,6 +98,7 @@ function markLiveBlock(rows: DisplayRow[]): void {
   while (row?.kind === "message" && !row.reply) row = rows[--index];
   if (row?.kind !== "activity") return;
   row.live = true;
+  row.failed = false;
   const last = row.steps.at(-1);
   for (let index = row.steps.length - 1; index >= 0; index--) {
     const step = row.steps[index]!;

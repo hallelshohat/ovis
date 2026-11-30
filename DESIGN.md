@@ -7345,15 +7345,17 @@ when Send is pressed. If a save fails, the draft stays in the composer. The same
 reply row appears above both composers and sends its own text without clearing the draft.
 
 Message arrivals, reply updates, and view changes use brief opacity and position transitions.
-Agent activity uses the compact disclosure of the [Codex app activity log](https://github.com/openai/codex/issues/19891).
-Each agent update heads a separate block, with an initial block for steps before the first update.
-A folded block gives the heading the full text width and aligns the chevron to its first line.
-The step count, recorded step time, tool icons, and failure fit after the last line or sit
-right-aligned below. Headings longer than four lines fade into More. Opening the disclosure
-reveals the full update and its tool and thinking rows, each with its own disclosure.
-The current block opens as the agent works and shows the live step. Final replies stay visible
-below the blocks. Manual disclosure choices survive list virtualization. Reduced motion disables
-disclosure transitions, and the virtual list anchors the reader while the live block folds.
+The activity timeline follows Happy's quiet text lane and the compact disclosures of the
+[Codex app activity log](https://github.com/openai/codex/issues/19891). A thin rail connects
+consecutive updates in each turn, including the steps before the first update. Finished updates
+use regular-weight secondary text and fold to two lines. The latest update stays full, and the
+running update uses primary text and an accent dot. A small metadata line below gives the step
+count, recorded step time, and tool icons. A red dot and Failed label mark a block whose last
+recorded result failed. An earlier failed call stays visible in the steps after a successful retry.
+Opening an update reveals its full text and indented tool and thinking rows. The running block
+opens automatically and shows the live step. Final replies use ordinary message styling below
+the rail. Manual choices survive virtualization, reduced motion disables the transitions, and
+the virtual list anchors the reader while the live block folds.
 
 ### Inline pictures in the rewritten Chat
 
