@@ -107,6 +107,11 @@ export function createChatStream<Socket>({ resolve, read, watch, emit }: {
       : undefined;
     sub.resume = undefined;
     sub.problem = undefined;
+    if (space.status === "bound") {
+      sub.unwatch = watch(space.paneId, () => {
+        if (sub.unwatch) scheduleRead({ socket, sub });
+      });
+    }
   }
 
   function scheduleRead({ socket, sub }: { socket: Socket; sub: Subscription }): void {
@@ -151,7 +156,6 @@ export function createChatStream<Socket>({ resolve, read, watch, emit }: {
       sub.problem = undefined;
       clearTimeout(sub.retry);
       sub.retry = undefined;
-      sub.unwatch ??= watch(space.paneId, () => scheduleRead({ socket, sub }));
       emit(socket, {
         kind: "page", binding: space.binding, revision: ++sub.revision,
         page: reuse > 0 ? { ...response.page, turns: response.page.turns.slice(reuse) } : response.page,

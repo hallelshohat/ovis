@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 import { z } from "zod";
 import { checkBoardPane } from "./chat-board-pane-fixture.ts";
+import { checkLiveSend } from "./chat-live-send.ts";
 import { chromePath } from "./chrome-path.ts";
 
 const COLD_MS = 1_000;
@@ -16,7 +17,18 @@ const row = z.object({
 });
 type Space = z.infer<typeof row>;
 
-await run();
+const sendPane = process.env["OVIS_CHAT_SEND_PANE"];
+if (sendPane) {
+  const browser = await chromium.launch({ executablePath: chromePath() });
+  try {
+    await checkLiveSend({ browser, url, paneId: sendPane, messages: [{ prompt: "Reply with exactly: Ovis chat delivery check" }] });
+  } finally { await browser.close(); }
+} else if (process.argv.includes("--send-fixture")) {
+  const { checkSendFixture } = await import("./chat-live-send-fixture.ts");
+  await checkSendFixture();
+} else {
+  await run();
+}
 
 async function run(): Promise<void> {
   const response = await fetch(new URL("/api/chat/spaces", url), { signal: AbortSignal.timeout(3_000) });

@@ -46,6 +46,7 @@
 }
 .next-chat-live svg, .next-chat-delivery svg { width: 1em; height: 1em; }
 .next-chat-live { animation: next-chat-enter 220ms var(--next-chat-ease) both; }
+.next-chat-reconnecting { color: var(--text-dim); font-size: var(--fs-sm); white-space: nowrap; }
 .next-chat-notice {
   grid-row: 2;
   display: flex;
