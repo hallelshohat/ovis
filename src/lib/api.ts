@@ -16,6 +16,7 @@ import type { EditableText, PaneDocuments, TextSaved, TextSaveRequest } from "..
 import { parseSystemReport } from "./systemReport.ts";
 import { TAILNET_NODE_ROUTES, type TailnetNodesAnswer } from "../../shared/tailnet-nodes.ts";
 import type { BoardActionRequest, BoardActionResult, BoardTask } from "../../shared/board-tasks.ts";
+import { boardCoordinatorSchema } from "../../shared/mission-control.ts";
 import { machinePath, type ListAddState, type OwnJoinRequest, type BridgeHealth, type HerdrCoreFacts, type HerdrIdentity, type HerdrRuntimeFacts, type Machine, type MachineRoster, type PcInstallJob, type PcInstallRequest, type PendingKey, type RuntimeName, type SetupAction, type SetupJob, type SetupRequest } from "../../shared/machines.ts";
 import type {
   WorkspaceMoved,
@@ -1387,6 +1388,15 @@ export function worktreeRemote(workspaceId: string, machineId = "local"): Promis
 /** GET /api/board/tasks: the herdr-projects board's tasks on that PC; a 404 where it has no board. */
 export async function fetchBoardTasks(machineId = "local"): Promise<BoardTask[]> {
   return (await getJson<{ tasks: BoardTask[] }>(machinePath(machineId, "board/tasks"), { cache: "no-store" })).tasks;
+}
+
+export async function fetchBoardCoordinator({ machineId, signal }: { machineId: string; signal: AbortSignal }) {
+  return boardCoordinatorSchema.parse(await getJson(machinePath(machineId, "board/coordinator"), { cache: "no-store", signal }));
+}
+
+export async function startBoardCoordinator(machineId: string) {
+  const response = await sendJson(machinePath(machineId, "board/coordinator"), "POST", {});
+  return boardCoordinatorSchema.parse(await response.json());
 }
 
 /** POST /api/board/action: the board archives, restores, removes, stops or approves; its own message comes back. */

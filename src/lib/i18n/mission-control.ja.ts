@@ -52,4 +52,11 @@ export const MISSION_CONTROL_JA: Record<string, string> = {
   "Previous stage": "前の段階",
   "Jump to stage": "段階に移動",
   "Next stage": "次の段階",
+  "Coordinator": "コーディネーター",
+  "Close Coordinator chat": "コーディネーターとのチャットを閉じる",
+  "Starting Coordinator…": "コーディネーターを起動中…",
+  "The Coordinator is stopped.": "コーディネーターは停止しています。",
+  "The Coordinator is taking longer to start.": "コーディネーターの起動に時間がかかっています。",
+  "Coordinator chat is unavailable on this PC.": "この PC ではコーディネーターとのチャットを利用できません。",
+  "Start Coordinator": "コーディネーターを起動",
 };

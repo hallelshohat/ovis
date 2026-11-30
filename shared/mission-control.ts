@@ -1,4 +1,12 @@
 import { z } from "zod";
+
+export const boardCoordinatorSchema = z.discriminatedUnion("state", [
+  z.object({ state: z.literal("stopped") }),
+  z.object({ state: z.literal("starting") }),
+  z.object({ state: z.literal("running"), paneId: z.string().min(1), workspaceId: z.string().min(1), terminalId: z.string().min(1), herdrLifetime: z.string().nullable() }),
+]);
+
+export type BoardCoordinator = z.infer<typeof boardCoordinatorSchema>;
 import { isBoardTaskId } from "./board-tasks.ts";
 
 export const MISSION_LANES = ["todo", "plan", "building", "review", "merging", "done"] as const;

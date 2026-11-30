@@ -34,6 +34,7 @@ export function createMissionControlFeed({ dataDir, configDir, historyPath, code
   let current: Uint8Array | undefined;
   let pending: ReturnType<typeof setTimeout> | undefined;
   let reading = false;
+  let usageScan: AbortController | undefined;
   let dirty = false;
   let closed = false;
 
@@ -48,6 +49,7 @@ export function createMissionControlFeed({ dataDir, configDir, historyPath, code
     if (closed || reading) return;
     reading = true;
     dirty = false;
+    const abort = new AbortController();
     try {
       const { tasks, slotsTotal } = await source();
       if (closed) return;
@@ -64,8 +66,10 @@ export function createMissionControlFeed({ dataDir, configDir, historyPath, code
       const visible = tasks.filter(task => !task.attempt && (!task.archived && task.lane !== "done" || Math.max(task.entered, task.merged ?? 0) >= recent))
         .sort((a, b) => b.entered - a.entered).slice(0, MAIN_TASK_LIMIT);
       const ids = new Set(visible.map(task => task.id));
-      const { usage, partialRepos } = await readUsage({ tasks, now });
+      usageScan = abort;
+      const { usage, partialRepos, hasMore } = await readUsage({ tasks, now, signal: abort.signal });
       if (closed || subscribers.size === 0) return;
+      if (hasMore) changed();
       const snapshot: MissionControlSnapshot = {
         tasks: visible.map(({ transcripts, occupiesSlot, attempt, ...task }) => task),
         events: latest.events.filter(event => ids.has(event.id)),
@@ -80,8 +84,9 @@ export function createMissionControlFeed({ dataDir, configDir, historyPath, code
         publish({ message: next, bytes });
       }
     } catch (error) {
-      if (!closed) console.warn("mission control: board refresh failed:", error);
+      if (!closed && !abort.signal.aborted) console.warn("mission control: board refresh failed:", error);
     } finally {
+      usageScan = undefined;
       reading = false;
       if (dirty) changed();
     }
@@ -149,7 +154,11 @@ export function createMissionControlFeed({ dataDir, configDir, historyPath, code
             if (ended) return;
             ended = true;
             subscribers.delete(client);
-            if (subscribers.size === 0) { serialized = ""; current = undefined; }
+            if (subscribers.size === 0) {
+              usageScan?.abort();
+              serialized = "";
+              current = undefined;
+            }
             clearInterval(timer);
             unbind?.();
             request.signal.removeEventListener("abort", client.close);
@@ -159,7 +168,10 @@ export function createMissionControlFeed({ dataDir, configDir, historyPath, code
           if (ended) unbind?.();
           if (!ended) request.signal.addEventListener("abort", client.close, { once: true });
           if (request.signal.aborted) client.close();
-          if (!ended && !current && !pending && !reading) void refresh();
+          if (!ended && !current && !pending) {
+            if (usageScan?.signal.aborted) changed();
+            else if (!reading) void refresh();
+          }
           notify();
         },
         pull() { notify(); },

@@ -1,7 +1,7 @@
 import type { MissionControlFeed } from "./mission-control/feed.ts";
 import { machineFailure, machineHealth, machineLayoutReason, machineReadError, machineRoster, machineRouteRestricted, machineTcpAnswer, machineUnauthorized } from "./machine-profile.ts";
 import { handleChatSpace, listChatSpaces } from "./chat-space.ts";
-import { handleBoardRequest } from "./board-routes.ts";
+import { handleBoardCoordinator, handleBoardRequest } from "./board-routes.ts";
 import { handleWorkspaceRequest } from "./workspace-routes.ts";
 import { handleAlertWebhookRequest } from "./alert-webhook.ts";
 import { connectionData, type createCore, type SocketData } from "./core/index.ts";
@@ -40,7 +40,7 @@ import { textEditAllowed } from "./file-edit.ts";
 import { handleFileRequest, paneClaudeTempFolder } from "./file-routes.ts";
 import { BACKGROUND_AGENT_PATH, handleBackgroundAgentRequest } from "./background-agent.ts";
 import { BACKGROUND_OUTPUT_PATH, handleBackgroundOutputRequest } from "./background-output.ts";
-import { paneGet, ping } from "./herdr/client.ts";
+import { herdrSocketPath, paneGet, ping } from "./herdr/client.ts";
 import { version } from "../package.json";
 import { RUNTIME_MOVE_PATH, RUNTIME_MOVE_ROUTE } from "./runtime-move.ts";
 import type { StopRefusal } from "./runtime-move-service.ts";
@@ -258,8 +258,9 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
   // the same server runs the move to herdr-core here for the person on its side (docs/runtime-move.md,
   // "On another PC"); each move route still asks for the app's own header and no query (updateRequestAllowed)
   const bridgeMovePath = RUNTIME_MOVE_ROUTE.test(pathname);
-  const bridgeBoardRead = request.method === "GET" && (pathname === "/api/board/tasks" || pathname === "/api/board/mission-control");
-  const bridgePath = bridgeBoardRead || pathname === "/api/bridge" || pathname === "/api/session" || pathname === SESSION_HISTORY_PATH || pathname === SESSION_RESUME_PATH || pathname === "/api/agents" || pathname === "/api/agent-catalog" || pathname === INSTALL_PATH || pathname === SIGN_IN_PATH || pathname === "/api/agent/rename" || pathname === "/api/agent/commands" || pathname === "/api/integrations" || (pathname === "/api/system" && request.method === "GET") || pathname === "/api/usage/statusline" || pathname === "/api/plugins/actions" || pathname === "/api/plugin/action" || pathname.startsWith("/api/pane/") || pathname.startsWith("/api/workspace/") || pathname.startsWith("/api/worktree/") || pathname.startsWith("/api/tab/") || pathname === "/api/layout/ratio" || pathname.startsWith("/api/fs/") || pathname === "/ws" || bridgeUpdatePath || bridgeMovePath;
+  const bridgeBoard = (request.method === "GET" && (pathname === "/api/board/tasks" || pathname === "/api/board/mission-control"))
+    || (pathname === "/api/board/coordinator" && (request.method === "GET" || request.headers.get("x-herdr-machine") === "1"));
+  const bridgePath = bridgeBoard || (pathname === "/api/chat/space" && request.method === "GET") || pathname === "/api/bridge" || pathname === "/api/session" || pathname === SESSION_HISTORY_PATH || pathname === SESSION_RESUME_PATH || pathname === "/api/agents" || pathname === "/api/agent-catalog" || pathname === INSTALL_PATH || pathname === SIGN_IN_PATH || pathname === "/api/agent/rename" || pathname === "/api/agent/commands" || pathname === "/api/integrations" || (pathname === "/api/system" && request.method === "GET") || pathname === "/api/usage/statusline" || pathname === "/api/plugins/actions" || pathname === "/api/plugin/action" || pathname.startsWith("/api/pane/") || pathname.startsWith("/api/workspace/") || pathname.startsWith("/api/worktree/") || pathname.startsWith("/api/tab/") || pathname === "/api/layout/ratio" || pathname.startsWith("/api/fs/") || pathname === "/ws" || bridgeUpdatePath || bridgeMovePath;
   const ip = relayPeer === undefined ? ctx.requestIP(request) : null;
   const loopback = ip !== null && isLoopbackAddress(ip.address);
   const forwarded = relayPeer === undefined && cameThroughProxy(request.headers);
@@ -1062,6 +1063,9 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
     }) ?? jsonResponse({ error: { code: "board_unavailable", message: "the board is unavailable on this PC" } }, 404);
   }
 
+  if (pathname === "/api/board/coordinator") {
+    return handleBoardCoordinator({ request, socket: herdrSocketPath(), snapshot: clientSnapshot });
+  }
   const boardResponse = await handleBoardRequest(request, pathname);
   if (boardResponse) return boardResponse;
 

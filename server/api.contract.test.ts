@@ -117,6 +117,50 @@ describe("Mission Control board stream", () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+  it("guards Coordinator Start and proxies it only for a driving device", async () => {
+    const root = mkdtempSync(join(tmpdir(), "ovis-coordinator-contract-"));
+    const cli = join(root, "board-cli");
+    const token = "coordinator-contract-token";
+    const bridgeToken = "coordinator-contract-bridge";
+    const devices = new DeviceStore(root);
+    const watch = devices.pair(devices.startPairing().code, "Watch", "watch")!;
+    devices.match(watch.token);
+    const previous = process.env["HERDR_PROJECTS_BIN"];
+    process.env["HERDR_PROJECTS_BIN"] = cli;
+    writeFileSync(cli, [
+      "#!/bin/sh",
+      'if [ "$HERDR_SOCKET_PATH" != "$HERDR_SOCKET" ]; then exit 17; fi',
+      'if [ "$1 $2" = "coordinator --json" ]; then',
+      `  echo '{"state":"none","pane":""}'`,
+      'elif [ "$1 $2" = "remote do" ]; then',
+      `  echo '{"ok":false,"msg":"Starting the Coordinator: enter again in a moment."}'`,
+      'else exit 18; fi',
+    ].join("\n"), { mode: 0o700 });
+    const app = createServer({ port: 0, token, bridgeToken, stateDir: root });
+    try {
+      const host = `http://localhost:${app.port}`;
+      const url = `${host}/api/board/coordinator`;
+      const device = { cookie: `ovis_device=${watch.token}`, origin: host };
+      expect((await fetch(url)).status).toBe(401);
+      expect(await (await fetch(url, { headers: device })).json()).toEqual({ state: "stopped" });
+      expect((await fetch(url, { method: "POST", headers: device })).status).toBe(403);
+      expect((await fetch(url, { method: "POST", headers: { authorization: `Bearer ${bridgeToken}` } })).status).toBe(401);
+      // no-smell: This contract exercises the proxy with one known PC endpoint.
+      const manager = { endpoint: () => ({ url: host, token: bridgeToken }), trackTerminal: () => () => {} } as unknown as MachineManager;
+      const startRemote = new Request("http://localhost/api/machines/remote/board/coordinator", { method: "POST", headers: { "x-herdr-machine": "1" } });
+      const proxied = await handleMachineRequest(startRemote, manager);
+      const proxiedChat = await handleMachineRequest(new Request("http://localhost/api/machines/remote/chat/space"), manager);
+      expect(proxiedChat.status).toBe(400);
+      expect(await proxiedChat.json()).toEqual({ reason: "invalid_target" });
+      expect(await proxied.json()).toEqual({ state: "starting" });
+    } finally {
+      await app.stop();
+      if (previous === undefined) delete process.env["HERDR_PROJECTS_BIN"];
+      else process.env["HERDR_PROJECTS_BIN"] = previous;
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
 });
 
 describe("removed Chat rewind API", () => {

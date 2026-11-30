@@ -13,6 +13,7 @@ const RETAIN_MS = 48 * 60 * 60 * 1_000;
 const FILE_BYTES = 4 * 1024 * 1024;
 const BATCH_BYTES = 24 * 1024 * 1024;
 const READ_MS = 250;
+const RETRY_MS = 1_000;
 const MINUTE = 60_000;
 const sessionId = /^[0-9a-f-]{36}$/i;
 const tokens = z.number().int().nonnegative().optional();
@@ -32,7 +33,7 @@ const codexEvent = z.object({
 type Kind = "claude" | "codex";
 type RequestUsage = { at: number; tokens: number };
 type Scan = { rows: RequestUsage[]; replies: Map<string, RequestUsage>; total: number | null; partial: boolean };
-type Counted = { scan: Scan; offset: number };
+type Counted = { scan: Scan; offset: number; carry: Buffer; skipping: boolean };
 type Cached = { stamp: string; size: number; value: Counted };
 type Proof = NonNullable<ReturnType<typeof authorizedTranscript>>;
 type Resolved = { kind: Kind; file: Proof };
@@ -42,7 +43,8 @@ export function createMissionUsageReader({ codexHome = defaultCodexHome(), claud
 } = {}) {
   const counts = new Map<string, Cached>();
   const resolved = new Map<string, Resolved>();
-  return async ({ tasks, now }: { tasks: readonly SourceTask[]; now: number }) => {
+  const failed = new Map<string, { stamp: string; until: number }>();
+  return async ({ tasks, now, signal }: { tasks: readonly SourceTask[]; now: number; signal?: AbortSignal }) => {
     const cutoff = now - RETAIN_MS;
     const partial = new Set<string>();
     const searched = new Set<string>();
@@ -50,44 +52,56 @@ export function createMissionUsageReader({ codexHome = defaultCodexHome(), claud
     const visited = new Set<string>();
     const usageByRepo = new Map<string, Map<number, number>>();
     let budget = BATCH_BYTES;
+    let hasMore = false;
 
     for (const task of [...tasks].sort((a, b) => recency(b) - recency(a))) {
       if (recency(task) < cutoff || (!task.agent && task.transcripts.length === 0)) continue;
       if (task.transcripts.length === 0) partial.add(task.repo);
       for (const ref of task.transcripts) {
+        signal?.throwIfAborted();
         const key = JSON.stringify(ref);
         searched.add(key);
         let entry = resolved.get(key);
+        let version = entry ? await stat(entry.file.path).then(transcriptVersion, () => null) : null;
+        if (entry && version?.id !== entry.file.identity) {
+          resolved.delete(key);
+          entry = undefined;
+        }
         if (!entry) {
           entry = await resolveTranscript({ ref, codexHome, claudeHome }) ?? undefined;
-          if (entry) resolved.set(key, entry);
+          if (entry) {
+            version = await stat(entry.file.path).then(transcriptVersion, () => null);
+            if (version?.id === entry.file.identity) resolved.set(key, entry);
+          }
         }
-        if (!entry) { partial.add(task.repo); continue; }
+        if (!entry || !version || version.id !== entry.file.identity) { partial.add(task.repo); continue; }
         const { file, kind } = entry;
-        const version = await stat(file.path).then(transcriptVersion, () => null);
-        if (!version || version.id !== file.identity) {
-          resolved.delete(key);
-          partial.add(task.repo);
-          continue;
-        }
         if (found.has(file.identity)) continue;
         found.add(file.identity);
         if (version.mtimeMs < cutoff) continue;
         visited.add(file.identity);
         const stamp = `${version.size}:${version.mtimeMs}`;
         const saved = counts.get(file.identity);
-        let counted = saved?.stamp === stamp ? saved.value : undefined;
-        if (!counted) {
-          const append = saved && version.size > saved.size && version.size - saved.value.offset <= FILE_BYTES;
-          const prior = append ? saved.value : undefined;
-          const from = prior?.offset ?? Math.max(0, version.size - FILE_BYTES);
-          const length = version.size - from;
-          if (length > budget) { partial.add(task.repo); continue; }
-          budget -= length;
-          counted = await readUsage({ kind, file, from, length, prior, cutoff }).catch(() => undefined);
-          if (counted) counts.set(file.identity, { stamp, size: version.size, value: counted });
+        const prior = saved && (saved.stamp === stamp || version.size > saved.size) ? saved.value : undefined;
+        let counted = prior;
+        const from = prior?.offset ?? 0;
+        const failure = failed.get(file.identity);
+        if (from < version.size && !(failure?.stamp === stamp && failure.until > now)) {
+          const length = Math.min(version.size - from, FILE_BYTES, budget);
+          if (length === 0) hasMore = true;
+          else {
+            budget -= length;
+            const result = await readUsage({ kind, file, from, length, prior, cutoff, signal }).catch(() => undefined);
+            signal?.throwIfAborted();
+            if (result) {
+              counted = result;
+              counts.set(file.identity, { stamp, size: version.size, value: result });
+              failed.delete(file.identity);
+              if (result.offset < version.size) hasMore = true;
+            } else failed.set(file.identity, { stamp, until: now + RETRY_MS });
+          }
         }
-        if (!counted || counted.scan.partial) partial.add(task.repo);
+        if ((!counted && version.size > 0) || (counted && (counted.scan.partial || counted.offset < version.size))) partial.add(task.repo);
         if (!counted) continue;
         const bucket = usageByRepo.get(task.repo) ?? new Map<number, number>();
         usageByRepo.set(task.repo, bucket);
@@ -101,10 +115,11 @@ export function createMissionUsageReader({ codexHome = defaultCodexHome(), claud
     }
 
     for (const key of counts.keys()) if (!visited.has(key)) counts.delete(key);
+    for (const key of failed.keys()) if (!visited.has(key)) failed.delete(key);
     for (const key of resolved.keys()) if (!searched.has(key)) resolved.delete(key);
     const usage: MissionControlSnapshot["usage"] = [];
     for (const [repo, minutes] of usageByRepo) for (const [at, tokens] of minutes) usage.push({ repo, at, tokens });
-    return { usage, partialRepos: [...partial].sort() };
+    return { usage, partialRepos: [...partial].sort(), hasMore };
   };
 }
 
@@ -170,8 +185,8 @@ async function resolveTranscript({ ref, codexHome, claudeHome }: { ref: MissionT
   } catch { return null; }
 }
 
-async function readUsage({ kind, file, from, length, prior, cutoff }: Resolved & {
-  from: number; length: number; prior?: Counted | undefined; cutoff: number;
+async function readUsage({ kind, file, from, length, prior, cutoff, signal }: Resolved & {
+  from: number; length: number; prior?: Counted | undefined; cutoff: number; signal: AbortSignal | undefined;
 }): Promise<Counted> {
   return transcriptReader.read(file.path, async transcript => {
     if (transcript.initial.id !== file.identity || transcript.initial.size < from + length) throw new Error("transcript version changed");
@@ -181,12 +196,28 @@ async function readUsage({ kind, file, from, length, prior, cutoff }: Resolved &
       const chunk = await transcript.read(from + offset, size, bytes.subarray(offset, offset + size));
       if (chunk.length !== size) throw new Error("transcript ended during the read");
     }
-    const tail = prior === undefined && from > 0;
-    const start = tail ? bytes.indexOf(10) + 1 : 0;
-    const end = bytes.lastIndexOf(10) + 1;
-    const text = bytes.subarray(start, end).toString("utf8");
-    return { scan: scanRequests({ kind, text, tail, prior: prior?.scan, cutoff }), offset: from + end };
-  }, { budget: READ_MS });
+    const boundary = prior?.skipping ? bytes.indexOf(10) : -1;
+    const available = prior?.skipping ? bytes.subarray(boundary < 0 ? bytes.length : boundary + 1) : bytes;
+    const joined = prior?.carry.length ? Buffer.concat([prior.carry, available]) : available;
+    const end = joined.lastIndexOf(10) + 1;
+    const remainder = joined.subarray(end);
+    const oversized = remainder.length >= FILE_BYTES;
+    const scan = scanRequests({ kind, text: joined.subarray(0, end).toString("utf8"), tail: false, prior: prior?.scan, cutoff });
+    if (oversized && couldContainUsage({ kind, line: remainder })) scan.partial = true;
+    return {
+      scan, offset: from + length,
+      carry: oversized ? Buffer.alloc(0) : Buffer.from(remainder),
+      skipping: oversized || Boolean(prior?.skipping && boundary < 0),
+    };
+  }, { deadline: Date.now() + READ_MS, ...(signal ? { signal } : {}) });
+}
+
+function couldContainUsage({ kind, line }: { kind: Kind; line: Buffer }): boolean {
+  const prefix = line.subarray(0, 2048).toString("utf8");
+  const types = [...prefix.matchAll(/"type"\s*:\s*"([\w-]+)"/g)].map(match => match[1]);
+  if (types.length === 0) return true;
+  if (kind === "claude") return types.includes("assistant");
+  return types.includes("event_msg") && (types.includes("token_count") || types.length === 1);
 }
 
 function codexTotal(count: z.infer<typeof codexCount>): number | null {

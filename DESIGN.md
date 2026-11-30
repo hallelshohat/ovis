@@ -1854,7 +1854,10 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   scrubber draws stage intervals, hatched human waits and merge dots. Old history is reconstructed
   only from available board milestones. The daily token total uses dated Claude and Codex
   request records linked by the board, including cached input, and marks incomplete coverage.
-  Token reads run while a viewer has Mission Control open.
+  Token reads advance in bounded slices while a viewer has Mission Control open. The Coordinator
+  button docks the board Coordinator's Chat beside the dashboard, or opens it in place on phones.
+  Closing Chat keeps the dashboard's selection. Starting a stopped Coordinator takes an explicit
+  click, and a watching device can only read.
   The longest wait takes visual priority. Desktop keeps the lane rail compact, and phones have
   both swipe and direct stage navigation. The timeline range works with touch and keyboard and
   names each task's stage at the selected time. Cards move with transform animations between confirmed stages. Working pulses and

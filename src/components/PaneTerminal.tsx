@@ -1,6 +1,6 @@
 import { usesNewChat } from "../chat/runtime.ts";
 import { createChatActions } from "../chat/actions.ts";
-import { lazy, Suspense, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { lazy, Suspense, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps } from "react";
 import { fontSettled } from "../lib/fontFamily.ts";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -117,6 +117,7 @@ export interface PaneTerminalProps {
   worktreeRepo?: string | null;
   machineName?: string;
   view: PaneView;
+  chatHeader?: ComponentProps<typeof ChatSurface>["header"];
   onOpenTerminal?: () => void;
   peek?: TerminalPeek | null;
   onPeek?: (request: PeekRequest) => void;
@@ -179,6 +180,7 @@ export function PaneTerminal({
   worktreeRepo = null,
   machineName = "",
   view,
+  chatHeader,
   findRequest = 0,
   searchRequest = 0,
   controls,
@@ -1151,7 +1153,7 @@ export function PaneTerminal({
           <ChatSurface machineId={machineId} workspaceId={workspaceId} paneId={paneId}
             title={workspaceLabel ?? title} checkoutRoot={workspaceCheckout ?? cwd} enabled={presented && shown && peek === null} actions={nextChatActions}
             agentWorking={agentStatus === undefined || agentStatus === "unknown" ? undefined : agentStatus === "working"}
-            searchRequest={searchRequest} backgroundTasks={backgroundTasks} readOnly={viewOnly || secretActive} inputAvailable={!held && !ended && inputReady} />
+            searchRequest={searchRequest} backgroundTasks={backgroundTasks} header={chatHeader} readOnly={viewOnly || secretActive} inputAvailable={!held && !ended && inputReady} />
         </Suspense>}
         {paneId !== null && chatMounted && !nextChat && (
           <RenderBoundary resetKey={paneId} fallback={(retry) => (

@@ -1600,4 +1600,4 @@ export type { SessionHistoryAgent, SessionResumeSource, SessionHistoryRow, Sessi
 export const HERDR_SOCKET_PATH = `${process.env["XDG_CONFIG_HOME"] || `${process.env["HOME"] ?? ""}/.config`}/herdr/herdr.sock`;
 export const DEFAULT_PORT = 7317;
 
-export type { MissionControlSnapshot, MissionControlTask } from "./mission-control.ts";
+export type { BoardCoordinator, MissionControlSnapshot, MissionControlTask } from "./mission-control.ts";

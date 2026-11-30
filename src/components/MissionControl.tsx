@@ -11,10 +11,12 @@ import { keepEventStream } from "../lib/eventStream.ts";
 import { useLocale, useT, type Translate } from "../lib/i18n.ts";
 import { elapsedMissionTime, missionControlModel, MISSION_LANES, type MissionControlModel, type MissionRow } from "../lib/missionControl.ts";
 import { usePhoneSheetBack } from "../lib/sheetHistory.ts";
+import { useMediaQuery } from "../lib/useMediaQuery.ts";
 import { useFocusTrap } from "../lib/useFocusTrap.ts";
 import { AgentMark } from "./AgentMark.tsx";
 import { BoardNoteView, boardApprovalItem, useBoard, type BoardQuestion } from "./BoardTasks.tsx";
 import { ConfirmDialog } from "./ConfirmDialog.tsx";
+import { MissionCoordinator, type CoordinatorTerminalSettings } from "./MissionCoordinator.tsx";
 import "./MissionControl.css";
 
 const MINUTE = 60_000;
@@ -29,11 +31,12 @@ interface Props {
   machineId: string;
   roster: SessionSnapshot | null;
   watching: boolean;
+  terminal: CoordinatorTerminalSettings;
   onClose(): void;
   onOpenChat(paneId: string): void;
 }
 
-export default function MissionControl({ machineId, roster, watching, onClose, onOpenChat }: Props) {
+export default function MissionControl({ machineId, roster, watching, terminal, onClose, onOpenChat }: Props) {
   const t = useT();
   const id = useId();
   const [snapshot, setSnapshot] = useState<MissionControlSnapshot | null>(null);
@@ -43,7 +46,14 @@ export default function MissionControl({ machineId, roster, watching, onClose, o
   const [question, setQuestion] = useState<BoardQuestion | null>(null);
   const [expanded, setExpanded] = useState(false);
   const close = useRef<HTMLButtonElement>(null);
-  const surface = useFocusTrap<HTMLDivElement>(question === null, { initialFocus: close });
+  const coordinatorButton = useRef<HTMLButtonElement>(null);
+  const [coordinator, setCoordinator] = useState(false);
+  const narrow = useMediaQuery("(max-width: 800px)");
+  const closeCoordinator = () => {
+    setCoordinator(false);
+    requestAnimationFrame(() => coordinatorButton.current?.focus({ preventScroll: true }));
+  };
+  const surface = useFocusTrap<HTMLDivElement>(question === null, { initialFocus: close, paused: coordinator && narrow });
   usePhoneSheetBack(() => { if (question) return false; onClose(); });
 
   useEffect(() => {
@@ -81,55 +91,61 @@ export default function MissionControl({ machineId, roster, watching, onClose, o
   }[connection];
   return createPortal(
     <div className="mission-control-wrap">
-      <div className="mission-control" ref={surface} role="dialog" aria-modal="true" aria-labelledby={id} tabIndex={-1}
+      <div className="mission-shell" data-coordinator={coordinator} ref={surface} role="dialog" aria-modal="true" aria-labelledby={id} tabIndex={-1}
         onKeyDown={event => {
-          if (event.key === "Escape" && !question) { event.preventDefault(); event.stopPropagation(); onClose(); }
+          if (event.key === "Escape" && !question) { event.preventDefault(); event.stopPropagation(); if (coordinator) closeCoordinator(); else onClose(); }
         }}>
-        <div className="mission-inner">
-          <header className="mission-header">
-            <button className="icon-button mission-back" type="button" ref={close} aria-label={t("Close Mission Control")} onClick={onClose}><ArrowLeft aria-hidden="true" /></button>
-            <h1 id={id}>{t("Mission Control")}</h1>
-            <span role="status" className="mission-live" data-live={connection === "live"}><Radio aria-hidden="true" />{liveLabel}</span>
-            {model && <select className="input mission-repo" value={repo} aria-label={t("Filter by repo")} onChange={event => setRepo(event.target.value)}>
-              <option value="">{t("All repos")}</option>
-              {model.repos.map(key => <option key={key} value={key}>{key}</option>)}
-            </select>}
-          </header>
+        <div className="mission-control" inert={coordinator && narrow}>
+          <div className="mission-inner">
+            <header className="mission-header">
+              <button className="icon-button mission-back" type="button" ref={close} aria-label={t("Close Mission Control")} onClick={onClose}><ArrowLeft aria-hidden="true" /></button>
+              <h1 id={id}>{t("Mission Control")}</h1>
+              <span role="status" className="mission-live" data-live={connection === "live"}><Radio aria-hidden="true" />{liveLabel}</span>
+              <button ref={coordinatorButton} type="button" className="btn mission-coordinator-button" aria-expanded={coordinator}
+                onClick={() => { if (coordinator) closeCoordinator(); else setCoordinator(true); }}><MessageCircle aria-hidden="true" />{t("Coordinator")}</button>
+              {model && <select className="input mission-repo" value={repo} aria-label={t("Filter by repo")} onChange={event => setRepo(event.target.value)}>
+                <option value="">{t("All repos")}</option>
+                {model.repos.map(key => <option key={key} value={key}>{key}</option>)}
+              </select>}
+            </header>
 
-          {model && connection !== "live" && <p className="mission-stale">{t("Showing the last board update")}</p>}
-          {!model && <p className="mission-empty" role="status">{emptyText}</p>}
-          {model && <>
-            <MissionMetrics model={model} />
-            <BoardNoteView board={board} />
-            <section aria-label={t("Needs you")} className="mission-section mission-attention">
-              <div className="mission-section-header"><h2>{t("Needs you")}</h2>{model.waiting.length > 0 && <span>{model.waiting.length}</span>}</div>
-              {model.waiting.length === 0 && <p className="mission-empty">{t("Nothing needs your attention.")}</p>}
-              <div className="mission-wait-list">
-                {(expanded ? model.waiting : model.waiting.slice(0, ATTENTION_PREVIEW)).map((row, index) => {
-                  const action = approval(row.task);
-                  const Icon = action?.icon;
-                  const pending = board.pending(row.task.id);
-                  const need = needText({ need: row.task.need, t });
-                  return <article className="mission-wait" data-oldest={index === 0} key={row.task.id}>
-                    <span className="mission-wait-age"><Clock3 aria-hidden="true" />{duration({ since: row.task.entered, now, t })}</span>
-                    <span className="mission-wait-title"><span className="mission-key">{row.task.key}</span><strong>{row.task.title}</strong></span>
-                    <span className="mission-reason" title={row.reason || need}>
-                      <strong>{need}</strong>{row.reason && <span> · {row.reason}</span>}
-                    </span>
-                    {pending ? <span role="status">{pending.word}</span> : action && Icon
-                      ? <button type="button" className="btn mission-primary" onClick={action.run}><Icon aria-hidden="true" />{action.label}</button>
-                      : row.pane ? <button type="button" className="btn mission-primary" onClick={() => openTask(row)}><MessageCircle aria-hidden="true" />{t("Open chat")}</button>
-                      : row.task.pr ? <ExternalLink kind="link" className="btn mission-primary" href={row.task.pr}>{t("Open PR")}<ArrowUpRight aria-hidden="true" /></ExternalLink>
-                      : <span className="mission-no-chat">{t("No open chat")}</span>}
-                  </article>;
-                })}
-              </div>
-              {model.waiting.length > ATTENTION_PREVIEW && <button type="button" className="btn btn-ghost mission-more" onClick={() => setExpanded(!expanded)}>{expanded ? t("Show fewer") : t("Show all {count}", { count: model.waiting.length })}</button>}
-            </section>
-            <MissionFlow key={repo} model={model} now={now} onOpenChat={openTask} />
-            <MissionTimeline model={model} now={now} onOpenChat={openTask} />
-          </>}
+            {model && connection !== "live" && <p className="mission-stale">{t("Showing the last board update")}</p>}
+            {!model && <p className="mission-empty" role="status">{emptyText}</p>}
+            {model && <>
+              <MissionMetrics model={model} />
+              <BoardNoteView board={board} />
+              <section aria-label={t("Needs you")} className="mission-section mission-attention">
+                <div className="mission-section-header"><h2>{t("Needs you")}</h2>{model.waiting.length > 0 && <span>{model.waiting.length}</span>}</div>
+                {model.waiting.length === 0 && <p className="mission-empty">{t("Nothing needs your attention.")}</p>}
+                <div className="mission-wait-list">
+                  {(expanded ? model.waiting : model.waiting.slice(0, ATTENTION_PREVIEW)).map((row, index) => {
+                    const action = approval(row.task);
+                    const Icon = action?.icon;
+                    const pending = board.pending(row.task.id);
+                    const need = needText({ need: row.task.need, t });
+                    return <article className="mission-wait" data-oldest={index === 0} key={row.task.id}>
+                      <span className="mission-wait-age"><Clock3 aria-hidden="true" />{duration({ since: row.task.entered, now, t })}</span>
+                      <span className="mission-wait-title"><span className="mission-key">{row.task.key}</span><strong>{row.task.title}</strong></span>
+                      <span className="mission-reason" title={row.reason || need}>
+                        <strong>{need}</strong>{row.reason && <span> · {row.reason}</span>}
+                      </span>
+                      {pending ? <span role="status">{pending.word}</span> : action && Icon
+                        ? <button type="button" className="btn mission-primary" onClick={action.run}><Icon aria-hidden="true" />{action.label}</button>
+                        : row.pane ? <button type="button" className="btn mission-primary" onClick={() => openTask(row)}><MessageCircle aria-hidden="true" />{t("Open chat")}</button>
+                        : row.task.pr ? <ExternalLink kind="link" className="btn mission-primary" href={row.task.pr}>{t("Open PR")}<ArrowUpRight aria-hidden="true" /></ExternalLink>
+                        : <span className="mission-no-chat">{t("No open chat")}</span>}
+                    </article>;
+                  })}
+                </div>
+                {model.waiting.length > ATTENTION_PREVIEW && <button type="button" className="btn btn-ghost mission-more" onClick={() => setExpanded(!expanded)}>{expanded ? t("Show fewer") : t("Show all {count}", { count: model.waiting.length })}</button>}
+              </section>
+              <MissionFlow key={repo} model={model} now={now} onOpenChat={openTask} />
+              <MissionTimeline model={model} now={now} onOpenChat={openTask} />
+            </>}
+          </div>
         </div>
+        {coordinator && <MissionCoordinator machineId={machineId} roster={roster} watching={watching}
+          narrow={narrow} terminal={terminal} onClose={closeCoordinator} />}
       </div>
       {question && <ConfirmDialog title={question.title} body={question.body} confirmLabel={question.action}
         onConfirm={async () => { await question.run(); setQuestion(null); }} onClose={() => setQuestion(null)} />}

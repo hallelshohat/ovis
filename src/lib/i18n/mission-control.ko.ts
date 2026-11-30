@@ -52,4 +52,11 @@ export const MISSION_CONTROL_KO: Record<string, string> = {
   "Previous stage": "이전 단계",
   "Jump to stage": "단계로 이동",
   "Next stage": "다음 단계",
+  "Coordinator": "코디네이터",
+  "Close Coordinator chat": "코디네이터 채팅 닫기",
+  "Starting Coordinator…": "코디네이터 시작 중…",
+  "The Coordinator is stopped.": "코디네이터가 중지되어 있습니다.",
+  "The Coordinator is taking longer to start.": "코디네이터를 시작하는 데 시간이 더 걸리고 있습니다.",
+  "Coordinator chat is unavailable on this PC.": "이 PC에서 코디네이터 채팅을 사용할 수 없습니다.",
+  "Start Coordinator": "코디네이터 시작",
 };

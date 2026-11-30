@@ -52,4 +52,11 @@ export const MISSION_CONTROL_ZH: Record<string, string> = {
   "Previous stage": "上一阶段",
   "Jump to stage": "跳转到阶段",
   "Next stage": "下一阶段",
+  "Coordinator": "协调员",
+  "Close Coordinator chat": "关闭协调员聊天",
+  "Starting Coordinator…": "正在启动协调员…",
+  "The Coordinator is stopped.": "协调员已停止。",
+  "The Coordinator is taking longer to start.": "协调员启动时间比预期更长。",
+  "Coordinator chat is unavailable on this PC.": "此电脑无法使用协调员聊天。",
+  "Start Coordinator": "启动协调员",
 };

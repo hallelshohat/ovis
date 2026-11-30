@@ -10,11 +10,13 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { boardApproveExpectation, boardCommand, type BoardActionResult, type BoardTask } from "../shared/board-tasks.ts";
+import type { BoardCoordinator } from "../shared/mission-control.ts";
+import type { SessionSnapshot } from "../shared/protocol.ts";
 import { badRequest, jsonResponse, readJsonObject, setRequestRoute } from "./http.ts";
 
 export interface BoardRun { code: number; stdout: string; stderr: string }
 /** runs the board with these arguments; null when the board is not installed here */
-export type BoardRunner = (args: string[]) => Promise<BoardRun | null>;
+export type BoardRunner = (args: string[], socket?: string) => Promise<BoardRun | null>;
 
 /** `$HERDR_PROJECTS_BIN`, the board's own install, or one on PATH */
 function boardBinary(): string | null {
@@ -24,11 +26,14 @@ function boardBinary(): string | null {
   return existsSync(installed) ? installed : Bun.which("herdr-projects");
 }
 
-export const runBoard: BoardRunner = async (args) => {
+export const runBoard: BoardRunner = async (args, socket) => {
   const binary = boardBinary();
   if (binary === null) return null;
   // an approve merges and an archive stops an agent first: give it most of the request's minute
-  const proc = Bun.spawn([binary, ...args], { stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 50_000 });
+  const proc = Bun.spawn([binary, ...args], {
+    stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 50_000,
+    ...(socket === undefined ? {} : { env: { ...process.env, HERDR_SOCKET_PATH: socket } }),
+  });
   const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
   return { code, stdout: stdout.trim(), stderr: stderr.trim() };
 };
@@ -58,6 +63,51 @@ const visibleRow = z.object({
 
 function parseBoardOutput(stdout: string): unknown {
   try { return JSON.parse(stdout); } catch { return null; }
+}
+
+const coordinatorStatus = z.object({ state: z.enum(["none", "exited", "starting", "idle", "working", "blocked"]), pane: z.string() });
+const coordinatorOpen = z.object({ ok: z.boolean(), pane: z.string().optional(), msg: z.string() });
+
+export async function handleBoardCoordinator({ request, socket, snapshot, run = runBoard }: {
+  request: Request;
+  socket: string;
+  snapshot(): Promise<Pick<SessionSnapshot, "panes" | "herdr_lifetime">>;
+  run?: BoardRunner;
+}): Promise<Response> {
+  setRequestRoute("/api/board/coordinator");
+  const method = request.method;
+  if (method !== "GET" && method !== "POST") return badRequest("method_not_allowed", "use GET or POST");
+  const respond = (state: BoardCoordinator) => jsonResponse(state, 200, { "cache-control": "no-store" });
+  const args = method === "GET" ? ["coordinator", "--json"]
+    : ["remote", "do", btoa(JSON.stringify({ action: "coordinator-open", focus: false }))];
+  const answer = await run(args, socket);
+  if (answer === null) return unavailable();
+  if (answer.code !== 0) return refused(answer);
+  const output = parseBoardOutput(answer.stdout);
+  let paneId: string | undefined;
+  if (method === "GET") {
+    const status = coordinatorStatus.safeParse(output);
+    if (!status.success) return unreadableCoordinator();
+    if (status.data.state === "none" || status.data.state === "exited") return respond({ state: "stopped" });
+    if (status.data.state === "starting") return respond({ state: "starting" });
+    paneId = status.data.pane;
+  } else {
+    const opened = coordinatorOpen.safeParse(output);
+    if (!opened.success) return unreadableCoordinator();
+    if (!opened.data.ok && !opened.data.msg.startsWith("Starting the Coordinator:")) {
+      return refused({ code: 1, stdout: opened.data.msg, stderr: "" });
+    }
+    paneId = opened.data.pane;
+  }
+  if (!paneId) return respond({ state: "starting" });
+  const roster = await snapshot();
+  const pane = roster.panes.find(item => item.pane_id === paneId);
+  if (!pane?.terminal_id || pane.restore_error) return respond({ state: "starting" });
+  return respond({ state: "running", paneId, workspaceId: pane.workspace_id, terminalId: pane.terminal_id, herdrLifetime: roster.herdr_lifetime ?? null });
+}
+
+function unreadableCoordinator(): Response {
+  return jsonResponse({ error: { code: "board_unreadable", message: "herdr-projects gave no Coordinator status" } }, 502);
 }
 
 async function listTasks(run: BoardRunner): Promise<BoardTask[] | Response> {

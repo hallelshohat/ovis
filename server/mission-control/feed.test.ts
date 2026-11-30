@@ -118,3 +118,40 @@ async function readMessage(reader: ReadableStreamDefaultReader<Uint8Array>): Pro
   const line = await reader.read();
   return JSON.parse(new TextDecoder().decode(line.value).slice("data: ".length)); // no-smell: The assertion validates the message.
 }
+
+test("finishes cold usage scans above the batch budget without a board change", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mission-feed-usage-"));
+  const dataDir = join(root, "data");
+  const configDir = join(root, "settings");
+  const sessions = join(root, "sessions");
+  const now = Date.now();
+  const filler = " ".repeat(4 * 1024 * 1024 - 1) + "\n";
+  mkdirSync(sessions);
+  mkdirSync(configDir);
+  for (let n = 1; n <= 7; n++) {
+    const folder = join(dataDir, "tasks", "test", String(n));
+    const transcript = join(sessions, `rollout-${n}.jsonl`);
+    mkdirSync(folder, { recursive: true });
+    const row = (total: number) => JSON.stringify({
+      timestamp: new Date(now).toISOString(), type: "event_msg",
+      payload: { type: "token_count", info: { total_token_usage: { total_tokens: total } } },
+    }) + "\n";
+    writeFileSync(transcript, row(100) + filler + row(200));
+    writeFileSync(join(folder, "task.json"), JSON.stringify({ ...base, id: `test/${n}`, n, at: now, agent: "codex", transcript }));
+  }
+  const source = mock(createMissionSource({ dataDir, configDir }));
+  const feed = createMissionControlFeed({ dataDir, configDir, codexHome: root, historyPath: join(root, "history.json"), source });
+  const stream = feed.respond(new Request("http://localhost/api/board/mission-control")).body!.getReader();
+  try {
+    let snapshot = await readSnapshot(stream);
+    expect(snapshot.usagePartialRepos).toEqual(["test"]);
+    expect(snapshot.usage[0]?.tokens).toBe(600);
+    while (snapshot.usagePartialRepos?.length) snapshot = await readSnapshot(stream);
+    expect(snapshot.usage[0]?.tokens).toBe(1_400);
+    expect(source).toHaveBeenCalledTimes(3);
+    await stream.cancel();
+  } finally {
+    feed.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 4_000);
