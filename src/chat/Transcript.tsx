@@ -1,5 +1,5 @@
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
-import { Braces, ChevronDown, ChevronRight, CircleAlert, FileCode, Settings, Terminal } from "lucide-react";
+import { Braces, ChevronDown, ChevronRight, CircleAlert, FileCode, Terminal } from "lucide-react";
 import { memo, useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { match } from "ts-pattern";
 import { machinePath } from "../../shared/machines.ts";
@@ -146,15 +146,8 @@ function ActivityGroup({ item, resource, workingTurn, choices }: {
   item: ActivityRow; resource: Resource; workingTurn: boolean; choices: Step["choices"];
 }) {
   const t = useT();
-  const summaryButton = useRef<HTMLButtonElement>(null);
-  const liveRegion = useRef<HTMLDivElement>(null);
-  const lastLive = useRef<ReactNode>(null);
-  const [retained, setRetained] = useState(true);
-  const finished = item.steps.filter((step) => step !== item.current
-    && (!workingTurn || step.part.kind !== "tool" || !toolRunning(step.part)));
-  const history = finished.filter((step) => step !== item.update);
-  const { failed, durationMs, terminal, edit, latestUpdate } = activitySummary(finished);
-  const live = Boolean(item.current || item.update);
+  const { failed, durationMs, terminal, edit } = activitySummary(item.steps);
+  const heading = item.heading?.text;
   const images = useMemo(() => {
     const pictures = new Map<string, GalleryImage>();
     for (const { part } of item.steps) {
@@ -167,45 +160,19 @@ function ActivityGroup({ item, resource, workingTurn, choices }: {
     return [...pictures.values()];
   }, [item.steps, resource, t]);
 
-  const stepView = ({ step, active }: { step: ActivityRow["steps"][number]; active: boolean }) =>
-    <PartView key={step.id} part={step.part} resource={resource} live={active} workingTurn={workingTurn}
-      reply={false} step={{ id: step.id, active, choices }} />;
-
-  const liveContent = live ? <>
-    {item.update && stepView({ step: item.update, active: false })}
-    {item.current && stepView({ step: item.current, active: true })}
-  </> : null;
-  useLayoutEffect(() => {
-    if (live) {
-      lastLive.current = liveContent;
-      setRetained(true);
-      return;
-    }
-    if (liveRegion.current?.contains(document.activeElement)) summaryButton.current?.focus({ preventScroll: true });
-    if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      lastLive.current = null;
-      setRetained(false);
-    }
-  }, [live, liveContent]);
-
   return <>
-    <Disclosure step={{ id: item.id, active: false, choices }} icon={<Settings />}
-      activity={{ button: summaryButton, available: history.length > 0, terminal, edit }}
-      label={finished.length === 1 ? t("1 step") : t("{count} steps", { count: finished.length })}
-      summary={!workingTurn && latestUpdate ? firstLine(plainText(latestUpdate)) : undefined}
+    <Disclosure step={{ id: item.id, active: item.live, choices }}
+      activity={{ heading: heading && plainText(heading).replace(/\s+/g, " ").trim(), terminal, edit }}
+      label={item.steps.length === 1 ? t("1 step") : t("{count} steps", { count: item.steps.length })}
       state={failed ? t("Failed") : undefined} failed={failed} durationMs={durationMs}>
-      {history.map((step) => stepView({ step, active: false }))}
+      {heading && <div className="next-chat-activity-update"><Markdown>{heading}</Markdown></div>}
+      {item.steps.map((step) => {
+        const active = step === item.current;
+        return <PartView key={step.id} part={step.part} resource={resource} live={active}
+          workingTurn={workingTurn} reply={false} step={{ id: step.id, active, choices }} />;
+      })}
     </Disclosure>
     <ChatImageGallery images={images} />
-    <div className="next-chat-live-steps next-chat-tool-content" data-open={live} ref={liveRegion} inert={!live}
-      onTransitionEnd={(event) => {
-        if (event.target === event.currentTarget && event.propertyName === "grid-template-rows" && !live) {
-          lastLive.current = null;
-          setRetained(false);
-        }
-      }}>
-      <div className="next-chat-tool-clip">{liveContent ?? (retained ? lastLive.current : null)}</div>
-    </div>
   </>;
 }
 
@@ -214,23 +181,19 @@ function activitySummary(steps: readonly ActivityRow["steps"][number][]) {
   let durationMs: number | undefined;
   let terminal = false;
   let edit = false;
-  let latestUpdate: string | undefined;
   for (const { part } of steps) {
     if (part.kind === "tool") {
       failed ||= toolFailed(part);
       if (toolHasDiff(part)) edit = true;
       else terminal = true;
     }
-    if (part.kind === "text") {
-      if (part.failed) failed = true;
-      else latestUpdate = part.text;
-    }
+    if (part.kind === "text" && part.failed) failed = true;
     if ((part.kind === "tool" || part.kind === "thinking") && part.duration_ms !== undefined
       && Number.isFinite(part.duration_ms) && part.duration_ms >= 0) {
       durationMs = (durationMs ?? 0) + part.duration_ms;
     }
   }
-  return { failed, durationMs, terminal, edit, latestUpdate };
+  return { failed, durationMs, terminal, edit };
 }
 
 function PartView({ part, resource, live, workingTurn, reply, step }: Part) {
@@ -319,40 +282,59 @@ function Tool({ tool, resource, step, workingTurn }: { tool: Extract<Conversatio
 }
 
 function Disclosure({ step, icon, label, summary, state, failed, durationMs, children, activity }: {
-  step: Step; icon: ReactNode; label: string; summary?: string; state?: string; failed?: boolean; durationMs?: number | null; children: ReactNode;
-  activity?: { button: React.RefObject<HTMLButtonElement | null>; available: boolean; terminal: boolean; edit: boolean };
+  step: Step; icon?: ReactNode; label: string; summary?: string; state?: string; failed?: boolean; durationMs?: number | null; children: ReactNode;
+  activity?: { heading?: string; terminal: boolean; edit: boolean };
 }) {
   const t = useT();
   const bodyId = useId();
   const [choice, setChoice] = useState(() => step.choices.get(step.id));
-  const open = (choice ?? step.active) && activity?.available !== false;
+  const open = choice ?? step.active;
   const openContent = useRef<ReactNode>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const body = useRef<HTMLDivElement>(null);
+  const [retained, setRetained] = useState(open);
   useLayoutEffect(() => {
-    // A result can be taller than its running preview. Keep the closing height tied to the preview.
-    if (open) openContent.current = children;
-  }, [children, open]);
-  const content = open ? children : openContent.current;
+    if (open) {
+      // A result can be taller than its running preview. Close from the last visible content.
+      openContent.current = children;
+      if (activity) setRetained(true);
+    } else if (activity) {
+      if (body.current?.contains(document.activeElement)) button.current?.focus({ preventScroll: true });
+      if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        openContent.current = null;
+        setRetained(false);
+      }
+    }
+  }, [activity, children, open]);
+  const retainedContent = !activity || retained ? openContent.current : null;
+  const content = open ? children : retainedContent;
   const duration = typeof durationMs === "number" ? formatWorkDurationMs(durationMs) : null;
   return <div className={activity ? "next-chat-tool next-chat-activity" : "next-chat-tool"} data-open={open}>
     <button className={activity ? "next-chat-tool-summary next-chat-activity-summary" : "next-chat-tool-summary"}
-      type="button" ref={activity?.button} aria-expanded={open} aria-controls={bodyId} aria-disabled={activity?.available === false || undefined} onClick={() => {
-      if (activity?.available === false) return;
+      type="button" ref={button} aria-expanded={open} aria-controls={bodyId} onClick={() => {
       step.choices.set(step.id, !open);
       setChoice(!open);
     }}>
-      <span className="next-chat-tool-icon" aria-hidden="true">{icon}</span>
-      <strong>{label}</strong>
+      {icon && <span className="next-chat-tool-icon" aria-hidden="true">{icon}</span>}
+      {activity?.heading
+        ? <><strong className="next-chat-activity-heading">{activity.heading}</strong><small className="next-chat-step-status">· {label}</small></>
+        : <strong>{label}</strong>}
+      {activity && duration && <small className="next-chat-step-duration">· {duration}</small>}
       {activity && (activity.terminal || activity.edit) && <span className="next-chat-activity-icons" aria-hidden="true">
         {activity.terminal && <Terminal />}{activity.edit && <FileCode />}
       </span>}
-      {durationMs !== undefined && activity && <small className="next-chat-step-duration">· {duration}</small>}
       {!activity && summary && <span className="next-chat-tool-label">{summary}</span>}
       {state && <small className={failed ? "next-chat-step-status next-chat-error" : "next-chat-step-status"}>{state}</small>}
-      {activity && summary && <span className="next-chat-tool-label">{summary}</span>}
       {durationMs !== undefined && !activity && <small className="next-chat-step-duration" title={duration === null ? t("Duration unavailable") : undefined}>{duration ?? "—"}</small>}
       <ChevronRight className="next-chat-tool-chevron" aria-hidden="true" />
     </button>
-    <div className="next-chat-tool-content" id={bodyId} inert={!open}>
+    <div className="next-chat-tool-content" id={bodyId} ref={body} inert={!open}
+      onTransitionEnd={activity ? (event) => {
+        if (event.target === event.currentTarget && event.propertyName === "grid-template-rows" && !open) {
+          openContent.current = null;
+          setRetained(false);
+        }
+      } : undefined}>
       <div className="next-chat-tool-clip">{content !== null && <div className="next-chat-tool-body">{content}</div>}</div>
     </div>
   </div>;
