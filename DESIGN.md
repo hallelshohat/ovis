@@ -6783,8 +6783,10 @@ when Send is pressed. If a save fails, the draft stays in the composer. The same
 reply row appears above both composers and sends its own text without clearing the draft.
 
 Message arrivals, reply updates, and view changes use brief opacity and position transitions.
-Finished activity folds like the [Codex app activity log](https://github.com/openai/codex/issues/19891).
-Ovis keeps a row for each step so its tool name, target, outcome, and recorded duration remain
-visible. The current step starts open. User messages and final replies stay in the conversation
-lane. A manual choice survives scrolling while the conversation is open. The disclosure animates
-its height with reduced-motion support, and the virtual list anchors the reader during the change.
+Consecutive agent activity folds into one summary, following the [Codex app activity log](https://github.com/openai/codex/issues/19891).
+The summary shows the step count, recorded step time, tool icons, and any failure. Opening it reveals
+the tool and thinking rows, each with its own disclosure. Agent updates appear as prose in the
+group and the latest update becomes its preview. While the agent works, the latest update and one
+current tool or thinking step appear in the flow. User messages and final replies stay in the
+conversation lane. Manual disclosure choices survive list virtualization. Reduced motion disables
+disclosure transitions, and the virtual list anchors the reader while the live step folds.

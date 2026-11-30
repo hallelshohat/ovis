@@ -46,6 +46,7 @@ async function checkBoardJobs({ browser, url, options }: { browser: Browser; url
       "/api/pane/pull-requests": { pull_requests: [], gh: "ok", linked: 0 },
       "/api/board/tasks": { tasks: [] },
       "/api/pane/commands": { commands: [] },
+      "/api/relay/joins": { joins: [] },
     };
     await context.route("**/api/**", (route) => {
       const request = new URL(route.request().url());
