@@ -1,5 +1,5 @@
 import { MessageSquare, Radio, Search } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { match } from "ts-pattern";
 import { agentDisplayLabel } from "../lib/compose.ts";
 import { ImageLightbox } from "../components/ImageLightbox.tsx";
@@ -15,8 +15,8 @@ import { Transcript } from "./Transcript.tsx";
 import { chatStore } from "./runtime.ts";
 import "./Chat.css";
 
-export function ChatSurface({ machineId, workspaceId, paneId, title, checkoutRoot = null, enabled, actions, readOnly = false, inputAvailable = true, searchRequest = 0, backgroundTasks = 0, agentWorking, store = chatStore }: ChatKey & {
-  title?: string | null; checkoutRoot?: string | null; enabled: boolean; actions?: ChatActions; readOnly?: boolean; inputAvailable?: boolean; searchRequest?: number; backgroundTasks?: number; agentWorking?: boolean; store?: typeof chatStore;
+export function ChatSurface({ machineId, workspaceId, paneId, title, checkoutRoot = null, enabled, actions, readOnly = false, inputAvailable = true, searchRequest = 0, backgroundTasks = 0, agentWorking, header, store = chatStore }: ChatKey & {
+  title?: string | null; checkoutRoot?: string | null; enabled: boolean; actions?: ChatActions; readOnly?: boolean; inputAvailable?: boolean; searchRequest?: number; backgroundTasks?: number; agentWorking?: boolean; header?: { title: ReactNode; action: ReactNode }; store?: typeof chatStore;
 }) {
   const t = useT();
   const key = useMemo(() => ({ machineId, workspaceId, paneId }), [machineId, workspaceId, paneId]);
@@ -47,7 +47,7 @@ export function ChatSurface({ machineId, workspaceId, paneId, title, checkoutRoo
   return <MarkdownImageOpenContext.Provider value={openImage}><section className="next-chat" data-chat-workspace={workspaceId} data-chat-status={snapshot.status} data-chat-pane={currentPane} data-chat-source={snapshot.source} aria-label={t("Chat")}>
     <header className="next-chat-header">
       <div className="next-chat-heading">
-        <h2>{space?.title || title || t("Chat")}</h2>
+        <h2>{header?.title ?? (space?.title || title || t("Chat"))}</h2>
         {details.length > 0 && <p>{details.join(" · ")}</p>}
       </div>
       <div className="next-chat-header-actions">
@@ -57,6 +57,7 @@ export function ChatSurface({ machineId, workspaceId, paneId, title, checkoutRoo
           paneId={bound.paneId} count={backgroundTasks} placement="chat-header" />}
         {bound && !snapshot.fallback && <button type="button" className="next-chat-search-toggle" aria-label={t("Search conversation")}
           aria-expanded={search.shown} onClick={() => showSearch(!search.shown)}><Search aria-hidden="true" /></button>}
+        {header?.action}
       </div>
     </header>
     {issue && <div className="next-chat-notice" role="status">

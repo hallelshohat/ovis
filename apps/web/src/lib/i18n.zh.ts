@@ -1,3 +1,4 @@
+import { MISSION_CONTROL_ZH } from "./i18n/mission-control.zh.ts";
 import { SETTINGS_ZH } from "./i18n/settings.zh.ts";
 import { SETTINGS_ACCESS_ZH } from "./i18n/settings-access.zh.ts";
 import { SETTINGS_AGENTS_ZH } from "./i18n/settings-agents.zh.ts";
@@ -803,6 +804,7 @@ const BASE: Record<string, string> = {
 
 export const ZH_PARTS: Record<string, Record<string, string>> = {
   base: BASE,
+  "mission-control": MISSION_CONTROL_ZH,
   settings: { ...SETTINGS_ZH, ...SETTINGS_ACCESS_ZH, ...SETTINGS_COMPOSER_ZH, ...SETTINGS_LAYOUT_ZH, ...SETTINGS_AGENTS_ZH, ...SETTINGS_HELP_ZH },
   terminal: TERMINAL_ZH,
   composer: COMPOSER_ZH,
