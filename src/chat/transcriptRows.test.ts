@@ -18,12 +18,25 @@ test("starts a Codex block at each update and leaves the final reply and notices
   const user = { id: 2, turn: { role: "user", ts: null, parts: [{ kind: "text", text: "Continue" }] } satisfies ConversationTurn };
   const rows = transcriptRows({ rows: [row, user] });
   expect(rows.map((entry) => entry.kind)).toEqual(["activity", "activity", "activity", "message", "message", "message"]);
-  expect(rows[0]).toMatchObject({ steps: [{ part: initial }], first: true, live: false });
-  expect(rows[1]).toMatchObject({ heading: check, steps: [{ part: checked }] });
-  expect(rows[2]).toMatchObject({ heading: done, steps: [] });
-  expect(rows[3]).toMatchObject({ part: final, reply: true });
+  expect(rows[0]).toMatchObject({ steps: [{ part: initial }], first: true, live: false, latest: false, connectBefore: false, connectAfter: true });
+  expect(rows[1]).toMatchObject({ heading: check, steps: [{ part: checked }], latest: false, connectBefore: true, connectAfter: true });
+  expect(rows[2]).toMatchObject({ heading: done, steps: [], latest: true, connectBefore: true, connectAfter: false });
+  expect(rows[3]).toMatchObject({ part: final, reply: true, afterActivity: true });
   expect(rows[4]).toMatchObject({ part: notice, last: true });
   expect(rows[5]).toMatchObject({ row: user });
+});
+
+test("uses the final recorded block outcome while keeping original failures in the steps", () => {
+  const failed = tool({ state: "error" });
+  const retry = tool({ state: "ok" });
+  const fatal = { kind: "text", text: "Request failed", failed: true } as const;
+  const interrupted = tool({ state: "pending" });
+  const row = assistant([update("Retrying"), failed, retry, update("Waiting"), retry, fatal, interrupted]);
+  const [recovered, stopped] = transcriptRows({ rows: [row] });
+  expect(recovered).toMatchObject({ failed: false, steps: [{ part: failed }, { part: retry }] });
+  expect(stopped).toMatchObject({ failed: true });
+  const [, running] = transcriptRows({ rows: [row], workingTurnId: row.id });
+  expect(running).toMatchObject({ live: true, failed: false });
 });
 
 test("uses unphased Claude interim prose as a heading and includes failed steps", () => {
@@ -74,8 +87,9 @@ test("keeps a legacy reply beside its trailing standalone picture", () => {
 test("keeps a trailing unphased update before an explicit reply in its own block", () => {
   const heading = { kind: "text", text: "Tests passed" } as const;
   const final = { kind: "text", phase: "final_answer", text: "The fix is ready." } as const;
-  const rows = transcriptRows({ rows: [assistant([tool(), heading, final])] });
-  expect(rows).toHaveLength(3);
-  expect(rows[1]).toMatchObject({ kind: "activity", heading, steps: [] });
+  const rows = transcriptRows({ rows: [assistant([tool(), heading, final, tool()])] });
+  expect(rows).toHaveLength(4);
+  expect(rows[1]).toMatchObject({ kind: "activity", heading, steps: [], latest: true, connectAfter: false });
   expect(rows[2]).toMatchObject({ kind: "message", part: final, reply: true });
+  expect(rows[3]).toMatchObject({ kind: "activity", latest: false, connectBefore: false });
 });
