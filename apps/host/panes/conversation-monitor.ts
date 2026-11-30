@@ -16,6 +16,7 @@ import { rolloutThread } from "../agents/codex/codex.ts";
 import { herdrSocketPath, paneRead, sessionSnapshot, snapshotProcessInfo } from "../herdr/client.ts";
 
 const STAT_INTERVAL_MS = 250;
+const LIVE_CHAT_RESOLVE_INTERVAL_MS = 500;
 const RESOLVE_INTERVAL_MS = 5000;
 const INACTIVE_PREVIEW_MS = 1500;
 const MISSING_RESOLVE_INTERVAL_MS = 2000;
@@ -33,6 +34,7 @@ interface WatchedConversation {
   preview?: { target: ClaudePreviewTarget; snapshot?: ClaudePreview; sent: number; next: number };
   codex?: CodexPreview;
   codexFile?: { path: string; identity: string };
+  liveChat: boolean;
 }
 
 interface RetainedTranscript {
@@ -75,8 +77,12 @@ export class ConversationMonitor {
   get size(): number { return this.panes.size; }
   get retainedSize(): number { return this.retained.size; }
 
-  watch(paneId: string): void {
-    if (this.stopped || this.panes.has(paneId)) return;
+  watch(paneId: string, options?: { liveChat: boolean }): void {
+    if (this.stopped) return;
+    if (this.panes.has(paneId)) {
+      if (options) this.setLiveChat({ paneId, liveChat: options.liveChat });
+      return;
+    }
     const now = Date.now();
     const kept = this.retained.get(paneId);
     this.retained.delete(paneId);
@@ -85,13 +91,20 @@ export class ConversationMonitor {
       && kept.socket === herdrSocketPath()
       && !forgottenSince(paneId, kept.forgetsAt);
     this.panes.set(paneId, reusable
-      ? { transcript: kept.transcript, nextResolve: now + RESOLVE_INTERVAL_MS, resolving: false, activeReads: 0 }
-      : { transcript: null, nextResolve: 0, resolving: false, activeReads: 0 });
+    ? { transcript: kept.transcript, nextResolve: now + RESOLVE_INTERVAL_MS, resolving: false, activeReads: 0 }
+    : { transcript: null, nextResolve: 0, resolving: false, activeReads: 0, liveChat: options?.liveChat ?? false });
     if (!this.timer) {
       this.timer = setInterval(() => this.poll(), STAT_INTERVAL_MS);
       this.timer.unref();
     }
     this.poll();
+  }
+
+  setLiveChat({ paneId, liveChat }: { paneId: string; liveChat: boolean }): void {
+    const state = this.panes.get(paneId);
+    if (!state || state.liveChat === liveChat) return;
+    state.liveChat = liveChat;
+    if (liveChat) state.nextResolve = 0;
   }
 
   unwatch(paneId: string): void {
@@ -295,7 +308,11 @@ export class ConversationMonitor {
       }
     } finally {
       state.resolving = false;
-      state.nextResolve = Date.now() + (present ? RESOLVE_INTERVAL_MS : MISSING_RESOLVE_INTERVAL_MS);
+      const source = state.transcript?.source;
+      const followsLiveChat = state.liveChat && (!source || source === "claude-transcript" || source === "codex-transcript");
+      const idleInterval = present ? RESOLVE_INTERVAL_MS : MISSING_RESOLVE_INTERVAL_MS;
+      const interval = followsLiveChat ? LIVE_CHAT_RESOLVE_INTERVAL_MS : idleInterval;
+      state.nextResolve = Date.now() + interval;
     }
   }
 }
