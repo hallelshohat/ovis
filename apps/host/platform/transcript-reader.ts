@@ -75,7 +75,7 @@ const nativeIO: TranscriptIO = {
     statNow: (path: string, follow?: boolean) => follow ? statSync(path) : lstatSync(path),
   } : {}),
 };
-const WINDOW_BYTES = 1024 * 1024;
+export const TRANSCRIPT_WINDOW_BYTES = 1024 * 1024;
 /** A call on the event loop slower than this was answered by the disk, not the page cache. */
 const SLOW_MS = 2;
 const SLOW_FOR_MS = 1000;
@@ -239,7 +239,7 @@ export class TranscriptReader {
               return pending;
             };
             const valid = (position: number, length: number) => {
-              if (!Number.isSafeInteger(position) || position < 0 || !Number.isSafeInteger(length) || length < 0 || length > WINDOW_BYTES) throw new RangeError("invalid transcript window");
+              if (!Number.isSafeInteger(position) || position < 0 || !Number.isSafeInteger(length) || length < 0 || length > TRANSCRIPT_WINDOW_BYTES) throw new RangeError("invalid transcript window");
             };
             const fill = async (position: number, length: number, bytes: Buffer) => {
               current();
@@ -263,7 +263,7 @@ export class TranscriptReader {
               }
               return bytes.subarray(0, offset);
             };
-            const spareWindow = () => this.spare.pop() ?? Buffer.allocUnsafe(WINDOW_BYTES);
+            const spareWindow = () => this.spare.pop() ?? Buffer.allocUnsafe(TRANSCRIPT_WINDOW_BYTES);
             const plain = (version: TranscriptVersion | null) => {
               if (version === null) throw new Error("the transcript is not a plain file");
               return version;

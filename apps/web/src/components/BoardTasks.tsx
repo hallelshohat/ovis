@@ -9,7 +9,7 @@
  */
 import { useCallback, useEffect, useId, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { Archive, Check, GitMerge, ListChecks, ShieldCheck, Square, Trash2, X, type LucideIcon } from "lucide-react";
+import { Archive, Check, GitMerge, LayoutDashboard, ListChecks, ShieldCheck, Square, Trash2, X, type LucideIcon } from "lucide-react";
 
 import "./BoardTasks.css";
 
@@ -101,19 +101,11 @@ type Board = ReturnType<typeof useBoard>;
  */
 export function boardTaskItems(task: BoardTask, board: Board, ask: (question: BoardQuestion) => void, t: ReturnType<typeof useT>, leave: (deed: () => Promise<void>) => Promise<void> = (deed) => deed()): RowMenuItem[] {
   const name = `${task.id} “${task.title}”`;
-  const approve: BoardActionRequest = { action: "approve", id: task.id, expect: { stage: task.stage, kind: task.kind, seen: [task.pr, task.reviewedHead] } };
-  const approves = boardApproveKind(task);
+  const approval = boardApprovalItem({ task, board, ask, t, leave });
   return [
     { id: "board-archive", label: t("Archive task"), icon: Archive, divider: true, run: () => board.run({ action: "archive", id: task.id }, { action: "restore", id: task.id }) },
     ...(task.state === "working" ? [{ id: "board-stop", label: t("Stop agent"), icon: Square, run: () => board.run({ action: "stop", id: task.id }) }] : []),
-    ...(approves === "plan" ? [{ id: "board-approve-plan", label: t("Approve plan"), icon: Check, run: () => board.run(approve) }] : []),
-    ...(approves === "permission" ? [{ id: "board-approve-permission", label: t("Allow request"), icon: ShieldCheck, run: () => board.run(approve) }] : []),
-    ...(approves === "merge" ? [{ id: "board-approve", label: t("Approve and merge…"), icon: GitMerge, run: () => ask({
-      title: t("Merge {task}?", { task: name }),
-      body: t("The board merges the task's finished work into its main branch, and closes its space."),
-      action: t("Merge"),
-      run: () => leave(async () => board.run(approve)),
-    }) }] : []),
+    ...(approval ? [approval] : []),
     { id: "board-clear", label: t("Remove task…"), icon: Trash2, danger: true, run: () => ask({
       title: t("Remove task {task}?", { task: name }),
       body: t("The task leaves the board with its description and reviews, and its worktree is removed. Work in it that is not saved or not merged is kept."),
@@ -121,6 +113,25 @@ export function boardTaskItems(task: BoardTask, board: Board, ask: (question: Bo
       run: () => leave(async () => board.run({ action: "clear", id: task.id })),
     }) },
   ];
+}
+
+export function boardApprovalItem({ task, board, ask, t, leave = deed => deed() }: {
+  task: Pick<BoardTask, "id" | "title" | "stage" | "kind" | "pr" | "reviewedHead">;
+  board: Board; ask(question: BoardQuestion): void; t: ReturnType<typeof useT>;
+  leave?: (deed: () => Promise<void>) => Promise<void>;
+}): RowMenuItem | null {
+  const name = `${task.id} “${task.title}”`;
+  const approve: BoardActionRequest = { action: "approve", id: task.id, expect: { stage: task.stage, kind: task.kind, seen: [task.pr, task.reviewedHead] } };
+  const action = boardApproveKind(task);
+  if (action === "plan") return { id: "board-approve-plan", label: t("Approve plan"), icon: Check, run: () => board.run(approve) };
+  if (action === "permission") return { id: "board-approve-permission", label: t("Allow request"), icon: ShieldCheck, run: () => board.run(approve) };
+  if (action !== "merge") return null;
+  return { id: "board-approve", label: t("Approve and merge…"), icon: GitMerge, run: () => ask({
+    title: t("Merge {task}?", { task: name }),
+    body: t("The board merges the task's finished work into its main branch, and closes its space."),
+    action: t("Merge"),
+    run: () => leave(async () => board.run(approve)),
+  }) };
 }
 
 export function BoardNoteView({ board }: { board: Board }) {
@@ -192,7 +203,7 @@ export function BoardTasksDialog({ board, title, onClose }: { board: Board; titl
  * The PC header's Board tasks button: there only where this PC has a board, asked once when the PC
  * is reachable and this device may act. It opens the list of every task, whose space may be long gone.
  */
-export function BoardTasksButton({ machineName, enabled }: { machineName: string; enabled: boolean }) {
+export function BoardTasksButton({ machineName, enabled, watching = false, onMission }: { machineName: string; enabled: boolean; watching?: boolean; onMission?: (() => void) | undefined }) {
   const t = useT();
   const board = useBoard();
   const [open, setOpen] = useState(false);
@@ -201,7 +212,8 @@ export function BoardTasksButton({ machineName, enabled }: { machineName: string
   if (!enabled || board.tasks === null) return null;
   const label = t("Board tasks on {name}", { name: machineName });
   return <>
-    <button type="button" className="sidebar-row-action machine-board" aria-label={label} title={t("Board tasks")} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}><ListChecks aria-hidden="true" /></button>
-    {open && <BoardTasksDialog board={board} title={label} onClose={() => setOpen(false)} />}
+    {onMission && <button type="button" className="sidebar-row-action machine-board" aria-label={t("Mission Control")} title={t("Mission Control")} aria-haspopup="dialog" onClick={onMission}><LayoutDashboard aria-hidden="true" /></button>}
+    {!watching && <button type="button" className="sidebar-row-action machine-board" aria-label={label} title={t("Board tasks")} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}><ListChecks aria-hidden="true" /></button>}
+    {open && !watching && <BoardTasksDialog board={board} title={label} onClose={() => setOpen(false)} />}
   </>;
 }
