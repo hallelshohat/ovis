@@ -20,6 +20,7 @@ type Resource = { machineId: string; paneId: string };
 type Step = { id: string; active: boolean; choices: Map<string, boolean> };
 type Part = { part: ConversationPart; resource: Resource; live: boolean; workingTurn: boolean; reply: boolean; step: Step };
 const STEP_SUMMARY_LIMIT = 120;
+const ACTIVITY_DURATION_WIDTH_SAMPLE_MS = 3_599_940_000;
 
 export function Transcript({ snapshot, agent, resource, checkoutRoot, loadOlder, tail }: {
   snapshot: ChatSnapshot; agent: string; resource: Resource; checkoutRoot: string | null; loadOlder: () => void; tail?: ReactNode;
@@ -315,17 +316,13 @@ function Disclosure({ step, icon, label, summary, state, failed, durationMs, chi
       step.choices.set(step.id, !open);
       setChoice(!open);
     }}>
-      {icon && <span className="next-chat-tool-icon" aria-hidden="true">{icon}</span>}
-      {activity?.heading
-        ? <><strong className="next-chat-activity-heading">{activity.heading}</strong><small className="next-chat-step-status">· {label}</small></>
-        : <strong>{label}</strong>}
-      {activity && duration && <small className="next-chat-step-duration">· {duration}</small>}
-      {activity && (activity.terminal || activity.edit) && <span className="next-chat-activity-icons" aria-hidden="true">
-        {activity.terminal && <Terminal />}{activity.edit && <FileCode />}
-      </span>}
-      {!activity && summary && <span className="next-chat-tool-label">{summary}</span>}
-      {state && <small className={failed ? "next-chat-step-status next-chat-error" : "next-chat-step-status"}>{state}</small>}
-      {durationMs !== undefined && !activity && <small className="next-chat-step-duration" title={duration === null ? t("Duration unavailable") : undefined}>{duration ?? "—"}</small>}
+      {activity ? <ActivitySummary {...activity} label={label} duration={duration} state={state} failed={failed} open={open} live={step.active} /> : <>
+        {icon && <span className="next-chat-tool-icon" aria-hidden="true">{icon}</span>}
+        <strong>{label}</strong>
+        {summary && <span className="next-chat-tool-label">{summary}</span>}
+        {state && <small className={failed ? "next-chat-step-status next-chat-error" : "next-chat-step-status"}>{state}</small>}
+        {durationMs !== undefined && <small className="next-chat-step-duration" title={duration === null ? t("Duration unavailable") : undefined}>{duration ?? "—"}</small>}
+      </>}
       <ChevronRight className="next-chat-tool-chevron" aria-hidden="true" />
     </button>
     <div className="next-chat-tool-content" id={bodyId} ref={body} inert={!open}
@@ -338,6 +335,83 @@ function Disclosure({ step, icon, label, summary, state, failed, durationMs, chi
       <div className="next-chat-tool-clip">{content !== null && <div className="next-chat-tool-body">{content}</div>}</div>
     </div>
   </div>;
+}
+
+type ActivityDetails = { label?: string; duration: string | null; state?: string; failed?: boolean; terminal: boolean; edit: boolean };
+type ActivityHeadingLayout = { offset: number | null; overflow: boolean };
+
+function ActivitySummary({ heading, label, open, live, ...details }: ActivityDetails & {
+  heading?: string; label: string; open: boolean; live: boolean;
+}) {
+  const t = useT();
+  const preview = useRef<HTMLSpanElement>(null);
+  const text = useRef<HTMLElement>(null);
+  const metadata = useRef<HTMLSpanElement>(null);
+  const reserved = useRef<HTMLSpanElement>(null);
+  const wasLive = useRef(live);
+  const [layout, setLayout] = useState<ActivityHeadingLayout>({ offset: null, overflow: false });
+  const steps = heading ? label : undefined;
+
+  useLayoutEffect(() => {
+    wasLive.current ||= live;
+    if (!preview.current || !text.current || !metadata.current) return;
+    return observeActivityHeading({
+      preview: preview.current, text: text.current, metadata: metadata.current,
+      reserved: wasLive.current ? reserved.current : null, setLayout,
+    });
+  }, [heading, label, live]);
+
+  return <span className="next-chat-activity-title">
+    <span className="next-chat-activity-preview" ref={preview}>
+      <strong className="next-chat-activity-heading" ref={text}>{heading || label}</strong>
+      {layout.overflow && <span className="next-chat-activity-more">{!open && t("More")}</span>}
+    </span>
+    <span className="next-chat-activity-meta" ref={metadata} data-inline={layout.offset !== null}
+      style={{ insetInlineStart: layout.offset ?? undefined }}>
+      <ActivityMetadata {...details} label={steps} />
+    </span>
+    <span className="next-chat-activity-meta next-chat-activity-meta-reserved" ref={reserved} aria-hidden="true">
+      <ActivityMetadata label={steps} duration={formatWorkDurationMs(ACTIVITY_DURATION_WIDTH_SAMPLE_MS)}
+        state={t("Failed")} failed terminal edit />
+    </span>
+  </span>;
+}
+
+function observeActivityHeading({ preview, text, metadata, reserved, setLayout }: {
+  preview: HTMLElement; text: HTMLElement; metadata: HTMLElement; reserved: HTMLElement | null;
+  setLayout: (update: (previous: ActivityHeadingLayout) => ActivityHeadingLayout) => void;
+}): () => void {
+  const range = document.createRange();
+  const measure = () => {
+    const bounds = text.getBoundingClientRect();
+    const overflow = bounds.height > preview.getBoundingClientRect().height + 1;
+    range.selectNodeContents(text);
+    const lines = Array.from(range.getClientRects());
+    const last = lines.at(-1);
+    const end = last ? Math.max(...lines.filter((line) => line.bottom > last.top && line.top < last.bottom)
+      .map((line) => line.right)) - bounds.left : 0;
+    const width = Math.max(metadata.scrollWidth, reserved?.scrollWidth ?? 0);
+    // Leave room for completion metadata without taking columns away from the text.
+    const offset = !overflow && end + width <= bounds.width ? end : null;
+    setLayout((previous) => previous.offset === offset && previous.overflow === overflow ? previous : { offset, overflow });
+  };
+  measure();
+  const observer = new ResizeObserver(measure);
+  observer.observe(text);
+  observer.observe(metadata);
+  if (reserved) observer.observe(reserved);
+  return () => observer.disconnect();
+}
+
+function ActivityMetadata({ label, duration, state, failed, terminal, edit }: ActivityDetails) {
+  return <>
+    {label && <small className="next-chat-step-status">· {label}</small>}
+    {duration && <small className="next-chat-step-duration">· {duration}</small>}
+    {(terminal || edit) && <span className="next-chat-activity-icons" aria-hidden="true">
+      {terminal && <Terminal />}{edit && <FileCode />}
+    </span>}
+    {state && <small className={failed ? "next-chat-step-status next-chat-error" : "next-chat-step-status"}>· {state}</small>}
+  </>;
 }
 
 function toolHasDiff(tool: Extract<ConversationPart, { kind: "tool" }>): boolean {
