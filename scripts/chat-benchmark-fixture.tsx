@@ -23,17 +23,18 @@ const sampleTail: ConversationTurn[] = [
     { kind: "text", text: "When a task resumes, open the conversation linked to its current agent. Add a regression for the stale link." },
   ] },
   { role: "assistant", ts: "2026-01-02T10:42:01Z", parts: [
-    { kind: "text", text: "The board had already switched panes while Chat was still using the old session. I’ll verify the pane and terminal before opening the transcript." },
+    { kind: "text", phase: "commentary", text: "The board had already switched panes while Chat was still using the old session. I’ll verify the pane and terminal before opening the transcript." },
     { kind: "thinking", text: "A pane can outlive the session that originally ran in it." },
     { kind: "tool", name: "Edited", summary: "server/chat-space.ts", input: "", output: "@@ -41 +41,2 @@\n-return openConversation(previousPane);\n+const pane = await verifyBoardLink(task.link);\n+return openConversation(pane);" },
-    { kind: "tool", name: "Ran", summary: "bun test server/chat-space.test.ts", input: "bun test server/chat-space.test.ts", output: "✓ Opens the linked task pane\n✓ Rejects a stale terminal binding\n2 passed" },
+    { kind: "tool", name: "Ran", summary: "bun test server/chat-space.test.ts", input: "bun test server/chat-space.test.ts", output: "Assertion failed", state: "error", duration_ms: 2000 },
+    { kind: "tool", name: "Interrupted command", summary: "git status", input: "git status", output: "", state: "pending" },
     { kind: "text", text: "The regression passes in [chat-space.ts](server/chat-space.ts:42). I’m checking that the resolver also handles a relink while both panes are open." },
   ] },
   { role: "user", ts: "2026-01-02T10:44:00Z", input_kind: "steering", parts: [
     { kind: "text", text: "Also cover a Codex restart in the same pane." },
   ] },
   { role: "assistant", ts: "2026-01-02T10:44:01Z", parts: [
-    { kind: "text", text: "I’ll keep the pane open, restart Codex, and assert that the next read uses the new session." },
+    { kind: "text", phase: "final_answer", text: "I’ll keep the pane open, restart Codex, and assert that the next read uses the new session." },
   ] },
 ];
 turns.splice(-sampleTail.length, sampleTail.length, ...sampleTail);
@@ -41,6 +42,7 @@ let broadcast: ((event: ChatStreamEvent) => void) | undefined;
 let active = "";
 let revision = 0;
 let visibleTurns: ConversationTurn[] = [];
+const liveStepTs = "2026-01-02T10:45:00Z";
 const store = createChatStore({
   connect: ({ key, onEvent }) => {
     broadcast = onEvent;
@@ -64,6 +66,16 @@ function publish(messages: ConversationTurn[]): void {
     page: { source: "codex-transcript", history_id: active, turns: messages, cursor: null } });
 }
 
+function publishLiveStep(state: "running" | "finished" | "native"): void {
+  const tool = { kind: "tool", name: "check", summary: "bun test", input: "bun test", call_id: "live-check" } as const;
+  const before = visibleTurns.at(-1)?.ts === liveStepTs ? visibleTurns.slice(0, -1) : visibleTurns;
+  const finished = state !== "running";
+  publish([...before, { role: "assistant", ts: liveStepTs, parts: [
+    { kind: "tool", name: "wrapper", summary: "wrapper", input: "", output: "", ...(state === "native" ? { native_wrapper: true } : {}) },
+    { ...tool, output: finished ? "Passed\n" + "A longer final result\n".repeat(16) : "Checking the selected space", state: finished ? "ok" : "pending" },
+  ] }]);
+}
+
 const actions: ChatActions = {
   send: async ({ text, steer }) => {
     if (steer && text.startsWith("Held test")) return {
@@ -71,12 +83,12 @@ const actions: ChatActions = {
         error: { code: "pending_wait", message: "The turn ended." } },
     };
     const binding = active;
-    const base = turns.slice(-FIRST_PAGE);
+    const base = visibleTurns;
     const user: ConversationTurn = { role: "user", ts: new Date().toISOString(), parts: [{ kind: "text", text }], input_kind: "steering" };
     const first = "The restart check passes. ";
     const final = first + "The conversation now opens from the current session.";
     const replyAt = new Date().toISOString();
-    const assistant = (message: string): ConversationTurn => ({ role: "assistant", ts: replyAt, parts: [{ kind: "text", text: message }] });
+    const assistant = (message: string): ConversationTurn => ({ role: "assistant", ts: replyAt, parts: [{ kind: "text", phase: "final_answer", text: message }] });
     setTimeout(() => {
       if (active === binding) publish([...base, user, assistant(first)]);
     }, 220);
@@ -102,6 +114,9 @@ function Fixture() {
       <button type="button" onClick={() => setWorkspace("one")}>Space one</button>
       <button type="button" onClick={() => setWorkspace("two")}>Space two</button>
       <button type="button" onClick={() => publish(turns)}>Use 5,000 messages</button>
+      <button type="button" onClick={() => publishLiveStep("running")}>Start check</button>
+      <button type="button" onClick={() => publishLiveStep("finished")}>Finish check</button>
+      <button type="button" onClick={() => publishLiveStep("native")}>Hide wrapper</button>
     </nav>
     <OpenFileContext.Provider value={ignoreFile}>
       <ChatSurface machineId="local" workspaceId={workspace} enabled store={store} actions={actions} />

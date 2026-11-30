@@ -66,7 +66,7 @@ export function ChatSurface({ machineId, workspaceId, paneId, title, checkoutRoo
     </div>
     <div className="next-chat-input">
       {bound?.blocked && enabled && <ChatPrompt key={bound.binding} machineId={machineId} paneId={bound.paneId} readOnly={readOnly || !snapshot.online} />}
-      <Composer key={composerScope} scope={composerScope} guard={guard} paneId={currentPane} agent={agent} rows={snapshot.rows}
+      <Composer key={composerScope} scope={composerScope} guard={guard} machineId={machineId} paneId={currentPane} agent={agent} rows={snapshot.rows}
       working={bound?.working ?? false} canSend={canAct && !bound?.blocked} canDiscard={canAct} readOnly={readOnly}
       actions={actions} />
     </div>

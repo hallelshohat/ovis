@@ -5,6 +5,7 @@ import { agentTaskResult, CLAUDE_HANDBACK_POINTER, claudeHandback, claudePeerId,
 import { taskNotification, type SubagentDetail } from "./claude-subagents.ts";
 import { trimOutput } from "./tool-output.ts";
 import { base64Size, inlineImageType, MAX_IMAGE_BYTES } from "./codex-images.ts";
+import { transcriptDurationMs } from "./conversation-shared.ts";
 
 /** Slash-command and bookkeeping entries Claude logs as user turns — not conversations. */
 export function isCommandEntry(text: string, entry: { origin?: unknown; permissionMode?: unknown }): boolean {
@@ -560,6 +561,7 @@ interface ClaudeParseState {
   turns: ConversationTurn[];
   /** Tool parts still waiting for their result, by tool_use id. */
   pending: Map<string, Extract<ConversationPart, { kind: "tool" }>>;
+  toolStarts: Map<Extract<ConversationPart, { kind: "tool" }>, number>;
   /** Every tool part by its tool_use id: a host tool result answers its call after Claude Code's own result did. */
   calls: Map<string, Extract<ConversationPart, { kind: "tool" }>>;
   /** The agent's last entry called a tool: its turn is not over. */
@@ -582,7 +584,7 @@ function fillCard(card: OmoTaskResult, report: string): void {
 
 function claudeParseState(options: ClaudeTranscriptOptions): ClaudeParseState {
   return {
-    turns: [], pending: new Map(), calls: new Map(), atWork: false, completed: false,
+    turns: [], pending: new Map(), calls: new Map(), toolStarts: new Map(), atWork: false, completed: false,
     noticed: options.noticed ?? new Set(), lastPrompt: null, peersSeen: new Set(), handbacks: new Map(),
   };
 }
@@ -602,7 +604,12 @@ export function createClaudeTranscriptParser(options: ClaudeTranscriptOptions = 
 }
 
 function claudeTranscriptParser(options: ClaudeTranscriptOptions, state: ClaudeParseState): TranscriptParser {
-  const { turns, pending, calls, noticed, peersSeen, handbacks } = state;
+  const { turns, pending, calls, toolStarts, noticed, peersSeen, handbacks } = state;
+  const finishTiming = ({ tool, timestamp }: { tool: Extract<ConversationPart, { kind: "tool" }>; timestamp?: string }): void => {
+    const duration = transcriptDurationMs({ startMs: toolStarts.get(tool), endMs: Date.parse(timestamp ?? "") });
+    toolStarts.delete(tool);
+    if (duration !== undefined) tool.duration_ms = duration;
+  };
   /** Where a notice goes: before the turn at work it was written in, else at the end. */
   const noticeAt = (): number => state.atWork && turns.at(-1)?.role === "assistant" ? turns.length - 1 : turns.length;
   /** True when the block was a notification (shown or not): it is no turn of anyone's typing. */
@@ -693,7 +700,7 @@ function claudeTranscriptParser(options: ClaudeTranscriptOptions, state: ClaudeP
       return;
     }
     if (entry.isMeta) return;
-    if (isContextClear(entry, "claude-transcript")) { turns.length = 0; pending.clear(); calls.clear(); handbacks.clear(); state.lastPrompt = null; return; }
+    if (isContextClear(entry, "claude-transcript")) { turns.length = 0; pending.clear(); calls.clear(); toolStarts.clear(); handbacks.clear(); state.lastPrompt = null; return; }
     const content = entry.message?.content;
     // a compaction's summary marks where the conversation was folded, readable on request
     if (entry.isCompactSummary) {
@@ -791,6 +798,7 @@ function claudeTranscriptParser(options: ClaudeTranscriptOptions, state: ClaudeP
         const blocks = content.slice(host.header + 1, host.end);
         delete tool.output_ref; delete tool.output_size; delete tool.error;
         trimOutput(tool, claudeResultText(blocks), host.id);
+        finishTiming({ tool, timestamp: entry.timestamp });
         // senpi sends no failure flag with the result: like an empty result, it reads as done
         tool.state = "ok";
         if (tool.skill) tool.skill.status = "loaded";
@@ -832,6 +840,7 @@ function claudeTranscriptParser(options: ClaudeTranscriptOptions, state: ClaudeP
         // senpi took the call to its host: no outcome yet, and its output arrives as a host tool result
         if (isHostHandoff(result)) continue;
         trimOutput(tool, claudeResultText(result.content), result.tool_use_id);
+        finishTiming({ tool, timestamp: entry.timestamp });
         if (result.is_error === true) tool.error = true;
         // the result's flag, and only it, says how the call went: an empty result is still a success
         if (tool.call_id !== undefined) tool.state = result.is_error === true ? "error" : "ok";
@@ -884,6 +893,7 @@ function claudeTranscriptParser(options: ClaudeTranscriptOptions, state: ClaudeP
           // the native id, and pending until a tool_result answers it
           if (typeof id === "string" && id.length > 0) { part.call_id = id; part.state = "pending"; }
           turn.parts.push(part);
+          if (entry.timestamp) toolStarts.set(part, Date.parse(entry.timestamp));
           pending.set(String(id ?? ""), part);
           if (typeof id === "string" && id.length > 0) calls.set(id, part);
         }

@@ -105,6 +105,11 @@ it("refuses a 40 MiB file in the browser with the 32 MB limit named, before uplo
   expect(MAX_ATTACHMENT_BYTES).toBe(32 * 1024 * 1024);
 });
 
+it("rejects a successful upload reply without a usable path", async () => {
+  globalThis.fetch = Object.assign(async () => Response.json({ ok: true, path: "" }), { preconnect: realFetch.preconnect });
+  await expect(uploadPaneImage("p1", new File(["note"], "note.txt"))).rejects.toThrow("saved file path");
+});
+
 it("posts the full safe telemetry snapshot and current notice version", async () => {
   const settings = telemetrySettingsSnapshot({
     ...DEFAULT_SETTINGS,

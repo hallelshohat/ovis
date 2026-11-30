@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { apiFetch } from "./api-request-id.ts";
 import type { PanePullRequests } from "../../shared/pull-requests.ts";
 import type { PreferencesChange, SharedPreferences } from "../../shared/preferences.ts";
@@ -1046,6 +1047,8 @@ export function assertAttachable(file: Blob): void {
   if (file.size > MAX_ATTACHMENT_BYTES) throw new AttachmentTooLargeError(file instanceof File && file.name ? file.name : file.type || "file", file.size);
 }
 
+const savedPaneImage = z.strictObject({ ok: z.literal(true), path: z.string().trim().min(1) });
+
 /**
  * POST /api/pane/image: stores one pasted or file-picked image next to the pane and
  * resolves to the absolute path the prompt should reference (the composer inserts
@@ -1062,7 +1065,9 @@ export async function uploadPaneImage(paneId: string, image: Blob, machineId = "
     body: JSON.stringify({ pane_id: paneId, content_type: image.type, data_base64, ...(image instanceof File ? { name: image.name } : {}) }),
   });
   if (!response.ok) throw await errorFrom(machinePath(machineId, "pane/image"), response);
-  return ((await response.json()) as { path: string }).path;
+  const saved = savedPaneImage.safeParse(await response.json());
+  if (!saved.success) throw new Error("The server did not return the saved file path.");
+  return saved.data.path;
 }
 
 async function sendJson(url: string, method: "POST" | "PATCH" | "PUT" | "DELETE", body: unknown, keepalive = false): Promise<Response> {
