@@ -188,6 +188,8 @@ export const CHAT_ZH: Record<string, string> = {
   "Couldn't load the background tasks": "无法加载后台任务",
   "No background tasks to show yet": "暂时没有可显示的后台任务",
   "Running": "运行中",
+  "Incomplete": "未完成",
+  "Duration unavailable": "用时未知",
   "{n} recently ended": "最近结束 {n} 个",
   "{n} more running": "另有 {n} 个正在运行",
   "Nothing running right now": "当前没有正在运行的任务",
