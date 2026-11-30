@@ -1402,6 +1402,7 @@ export function PaneTerminal({
         {paneId !== null && workspaceId !== null && nextChat && <Suspense fallback={<p className="pane-terminal-note" role="status">{workspaceLabel ?? title}</p>}>
           <ChatSurface machineId={machineId} workspaceId={workspaceId} paneId={paneId}
             title={workspaceLabel ?? title} checkoutRoot={workspaceCheckout ?? cwd} enabled={presented && shown && peek === null} actions={nextChatActions}
+            agentWorking={agentStatus === undefined || agentStatus === "unknown" ? undefined : agentStatus === "working"}
             searchRequest={searchRequest} backgroundTasks={backgroundTasks} readOnly={viewOnly || secretActive} inputAvailable={!held && !ended && inputReady} />
         </Suspense>}
         {paneId !== null && chatMounted && !nextChat && (

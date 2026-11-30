@@ -83,10 +83,13 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
     const listeners = chatWatches.get(paneId) ?? new Set<() => void>();
     listeners.add(changed);
     chatWatches.set(paneId, listeners);
-    conversations.watch(paneId);
+    conversations.watch(paneId, { liveChat: true });
     return () => {
       listeners.delete(changed);
-      if (!listeners.size) chatWatches.delete(paneId);
+      if (!listeners.size) {
+        chatWatches.delete(paneId);
+        conversations.setLiveChat({ paneId, liveChat: false });
+      }
       releaseConversation(paneId);
     };
   }
