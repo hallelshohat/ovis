@@ -712,7 +712,7 @@ export type ConversationPart =
    *  A later part of the same turn is a later request; nothing records whether it was an automatic retry. */
   | { kind: "text"; text: string; phase?: "commentary" | "final_answer"; failed?: true }
   /** the agent's reasoning block; the client folds it and shows it only on request */
-  | { kind: "thinking"; text: string; native?: true }
+  | { kind: "thinking"; text: string; native?: true; completed?: true; duration_ms?: number }
   | { kind: "skill"; skill: SkillActivity }
   /** `error`: the call failed (the agent recorded it so, or its output says a command exited non-zero) */
   | {
@@ -722,6 +722,8 @@ export type ConversationPart =
     /** The model wrapper is represented by native terminal items; retain it for output lookup. */
     native_wrapper?: true;
     exit_code?: number;
+    /** Elapsed milliseconds when the transcript records both ends of this step. */
+    duration_ms?: number;
     /** Hermes could not load a tool-call list whose arguments exceeded its page limit. */
     arguments_omitted?: true;
     skill?: SkillActivity;

@@ -218,9 +218,12 @@ export function workFailed(parts: readonly ConversationPart[]): number {
 /** "7s" / "1m 12s" for a block header; null when the span is unknown or nonsense. */
 export function formatWorkDuration(startTs: string | null, endTs: string | null): string | null {
   if (startTs === null || endTs === null) return null;
-  const ms = Date.parse(endTs) - Date.parse(startTs);
-  if (!Number.isFinite(ms) || ms < 0) return null;
-  const seconds = Math.round(ms / 1000);
+  return formatWorkDurationMs(Date.parse(endTs) - Date.parse(startTs));
+}
+
+export function formatWorkDurationMs(durationMs: number): string | null {
+  if (!Number.isFinite(durationMs) || durationMs < 0) return null;
+  const seconds = Math.round(durationMs / 1000);
   if (seconds < 60) return t("{s}s", { s: seconds });
   const minutes = Math.floor(seconds / 60);
   const rest = seconds % 60;
