@@ -1,3 +1,4 @@
+import type { MissionControlFeed } from "./mission-control/feed.ts";
 import { machineFailure, machineHealth, machineLayoutReason, machineReadError, machineRoster, machineRouteRestricted, machineTcpAnswer, machineUnauthorized } from "./machine-profile.ts";
 import { handleChatSpace, listChatSpaces } from "./chat-space.ts";
 import { handleBoardRequest } from "./board-routes.ts";
@@ -107,6 +108,7 @@ import type { MemoryStore } from "./memory/store.ts";
 type PortalStartup = { ok: true } | { ok: false; error: unknown };
 
 export interface RequestServices {
+  readonly missionControl?: MissionControlFeed | null;
   readonly runtimeMove: MoveService | null;
   readonly relay: RelayService;
   readonly relayReceiptIds: RelayReceiptIds;
@@ -256,7 +258,8 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
   // the same server runs the move to herdr-core here for the person on its side (docs/runtime-move.md,
   // "On another PC"); each move route still asks for the app's own header and no query (updateRequestAllowed)
   const bridgeMovePath = RUNTIME_MOVE_ROUTE.test(pathname);
-  const bridgePath = pathname === "/api/bridge" || pathname === "/api/session" || pathname === SESSION_HISTORY_PATH || pathname === SESSION_RESUME_PATH || pathname === "/api/agents" || pathname === "/api/agent-catalog" || pathname === INSTALL_PATH || pathname === SIGN_IN_PATH || pathname === "/api/agent/rename" || pathname === "/api/agent/commands" || pathname === "/api/integrations" || (pathname === "/api/system" && request.method === "GET") || pathname === "/api/usage/statusline" || pathname === "/api/plugins/actions" || pathname === "/api/plugin/action" || pathname.startsWith("/api/pane/") || pathname.startsWith("/api/workspace/") || pathname.startsWith("/api/worktree/") || pathname.startsWith("/api/tab/") || pathname === "/api/layout/ratio" || pathname.startsWith("/api/fs/") || pathname === "/ws" || bridgeUpdatePath || bridgeMovePath;
+  const bridgeBoardRead = request.method === "GET" && (pathname === "/api/board/tasks" || pathname === "/api/board/mission-control");
+  const bridgePath = bridgeBoardRead || pathname === "/api/bridge" || pathname === "/api/session" || pathname === SESSION_HISTORY_PATH || pathname === SESSION_RESUME_PATH || pathname === "/api/agents" || pathname === "/api/agent-catalog" || pathname === INSTALL_PATH || pathname === SIGN_IN_PATH || pathname === "/api/agent/rename" || pathname === "/api/agent/commands" || pathname === "/api/integrations" || (pathname === "/api/system" && request.method === "GET") || pathname === "/api/usage/statusline" || pathname === "/api/plugins/actions" || pathname === "/api/plugin/action" || pathname.startsWith("/api/pane/") || pathname.startsWith("/api/workspace/") || pathname.startsWith("/api/worktree/") || pathname.startsWith("/api/tab/") || pathname === "/api/layout/ratio" || pathname.startsWith("/api/fs/") || pathname === "/ws" || bridgeUpdatePath || bridgeMovePath;
   const ip = relayPeer === undefined ? ctx.requestIP(request) : null;
   const loopback = ip !== null && isLoopbackAddress(ip.address);
   const forwarded = relayPeer === undefined && cameThroughProxy(request.headers);
@@ -611,7 +614,9 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
       // a move's install there is waited for 200 s (machine-api.ts), and so is that PC's comparison with another PC of
       // the account (it holds it 180 s): this connection is held a little longer still
       const machinePathAsked = pathname.split("/").slice(4).join("/");
-      ctx.timeout(request, pathname === "/api/machines/events" ? 0 : machinePathAsked === "runtime/move/install" || machinePathAsked === "machines/relay/account/pair" ? 210 : slowMachinePath(machinePathAsked) || pathname === "/api/machines/relay/account/pair" ? 180 : 80);
+      if (pathname === "/api/machines/events" || machinePathAsked === "board/mission-control") ctx.timeout(request, 0);
+      else if (machinePathAsked === "runtime/move/install" || machinePathAsked === "machines/relay/account/pair") ctx.timeout(request, 210);
+      else ctx.timeout(request, slowMachinePath(machinePathAsked) || pathname === "/api/machines/relay/account/pair" ? 180 : 80);
       const deviceId = access.level === "full" ? access.device?.id : undefined;
       // Tabs opening at once each get a cookie of their own name; a later pairing carries all of them.
       const presentedKeys = streamKeys(request);
@@ -1042,6 +1047,20 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
 
   if (pathname === "/api/chat/spaces" && request.method === "GET") return listChatSpaces({ snapshot: chatSnapshot });
   if (pathname === "/api/chat/space") return handleChatSpace({ request, url, snapshot: chatSnapshot, stores: options });
+
+  if (pathname === "/api/board/mission-control") {
+    setRequestRoute(pathname);
+    if (request.method !== "GET") return badRequest("method_not_allowed", "use GET");
+    if (!sameOrigin(request)) return jsonResponse({ error: { code: "invalid_origin", message: "Use Mission Control from this app" } }, 403);
+    ctx.timeout(request, 0);
+    const device = access.level === "full" ? access.device?.id : undefined;
+    return ctx.services.missionControl?.respond(request, (close) => {
+      const recheck = portalRecheckMs === undefined ? undefined : setTimeout(close, portalRecheckMs);
+      const stops = [untilRefused?.(close), device ? devices.onRevoke(device, close)
+        : access.level === "full" && access.via === "open" ? devices.endWithGate(close) : undefined];
+      return () => { clearTimeout(recheck); for (const stop of stops) stop?.(); };
+    }) ?? jsonResponse({ error: { code: "board_unavailable", message: "the board is unavailable on this PC" } }, 404);
+  }
 
   const boardResponse = await handleBoardRequest(request, pathname);
   if (boardResponse) return boardResponse;

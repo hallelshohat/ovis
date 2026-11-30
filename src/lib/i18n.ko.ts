@@ -1,3 +1,4 @@
+import { MISSION_CONTROL_KO } from "./i18n/mission-control.ko.ts";
 import { SETTINGS_KO } from "./i18n/settings.ko.ts";
 import { SETTINGS_ACCESS_KO } from "./i18n/settings-access.ko.ts";
 import { SETTINGS_AGENTS_KO } from "./i18n/settings-agents.ko.ts";
@@ -859,10 +860,18 @@ const BASE: Record<string, string> = {
   "Stopped by you. The agent that called it cannot give it new work.": "직접 멈춤 · 이 에이전트를 부른 에이전트는 새 일을 줄 수 없습니다.",
   "Squash and merge": "스쿼시 후 머지",
   "Waits for Send now": "지금 보내기를 누르면 보냅니다",
+  "Live": "실시간",
+  "Permission request": "권한 요청",
+  "Progress {percent}%": "진행률 {percent}%",
+  "Working": "실행",
+  "{days}d {hours}h": "{days}일 {hours}시간",
+  "{hours}h {minutes}m": "{hours}시간 {minutes}분",
+  "{minutes}m": "{minutes}분",
 };
 
 export const KO_PARTS: Record<string, Record<string, string>> = {
   base: BASE,
+  "mission-control": MISSION_CONTROL_KO,
   settings: { ...SETTINGS_KO, ...SETTINGS_ACCESS_KO, ...SETTINGS_COMPOSER_KO, ...SETTINGS_LAYOUT_KO, ...SETTINGS_AGENTS_KO, ...SETTINGS_HELP_KO },
   terminal: TERMINAL_KO,
   composer: COMPOSER_KO,

@@ -76,6 +76,49 @@ afterAll(() => {
 
 const base = () => `http://localhost:${server.port}`;
 
+describe("Mission Control board stream", () => {
+  it("requires access and sends a projected read-only snapshot", async () => {
+    const root = mkdtempSync(join(tmpdir(), "ovis-mission-contract-"));
+    const dataDir = join(root, "board", "data");
+    const configDir = join(root, "board", "settings");
+    const saved = join(dataDir, "tasks", "example", "1");
+    mkdirSync(saved, { recursive: true });
+    mkdirSync(configDir, { recursive: true });
+    writeFileSync(join(saved, "task.json"), JSON.stringify({
+      id: "example/1", repo: "example", n: 1, title: "Verify the feed", stage: "working", secret: "not-in-the-feed", at: Date.now(),
+    }));
+    const token = "mission-control-contract-token";
+    const bridgeToken = "mission-control-contract-bridge";
+    const app = createServer({ port: 0, token, bridgeToken, stateDir: join(root, "ovis"), missionBoard: { dataDir, configDir } });
+    try {
+      const url = `http://localhost:${app.port}/api/board/mission-control`;
+      expect((await fetch(url)).status).toBe(401);
+      const headers = { authorization: `Bearer ${token}` };
+      const originRefused = await fetch(url, { headers: { ...headers, "sec-fetch-site": "cross-site" } });
+      expect(originRefused.status).toBe(403);
+      expect((await fetch(url, { method: "POST", headers })).ok).toBeFalse();
+      const response = await fetch(url, { headers });
+      expect(response.headers.get("content-type")).toBe("text/event-stream");
+      const reader = response.body!.getReader();
+      try {
+        const chunk = new TextDecoder().decode((await reader.read()).value);
+        expect(chunk).toContain("Verify the feed");
+        expect(chunk).not.toContain("not-in-the-feed");
+      } finally { await reader.cancel(); }
+      // no-smell: This contract exercises the proxy with one known PC endpoint.
+      const manager = { endpoint: () => ({ url: `http://localhost:${app.port}`, token: bridgeToken }) } as unknown as MachineManager;
+      const proxied = await handleMachineRequest(new Request("http://localhost/api/machines/remote/board/mission-control"), manager);
+      expect(proxied.headers.get("content-type")).toBe("text/event-stream");
+      const forwarded = proxied.body!.getReader();
+      try { expect(new TextDecoder().decode((await forwarded.read()).value)).toContain("Verify the feed"); }
+      finally { await forwarded.cancel(); }
+    } finally {
+      await app.stop();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("removed Chat rewind API", () => {
   it("returns 404 for local and machine-prefixed rewind requests", async () => {
     for (const path of ["/api/pane/rewind", "/api/machines/local/pane/rewind"]) {

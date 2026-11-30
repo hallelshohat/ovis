@@ -292,7 +292,6 @@ export const CHAT_ZH: Record<string, string> = {
   "Conversation image": "对话图片",
   "Delivery could not be confirmed": "无法确认是否送达",
   "Diff": "差异",
-  "Live": "实时",
   "Load older messages": "加载更早的消息",
   "Message failed to send": "消息发送失败",
   "No agent in this space": "此空间中没有代理",

@@ -188,7 +188,6 @@ export const COMPOSER_JA: Record<string, string> = {
   "Command approval": "コマンドの承認",
   "Choose an option": "選択肢を選ぶ",
   "This request cannot be shown in full. Press F4 in the terminal to read it.": "このリクエストは全文を表示できません。ターミナルで F4 を押して確認してください。",
-  "Permission request": "権限のリクエスト",
   "Submit these answers?": "これらの回答を送信しますか?",
   "Submit your answers?": "回答を送信しますか?",
   "The message waits in its input. Send it as it is now?": "メッセージが入力欄で待っています。今のまま送信しますか?",

@@ -1,0 +1,188 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { chromium, type Page } from "playwright-core";
+import { buildDemoApp } from "./demo-build.ts";
+import { serveDemo } from "./demo-server.ts";
+import { chromePath } from "./chrome-path.ts";
+
+const app = mkdtempSync(join(tmpdir(), "mission-control-browser-"));
+const evidence = process.env["UI_EVIDENCE_DIR"];
+const patch = `(() => {
+  const demoFetch = window.fetch;
+  const NativeEventSource = window.EventSource;
+  const now = Date.now();
+  const minute = 60000;
+  const make = (n, fields) => ({
+    id: "ovis/" + n, repo: "ovis", key: "OVS-" + n, title: "Task " + n, stage: "working", kind: "", lane: "building",
+    need: null, reason: "", worktree: null, terminal: null, workspace: null, agent: "codex", model: "gpt-6.2-sol",
+    pr: null, reviewedHead: null, check: null, archived: false, created: now - 130 * minute, entered: now - 30 * minute,
+    activity: now - minute, merged: null, began: null, planAt: null, reviewAt: null, progress: null, eta: null, rounds: 0, retries: 0, reviewFailed: false,
+    ...fields
+  });
+  let spaces;
+  const tasks = async () => {
+    if (spaces) return spaces;
+    const { snapshot } = await (await demoFetch("/api/session")).json();
+    const linked = snapshot.workspaces.filter(workspace => workspace.worktree?.is_linked_worktree);
+    const target = (index) => {
+      const ws = linked[index];
+      const pane = snapshot.panes.find(candidate => candidate.workspace_id === ws.workspace_id && candidate.agent);
+      return { worktree: ws.worktree.checkout_path, terminal: pane.terminal_id, workspace: ws.workspace_id };
+    };
+    spaces = [
+      make(11, { ...target(0), title: "Chat scrollback", need: "plan", stage: "plan", lane: "plan", reason: "The plan is ready", entered: now - 48 * minute }),
+      make(12, { ...target(1), title: "Inline images", progress: 62, eta: 12 }),
+      make(13, { title: "Workspace search", stage: "todo", lane: "todo", agent: null, model: null }),
+      make(14, { ...target(2), title: "Webhook retries", stage: "reviewing", lane: "review", need: "question", reason: "Decide how to handle failed checks", entered: now - 16 * minute, rounds: 2, pr: "https://github.com/example/app/pull/312", check: "passing" }),
+      make(15, { title: "Migrate indices", stage: "merging", lane: "merging" }),
+      make(16, { title: "Session recovery", stage: "done", lane: "done", merged: now - 4 * minute, entered: now - 4 * minute }),
+      make(17, { id: "sdk/17", key: "SDK-17", repo: "sdk", title: "Refresh fixtures", stage: "todo", lane: "todo" }),
+    ];
+    return spaces;
+  };
+  const json = body => new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
+  const streams = new Set();
+  const seen = [];
+  const publish = async source => {
+    if (!streams.has(source)) return;
+    const records = await tasks();
+    const snapshot = {
+      tasks: records, events: records.flatMap(task => [
+        { id: task.id, at: now - 90 * minute, lane: "plan", wait: false },
+        { id: task.id, at: task.entered, lane: task.lane, wait: Boolean(task.need) },
+      ]), slotsUsed: 5, slotsTotal: 8, usage: [{ repo: "ovis", at: now - minute, tokens: 182000 }], coverageFrom: now - 86400000,
+    };
+    source.onmessage?.(new MessageEvent("message", { data: JSON.stringify(snapshot) }));
+  };
+  window.__mission = {
+    seen,
+    streamCount: () => streams.size,
+    async scale() {
+      const records = await tasks();
+      for (let n = 100; n < 220; n++) records.push(make(n, { title: "Backlog " + n, stage: "todo", lane: "todo" }));
+      await Promise.all(Array.from(streams, publish));
+    },
+    async move(id, fields) { Object.assign((await tasks()).find(task => task.id === id), fields); await Promise.all(Array.from(streams, publish)); },
+    lost() { for (const source of streams) { source.readyState = 0; source.onerror?.(new Event("error")); } },
+    async recover() { for (const source of streams) { source.readyState = 1; source.onopen?.(new Event("open")); await publish(source); } },
+  };
+  window.fetch = async (input, init) => {
+    const address = input instanceof Request ? input.url : input;
+    const url = new URL(address, location.href);
+    if (url.pathname === "/api/board/tasks") return json({ tasks: await tasks() });
+    if (url.pathname === "/api/board/action") {
+      seen.push(JSON.parse(init.body)); // no-smell: Fixture records the exact outgoing payload.
+      return json({ message: "Plan approved" });
+    }
+    return demoFetch(input, init);
+  };
+  window.EventSource = function (url, options) {
+    if (new URL(url, location.href).pathname !== "/api/board/mission-control") return new NativeEventSource(url, options);
+    const source = Object.assign(new EventTarget(), { readyState: 0, close() { streams.delete(this); this.readyState = 2; } });
+    streams.add(source);
+    queueMicrotask(() => { if (streams.has(source)) { source.readyState = 1; source.onopen?.(new Event("open")); void publish(source); } });
+    return source;
+  };
+})();`;
+
+declare global {
+  interface Window {
+    __mission: {
+      seen: Array<{ id: string; expect: { stage: string } }>;
+      streamCount(): number;
+      scale(): Promise<void>;
+      move(id: string, fields: object): Promise<void>;
+      lost(): void;
+      recover(): Promise<void>;
+    };
+  }
+}
+
+async function check({ page, phone }: { page: Page; phone: boolean }) {
+  const dialog = page.getByRole("dialog", { name: "Mission Control" });
+  const launcher = page.getByRole("button", { name: "Mission Control", exact: true });
+  if (phone && !await launcher.isVisible()) {
+    await page.getByRole("button", { name: "Open workspace list" }).click();
+  }
+  await launcher.waitFor();
+  assert.equal(await page.evaluate(() => window.__mission.streamCount()), 0, "closed has no stream");
+  if (evidence) await page.screenshot({ path: join(evidence, phone ? "before-phone.png" : "before-desktop.png") });
+  await launcher.click();
+  await dialog.waitFor();
+  await dialog.getByText("Live", { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => window.__mission.streamCount()), 1);
+  assert.equal(await dialog.locator(".mission-lane").count(), 6);
+  const waits = dialog.locator(".mission-wait");
+  assert.deepEqual(await waits.locator("strong").allTextContents(), ["Chat scrollback", "Webhook retries"]);
+  const flow = dialog.locator(".mission-flow");
+  const matchesWidth = await dialog.evaluate(node => node.scrollWidth <= node.clientWidth + 1);
+  assert(matchesWidth, "the entire screen remains inside the viewport");
+
+  if (phone) {
+    await flow.evaluate(node => { node.scrollLeft = node.clientWidth * .84; });
+    assert(await flow.evaluate(node => node.scrollWidth > node.clientWidth));
+  }
+  if (evidence) await page.screenshot({ path: join(evidence, phone ? "mission-phone.png" : "mission-desktop.png"), animations: "disabled", fullPage: false });
+
+  const filter = dialog.getByRole("combobox", { name: "Filter by repo" });
+  await filter.selectOption("sdk");
+  assert.deepEqual(await dialog.locator("[data-task-card]").evaluateAll(nodes => nodes.map(node => node.getAttribute("data-task-card"))), ["sdk/17"]);
+  await filter.selectOption("");
+  const slider = dialog.getByRole("slider", { name: "Scrub today’s timeline" });
+  await slider.focus();
+  await slider.press("ArrowLeft");
+  await dialog.getByRole("button", { name: "Return to now" }).click();
+  const building = dialog.getByRole("button", { name: "Open chat for Inline images" });
+  await building.focus();
+  await building.press("ArrowRight");
+  assert.equal(await page.evaluate(() => (document.activeElement as HTMLElement).dataset.missionCardButton), "ovis/14");
+  const moving = dialog.locator('[data-task-card="ovis/12"]');
+  await page.evaluate(() => window.__mission.move("ovis/12", { stage: "reviewing", lane: "review" }));
+  await moving.locator("xpath=self::*[@data-lane='review']").waitFor();
+  const motions = await moving.evaluate(node => node.getAnimations().map(animation => animation.effect?.getTiming().duration));
+  if (phone) assert.equal(motions.length, 0, "reduced motion avoids card animation");
+  else assert(motions.some(duration => duration === 330), "a cross-lane move animates for 330ms");
+  await page.evaluate(() => window.__mission.lost());
+  await dialog.getByText("Board disconnected", { exact: true }).waitFor();
+  assert.equal(await dialog.getByRole("button", { name: "Approve plan", exact: true }).count(), 0);
+  await page.evaluate(() => window.__mission.recover());
+  await dialog.getByRole("button", { name: "Approve plan", exact: true }).click();
+  await dialog.getByText("Plan approved", { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => window.__mission.seen[0]?.expect.stage), "plan");
+  if (!phone) {
+    await page.evaluate(() => window.__mission.scale());
+    await flow.getByRole("button", { name: "Show all 122" }).waitFor();
+    assert.equal(await flow.locator("[data-task-card]").count(), 7, "large feeds keep the first paint compact");
+    assert.equal(await dialog.locator(".mission-timeline-row").count(), 5, "large feeds bound the visible timeline");
+  }
+  await building.click();
+  await dialog.waitFor({ state: "hidden" });
+  assert.equal(await page.evaluate(() => window.__mission.streamCount()), 0);
+}
+
+try {
+  await buildDemoApp(app);
+  writeFileSync(join(app, "mission-fixture.js"), patch);
+  const entry = join(app, "index.html");
+  writeFileSync(entry, readFileSync(entry, "utf8").replace('<script type="module"', '<script src="./demo-transport.js"></script><script src="./mission-fixture.js"></script><script type="module"'));
+  const server = serveDemo(app);
+  if (evidence) mkdirSync(evidence, { recursive: true });
+  const browser = await chromium.launch({ executablePath: chromePath(), headless: true });
+  try {
+    for (const phone of [false, true]) {
+      const context = await browser.newContext({
+        viewport: phone ? { width: 390, height: 844 } : { width: 1440, height: 900 },
+        isMobile: phone, hasTouch: phone, reducedMotion: phone ? "reduce" : "no-preference", locale: "en",
+      });
+      await context.addInitScript(theme => localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", theme, defaultView: "chat" })), phone ? "light" : "dark");
+      try {
+        const page = await context.newPage();
+        await page.goto(`http://127.0.0.1:${server.port}/herdr-web-ui/demo/app/`);
+        await check({ page, phone });
+        console.log(`PASS Mission Control ${phone ? "phone · light · reduced motion" : "desktop · dark"}`);
+      } finally { await context.close(); }
+    }
+  } finally { await browser.close(); server.stop(true); }
+} finally { rmSync(app, { recursive: true, force: true }); }

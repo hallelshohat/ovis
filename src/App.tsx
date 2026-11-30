@@ -1,5 +1,5 @@
 import { chatStore, usesNewChat } from "./chat/runtime.ts";
-import { type CSSProperties, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, type ReactNode, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Bell, ChevronDown, ChevronLeft, Eye, Plus, CircleHelp, Ellipsis, FolderOpen, Inbox, Link, Menu, MessageCircle, MessageSquare, PanelLeft, PanelsTopLeft, Search, Settings as SettingsGlyph, SquareTerminal, Target, TextSearch, X } from "lucide-react";
 import { agentDisplayLabel } from "./lib/compose.ts";
 import { Inspector } from "./components/Inspector.tsx";
@@ -251,7 +251,10 @@ function Brand() {
   );
 }
 
+const MissionControl = lazy(() => import("./components/MissionControl.tsx"));
+
 export function App() {
+  const [missionMachineId, setMissionMachineId] = useState<string | null>(null);
   const t = useT();
   const apple = /Mac|iPhone|iPad/.test(navigator.platform);
   const { settings, resolvedTheme, resolvedEntry, update: updateSettings } = useSettings();
@@ -1215,7 +1218,7 @@ export function App() {
           {error && <div className="error-state" role="alert"><p>{error}</p><button className="btn" onClick={() => void load()}>{t("Retry")}</button></div>}
           <RenderBoundary resetKey={null} fallback={(retry) => <RegionCrash message={t("The sidebar can't be shown.")} retry={retry} />}>
             <CrashProbe region="sidebar" />
-            <ReorderContext.Provider value={reorderCoordinator}><MachineSidebar machines={sidebarMachines} allMachines={machines} onMove={auth?.role === "watch" ? undefined : (id, targetId, side) => moveMachine(placeMachine(orderedMachines.map((machine) => machine.id), id, targetId, side))} watching={auth?.role === "watch"} appLayout={appLayoutOn} drawerOpen={drawerOpen} filterRequest={sidebarFilterRequest} selectedMachineId={selectedMachineId} selectedPaneId={selectedPaneId} activity={activity} actions={actions} onSelect={selectTarget} onUsageLogin={(paneId) => { selectTarget("local", paneId, "terminal"); void load(); }} onSetup={(machine, update = false) => { setUpdateRemote(update); setMachineDialog(machine); }} onNew={openNewOn}
+            <ReorderContext.Provider value={reorderCoordinator}><MachineSidebar onMission={setMissionMachineId} machines={sidebarMachines} allMachines={machines} onMove={auth?.role === "watch" ? undefined : (id, targetId, side) => moveMachine(placeMachine(orderedMachines.map((machine) => machine.id), id, targetId, side))} watching={auth?.role === "watch"} appLayout={appLayoutOn} drawerOpen={drawerOpen} filterRequest={sidebarFilterRequest} selectedMachineId={selectedMachineId} selectedPaneId={selectedPaneId} activity={activity} actions={actions} onSelect={selectTarget} onUsageLogin={(paneId) => { selectTarget("local", paneId, "terminal"); void load(); }} onSetup={(machine, update = false) => { setUpdateRemote(update); setMachineDialog(machine); }} onNew={openNewOn}
               afterPcs={browserTabs !== null && filePanelAvailable ? <BrowserTabsGroup tabs={browserTabs} selected={browserTab} onSelect={openBrowserTab} /> : undefined}
               footerStart={setupRow} inbox={modeOffered && !inMode ? { waiting: sessionTally.waiting, open: () => { actions.counted?.("inbox", "button"); enterInbox(); } } : null} /></ReorderContext.Provider>
           </RenderBoundary>
@@ -1462,6 +1465,15 @@ export function App() {
       </PanePressContext.Provider>
       {!prs.docked && prs.sheetOpen && pullRequests && selectedPaneId !== null &&
         <PrSheet data={pullRequests} machineId={selectedMachineId} paneId={selectedPaneId} agentName={agentDisplayLabel(selectedAgent)} onClose={() => prs.setSheetOpen(false)} />}
+
+      {missionMachineId !== null && !locked && <Suspense fallback={null}>
+        <MachineContext.Provider value={missionMachineId}>
+          <MissionControl key={missionMachineId} machineId={missionMachineId}
+            roster={machines.find(machine => machine.id === missionMachineId)?.snapshot ?? null}
+            watching={viewOnly(missionMachineId)} onClose={() => setMissionMachineId(null)}
+            onOpenChat={(paneId) => { setMissionMachineId(null); setDrawerOpen(false); openThread(missionMachineId, paneId); }} />
+        </MachineContext.Provider>
+      </Suspense>}
 
       <MachineContext.Provider value={newSessionMachineId}><NewSessionDialog
         key={newSessionMachineId}

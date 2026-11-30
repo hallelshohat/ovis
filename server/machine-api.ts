@@ -107,7 +107,7 @@ export const slowMachinePath = (path: string): boolean => path === "worktree/cre
  * forwards, so such a path must be no route at all rather than "some other route".
  */
 export const nonCanonicalPath = (pathname: string): boolean => pathname.includes("//") || (pathname.length > 1 && pathname.endsWith("/")) || /%2f|%5c/i.test(pathname);
-export const MACHINE_PROXY_PATH = /^(?:session|sessions\/(?:history|resume)|agents|agent-catalog(?:\/(?:install|sign-in))?|integrations|system|usage\/statusline|pane\/(?:read|scroll|find|selection|conversation(?:\/image|\/tool-output)?|summary|commands|files|docs|omo-tasks|background-agent|background-output|plan|artifacts|btw|prompt|prompt\/answer|turn\/(?:cancel(?:-children)?|release)|input|keys|close|rename|image|split|zoom|swap|move|resize|clear|focus)|workspace\/(?:create|rename|move|close|directories|diff\/files|diff\/file|diff\/contents|diff\/refs|git\/log|git\/branches|git\/show|pr|pr\/log|pr\/merge)|worktree\/(?:create|list|inventory|open|remove)|tab\/(?:create|rename|close|move|move-to-workspace)|layout\/ratio|agent\/(?:rename|commands)|plugins\/actions|plugin\/action|board\/(?:tasks|action)|fs\/(?:stat|file|favicon|text))$/;
+export const MACHINE_PROXY_PATH = /^(?:session|sessions\/(?:history|resume)|agents|agent-catalog(?:\/(?:install|sign-in))?|integrations|system|usage\/statusline|pane\/(?:read|scroll|find|selection|conversation(?:\/image|\/tool-output)?|summary|commands|files|docs|omo-tasks|background-agent|background-output|plan|artifacts|btw|prompt|prompt\/answer|turn\/(?:cancel(?:-children)?|release)|input|keys|close|rename|image|split|zoom|swap|move|resize|clear|focus)|workspace\/(?:create|rename|move|close|directories|diff\/files|diff\/file|diff\/contents|diff\/refs|git\/log|git\/branches|git\/show|pr|pr\/log|pr\/merge)|worktree\/(?:create|list|inventory|open|remove)|tab\/(?:create|rename|close|move|move-to-workspace)|layout\/ratio|agent\/(?:rename|commands)|plugins\/actions|plugin\/action|board\/(?:tasks|action|mission-control)|fs\/(?:stat|file|favicon|text))$/;
 
 
 function transportFailure(id: string, path: string, error: unknown): Response {
@@ -513,6 +513,9 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
       if (movePath || accountPc) headers.set("x-herdr-update", "1");
       if (accountRecords || accountPc) headers.set("x-herdr-machine", "1");
       const abort = new AbortController();
+      if (path === "board/mission-control" && request.method === "GET") {
+        return proxyMissionControl({ url: `${endpoint.url}/api/${path}`, headers, request, onRevoke, id });
+      }
       if (path === "fs/file") {
         // a file (a video, say) streams through, with its ranges, never held here; it can
         // play for longer than any request timeout
@@ -607,4 +610,36 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
     if (e instanceof TargetAccountPcError) return fail("pc_add_target_bound", e.message, 409);
     return fail("machine_request_failed", e instanceof Error ? e.message : String(e), 400);
   }
+}
+
+async function proxyMissionControl({ url, headers, request, onRevoke, id }: {
+  url: string; headers: Headers; request: Request; onRevoke?: ((end: () => void) => () => void) | undefined; id: string;
+}): Promise<Response> {
+  const abort = new AbortController();
+  const signal = AbortSignal.any([request.signal, abort.signal]);
+  const unbind = onRevoke?.(() => abort.abort());
+  const timer = setTimeout(() => abort.abort(), 15_000);
+  try {
+    const upstream = await fetch(url, { headers, signal, redirect: "error" });
+    const type = upstream.headers.get("content-type");
+    if (!upstream.ok || type !== "text/event-stream" || !upstream.body) {
+      abort.abort();
+      unbind?.();
+      return fail("board_unavailable", "Mission Control is unavailable on that PC", upstream.ok ? 502 : upstream.status);
+    }
+    const reader = upstream.body.getReader();
+    const stream = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        try {
+          const next = await reader.read();
+          if (next.done) { unbind?.(); controller.close(); } else controller.enqueue(next.value);
+        } catch (error) { unbind?.(); controller.error(error); }
+      },
+      cancel() { unbind?.(); abort.abort(); return reader.cancel().catch(() => undefined); },
+    });
+    return new Response(stream, { headers: { "content-type": type, "cache-control": "no-store", "x-accel-buffering": "no", "x-content-type-options": "nosniff" } });
+  } catch (error) {
+    unbind?.();
+    return transportFailure(id, "board/mission-control", error);
+  } finally { clearTimeout(timer); }
 }

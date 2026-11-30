@@ -1,3 +1,4 @@
+import { MISSION_CONTROL_ZH } from "./i18n/mission-control.zh.ts";
 import { SETTINGS_ZH } from "./i18n/settings.zh.ts";
 import { SETTINGS_ACCESS_ZH } from "./i18n/settings-access.zh.ts";
 import { SETTINGS_AGENTS_ZH } from "./i18n/settings-agents.zh.ts";
@@ -866,10 +867,18 @@ const BASE: Record<string, string> = {
   "Stopped by you. The agent that called it cannot give it new work.": "已由你停止 · 调用它的 Agent 无法再给它新任务。",
   "Squash and merge": "压缩并合并",
   "Waits for Send now": "按“立即发送”后发送",
+  "Live": "实时",
+  "Permission request": "权限请求",
+  "Progress {percent}%": "进度 {percent}%",
+  "Working": "运行",
+  "{days}d {hours}h": "{days} 天 {hours} 小时",
+  "{hours}h {minutes}m": "{hours} 小时 {minutes} 分",
+  "{minutes}m": "{minutes} 分",
 };
 
 export const ZH_PARTS: Record<string, Record<string, string>> = {
   base: BASE,
+  "mission-control": MISSION_CONTROL_ZH,
   settings: { ...SETTINGS_ZH, ...SETTINGS_ACCESS_ZH, ...SETTINGS_COMPOSER_ZH, ...SETTINGS_LAYOUT_ZH, ...SETTINGS_AGENTS_ZH, ...SETTINGS_HELP_ZH },
   terminal: TERMINAL_ZH,
   composer: COMPOSER_ZH,
