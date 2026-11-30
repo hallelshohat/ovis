@@ -1950,6 +1950,25 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   shows where the task now stands; every other row, menu and pane stays usable. The design
   follows the web Board's own buttons and questions (same words, a merge and a remove ask first) and
   Linear's archive toast with Undo.
+- **Mission Control** opens from the board PC's header. The amber Needs you strip puts the
+  oldest board waits first and uses the same guarded approvals as Board tasks. Six lanes show
+  the path from To do through Done today. A confirmed board link and checkout open the agent's
+  Chat. The header summarizes agents, slots, waits, merges and measured tokens. Today’s
+  scrubber draws stage intervals, hatched human waits and merge dots. Old history is reconstructed
+  only from available board milestones. The daily token total uses dated Claude and Codex
+  request records linked by the board, including cached input, and marks incomplete coverage.
+  Token reads advance in bounded slices while a viewer has Mission Control open. The Coordinator
+  button docks the board Coordinator's Chat beside the dashboard, or opens it in place on phones.
+  Closing Chat keeps the dashboard's selection. Starting a stopped Coordinator takes an explicit
+  click, and a watching device can only read.
+  The longest wait takes visual priority. Desktop keeps the lane rail compact, and phones have
+  both swipe and direct stage navigation. The timeline range works with touch and keyboard and
+  names each task's stage at the selected time. Cards move with transform animations between confirmed stages. Working pulses and
+  attention entrances respect reduced motion. The design follows the [Codex app's project and
+  thread navigation](https://openai.com/index/introducing-the-codex-app/) for jumping into a task.
+  Ovis puts approval age and a stage timeline beside that entry point because the board owns
+  those decisions. The feed watches the board's own files once per server, coalesces writes, and
+  keeps a rolling observation history in Ovis state. It does no scheduled board or GitHub reads.
 - What herdr plugins report on a pane (its `tokens`, `herdr pane report-metadata --token`: the Quota
   plugin's usage left, a task's progress) is a line of its own under an agent row's place, on One
   line and Two lines alike, only where the pane has one (`.agent-tokens`: `--fs-xs` in

@@ -3317,7 +3317,7 @@ async function shortThreadFromProcess(
   finally { db?.close(); }
 }
 
-function reportedRollout(session: AgentInfo["agent_session"], home: string): string | null {
+export function reportedRollout({ session, home }: { session: AgentInfo["agent_session"]; home: string }): string | null {
   if (!session?.value) return null;
   if (session.kind === "path") return codexRolloutPath(session.value, home);
   if (!UUID.test(session.value)) return null;
@@ -3627,7 +3627,7 @@ export async function codexOpenRollout(paneId: string, cwd: string | null | unde
   const told = open.size === 0 ? await servedRollouts(paneId, codexProcesses, home) : null;
   // the pane's server knows it holds more than one: no earlier report or binding says which the TUI shows
   if (told !== null) return "only" in told ? told.only.path : null;
-  const reported = cwd ? reportedRollout(agent.agent_session, home) : null;
+  const reported = cwd ? reportedRollout({ session: agent.agent_session, home }) : null;
   if (reported !== null && !agent.nestedTerminal && !agent.unlabelled && resumedThread(codexProcesses.map((process) => process.argv ?? [])) === null
     && await freshReportedThread(paneId, cwd!, home, reported, codexProcesses)) return reported;
   const bound = boundRollouts.get(paneId);
@@ -4204,7 +4204,7 @@ async function screenCodexTranscriptPath({ paneId, cwd, home, panes, homeUnplace
   let boundHere = bound !== undefined && bound.processes === processes && processes !== "" ? bound : undefined;
   let boundNewer: string[] = [];
   let checkedBound = false;
-  const reported = reportedRollout(session, home);
+  const reported = reportedRollout({ session, home });
   let listed = false;
   let crowded = false;
   let titledElsewhere: string | null = null;
