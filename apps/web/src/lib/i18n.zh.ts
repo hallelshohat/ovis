@@ -1,3 +1,4 @@
+import { MISSION_CONTROL_ZH } from "./i18n/mission-control.zh.ts";
 import { SETTINGS_ZH } from "./i18n/settings.zh.ts";
 import { SETTINGS_ACCESS_ZH } from "./i18n/settings-access.zh.ts";
 import { SETTINGS_AGENTS_ZH } from "./i18n/settings-agents.zh.ts";
@@ -67,17 +68,12 @@ const BASE: Record<string, string> = {
   "Open PC": "打开 PC",
   "View only": "仅查看",
   "Not pasted: the file's path holds a line break, which the terminal would take as Enter.": "未粘贴：文件路径中含有换行，终端会将其当作 Enter。",
-<<<<<<< HEAD
-  "Send": "发送",
-||||||| parent of 7bc87d5d8 (Replay Merge Ovis Chat attachments and quick replies into hallel/custom)
-=======
   "Only the first {count} of {total} files were taken.": "{total} 个文件中只取了前 {count} 个。",
   "Uploading file…": "正在上传文件…",
   "Attached files": "已附加的文件",
   "Remove {file}": "移除 {file}",
   "{name} could not be attached: {reason}": "无法附加 {name}：{reason}",
   "{name} could not be attached": "无法附加 {name}",
->>>>>>> 7bc87d5d8 (Replay Merge Ovis Chat attachments and quick replies into hallel/custom)
   "Attach files": "附加文件",
   "Sign out": "退出登录",
 
@@ -863,6 +859,7 @@ const BASE: Record<string, string> = {
 export const ZH_PARTS: Record<string, Record<string, string>> = {
   base: BASE,
   settings: { ...SETTINGS_ZH, ...SETTINGS_ACCESS_ZH, ...SETTINGS_COMPOSER_ZH, ...SETTINGS_LAYOUT_ZH, ...SETTINGS_GHOSTTY_ZH, ...SETTINGS_AGENTS_ZH, ...SETTINGS_GITHUB_ZH, ...SETTINGS_HELP_ZH },
+  "mission-control": MISSION_CONTROL_ZH,
   terminal: TERMINAL_ZH,
   composer: COMPOSER_ZH,
   chat: CHAT_ZH,

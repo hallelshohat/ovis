@@ -878,3 +878,5 @@ export interface UpdateInstallRequest {
 export type { SessionHistoryAgent, SessionResumeSource, SessionHistoryRow, SessionResumeRequest, SessionResumeResponse, SessionHistoryResponse } from "./session-history.ts";
 
 export const DEFAULT_PORT = 7317;
+
+export type { BoardCoordinator, MissionControlSnapshot, MissionControlTask } from "./mission-control.ts";

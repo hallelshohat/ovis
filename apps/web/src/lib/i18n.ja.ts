@@ -1,3 +1,4 @@
+import { MISSION_CONTROL_JA } from "./i18n/mission-control.ja.ts";
 import { SETTINGS_JA } from "./i18n/settings.ja.ts";
 import { SETTINGS_ACCESS_JA } from "./i18n/settings-access.ja.ts";
 import { SETTINGS_AGENTS_JA } from "./i18n/settings-agents.ja.ts";
@@ -853,6 +854,7 @@ const BASE: Record<string, string> = {
 
 export const JA_PARTS: Record<string, Record<string, string>> = {
   base: BASE,
+  "mission-control": MISSION_CONTROL_JA,
   settings: { ...SETTINGS_JA, ...SETTINGS_ACCESS_JA, ...SETTINGS_COMPOSER_JA, ...SETTINGS_LAYOUT_JA, ...SETTINGS_GHOSTTY_JA, ...SETTINGS_AGENTS_JA, ...SETTINGS_GITHUB_JA, ...SETTINGS_HELP_JA },
   terminal: TERMINAL_JA,
   composer: COMPOSER_JA,
