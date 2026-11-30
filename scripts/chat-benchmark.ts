@@ -99,6 +99,17 @@ async function measure({ page, viewport, url }: { page: Page; viewport: { width:
   assert.ok(motion.fps >= 58 && motion.p95 <= 20, `scroll missed the 60 Hz budget: ${JSON.stringify(motion)}`);
   assert.ok(motion.maxMounted < 100, `too many mounted messages: ${motion.maxMounted}`);
   console.log(JSON.stringify({ width: viewport.width, coldMs: Math.round(cold), warmMs: Math.round(warm), ...motion }));
+  await page.getByRole("button", { name: "Show user notices" }).click();
+  const user = page.locator(".next-chat-mine .next-chat-bubble");
+  for (const notice of ["Stopped", "Background task completed", "Peer message received", "Local command output"]) {
+    await user.getByText(notice, { exact: true }).waitFor({ timeout: 4_000 });
+  }
+  await user.getByRole("button", { name: "Context summary" }).click();
+  await user.getByText("Earlier work was summarized.", { exact: true }).waitFor();
+  const withSkill = user.filter({ hasText: "Apply the chat skill" });
+  await withSkill.getByRole("button", { name: /chat-review/ }).click();
+  await withSkill.getByText(".agents/skills/chat-review/SKILL.md", { exact: true }).waitFor();
+  console.log("PASS user-role notices, context summary, and text mixed with a skill");
 }
 
 async function checkFinishedSteps(page: Page): Promise<void> {

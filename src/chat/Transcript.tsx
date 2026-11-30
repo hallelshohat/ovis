@@ -98,6 +98,9 @@ const Message = memo(function Message({ item, resource, agent, checkoutRoot, liv
   const mine = row.turn.role === "user";
   const date = row.turn.ts === null ? null : new Date(row.turn.ts);
   const parts = item.kind === "message" && item.part ? [item.part] : row.turn.parts;
+  const reply = mine || (item.kind === "message" && item.reply === true);
+  const renderPart = ({ part, index }: { part: ConversationPart; index: number }) => <PartView key={index} part={part} resource={resource}
+    live={live} workingTurn={workingTurn} reply={reply} step={{ id: `${item.id}:${index}`, active: live && workingTurn, choices }} />;
   return <article className={`next-chat-message ${mine ? "next-chat-mine" : "next-chat-reply"}`}
     data-chat-row={item.id} data-chat-entering={entering || undefined} data-chat-first={first} data-chat-last={last}>
     {!mine && <span className="next-chat-avatar" aria-hidden="true">{agent === "Claude Code" ? "✳" : "⌘"}</span>}
@@ -111,11 +114,8 @@ const Message = memo(function Message({ item, resource, agent, checkoutRoot, liv
         <FileChipRootContext.Provider value={mine ? undefined : checkoutRoot}>
           {item.kind === "activity" ? <ActivityGroup item={item} resource={resource} workingTurn={workingTurn} choices={choices} /> :
             mine ? <MarkdownImageRenderContext.Provider value={null}>
-              <UserParts parts={parts} resource={resource} />
-            </MarkdownImageRenderContext.Provider> :
-              parts.map((part, index) => <PartView key={index} part={part} resource={resource} live={live}
-                workingTurn={workingTurn} reply={item.reply === true}
-                step={{ id: `${item.id}:${index}`, active: live && workingTurn, choices }} />)}
+              <UserParts parts={parts} resource={resource} renderPart={renderPart} />
+            </MarkdownImageRenderContext.Provider> : parts.map((part, index) => renderPart({ part, index }))}
         </FileChipRootContext.Provider>
       </div>
       {mine && row.turn.input_kind === "steering" && <small className="next-chat-steered">{t("Steered the current turn")}</small>}
@@ -123,18 +123,21 @@ const Message = memo(function Message({ item, resource, agent, checkoutRoot, liv
   </article>;
 });
 
-function UserParts({ parts, resource }: { parts: readonly ConversationPart[]; resource: Resource }) {
+function UserParts({ parts, resource, renderPart }: {
+  parts: readonly ConversationPart[]; resource: Resource; renderPart: ({ part, index }: { part: ConversationPart; index: number }) => ReactNode;
+}) {
   const t = useT();
   const images = new Map<string, GalleryImage>();
   const prose = parts.map((part, index) => {
     if (part.kind === "image") {
       const image = chatImageReference({ resource, image: part, name: t("Attached image"), index });
       images.set(image.src, image);
+      return null;
     }
-    if (part.kind !== "text") return null;
+    if (part.kind !== "text") return renderPart({ part, index });
     const prompt = chatPromptImages({ resource, text: part.text });
     for (const image of prompt.images) images.set(image.src, image);
-    return prompt.text.trim() ? <Markdown key={index}>{prompt.text}</Markdown> : null;
+    return prompt.text.trim() ? renderPart({ part: { ...part, text: prompt.text }, index }) : null;
   });
   return <>{prose}<ChatImageGallery images={images.values()} /></>;
 }
