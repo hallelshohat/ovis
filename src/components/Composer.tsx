@@ -67,6 +67,7 @@ import {
 import { composerLabelDraw } from "../lib/composerLabelFit.ts";
 import { composerFull, formatChars, pasteOverflow } from "../lib/composerLength.ts";
 import { normalizeComposerImageFile } from "../lib/composerImageMime.ts";
+import { MAX_COMPOSER_ATTACHMENTS } from "../../shared/attachments.ts";
 import { paneStatus } from "../lib/status.ts";
 import { ContextRing } from "./ComposerContextRing.tsx";
 import { ModelSwitch, reportedModelName, usePaneModel } from "./ComposerModel.tsx";
@@ -74,6 +75,7 @@ import { useFacesArrived } from "../lib/fontFaces.ts";
 import { activeTrigger, applyCompletion, type ActiveTrigger } from "../lib/mentions.ts";
 import { resolveComposerMenuActiveItemId } from "../lib/composerMenuHighlight.ts";
 import { enterSendsOn, quickReplyButtons, useSettings } from "../lib/settings.ts";
+import { QuickReplies } from "./QuickReplies.tsx";
 import { composerUsage, formatPercent, formatResetIn, HIGH_PERCENT, isCurrent, meterPercent, meterText, planForPane, recordedNote, statusWindows, usageName, useUsage, windowLabel } from "../lib/usage.ts";
 import { AgentMark } from "./AgentMark.tsx";
 import { Artifacts } from "./Artifacts.tsx";
@@ -121,7 +123,10 @@ export interface ComposerProps {
 }
 
 const UPLOADS_AT_ONCE = 3;
-const ATTACH_LIMIT = 100;
+/**
+ * Any file can be attached (an icon, a PDF, a log): the server stores it beside the pane
+ * and the message mentions its path. These image types also get a thumbnail.
+ */
 const PREVIEW_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/svg+xml"] as const;
 const SLASH_USAGE_KEY = "ovis:slash-usage";
 const COMMIT_WAIT_MS = 300;
@@ -389,8 +394,7 @@ export function Composer({
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [dragging, setDragging] = useState(false);
   const [note, setNote] = useState<string | DraftRefusal | UploadFailure | null>(null);
-  const quickOpen = settings.showQuickReplies;
-  const quickReplies = quickReplyButtons(settings);
+  /** the box's width: its text rewraps when the lane does (Settings → Chat width, a resized pane), and the automatic height with it */
   const [boxWidth, setBoxWidth] = useState(0);
 
   attachmentsRef.current = attachments;
@@ -966,7 +970,7 @@ export function Composer({
   /** `place`: where in the text the paste, pick or drop was made, which its paths go to */
   const uploadImages = useCallback(
     (incoming: readonly File[], place: number) => {
-      const images = incoming.slice(0, ATTACH_LIMIT);
+      const images = incoming.slice(0, MAX_COMPOSER_ATTACHMENTS);
       if (images.length === 0) return;
 
       const leftOut = images.length < incoming.length
@@ -1227,7 +1231,10 @@ export function Composer({
       }
     });
   }, [connected, draftKey, sending]);
-  const sendQuick = useCallback((reply: string) => sendBeside(() => onSend(reply)), [onSend, sendBeside]);
+  const sendQuick = useCallback((reply: string) => {
+    tally(() => usageCounters.paneUse("composer_quick_reply", machineId));
+    return sendBeside(() => onSend(reply));
+  }, [machineId, onSend, sendBeside]);
   const sendDraft = useCallback((draft: string) => sendBeside(() => onSend(draft, draft), draft), [onSend, sendBeside]);
 
   /**
@@ -1395,7 +1402,7 @@ export function Composer({
   useShownCount("composer_stop", !sendShown, machineId);
   useShownCount("composer_voice", dictation.shown, machineId);
   useShownCount("composer_paste_send", settings.composerPasteSend && !viewOnly, machineId);
-  useShownCount("composer_quick_reply", quickOpen && quickReplies.length > 0, machineId);
+  useShownCount("composer_quick_reply", settings.showQuickReplies && quickReplyButtons(settings).length > 0, machineId);
   useShownCount("composer_suggestion", settings.suggestionChip && offered !== null && text === "", machineId);
   const dictating = dictation.voice.state === "starting" || dictation.voice.state === "recording";
   useEffect(() => { if (dictating) tally(() => usageCounters.paneUse("composer_voice", machineId)); }, [dictating, machineId]);
@@ -1474,22 +1481,7 @@ export function Composer({
         </div>
       )}
 
-      {quickOpen && quickReplies.length > 0 && (
-        <div className="composer-quick" role="group" aria-label={t("Quick replies")}>
-          {quickReplies.map((reply, index) => (
-            <button
-              key={`${index}:${reply}`}
-              type="button"
-              className="composer-quick-reply"
-              title={t("Send “{reply}”", { reply })}
-              disabled={viewOnly || !connected || sending}
-              onClick={() => { tally(() => usageCounters.paneUse("composer_quick_reply", machineId)); sendQuick(reply); }}
-            >
-              {reply}
-            </button>
-          ))}
-        </div>
-      )}
+      <QuickReplies disabled={viewOnly || !connected || sending} onSend={sendQuick} />
 
       <ReplyCommentsChip comments={comments} storageKey={commentsKey} waiting={commentsHeld} />
 
@@ -1693,7 +1685,9 @@ export function Composer({
             }
             // after the input that commits the candidate, which WebKit sends after compositionend, and
             // in a frame, after the caret of dictation held through the composition has landed
-            setTimeout(() => requestAnimationFrame(() => { if (mounted.current) placeWaitingMentions(); }), 0);
+            setTimeout(() => {
+              if (mounted.current) requestAnimationFrame(() => { if (mounted.current) placeWaitingMentions(); });
+            }, 0);
           }}
           className="composer-text"
           rows={1}

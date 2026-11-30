@@ -310,6 +310,7 @@ export const CHAT_JA: Record<string, string> = {
   "Update the server to use Chat.": "チャットを使うにはサーバーを更新してください。",
   "Waiting for background work": "バックグラウンド作業の完了を待機中",
   "Your messages and replies will appear here.": "メッセージと返信がここに表示されます。",
+  "Shorten the message or remove a file so the attachment paths fit.": "添付ファイルのパスが収まるように、メッセージを短くするかファイルを削除してください。",
   "Terminal input is not ready. Nothing was sent.": "ターミナルに入力できる状態ではありません。何も送信されませんでした。",
   "Previous question": "前の質問",
   "Your answer": "あなたの回答",

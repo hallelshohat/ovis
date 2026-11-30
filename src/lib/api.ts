@@ -1,4 +1,5 @@
 import { noteLocalCatalogPlatform } from "./localPlatform.ts";
+import { z } from "zod";
 import { apiFetch } from "./api-request-id.ts";
 import { CompactAgentsError, expandMachine, type WireMachine } from "../../shared/compact-agents.ts";
 import { parsePreferencesConflict, type PreferencesConflict, type PreferencesPut, type SharedPreferences } from "../../shared/preferences.ts";
@@ -1043,6 +1044,8 @@ export function assertAttachable(file: Blob): void {
   if (file.size > MAX_ATTACHMENT_BYTES) throw new AttachmentTooLargeError(file instanceof File && file.name ? file.name : file.type || "file", file.size);
 }
 
+const savedPaneImage = z.strictObject({ ok: z.literal(true), path: z.string().trim().min(1) });
+
 /** Any file: an image is stored as a paste, anything else under its own (sanitised) name. */
 export async function uploadPaneImage(paneId: string, file: Blob, machineId = "local"): Promise<string> {
   assertAttachable(file);
@@ -1054,7 +1057,9 @@ export async function uploadPaneImage(paneId: string, file: Blob, machineId = "l
     body: JSON.stringify({ pane_id: paneId, content_type: image.type, data_base64, ...(image instanceof File ? { name: image.name } : {}) }),
   });
   if (!response.ok) throw await errorFrom(machinePath(machineId, "pane/image"), response);
-  return ((await response.json()) as { path: string }).path;
+  const saved = savedPaneImage.safeParse(await response.json());
+  if (!saved.success) throw new Error("The server did not return the saved file path.");
+  return saved.data.path;
 }
 
 async function sendJson(url: string, method: "POST" | "PATCH" | "PUT" | "DELETE", body: unknown, keepalive = false): Promise<Response> {

@@ -310,6 +310,7 @@ export const CHAT_ZH: Record<string, string> = {
   "Update the server to use Chat.": "请更新服务器以使用聊天。",
   "Waiting for background work": "正在等待后台任务",
   "Your messages and replies will appear here.": "消息和回复将显示在这里。",
+  "Shorten the message or remove a file so the attachment paths fit.": "请缩短消息或移除文件，为附件路径留出空间。",
   "Terminal input is not ready. Nothing was sent.": "终端尚未准备好接收输入。未发送任何内容。",
   "Previous question": "上一个问题",
   "Your answer": "你的回答",
