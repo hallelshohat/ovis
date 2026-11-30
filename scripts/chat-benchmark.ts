@@ -28,9 +28,32 @@ try {
   try {
     const browser = await chromium.launch({ executablePath: chromePath(), args: ["--disable-background-timer-throttling"] });
     try {
-      for (const viewport of [{ width: 1440, height: 900 }, { width: 393, height: 852 }]) {
+      const viewports = [{ width: 1440, height: 900 }, { width: 393, height: 852 }];
+      const updateUrl = new URL("?updates=1", server.url);
+      const evidence = process.env["CHAT_EVIDENCE_DIR"];
+      if (evidence) {
+        await mkdir(evidence, { recursive: true });
+        for (const viewport of viewports) {
+          const phone = viewport.width < 500;
+          for (const theme of ["light", "dark"]) {
+            const page = await browser.newPage({ viewport, isMobile: phone, hasTouch: phone, reducedMotion: "reduce" });
+            try {
+              await page.addInitScript((theme) => {
+                localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", theme }));
+              }, theme);
+              await openActivityExample({ page, url: updateUrl });
+              await page.screenshot({ path: join(evidence, `update-headings-${viewport.width}-${theme}.png`) });
+            } finally { await page.close(); }
+          }
+        }
+      }
+      for (const viewport of viewports) {
         const page = await browser.newPage({ viewport, reducedMotion: "no-preference" });
-        try { await measure({ page, viewport, url: server.url.toString() }); }
+        try {
+          await openActivityExample({ page, url: updateUrl });
+          await checkActivityHeadings(page);
+          await measure({ page, viewport, url: server.url.toString() });
+        }
         finally { await page.close(); }
         const phone = viewport.width < 500;
         const composer = await browser.newPage({ viewport, isMobile: phone, hasTouch: phone });
@@ -40,6 +63,101 @@ try {
     } finally { await browser.close(); }
   } finally { server.stop(true); }
 } finally { await rm(out, { recursive: true, force: true }); }
+
+async function openActivityExample({ page, url }: { page: Page; url: URL }): Promise<void> {
+  await page.goto(url.toString(), { waitUntil: "domcontentloaded" });
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  await page.waitForFunction(() => {
+    const log = document.querySelector('[role="log"]');
+    const first = log?.querySelector(".next-chat-activity-summary");
+    const last = Array.from(log?.querySelectorAll(".next-chat-message") ?? []).at(-1);
+    if (!log || !first || !last?.textContent?.includes("The deployment is healthy.")) return false;
+    const viewport = log.getBoundingClientRect();
+    return first.getBoundingClientRect().top >= viewport.top && last.getBoundingClientRect().bottom <= viewport.bottom;
+  });
+}
+
+async function checkActivityHeadings(page: Page): Promise<void> {
+  const headings = page.locator(".next-chat-activity-summary");
+  const examples = [
+    ["The deployment checkout has local chat edits.", "before updating it."],
+    ["The managed server is back on 7317", "without errors."],
+    ["The final check passed.", "passed."],
+  ] as const;
+  for (const [start, end] of examples) {
+    const group = headings.filter({ hasText: start });
+    assert.equal(await group.getAttribute("aria-expanded"), "false");
+    const layout = await group.locator(".next-chat-activity-heading").evaluate((heading, end) => {
+      const text = heading.firstChild;
+      if (!(text instanceof Text) || !text.data.endsWith(end)) throw new Error("Missing heading end");
+      const range = document.createRange();
+      range.selectNodeContents(heading);
+      const lines = [...range.getClientRects()];
+      const first = lines[0];
+      const last = lines.at(-1);
+      const bounds = heading.getBoundingClientRect();
+      if (!first || !last) throw new Error("Missing heading bounds");
+      return {
+        readable: lines.every((line) => line.right <= bounds.right + 1) && last.bottom <= bounds.bottom + 1,
+        wraps: first.top < last.top,
+      };
+    }, end);
+    assert.ok(layout.readable, `Folded heading hides its end: ${start}`);
+    if (start !== "The final check passed." && page.viewportSize()?.width === 393) assert.ok(layout.wraps);
+    assert.equal(await group.getByText("More", { exact: true }).count(), 0);
+    if (start === "The final check passed.") {
+      const metadata = group.locator(".next-chat-activity-meta[data-inline=true]");
+      await metadata.waitFor();
+      const headingBounds = await group.locator(".next-chat-activity-heading").boundingBox();
+      const metaBounds = await metadata.boundingBox();
+      const chevron = await group.locator(".next-chat-tool-chevron").boundingBox();
+      assert.ok(headingBounds && metaBounds && chevron);
+      assert.ok(Math.abs(headingBounds.y - metaBounds.y) <= 1);
+      assert.ok(Math.abs(headingBounds.y + headingBounds.height / 2 - chevron.y - chevron.height / 2) <= 1);
+    }
+  }
+  assert.match(await headings.first().innerText(), /1 step/);
+  const long = headings.filter({ hasText: "For the handoff" });
+  const more = long.getByText("More", { exact: true });
+  await more.waitFor();
+  const meta = long.locator(".next-chat-activity-meta[data-inline=false]");
+  const preview = long.locator(".next-chat-activity-preview");
+  const previewBounds = await preview.boundingBox();
+  const metaBounds = await meta.boundingBox();
+  assert.ok(previewBounds && metaBounds);
+  assert.ok(Math.abs(previewBounds.x + previewBounds.width - metaBounds.x - metaBounds.width) <= 1);
+  assert.ok(Math.abs(previewBounds.y + previewBounds.height - metaBounds.y) <= 1);
+  assert.equal(await preview.evaluate((element) => element.clientHeight),
+    await preview.evaluate((element) => Math.round(parseFloat(getComputedStyle(element).lineHeight) * 4)));
+  await more.click();
+  const full = page.locator(".next-chat-activity-update").getByText(/The handoff notes are ready/);
+  await full.waitFor();
+  await long.press("Enter");
+  await more.waitFor();
+  assert.equal(await long.getAttribute("aria-expanded"), "false");
+
+  const managed = headings.filter({ hasText: "The managed server is back on 7317" });
+  const widths = await managed.locator(".next-chat-activity-heading").evaluate((heading) => {
+    const button = heading.closest("button");
+    if (!button) throw new Error("Missing update disclosure");
+    const range = document.createRange();
+    range.selectNodeContents(heading);
+    const widths = new Map<number, string>();
+    for (let width = 280; width >= 140 && !widths.has(5); width -= 4) {
+      button.style.inlineSize = `${width}px`;
+      widths.set(range.getClientRects().length, button.style.inlineSize);
+    }
+    button.style.removeProperty("inline-size");
+    return { four: widths.get(4), five: widths.get(5) };
+  });
+  assert.ok(widths.four && widths.five, "resize covers the four-line preview boundary");
+  const managedMore = managed.getByText("More", { exact: true });
+  await managed.evaluate((button, width) => { button.style.inlineSize = width; }, widths.five);
+  await managedMore.waitFor();
+  await managed.evaluate((button, width) => { button.style.inlineSize = width; }, widths.four);
+  await managedMore.waitFor({ state: "hidden" });
+  console.log(`PASS folded update headings at ${page.viewportSize()?.width}px, metadata placement, and More on overflow`);
+}
 
 async function measure({ page, viewport, url }: { page: Page; viewport: { width: number }; url: string }): Promise<void> {
   const requestedDelay = process.env["CHAT_BENCH_COLD_DELAY"];
@@ -155,6 +273,7 @@ async function checkLiveSteps(page: Page): Promise<void> {
   assert.equal(await live.getAttribute("aria-expanded"), "true");
   assert.match(await current.innerText(), /1 step/);
   const row = await current.locator("xpath=ancestor::article").getAttribute("data-chat-row");
+  const runningHeight = await current.evaluate((button) => button.getBoundingClientRect().height);
   await live.focus();
   await page.getByRole("button", { name: "Finish check" }).evaluate((button) => {
     if (button instanceof HTMLButtonElement) button.click();
@@ -164,6 +283,8 @@ async function checkLiveSteps(page: Page): Promise<void> {
   assert.equal(await current.locator("xpath=ancestor::article").getAttribute("data-chat-row"), row);
   assert.equal(await current.evaluate((button) => document.activeElement === button), true);
   assert.equal(await current.getAttribute("aria-expanded"), "false");
+  assert.match(await current.innerText(), /1m 23s/);
+  assert.equal(await current.evaluate((button) => button.getBoundingClientRect().height), runningHeight);
   assert.equal(await page.getByText(/A longer final result/).count(), 0);
 
   await current.press("Enter");
