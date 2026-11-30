@@ -37,6 +37,15 @@ const sampleTail: ConversationTurn[] = [
     { kind: "text", phase: "final_answer", text: "I’ll keep the pane open, restart Codex, and assert that the next read uses the new session." },
   ] },
 ];
+const userNotices: ConversationTurn[] = [
+  { role: "user", ts: null, parts: [{ kind: "notice", text: "Stopped" }] },
+  { role: "user", ts: null, parts: [{ kind: "notice", text: "Background task completed" }] },
+  { role: "user", ts: null, parts: [{ kind: "notice", text: "Peer message received" }] },
+  { role: "user", ts: null, parts: [{ kind: "notice", text: "Local command output" }] },
+  { role: "user", ts: null, parts: [{ kind: "compact", text: "Earlier work was summarized." }] },
+  { role: "user", ts: null, parts: [{ kind: "text", text: "Apply the chat skill" },
+    { kind: "skill", skill: { name: "chat-review", path: ".agents/skills/chat-review/SKILL.md", status: "loaded", evidence: "instructions" } }] },
+];
 turns.splice(-sampleTail.length, sampleTail.length, ...sampleTail);
 let broadcast: ((event: ChatStreamEvent) => void) | undefined;
 let active = "";
@@ -121,6 +130,7 @@ function Fixture() {
       <button type="button" onClick={() => publishLiveStep("running")}>Start check</button>
       <button type="button" onClick={() => publishLiveStep("finished")}>Finish check</button>
       <button type="button" onClick={() => publishLiveStep("native")}>Hide wrapper</button>
+      <button type="button" onClick={() => publish(userNotices)}>Show user notices</button>
     </nav>
     <OpenFileContext.Provider value={ignoreFile}>
       <ChatSurface machineId="local" workspaceId={workspace} enabled store={store} actions={actions} />
