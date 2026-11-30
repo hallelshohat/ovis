@@ -6,7 +6,11 @@ import { join } from "node:path";
 import * as herdr from "./herdr/client.ts";
 import { HerdrError } from "./herdr/client.ts";
 import { createServer } from "./index.ts";
-import { handleTasksRequest } from "./tasks-routes.ts";
+import * as files from "./file-routes.ts";
+import * as codex from "./codex.ts";
+import type { HerdrPane } from "../shared/protocol.ts";
+import { handleTasksRequest, type TaskTrackers } from "./tasks-routes.ts";
+import { file } from "./session-plan.fixture.ts";
 
 describe("GET /api/pane/omo-tasks", () => {
   let server: ReturnType<typeof createServer>;
@@ -79,6 +83,73 @@ describe("handleTasksRequest with an OmO session", () => {
       expect(await handleTasksRequest(new Request("http://localhost/api/pane/plan"), new URL("http://localhost/api/pane/plan"), "/api/pane/plan", { omo: { sessionOf: () => null }, claudeAgents, opencodeAgents })).toBeNull();
     } finally {
       rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("background job previews", () => {
+  it("returns the Codex terminal output and resolves its active rollout again for a preview", async () => {
+    const rollout = file("codex-jobs.jsonl");
+    const stamp = new Date().toISOString();
+    rollout.add({ timestamp: stamp, type: "response_item", payload: { type: "function_call", name: "exec_command", call_id: "run", arguments: JSON.stringify({ cmd: "bun run check" }) } });
+    rollout.add({ timestamp: stamp, type: "response_item", payload: { type: "function_call_output", call_id: "run", output: "Process running with session ID 42\nOutput:\nStarted\n" } });
+    const pane: HerdrPane = { pane_id: "codex-preview", workspace_id: "w1", tab_id: "t1", terminal_id: "term1", agent: "codex", agent_status: "idle", cwd: tmpdir(), focused: false, revision: 0 };
+    const get = spyOn(herdr, "paneGet").mockResolvedValue(pane);
+    const home = spyOn(codex, "paneCodexHome").mockResolvedValue(tmpdir());
+    const locate = spyOn(codex, "codexTranscriptPath").mockResolvedValue(rollout.path);
+    const trackers: TaskTrackers = {
+      omo: { sessionOf: () => null },
+      claudeAgents: { sessionOf: () => null, ensure: async () => {} },
+      opencodeAgents: { sessionOf: () => null, ensure: () => false, tasksOf: async () => null, beginRead: () => 0 },
+    };
+    const request = new URL("http://localhost/api/pane/omo-tasks?pane_id=codex-preview&preview=1");
+    const list = async () => (await handleTasksRequest(new Request(request), request, request.pathname, trackers))?.json();
+    try {
+      expect(await list()).toMatchObject({ tasks: [{ title: "bun run check", status: "running", output_tail: "Started" }] });
+      locate.mockResolvedValue(null);
+      expect(await list()).toMatchObject({ tasks: [] });
+    } finally {
+      locate.mockRestore();
+      home.mockRestore();
+      get.mockRestore();
+    }
+  });
+
+  it("returns bounded Claude output only on request and drops it when the session changes", async () => {
+    const transcript = file("claude-jobs.jsonl");
+    const now = new Date().toISOString();
+    for (const id of ["shell1", "shell2"]) {
+      transcript.add({ type: "assistant", timestamp: now, message: { role: "assistant", content: [{ type: "tool_use", name: "Bash", id, input: { command: "echo build", run_in_background: true } }] } });
+      transcript.add({ type: "user", timestamp: now, message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: "started" }] }, toolUseResult: { backgroundTaskId: id } });
+    }
+    const folder = mkdtempSync(join(tmpdir(), "ovis-job-preview-"));
+    mkdirSync(join(folder, "tasks"));
+    writeFileSync(join(folder, "tasks", "shell1.output"), `${"a".repeat(4096)}\nold\none\ntwo\nthree\nfour\nfive\n`);
+    let session: ReturnType<TaskTrackers["claudeAgents"]["sessionOf"]> = { path: transcript.path, live: true, startedAt: null };
+    const output = spyOn(files, "paneClaudeTempFolder").mockResolvedValue(folder);
+    const trackers: TaskTrackers = {
+      omo: { sessionOf: () => null },
+      claudeAgents: { sessionOf: () => session, ensure: async () => {} },
+      opencodeAgents: { sessionOf: () => null, ensure: () => false, tasksOf: async () => null, beginRead: () => 0 },
+    };
+    const list = async (preview: boolean) => {
+      const url = new URL(`http://localhost/api/pane/omo-tasks?pane_id=test&preview=${Number(preview)}`);
+      return (await handleTasksRequest(new Request(url), url, url.pathname, trackers))?.json();
+    };
+    try {
+      expect(await list(false)).toMatchObject({ tasks: expect.arrayContaining([expect.objectContaining({ id: "shell1", status: "running" })]) });
+      expect(output).not.toHaveBeenCalled();
+      const preview = await list(true);
+      expect(preview.tasks.find((task: { id: string }) => task.id === "shell1").output_tail).toBe("one\ntwo\nthree\nfour\nfive");
+      expect(preview.tasks.find((task: { id: string }) => task.id === "shell2")).not.toHaveProperty("output_tail");
+      output.mockImplementation(async () => {
+        session = { path: file("other.jsonl").path, live: true, startedAt: null };
+        return folder;
+      });
+      expect(await list(true)).toMatchObject({ tasks: [] });
+    } finally {
+      output.mockRestore();
+      rmSync(folder, { recursive: true, force: true });
     }
   });
 });

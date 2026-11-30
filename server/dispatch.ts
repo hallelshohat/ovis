@@ -829,7 +829,7 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
 
   // a background command's output, as the terminal printed it: what the live conversation already shows of it while it runs
   if (pathname === BACKGROUND_OUTPUT_PATH) {
-    return handleBackgroundOutputRequest(request, url, { claudeFolder: paneClaudeTempFolder, codexOutput: codexPaneOutput });
+    return handleBackgroundOutputRequest(request, url, { claudeFolder: (paneId) => paneClaudeTempFolder({ paneId }), codexOutput: codexPaneOutput });
   }
 
   const planResponse = await handlePlanRequest(request, url, pathname, { omo, claudeAgents, plans });
