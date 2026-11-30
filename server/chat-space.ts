@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { chatBinding, chatInputGuard, chatTarget, CHAT_PAGE_PROMPTS, CHAT_TAIL_PROMPTS, type ChatPage, type ChatSpaceResolution, type ChatTarget } from "../shared/chat.ts";
 import { workspaceTokenParts } from "../shared/pane-tokens.ts";
-import type { SessionSnapshot } from "../shared/protocol.ts";
+import type { ConversationPart, SessionSnapshot } from "../shared/protocol.ts";
 import { readBoardRows } from "./board-routes.ts";
 import { ConversationReadPending, ConversationUnavailable, HistoryChanged, paneConversation, type ConversationPage } from "./conversation.ts";
 import { jsonResponse, setRequestRoute } from "./http.ts";
@@ -65,7 +65,9 @@ async function readFreshPage({ paneId, stores, page }: PageRead): Promise<ChatPa
     const { version, source, turns, cursor, history_id, metadata } = await paneConversation(paneId, codexHome, { prompts, ...page }, devinDbPath, opencodeDb, hermesHome, grokHome, museData);
     if (!history_id) return { kind: "unavailable" };
     const visible = turns.map((turn) => ({
-      ...turn, parts: turn.parts.filter((part) => part.kind !== "tool" || !part.native_wrapper),
+      ...turn, parts: turn.parts.flatMap<ConversationPart>((part) => part.kind === "tool" && part.native_wrapper
+        ? part.images?.map((image) => ({ kind: "image", ...image })) ?? []
+        : [part]),
     }));
     return { kind: "page", page: { source, turns: visible, cursor, history_id, metadata }, version };
   } catch (error) {

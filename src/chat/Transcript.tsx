@@ -1,14 +1,17 @@
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { Braces, ChevronDown, ChevronRight, CircleAlert, FileCode, Settings, Terminal } from "lucide-react";
-import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { match } from "ts-pattern";
 import { machinePath } from "../../shared/machines.ts";
 import type { ConversationPart } from "../../shared/protocol.ts";
 import { FileChipRootContext } from "../components/FilePathLink.tsx";
-import { Markdown } from "../components/Markdown.tsx";
+import { Markdown, MarkdownImageRenderContext } from "../components/Markdown.tsx";
 import { useT } from "../lib/i18n.ts";
 import { plainText } from "../lib/plainText.ts";
-import { getTransport, serverResourceUrl } from "../lib/transport.ts";
+import type { GalleryImage } from "../lib/imageViewer.ts";
+import { ChatImage, ChatImageGallery } from "./ChatImage.tsx";
+import { chatImageReference, chatImageSource, chatPromptImages, splitImagePaths, toolImagePaths } from "./imageSources.ts";
+import { getTransport } from "../lib/transport.ts";
 import { endedOnAnswer, formatWorkDurationMs } from "../lib/workBlocks.ts";
 import type { ChatSnapshot } from "./store.ts";
 import { toolFailed, toolRunning, transcriptRows, type ActivityRow, type DisplayRow } from "./transcriptRows.ts";
@@ -25,6 +28,13 @@ export function Transcript({ snapshot, agent, resource, checkoutRoot, loadOlder,
   const list = useRef<LegendListRef>(null);
   const choices = useRef(new Map<string, boolean>());
   const [away, setAway] = useState(false);
+  const markdownImages = useMemo(() => ({
+    render: ({ interactive, ...source }: { src: string; alt?: string; destination?: boolean; explicit?: boolean; interactive: boolean }) => {
+      const image = chatImageSource({ resource, ...source });
+      return image === null ? null : <ChatImage image={image} interactive={interactive} />;
+    },
+    splitPaths: splitImagePaths,
+  }), [resource]);
   const lastTurn = snapshot.rows.at(-1);
   const working = snapshot.space?.status === "bound" && snapshot.space.working && lastTurn?.turn.role === "assistant" && !lastTurn.turn.turn_complete;
   const workingTurnId = working && !endedOnAnswer(lastTurn.turn) ? lastTurn.id : undefined;
@@ -42,7 +52,8 @@ export function Transcript({ snapshot, agent, resource, checkoutRoot, loadOlder,
     const { contentSize, layoutMeasurement, contentOffset } = event.nativeEvent;
     setAway(contentSize.height - layoutMeasurement.height - contentOffset.y > 120);
   }, []);
-  return <div className="next-chat-transcript">
+  return <MarkdownImageRenderContext.Provider value={markdownImages}>
+    <div className="next-chat-transcript">
     <LegendList
       ref={list}
       className="next-chat-scroll"
@@ -75,7 +86,8 @@ export function Transcript({ snapshot, agent, resource, checkoutRoot, loadOlder,
     {away && <button type="button" className="next-chat-jump" onClick={() => {
       void list.current?.scrollToEnd({ animated: !matchMedia("(prefers-reduced-motion: reduce)").matches });
     }}><ChevronDown aria-hidden="true" />{t("Jump to latest")}</button>}
-  </div>;
+    </div>
+  </MarkdownImageRenderContext.Provider>;
 }
 
 const Message = memo(function Message({ item, resource, agent, checkoutRoot, live, workingTurn, entering, choices }: {
@@ -86,6 +98,9 @@ const Message = memo(function Message({ item, resource, agent, checkoutRoot, liv
   const mine = row.turn.role === "user";
   const date = row.turn.ts === null ? null : new Date(row.turn.ts);
   const parts = item.kind === "message" && item.part ? [item.part] : row.turn.parts;
+  const reply = mine || (item.kind === "message" && item.reply === true);
+  const renderPart = ({ part, index }: { part: ConversationPart; index: number }) => <PartView key={index} part={part} resource={resource}
+    live={live} workingTurn={workingTurn} reply={reply} step={{ id: `${item.id}:${index}`, active: live && workingTurn, choices }} />;
   return <article className={`next-chat-message ${mine ? "next-chat-mine" : "next-chat-reply"}`}
     data-chat-row={item.id} data-chat-entering={entering || undefined} data-chat-first={first} data-chat-last={last}>
     {!mine && <span className="next-chat-avatar" aria-hidden="true">{agent === "Claude Code" ? "✳" : "⌘"}</span>}
@@ -98,15 +113,34 @@ const Message = memo(function Message({ item, resource, agent, checkoutRoot, liv
       <div className={mine ? "next-chat-bubble" : "next-chat-prose"}>
         <FileChipRootContext.Provider value={mine ? undefined : checkoutRoot}>
           {item.kind === "activity" ? <ActivityGroup item={item} resource={resource} workingTurn={workingTurn} choices={choices} /> :
-            parts.map((part, index) => <PartView key={index} part={part} resource={resource} live={live}
-              workingTurn={workingTurn} reply={mine || item.reply === true}
-              step={{ id: `${item.id}:${index}`, active: live && workingTurn, choices }} />)}
+            mine ? <MarkdownImageRenderContext.Provider value={null}>
+              <UserParts parts={parts} resource={resource} renderPart={renderPart} />
+            </MarkdownImageRenderContext.Provider> : parts.map((part, index) => renderPart({ part, index }))}
         </FileChipRootContext.Provider>
       </div>
       {mine && row.turn.input_kind === "steering" && <small className="next-chat-steered">{t("Steered the current turn")}</small>}
     </div>
   </article>;
 });
+
+function UserParts({ parts, resource, renderPart }: {
+  parts: readonly ConversationPart[]; resource: Resource; renderPart: ({ part, index }: { part: ConversationPart; index: number }) => ReactNode;
+}) {
+  const t = useT();
+  const images = new Map<string, GalleryImage>();
+  const prose = parts.map((part, index) => {
+    if (part.kind === "image") {
+      const image = chatImageReference({ resource, image: part, name: t("Attached image"), index });
+      images.set(image.src, image);
+      return null;
+    }
+    if (part.kind !== "text") return renderPart({ part, index });
+    const prompt = chatPromptImages({ resource, text: part.text });
+    for (const image of prompt.images) images.set(image.src, image);
+    return prompt.text.trim() ? renderPart({ part: { ...part, text: prompt.text }, index }) : null;
+  });
+  return <>{prose}<ChatImageGallery images={images.values()} /></>;
+}
 
 function ActivityGroup({ item, resource, workingTurn, choices }: {
   item: ActivityRow; resource: Resource; workingTurn: boolean; choices: Step["choices"];
@@ -121,6 +155,17 @@ function ActivityGroup({ item, resource, workingTurn, choices }: {
   const history = finished.filter((step) => step !== item.update);
   const { failed, durationMs, terminal, edit, latestUpdate } = activitySummary(finished);
   const live = Boolean(item.current || item.update);
+  const images = useMemo(() => {
+    const pictures = new Map<string, GalleryImage>();
+    for (const { part } of item.steps) {
+      if (part.kind !== "tool") continue;
+      const previews = part.images?.length
+        ? part.images.map((image, index) => chatImageReference({ resource, image, index, name: t("Conversation image") }))
+        : toolImagePaths(part).flatMap((path) => chatImageSource({ resource, src: path }) ?? []);
+      for (const image of previews) pictures.set(image.src, image);
+    }
+    return [...pictures.values()];
+  }, [item.steps, resource, t]);
 
   const stepView = ({ step, active }: { step: ActivityRow["steps"][number]; active: boolean }) =>
     <PartView key={step.id} part={step.part} resource={resource} live={active} workingTurn={workingTurn}
@@ -151,6 +196,7 @@ function ActivityGroup({ item, resource, workingTurn, choices }: {
       state={failed ? t("Failed") : undefined} failed={failed} durationMs={durationMs}>
       {history.map((step) => stepView({ step, active: false }))}
     </Disclosure>
+    <ChatImageGallery images={images} />
     <div className="next-chat-live-steps next-chat-tool-content" data-open={live} ref={liveRegion} inert={!live}
       onTransitionEnd={(event) => {
         if (event.target === event.currentTarget && event.propertyName === "grid-template-rows" && !live) {
@@ -198,7 +244,7 @@ function PartView({ part, resource, live, workingTurn, reply, step }: Part) {
         state={active ? t("Running") : t("Done")} durationMs={duration_ms ?? null}><Markdown>{text}</Markdown></Disclosure>;
     })
     .with({ kind: "tool" }, (tool) => <Tool tool={tool} resource={resource} step={step} workingTurn={workingTurn} />)
-    .with({ kind: "image" }, ({ ref }) => <TranscriptImage resource={resource} reference={ref} />)
+    .with({ kind: "image" }, (image) => <ChatImage image={chatImageReference({ resource, image, index: 0, name: t("Conversation image") })} />)
     .with({ kind: "skill" }, ({ skill }) => <Disclosure step={{ ...step, active: false }} icon={<FileCode />} label={skill.name} summary={skill.status}><code>{skill.path}</code></Disclosure>)
     .with({ kind: "compact" }, ({ text }) => <Disclosure step={{ ...step, active: false }} icon={<FileCode />} label={t("Context summary")}><Markdown>{text}</Markdown></Disclosure>)
     .with({ kind: "notice" }, ({ text }) => <div className="next-chat-note"><Markdown>{text}</Markdown></div>)
@@ -265,7 +311,6 @@ function Tool({ tool, resource, step, workingTurn }: { tool: Extract<Conversatio
       {inputDiff ? <Diff text={tool.input} /> : <pre>{tool.input}</pre>}</div>}
     {output && <div className="next-chat-tool-section"><strong>{outputDiff ? t("Diff") : t("Output")}</strong>
       {outputDiff ? <Diff text={output} /> : <pre>{output}</pre>}</div>}
-    {tool.images?.map((image) => <TranscriptImage key={image.ref} resource={resource} reference={image.ref} />)}
     {tool.output_ref && full === undefined && <button type="button" disabled={outputStatus === "loading"}
       onClick={() => { if (tool.output_ref) void readOutput(tool.output_ref); }}>
       {outputLabel[outputStatus]}
@@ -333,20 +378,7 @@ function lineTone(line: string): "add" | "remove" | undefined {
   return undefined;
 }
 
-function TranscriptImage({ resource, reference }: { resource: Resource; reference: string }) {
-  const t = useT();
-  const [url, setUrl] = useState<string>();
-  useEffect(() => {
-    const request = new AbortController();
-    void Promise.resolve(serverResourceUrl(resourcePath({ resource, reference, kind: "image" }), undefined, request.signal)).then((path) => {
-      if (!request.signal.aborted) setUrl(path);
-    }).catch(() => {});
-    return () => request.abort();
-  }, [resource, reference]);
-  return url ? <img className="next-chat-image" src={url} alt={t("Conversation image")} loading="lazy" /> : null;
-}
-
-function resourcePath({ resource, reference, kind }: { resource: Resource; reference: string; kind: "image" | "tool-output" }): string {
+function resourcePath({ resource, reference, kind }: { resource: Resource; reference: string; kind: "tool-output" }): string {
   const params = new URLSearchParams({ pane_id: resource.paneId, ref: reference });
   return `${machinePath(resource.machineId, `pane/conversation/${kind}`)}?${params}`;
 }

@@ -10,6 +10,8 @@ import { normalizeComposerImageFile } from "../lib/composerImageMime.ts";
 import { useT } from "../lib/i18n.ts";
 import { userFailure } from "../lib/userError.ts";
 import type { SubmitResult } from "../lib/ws.ts";
+import { ChatImageGallery } from "./ChatImage.tsx";
+import { chatPromptImages } from "./imageSources.ts";
 import type { ChatRow } from "./store.ts";
 
 type Pending = {
@@ -218,7 +220,7 @@ export function Composer({ scope, guard, machineId, paneId, agent, working, canS
 
   return <footer className="next-chat-footer">
     {pendingRows.filter((message) => !echoed.has(message.id)).map((message) => <div key={message.id} className="next-chat-pending">
-      <div className="next-chat-bubble">{message.text}</div>
+      <PendingBubble machineId={machineId} paneId={paneId} text={message.text} />
       <small role="status">{message.reason ?? statusText({ state: message.state, t })}</small>
       {message.state === "held" && message.held && <div className="next-chat-pending-actions">
         <button type="button" disabled={!canSend || !guard || busy} onClick={() => {
@@ -287,6 +289,11 @@ export function Composer({ scope, guard, machineId, paneId, agent, working, canS
     </form>
     {stopError && <p role="status">{t("Terminal input is not ready. Nothing was sent.")}</p>}
   </footer>;
+}
+
+function PendingBubble({ machineId, paneId, text }: { machineId: string; paneId: string; text: string }) {
+  const prompt = chatPromptImages({ resource: { machineId, paneId }, text });
+  return <div className="next-chat-bubble">{prompt.images.length > 0 ? prompt.text.trim() : prompt.text}<ChatImageGallery images={prompt.images} /></div>;
 }
 
 function clipboardFiles(clipboard: DataTransfer): File[] {

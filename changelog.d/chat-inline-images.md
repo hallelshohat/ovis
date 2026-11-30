@@ -1,0 +1,1 @@
+- Show pasted screenshots, image references, and tool pictures inline in Codex and Claude Code Chat. Tap a thumbnail to open the original and zoom in.

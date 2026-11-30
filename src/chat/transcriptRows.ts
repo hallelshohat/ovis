@@ -61,7 +61,7 @@ function legacyReplyStart(parts: readonly ConversationPart[]): number {
   let index = parts.length;
   while (index > 0) {
     const part = parts[index - 1];
-    if (part?.kind !== "text" || part.phase === "commentary" || part.failed) break;
+    if (part?.kind !== "image" && (part?.kind !== "text" || part.phase === "commentary" || part.failed)) break;
     index--;
   }
   return index;

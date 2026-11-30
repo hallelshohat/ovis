@@ -17,14 +17,14 @@ export function toolGalleryImage(machineId: string, paneId: string, image: WorkI
   };
 }
 
-const MENTION = /(?:^|\s)@((?:\/|[a-z]:[\\/])(?:(?:(?!\s(?:@\S|[\\/]|~[\\/]|[a-z]:[\\/]))[^\r\n\t]){0,1024}?[\\/]\.ovis[\\/][^\s\\/]*-\d{8}-\d{6}-[0-9a-f]{8}\.(?:png|jpe?g|gif|webp)(?=\s|$)|(?:(?!\s(?:@\S|[\\/]|~[\\/]|[a-z]:[\\/])|\.(?:png|jpe?g|gif|webp)\s)[^\r\n\t]){0,1024}?[\\/][^\s\\/]*-\d{8}-\d{6}-[0-9a-f]{8}\.(?:png|jpe?g|gif|webp)(?=\s|$))|\S+\.(?:png|jpe?g|gif|webp)(?=\s|$))/gi;
+const MENTION = /(?:^|\s)@((?:\/|[a-z]:[\\/])(?:(?:(?!\s(?:@\S|[\\/]|~[\\/]|[a-z]:[\\/]))[^\r\n\t]){0,1024}?[\\/]\.ovis[\\/][^\s\\/]*-\d{8}-\d{6}-[0-9a-f]{8}\.(?:png|jpe?g|gif|webp|svg)(?=\s|$)|(?:(?!\s(?:@\S|[\\/]|~[\\/]|[a-z]:[\\/])|\.(?:png|jpe?g|gif|webp|svg)\s)[^\r\n\t]){0,1024}?[\\/][^\s\\/]*-\d{8}-\d{6}-[0-9a-f]{8}\.(?:png|jpe?g|gif|webp|svg)(?=\s|$))|\S+\.(?:png|jpe?g|gif|webp|svg)(?=\s|$))/gi;
 const uploadsUnder = new Map<string, RegExp>();
 
 /** The folder is matched as its server wrote it, case and all: MENTION's `i` would let a different folder in. */
 function uploadPattern(folder: string): RegExp {
   let pattern = uploadsUnder.get(folder);
   if (pattern === undefined) {
-    pattern = new RegExp(String.raw`(^|\s)@(${folderPattern(folder)}[\\/][^\s\\/]*-\d{8}-\d{6}-[0-9a-f]{8}\.(?:png|jpe?g|gif|webp))(?=\s|$)`, "g");
+    pattern = new RegExp(String.raw`(^|\s)@(${folderPattern(folder)}[\\/][^\s\\/]*-\d{8}-\d{6}-[0-9a-f]{8}\.(?:png|jpe?g|gif|webp|svg))(?=\s|$)`, "g");
     uploadsUnder.set(folder, pattern);
   }
   return pattern;
@@ -33,7 +33,7 @@ function uploadPattern(folder: string): RegExp {
 function mentionedPaths(text: string, folder: string | undefined): { at: number; path: string }[] {
   const found: { at: number; path: string }[] = [];
   const rest = folder ? text.replace(uploadPattern(folder), (whole: string, lead: string, path: string, at: number) => {
-    found.push({ at, path });
+    found.push({ start: at + lead.length, end: at + whole.length, path });
     return lead + " ".repeat(whole.length - lead.length);
   }) : text;
   for (const match of rest.matchAll(MENTION)) found.push({ at: match.index, path: match[1] ?? "" });

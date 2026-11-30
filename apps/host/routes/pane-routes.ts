@@ -31,6 +31,13 @@ import { expandedDirectory } from "../services/files/directories.ts";
 import { ConversationDiagnostics } from "../panes/conversation-diagnostics.ts";
 import type { ApprovalHub } from "../approvals/hub.ts";
 
+const chatImageQuery = z.object({
+  pane_id: z.string().min(1),
+  ref: z.string().min(1).max(1024).optional(),
+  path: z.string().min(1).max(4096).regex(/^[^\u0000-\u001f\u007f]+$/).optional(),
+  url: z.string().min(1).max(8192).optional(),
+}).refine(({ ref, path, url }) => [ref, path, url].filter((value) => value !== undefined).length === 1);
+
 const conversationDiagnostics = new ConversationDiagnostics();
 
 const PANE_SUMMARY_CONCURRENCY = 6;
@@ -341,10 +348,15 @@ export async function handlePaneRequest(request: Request, url: URL, pathname: st
 
   if (pathname === "/api/pane/conversation/image") {
     setRequestRoute(pathname);
-    const paneId = url.searchParams.get("pane_id");
-    const ref = url.searchParams.get("ref");
-    if (!paneId || !ref) return badRequest("missing_parameter", "pane_id and ref query parameters are required");
+    if (request.method !== "GET") return badRequest("method_not_allowed", "use GET");
+    if (crossSiteFileRead(request)) return jsonResponse({ error: { code: "cross_site", message: "A conversation image is read from this app only" } }, 403);
+    const query = chatImageQuery.safeParse(Object.fromEntries(url.searchParams));
+    if (!query.success) return badRequest("missing_parameter", "pane_id and exactly one of ref, path, or url are required");
+    const { pane_id: paneId, ref, path, url: sourceUrl } = query.data;
     try {
+      if (path !== undefined) return await chatImageResponse({ request, paneId, source: { path } });
+      if (sourceUrl !== undefined) return await chatImageResponse({ request, paneId, source: { url: sourceUrl } });
+      if (ref === undefined) return badRequest("missing_parameter", "ref is required");
       const image = await conversationImage(paneId, ref, options.codexHome, options.opencodeDb, options.grokHome);
       if (image === null) return jsonResponse({ error: { code: "image_not_found", message: "no such image in this pane's conversation" } }, 404);
       // Claude and pi embed immutable bytes, omp and Grok name a picture by its digest, and Agy by its step's
