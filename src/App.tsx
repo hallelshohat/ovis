@@ -1366,7 +1366,9 @@ export function App() {
                     tabsInHeader={tabsInHeader || threadDrawn} solo={threadDrawn}
                     renameRequest={active && pane && renameRequest?.machineId === machineId && renameRequest.paneId === pane.pane_id ? renameRequest : null}
                     closeTabRequest={active && pane && closeTabRequest?.machineId === machineId && closeTabRequest.paneId === pane.pane_id ? closeTabRequest : null}
-                    renderPane={(item, itemActive, herdrSplit) => <PaneOpenFile paneId={item?.pane_id ?? null} machineId={machineId} open={openFile}>
+                    renderPane={(item, itemActive, herdrSplit) => {
+                      const workspace = slotSnapshot?.workspaces.find((entry) => entry.workspace_id === item?.workspace_id);
+                      return <PaneOpenFile paneId={item?.pane_id ?? null} machineId={machineId} open={openFile}>
                       <PaneTerminal
                         presentationKey={paneContentKey(machine, item, item ? lensOf(item) : slotView)}
                         deviceWatching={viewOnly(machineId)}
@@ -1389,8 +1391,9 @@ export function App() {
                         backgroundWait={item?.background_wait === true}
                         cwd={item?.cwd ?? null}
                         workspaceId={item?.workspace_id ?? null}
-                        workspaceLabel={slotSnapshot?.workspaces.find((workspace) => workspace.workspace_id === item?.workspace_id)?.label ?? null}
-                        worktreeRepo={worktreeRepoName(item === null ? undefined : slotSnapshot?.workspaces.find((workspace) => workspace.workspace_id === item.workspace_id))}
+                        workspaceLabel={workspace?.label ?? null}
+                        workspaceCheckout={workspace?.worktree?.checkout_path ?? null}
+                        worktreeRepo={worktreeRepoName(workspace)}
                         machineName={machine?.name ?? machineId}
                         view={item ? lensOf(item) : slotView}
                         onOpenTerminal={item ? () => { if (active && item.pane_id === selectedPaneId) setView("terminal", "pane"); else pickView(machineId, item.pane_id, "terminal", "pane"); } : undefined}
@@ -1411,7 +1414,8 @@ export function App() {
                         onConnectionChange={active && itemActive ? (next, before) => { setConnected(next); setConnectedBefore(before); setReportedBy(`${slot}:${machineId}`); if (next) setOutputStopped(false); } : undefined}
                         onServerMessage={active && itemActive ? handleServerMessage : undefined}
                       />
-                    </PaneOpenFile>} />
+                    </PaneOpenFile>;
+                    }} />
                   </div>
                 </main>
                 </RenderBoundary>
