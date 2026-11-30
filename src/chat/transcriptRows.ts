@@ -1,12 +1,12 @@
 import { match } from "ts-pattern";
 import type { ConversationPart } from "../../shared/protocol.ts";
-import type { ToolPart } from "../lib/workBlocks.ts";
+import type { TextPart, ToolPart } from "../lib/workBlocks.ts";
 import type { ChatRow } from "./store.ts";
 
 type Row = { id: string; row: ChatRow; first: boolean; last: boolean };
 export type Activity = Extract<ConversationPart, { kind: "text" | "thinking" | "tool" }>;
 export type ActivityStep = { id: string; part: Activity };
-export type ActivityRow = Row & { kind: "activity"; steps: ActivityStep[]; current?: ActivityStep; update?: ActivityStep };
+export type ActivityRow = Row & { kind: "activity"; heading?: TextPart; steps: ActivityStep[]; live: boolean; current?: ActivityStep };
 type MessageRow = Row & { kind: "message"; part?: ConversationPart; reply?: boolean };
 export type DisplayRow = ActivityRow | MessageRow;
 
@@ -40,11 +40,13 @@ function projectTurn({ row, working }: { row: ChatRow; working: boolean }): Disp
     const id = `${row.id}:${key}:${occurrence}`;
     const reply = part.kind === "text" && !part.failed && (part.phase === "final_answer" || index >= replyStart);
     if (isActivity(part) && !reply) {
-      if (!run) {
-        run = { kind: "activity", id: `${id}:activity`, row, first: result.length === 0, last: false, steps: [] };
+      const heading = part.kind === "text" && !part.failed ? part : undefined;
+      if (heading?.text.trim() === "") continue;
+      if (!run || heading) {
+        run = { kind: "activity", id: `${id}:activity`, row, first: result.length === 0, last: false, heading, steps: [], live: false };
         result.push(run);
       }
-      run.steps.push({ id, part });
+      if (!heading) run.steps.push({ id, part });
     } else {
       run = undefined;
       result.push({ kind: "message", id, row, part, reply, first: result.length === 0, last: false });
@@ -53,7 +55,7 @@ function projectTurn({ row, working }: { row: ChatRow; working: boolean }): Disp
 
   const last = result.at(-1);
   if (last) last.last = true;
-  if (working) markLiveSteps(result);
+  if (working) markLiveBlock(result);
   return result;
 }
 
@@ -61,7 +63,7 @@ function legacyReplyStart(parts: readonly ConversationPart[]): number {
   let index = parts.length;
   while (index > 0) {
     const part = parts[index - 1];
-    if (part?.kind !== "image" && (part?.kind !== "text" || part.phase === "commentary" || part.failed)) break;
+    if (part?.kind !== "image" && (part?.kind !== "text" || part.phase !== undefined || part.failed)) break;
     index--;
   }
   return index;
@@ -74,29 +76,20 @@ function isActivity(part: ConversationPart): part is Activity {
     .exhaustive();
 }
 
-function markLiveSteps(rows: DisplayRow[]): void {
-  const last = rows.at(-1);
-  let foundUpdate = false;
-  let foundCurrent = false;
-  for (let rowIndex = rows.length - 1; rowIndex >= 0; rowIndex--) {
-    const row = rows[rowIndex];
-    if (row?.kind !== "activity") continue;
-    for (let stepIndex = row.steps.length - 1; stepIndex >= 0; stepIndex--) {
-      const step = row.steps[stepIndex];
-      if (!step) continue;
-      const { part } = step;
-      if (!foundUpdate && part.kind === "text" && !part.failed) {
-        row.update = step;
-        foundUpdate = true;
-      }
-      if (!foundCurrent && (
-        (part.kind === "tool" && toolRunning(part))
-        || (part.kind === "thinking" && !part.completed && row === last && stepIndex === row.steps.length - 1)
-      )) {
-        row.current = step;
-        foundCurrent = true;
-      }
-      if (foundUpdate && foundCurrent) return;
+function markLiveBlock(rows: DisplayRow[]): void {
+  let index = rows.length - 1;
+  let row = rows[index];
+  while (row?.kind === "message" && !row.reply) row = rows[--index];
+  if (row?.kind !== "activity") return;
+  row.live = true;
+  const last = row.steps.at(-1);
+  for (let index = row.steps.length - 1; index >= 0; index--) {
+    const step = row.steps[index]!;
+    const { part } = step;
+    if ((part.kind === "tool" && toolRunning(part))
+      || (part.kind === "thinking" && !part.completed && step === last)) {
+      row.current = step;
+      return;
     }
   }
 }
