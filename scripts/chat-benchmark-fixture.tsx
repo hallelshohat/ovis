@@ -10,7 +10,9 @@ import { SettingsProvider } from "../src/lib/settings.ts";
 import "../src/styles.css";
 
 const FIRST_PAGE = 24;
-const COLD_DELAY = Number(new URLSearchParams(location.search).get("coldDelay") ?? 0);
+const params = new URLSearchParams(location.search);
+const COLD_DELAY = Number(params.get("coldDelay") ?? 0);
+const UPDATE_EXAMPLE = params.has("updates");
 const turns: ConversationTurn[] = Array.from({ length: 5_000 }, (_, index) => ({
   role: index % 2 === 0 ? "user" : "assistant",
   ts: new Date(Date.UTC(2026, 0, 2, 0, 0, index)).toISOString(),
@@ -49,6 +51,23 @@ const userNotices: ConversationTurn[] = [
   { role: "user", ts: null, parts: [{ kind: "text", text: "Apply the chat skill" },
     { kind: "skill", skill: { name: "chat-review", path: ".agents/skills/chat-review/SKILL.md", status: "loaded", evidence: "instructions" } }] },
 ];
+const updateExample: ConversationTurn[] = [
+  { role: "user", ts: null, parts: [{ kind: "text", text: "Check the deployment and confirm the managed server is healthy." }] },
+  { role: "assistant", ts: null, turn_complete: true, parts: [
+    { kind: "tool", name: "Read", summary: "Deployment notes", input: "", output: "" },
+    { kind: "text", phase: "commentary", text: "The deployment checkout has local chat edits. I’ll check whether they overlap the files changed by this release before updating it." },
+    { kind: "tool", name: "Ran", summary: "Compare deployment checkout", input: "", output: "", duration_ms: 2_000 },
+    { kind: "tool", name: "Edited", summary: "Deployment settings", input: "@@ -1 +1 @@\n-old\n+new", output: "" },
+    { kind: "tool", name: "Ran", summary: "Check managed service", input: "", output: "", state: "error", duration_ms: 3_000 },
+    { kind: "text", phase: "commentary", text: "The managed server is back on 7317, all revision checks match, and Chrome has loaded the updated chat without errors." },
+    { kind: "tool", name: "Ran", summary: "Verify browser", input: "", output: "", duration_ms: 1_000 },
+    { kind: "text", phase: "commentary", text: "The final check passed." },
+    { kind: "tool", name: "Ran", summary: "Verify exit status", input: "", output: "" },
+    { kind: "text", phase: "commentary", text: "For the handoff, I’m recording every check. " + "I compared the current deployment revision to the expected revision and verified the browser could open the conversation and load its update blocks. ".repeat(6) + "The handoff notes are ready." },
+    { kind: "tool", name: "Ran", summary: "Verify handoff notes", input: "", output: "" },
+    { kind: "text", phase: "final_answer", text: "The deployment is healthy." },
+  ] },
+];
 turns.splice(-sampleTail.length, sampleTail.length, ...sampleTail);
 let broadcast: ((event: ChatStreamEvent) => void) | undefined;
 let active = "";
@@ -60,12 +79,14 @@ const store = createChatStore({
     broadcast = onEvent;
     active = key.workspaceId;
     revision = 0;
+    const title = active === "one" ? "Fix stale session links" : "Refine phone navigation";
     const timer = setTimeout(() => {
       onEvent({ kind: "binding", space: {
         status: "bound", paneId: active, binding: active, agent: active === "one" ? "codex" : "claude", workspaceId: active,
-        title: active === "one" ? "Fix stale session links" : "Refine phone navigation", board: "Working", progress: "Running tests", recentAt: 1, working: true,
+        title: UPDATE_EXAMPLE ? "Check the deployment" : title,
+        board: UPDATE_EXAMPLE ? "Done" : "Working", progress: UPDATE_EXAMPLE ? null : "Running tests", recentAt: 1, working: !UPDATE_EXAMPLE,
       } });
-      publish(turns.slice(-FIRST_PAGE));
+      publish(UPDATE_EXAMPLE ? updateExample : turns.slice(-FIRST_PAGE));
     }, COLD_DELAY);
     return () => { clearTimeout(timer); broadcast = undefined; };
   },
@@ -88,7 +109,8 @@ function publishLiveStep(state: "starting" | "running" | "finished" | "native"):
     ...(state === "native" ? [] : [{ kind: "tool", name: "Read", summary: "bindings.ts", input: "", output: "", native_wrapper: true } as const]),
     ...(state === "starting" ? [] : [
       { kind: "text", text: "The bindings are ready. I’m running the project checks." } as const,
-      { ...tool, output: finished ? "Passed\n" + "A longer final result\n".repeat(16) : "Checking the selected space", state: finished ? "ok" : "pending" } as const,
+      { ...tool, output: finished ? "Passed\n" + "A longer final result\n".repeat(16) : "Checking the selected space", state: finished ? "ok" : "pending",
+        duration_ms: finished ? 83_000 : undefined } as const,
     ]),
     ...(finished ? [{ kind: "text", phase: "final_answer", text: "The project checks passed." } as const] : []),
   ] }]);
@@ -128,7 +150,7 @@ const actions: ChatActions = {
 function Fixture() {
   const [workspace, setWorkspace] = useState("one");
   return <SettingsProvider><div style={{ display: "flex", flexDirection: "column", height: "100dvh" }}>
-    <nav aria-label="Spaces" style={{ display: "flex", gap: 8, padding: 8 }}>
+    {!UPDATE_EXAMPLE && <nav aria-label="Spaces" style={{ display: "flex", gap: 8, padding: 8 }}>
       <button type="button" onClick={() => setWorkspace("one")}>Space one</button>
       <button type="button" onClick={() => setWorkspace("two")}>Space two</button>
       <button type="button" onClick={() => publish(turns)}>Use 5,000 messages</button>
@@ -137,7 +159,7 @@ function Fixture() {
       <button type="button" onClick={() => publishLiveStep("finished")}>Finish check</button>
       <button type="button" onClick={() => publishLiveStep("native")}>Hide wrapper</button>
       <button type="button" onClick={() => publish(userNotices)}>Show user notices</button>
-    </nav>
+    </nav>}
     <OpenFileContext.Provider value={ignoreFile}>
       <ChatSurface machineId="local" workspaceId={workspace} enabled store={store} actions={actions} />
     </OpenFileContext.Provider>
