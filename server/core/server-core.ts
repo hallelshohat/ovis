@@ -126,7 +126,7 @@ export function createCore({ options, devices, preferences, usage, usageLogin, b
     paneMoved: (from, to) => { movePendingPane(from, to); paneMoved(from, to); } });
   const chat = createChatStream({
     resolve: (target) => resolveLiveChat({ target, snapshot: chatSnapshot }),
-    read: (request) => readChatPage({ ...request, stores: options }),
+    read: (request) => readChatPage({ ...request, stores: options, snapshot: chatSnapshot }),
     watch: watchChat,
     emit: (client: Client, event) => { send(client, { type: "chat-event", event }); },
   });

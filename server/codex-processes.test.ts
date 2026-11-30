@@ -1725,6 +1725,32 @@ describe("a resumed Codex chat beside unloaded newer sessions", () => {
     expect(await resolve()).toBe(path);
   });
 
+  heldIt("verifies the board transcript with the live resume when only the composer remains", async () => {
+    await resumedWithSuccessors();
+    const earlier = otherFolderThread();
+    await loaded(thread, other);
+    const canonical = join(home, "sessions", `rollout-2026-11-15T10-24-33-${thread}.jsonl`);
+    fs.renameSync(path, canonical);
+    using db = new Database(join(home, "state_5.sqlite"));
+    db.query("UPDATE threads SET created_at = 1, updated_at = 1 WHERE cwd = ?").run(root);
+    db.query("UPDATE threads SET rollout_path = ?, updated_at = 3 WHERE id = ?").run(canonical, thread);
+    reportedSession = { source: "herdr:codex", agent: "codex", kind: "id", value: other };
+    const boardCodex = { terminalId: root, worktree: root, transcript: canonical };
+    const read = (evidence = boardCodex) =>
+      conversationModule.paneConversation(root, home, {}, undefined, undefined, undefined, undefined, undefined, evidence);
+
+    await expect(conversationModule.paneConversation(root, home)).rejects.toMatchObject({ name: "ConversationReadPending" });
+    expect((await read()).turns.flatMap((turn) => turn.parts)).toContainEqual({ kind: "text", text: answer });
+    await expect(read({ ...boardCodex, transcript: earlier })).rejects.toMatchObject({ name: "ConversationReadPending" });
+    await expect(read({ ...boardCodex, terminalId: "replaced" })).rejects.toMatchObject({ name: "ConversationReadPending" });
+    const competing = await loaded(successors[0]!);
+    await expect(read()).rejects.toMatchObject({ name: "ConversationReadPending" });
+    competing.kill();
+    await competing.exited;
+    screen = `• ${otherAnswer}\n\n› \nGPT-6-Astra high · /project\n? for shortcuts`;
+    expect((await read()).turns.flatMap((turn) => turn.parts)).toContainEqual({ kind: "text", text: otherAnswer });
+  });
+
   heldIt("finds a working chat by rendered commentary despite other loaded conversations", async () => {
     await resumedWithSuccessors();
     otherFolderThread();

@@ -4184,6 +4184,12 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   Pending reads cannot confirm a finish, an empty conversation or a sent-message receipt. Leaving
   Chat stops the retries and clears the deadline. This uses Ovis's existing failure line so the
   retry stays beside the affected timeline and the composer stays in place.
+  Board-linked Chat waits 1.5 seconds for live Codex session verification. When the exact
+  worktree has an eligible rollout, the status region identifies its newest conversation as
+  provisional and offers Try again. The transcript stays readable while sending waits for
+  verification. The worktree scope follows Claude Code's
+  [session picker](https://code.claude.com/docs/en/how-claude-code-works#work-across-branches).
+  Ovis keeps the decision in its own Chat status region because it is matching a separate live terminal.
   Codex tool recovery indexes native commands and possible quotations once per history prefix,
   retaining byte ranges and quotation command prefixes instead of large outputs. Ordinary test
   summaries do not select every historical output. Candidate ranges in the same file share handles

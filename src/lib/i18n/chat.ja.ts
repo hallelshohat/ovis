@@ -307,6 +307,7 @@ export const CHAT_JA: Record<string, string> = {
   "Sent": "送信済み",
   "Show full output": "出力全体を表示",
   "Steered the current turn": "進行中のターンにメッセージを送りました",
+  "Showing the latest worktree conversation. The live session could not be verified.": "この作業ツリーの最新の会話を表示しています。現在のセッションを確認できませんでした。",
   "The agent session is changing.": "エージェントのセッションが切り替わっています。",
   "The agent session is changing…": "エージェントのセッションを切り替えています…",
   "The board link could not be read.": "ボードのリンクを読み取れませんでした。",
