@@ -121,19 +121,19 @@ it("fetches only referenced raster images within the retained history and bounds
     const ref = codexImageParts(record)[0]!.ref;
     const inlineRef = codexImageParts(response("", data))[0]!.ref;
     const segment = { path, end: Buffer.byteLength(first) };
-    const found = await codexTranscriptImage([segment], ref, root);
+    const found = await codexTranscriptImage({ segments: [segment], ref, cwd: root });
     expect(found?.mediaType).toBe("image/png");
     expect(Buffer.from(found!.bytes)).toEqual(png);
-    expect(await codexTranscriptImage([segment], inlineRef, root)).toBeNull();
-    expect(await codexTranscriptImage([{ path, end: Buffer.byteLength(first + jsonl(response("", data))) }], inlineRef, root)).toEqual(found);
-    expect(await codexTranscriptImage([segment], "../../etc/passwd", root)).toBeNull();
-    expect(await codexTranscriptImage([segment], `codex-${"0".repeat(64)}`, root)).toBeNull();
+    expect(await codexTranscriptImage({ segments: [segment], ref: inlineRef, cwd: root })).toBeNull();
+    expect(await codexTranscriptImage({ segments: [{ path, end: Buffer.byteLength(first + jsonl(response("", data))) }], ref: inlineRef, cwd: root })).toEqual(found);
+    expect(await codexTranscriptImage({ segments: [segment], ref: "../../etc/passwd", cwd: root })).toBeNull();
+    expect(await codexTranscriptImage({ segments: [segment], ref: `codex-${"0".repeat(64)}`, cwd: root })).toBeNull();
     writeFileSync(join(root, "assets", "shot.png"), "<html>not an image</html>");
-    expect(await codexTranscriptImage([segment], ref, root)).toBeNull();
+    expect(await codexTranscriptImage({ segments: [segment], ref, cwd: root })).toBeNull();
     writeFileSync(join(root, "assets", "shot.png"), Buffer.alloc(8 * 1024 * 1024 + 1));
-    expect(await codexTranscriptImage([segment], ref, root)).toBeNull();
+    expect(await codexTranscriptImage({ segments: [segment], ref, cwd: root })).toBeNull();
     rmSync(join(root, "assets", "shot.png"));
-    expect(await codexTranscriptImage([segment], ref, root)).toBeNull();
+    expect(await codexTranscriptImage({ segments: [segment], ref, cwd: root })).toBeNull();
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -156,9 +156,9 @@ it("serves no picture from another rollout that a folder swap puts at a later ro
     writeFileSync(path, own);
     writeFileSync(join(elsewhere, "rollout.jsonl"), other);
     const segments = [{ path: parent, end: Buffer.byteLength(jsonl(event("before", []))) }, { path, end: Buffer.byteLength(own) }];
-    expect((await codexTranscriptImage(segments, ownRef, root))?.mediaType).toBe("image/png");
-    expect(await codexTranscriptImage(segments, otherRef, root)).toBeNull();
-    const pending = codexTranscriptImage(segments, otherRef, root);
+    expect((await codexTranscriptImage({ segments, ref: ownRef, cwd: root }))?.mediaType).toBe("image/png");
+    expect(await codexTranscriptImage({ segments, ref: otherRef, cwd: root })).toBeNull();
+    const pending = codexTranscriptImage({ segments, ref: otherRef, cwd: root });
     renameSync(folder, join(root, "away"));
     renameSync(elsewhere, folder);
     let image: Awaited<ReturnType<typeof codexTranscriptImage>>;
@@ -443,7 +443,7 @@ const otherUrl = `data:image/png;base64,${otherPng.toString("base64")}`;
 
 it("serves no prompt picture from a parent rollout another session's header names, swapped in around the chain's discovery", async () => {
   const ref = codexImageParts(response("", otherUrl))[0]!.ref;
-  const { answered, swaps } = await coldChainSwap([response("", otherUrl)], (path, home) => codexPromptImage(path, ref, "/", home));
+  const { answered, swaps } = await coldChainSwap([response("", otherUrl)], (path, home) => codexPromptImage({ path, ref, cwd: "/", codexHome: home }));
   expect(swaps).toBe(1);
   expect(answered !== null && Buffer.from(answered.bytes).equals(otherPng) ? "FOREIGN" : answered).toBeNull();
 });
@@ -474,7 +474,7 @@ it("serves no local attachment from another folder swapped in around the attachm
     const segments = [{ path, end: Buffer.byteLength(`${jsonl(record)}\n`) }];
     const ref = codexImageParts(record)[0]!.ref;
     const cwd = join(root, "cwd");
-    expect(Buffer.from((await codexTranscriptImage(segments, ref, cwd))!.bytes).equals(png)).toBe(true);
+    expect(Buffer.from((await codexTranscriptImage({ segments, ref, cwd }))!.bytes).equals(png)).toBe(true);
     const attachment = join(assets, "shot.png");
     const away = join(root, "away");
     let swaps = 0;
@@ -493,7 +493,7 @@ it("serves no local attachment from another folder swapped in around the attachm
       try { return await open(...args); } finally { swapBack(); }
     }) as typeof fsp.open);
     let image: Awaited<ReturnType<typeof codexTranscriptImage>>;
-    try { image = await codexTranscriptImage(segments, ref, cwd); } finally { opens.mockRestore(); asyncOpens.mockRestore(); }
+    try { image = await codexTranscriptImage({ segments, ref, cwd }); } finally { opens.mockRestore(); asyncOpens.mockRestore(); }
     expect(swaps).toBe(1);
     expect(image !== null && Buffer.from(image.bytes).equals(otherPng) ? "FOREIGN" : image).toBeNull();
   } finally { rmSync(root, { recursive: true, force: true }); }
@@ -521,11 +521,11 @@ it("serves a local attachment only whole: short reads are read on, and an early 
     };
     const short = shortReads(false);
     let whole: Awaited<ReturnType<typeof codexTranscriptImage>>;
-    try { whole = await codexTranscriptImage(segments, ref, root); } finally { short.mockRestore(); }
+    try { whole = await codexTranscriptImage({ segments, ref, cwd: root }); } finally { short.mockRestore(); }
     expect(whole === null ? null : Buffer.from(whole.bytes).length).toBe(png.length);
     const ended = shortReads(true);
     let cut: Awaited<ReturnType<typeof codexTranscriptImage>>;
-    try { cut = await codexTranscriptImage(segments, ref, root); } finally { ended.mockRestore(); }
+    try { cut = await codexTranscriptImage({ segments, ref, cwd: root }); } finally { ended.mockRestore(); }
     expect(cut === null ? null : Buffer.from(cut.bytes).length).toBeNull();
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
@@ -547,11 +547,61 @@ it("serves no prompt picture from the parent a replaced rollout's remembered cha
     writeFileSync(path, `${meta({ history_base: { thread_id: thread, end_ordinal_exclusive: 2, end_byte_offset: Buffer.byteLength(kept) } })}\n${turn}\n`);
     const ref = codexImageParts(response("", otherUrl))[0]!.ref;
     forgetHistoryChains();
-    expect((await codexPromptImage(path, ref, "/", home))?.mediaType).toBe("image/png");
+    expect((await codexPromptImage({ path, ref, cwd: "/", codexHome: home }))?.mediaType).toBe("image/png");
     writeFileSync(`${path}.new`, `${meta()}\n${turn}\n`);
     renameSync(`${path}.new`, path);
     let image: Awaited<ReturnType<typeof codexPromptImage>>;
-    try { image = await codexPromptImage(path, ref, "/", home); } finally { forgetHistoryChains(); }
+    try { image = await codexPromptImage({ path, ref, cwd: "/", codexHome: home }); } finally { forgetHistoryChains(); }
     expect(image !== null && Buffer.from(image.bytes).equals(otherPng) ? "FROM THE OLD PARENT" : image).toBeNull();
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+it("refuses a recorded prompt attachment outside its allowed folders", async () => {
+  const root = mkdtempSync(join(tmpdir(), "ovis-codex-image-scope-"));
+  try {
+    const worktree = join(root, "worktree");
+    mkdirSync(worktree);
+    const outside = join(root, "outside.png");
+    writeFileSync(outside, png);
+    const record = event("", [outside]);
+    const line = jsonl(record);
+    const path = join(worktree, "rollout.jsonl");
+    writeFileSync(path, line);
+    const ref = codexImageParts(record)[0]!.ref;
+    const segments = [{ path, end: Buffer.byteLength(line) }];
+    expect(await codexTranscriptImage({ segments, ref, cwd: worktree })).toBeNull();
+    expect((await codexTranscriptImage({ segments, ref, cwd: worktree, folders: [root] }))?.mediaType).toBe("image/png");
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+it("renders native Codex generation as a reference and confines saved images to its own thread", async () => {
+  const home = mkdtempSync(join(tmpdir(), "ovis-generated-images-"));
+  try {
+    const thread = "556da645-34d7-4165-b243-3c231ecc370c";
+    const folder = join(home, "generated_images", thread);
+    const cwd = join(home, "worktree");
+    mkdirSync(folder, { recursive: true });
+    mkdirSync(cwd);
+    const saved_path = join(folder, "call_saved.png");
+    const foreign = join(home, "foreign.png");
+    writeFileSync(saved_path, png);
+    writeFileSync(foreign, png);
+    const generate = (call_id: string, image: { result: string } | { saved_path: string }) => ({
+      type: "event_msg", payload: { type: "image_generation_end", status: "completed", call_id, ...image },
+    });
+    const text = jsonl({ type: "session_meta", payload: { id: thread } },
+      event("Draw a preview", []), generate("call_inline", { result: png.toString("base64") }),
+      generate("call_saved", { saved_path }), generate("call_external", { saved_path: foreign }));
+    const turns = parseCodexTranscript(text);
+    expect(turns.at(-1)?.parts.map((part) => part.kind === "image" ? part.ref : part.kind)).toEqual([
+      "codex-generated:call_inline", "codex-generated:call_saved", "codex-generated:call_external",
+    ]);
+    expect(JSON.stringify(turns)).not.toContain(png.toString("base64"));
+    const path = join(home, "rollout.jsonl");
+    writeFileSync(path, text);
+    const read = (id: string) => codexTranscriptImage({ segments: [{ path, end: Buffer.byteLength(text) }], ref: `codex-generated:${id}`, cwd, folders: [cwd], codexHome: home });
+    expect((await read("call_inline"))?.bytes).toEqual(png);
+    expect((await read("call_saved"))?.bytes).toEqual(png);
+    expect(await read("call_external")).toBeNull();
+  } finally { rmSync(home, { recursive: true, force: true }); }
 });
