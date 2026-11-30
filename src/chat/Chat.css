@@ -203,10 +203,57 @@
 .next-chat-tool-clip { min-height: 0; overflow: hidden; }
 .next-chat-tool-body { padding: .55rem .65rem; border-top: var(--hairline) solid var(--border); }
 .next-chat-activity > .next-chat-tool-content > .next-chat-tool-clip > .next-chat-tool-body { padding: .1rem .5rem; }
-.next-chat-tool .next-chat-activity-summary { gap: .35rem; }
+.next-chat-tool .next-chat-activity-summary {
+  --activity-summary-bg: var(--bg-panel);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: .35rem;
+  line-height: 1.4;
+}
+.next-chat-tool .next-chat-activity-summary:hover { --activity-summary-bg: var(--bg-hover); }
+.next-chat-activity-summary > .next-chat-tool-chevron { margin-block-start: calc((1lh - .82rem) / 2); }
+.next-chat-activity-title { position: relative; min-width: 0; }
+.next-chat-activity-preview { position: relative; display: block; max-block-size: 4lh; overflow: hidden; }
+.next-chat-tool-summary .next-chat-activity-heading {
+  display: block;
+  max-width: none;
+  overflow: visible;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.next-chat-activity-more {
+  position: absolute;
+  inset-inline-end: 0;
+  inset-block-end: 0;
+  min-inline-size: 3em;
+  padding-inline-start: 1.6em;
+  background: linear-gradient(to right, transparent, var(--activity-summary-bg) 1.6em);
+  text-align: end;
+  font-weight: 650;
+}
+.next-chat-activity-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: end;
+  gap: .35rem;
+  inline-size: max-content;
+  max-inline-size: 100%;
+  min-block-size: 1lh;
+  margin-inline-start: auto;
+  padding-inline-start: .35rem;
+}
+.next-chat-activity-meta[data-inline=true],
+.next-chat-activity-meta-reserved {
+  position: absolute;
+  inset-block-end: 0;
+  margin-inline-start: 0;
+  flex-wrap: nowrap;
+}
+.next-chat-activity-meta-reserved { inset-inline-end: 0; visibility: hidden; }
 .next-chat-activity-icons { flex: none; display: flex; gap: .22rem; color: var(--text-dim); }
 .next-chat-activity-icons svg { width: .82rem; height: .82rem; }
-.next-chat-tool-summary .next-chat-activity-heading { flex: 0 1 auto; min-width: 0; max-width: none; }
 .next-chat-activity-update { padding-inline: .35rem; overflow-wrap: anywhere; }
 .next-chat-update {
   margin-block: .55rem;
