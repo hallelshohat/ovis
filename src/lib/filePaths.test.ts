@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { codeIsFilePath, fileLineTarget, pathParts, splitFilePaths } from "./filePaths.ts";
+import { codeIsFilePath, fileLineTarget, filePathLabel, pathParts, shortFileDirectory, splitFilePaths } from "./filePaths.ts";
 
 const paths = (text: string) => splitFilePaths(text).filter((part) => typeof part !== "string").map((part) => (part as { path: string }).path);
 
@@ -82,6 +82,23 @@ describe("fileLineTarget", () => {
     for (const suffix of [":0", "#L0", ":99999999999999999999"]) {
       expect(fileLineTarget(`src/app.ts${suffix}`)).toEqual({ path: "src/app.ts", line: null });
     }
+  });
+});
+
+describe("file chip labels", () => {
+  it("strips checkout roots only at directory boundaries", () => {
+    const root = "/work/project";
+    expect(filePathLabel({ path: "/work/project/src/auth.ts", root })).toBe("src/auth.ts");
+    expect(filePathLabel({ path: "/work/projects/src/auth.ts", root })).toBe("/work/projects/src/auth.ts");
+    expect(filePathLabel({ path: "/work/project/../other/src/auth.ts", root })).toBe("/work/project/../other/src/auth.ts");
+    expect(filePathLabel({ path: "/Users/me/.herdr/worktrees/main/fix/apps/web/File.tsx", root: null })).toBe("apps/web/File.tsx");
+    expect(filePathLabel({ path: "~/.herdr/worktrees/ovis/feat-x/src/d.ts", root: "/Users/me/.herdr/worktrees/ovis/feat-x" })).toBe("src/d.ts");
+    expect(filePathLabel({ path: "src/auth.ts", root })).toBe("src/auth.ts");
+  });
+
+  it("elides the middle of long directories", () => {
+    expect(shortFileDirectory("src/lib")).toBe("src/lib");
+    expect(shortFileDirectory("apps/dashboard/src/features/session/components")).toBe("apps/…/components");
   });
 });
 
