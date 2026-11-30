@@ -21,7 +21,7 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DEFAULT_VISIBLE = 2;
 const ATTENTION_PREVIEW = 2;
-const TIMELINE_PREVIEW = 5;
+const TIMELINE_PREVIEW = 3;
 const MOVE_MS = 330;
 
 interface Props {
@@ -101,10 +101,13 @@ export default function MissionControl({ machineId, roster, watching, onClose, o
                   const action = approval(row.task);
                   const Icon = action?.icon;
                   const pending = board.pending(row.task.id);
+                  const need = needText({ need: row.task.need, t });
                   return <article className="mission-wait" key={row.task.id}>
                     <span className="mission-wait-age"><Clock3 aria-hidden="true" />{duration({ since: row.task.entered, now, t })}</span>
                     <span className="mission-wait-title"><span className="mission-key">{row.task.key}</span><strong>{row.task.title}</strong></span>
-                    <span className="mission-reason" title={row.reason}>{row.reason || needText({ need: row.task.need, t })}</span>
+                    <span className="mission-reason" title={row.reason || need}>
+                      <strong>{need}</strong>{row.reason && <span> · {row.reason}</span>}
+                    </span>
                     {pending ? <span role="status">{pending.word}</span> : action && Icon
                       ? <button type="button" className="btn mission-primary" onClick={action.run}><Icon aria-hidden="true" />{action.label}</button>
                       : row.pane ? <button type="button" className="btn mission-primary" onClick={() => openTask(row)}><MessageCircle aria-hidden="true" />{t("Open chat")}</button>

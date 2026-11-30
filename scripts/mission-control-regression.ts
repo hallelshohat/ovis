@@ -59,6 +59,11 @@ const patch = `(() => {
   window.__mission = {
     seen,
     streamCount: () => streams.size,
+    async chatTarget() {
+      const task = (await tasks()).find(task => task.id === "ovis/12");
+      const { snapshot } = await (await demoFetch("/api/session")).json();
+      return snapshot.panes.find(pane => pane.terminal_id === task.terminal).pane_id;
+    },
     async scale() {
       const records = await tasks();
       for (let n = 100; n < 220; n++) records.push(make(n, { title: "Backlog " + n, stage: "todo", lane: "todo" }));
@@ -92,6 +97,7 @@ declare global {
     __mission: {
       seen: Array<{ id: string; expect: { stage: string } }>;
       streamCount(): number;
+      chatTarget(): Promise<string>;
       scale(): Promise<void>;
       move(id: string, fields: object): Promise<void>;
       lost(): void;
@@ -115,8 +121,13 @@ async function check({ page, phone }: { page: Page; phone: boolean }) {
   assert.equal(await page.evaluate(() => window.__mission.streamCount()), 1);
   assert.equal(await dialog.locator(".mission-lane").count(), 6);
   const waits = dialog.locator(".mission-wait");
-  assert.deepEqual(await waits.locator("strong").allTextContents(), ["Chat scrollback", "Webhook retries"]);
+  assert.deepEqual(await waits.locator(".mission-wait-title strong").allTextContents(), ["Chat scrollback", "Webhook retries"]);
   const flow = dialog.locator(".mission-flow");
+  if (!phone) {
+    const scrubber = dialog.getByRole("slider", { name: "Scrub today’s timeline" });
+    const bounds = await scrubber.boundingBox();
+    assert(bounds && bounds.y + bounds.height <= 900, "the desktop timeline control is in the initial viewport");
+  }
   const matchesWidth = await dialog.evaluate(node => node.scrollWidth <= node.clientWidth + 1);
   assert(matchesWidth, "the entire screen remains inside the viewport");
 
@@ -155,10 +166,12 @@ async function check({ page, phone }: { page: Page; phone: boolean }) {
     await page.evaluate(() => window.__mission.scale());
     await flow.getByRole("button", { name: "Show all 122" }).waitFor();
     assert.equal(await flow.locator("[data-task-card]").count(), 7, "large feeds keep the first paint compact");
-    assert.equal(await dialog.locator(".mission-timeline-row").count(), 5, "large feeds bound the visible timeline");
+    assert.equal(await dialog.locator(".mission-timeline-row").count(), 3, "large feeds bound the visible timeline");
   }
+  const pane = await page.evaluate(() => window.__mission.chatTarget());
   await building.click();
   await dialog.waitFor({ state: "hidden" });
+  await page.locator(`.terminal-stack.is-chat[data-pane-owner="${pane}"], [data-chat-pane="${pane}"]`).first().waitFor();
   assert.equal(await page.evaluate(() => window.__mission.streamCount()), 0);
 }
 
