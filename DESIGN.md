@@ -6774,8 +6774,9 @@ The empty composer follows Claude Code's [prompt suggestion model](https://code.
 The new conversation surface follows [Happy](https://happy.engineering/) in keeping the text lane
 quiet and tool details one tap away. Ovis uses right-aligned prompt bubbles, a byline for replies,
 compact tool disclosures, and a fixed composer beneath the transcript. Board status and progress
-appear under the space name. Reconnect and read failures show a reason and a Retry action inside
-the same surface.
+appear under the space name. Chat follows the [Codex TUI's stream recovery](https://github.com/openai/codex/blob/main/codex-rs/tui/src/app/tests/disconnect_tests.rs)
+with a quiet Reconnecting status in the header. The transcript stays visible while Chat resumes
+from its last cursor. Read failures show a reason and a Retry action inside the same surface.
 
 The composer follows Claude Code for pasting or dropping files into the prompt and Codex mobile
 for choosing files on a phone. It shows removable previews, then saves the files with the pane
