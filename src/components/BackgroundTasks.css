@@ -7,6 +7,44 @@
   min-width: 0;
 }
 
+.bg-jobs-dot {
+  flex: none;
+  width: var(--space-2);
+  height: var(--space-2);
+  border-radius: var(--radius-pill);
+  background: currentColor;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .bg-jobs-dot { animation: bg-jobs-pulse 2s ease-in-out infinite; }
+  @keyframes bg-jobs-pulse {
+    50% { opacity: .5; }
+  }
+}
+
+.bg-jobs-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.bg-task-command,
+.bg-task-preview {
+  display: block;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  font: var(--fs-xs)/1.45 var(--font-mono);
+}
+
+.bg-task-command { color: var(--text-dim); }
+.bg-task-preview {
+  margin-block: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  color: var(--text);
+}
+
 .bg-tasks-toggle {
   display: inline-flex;
   align-items: center;

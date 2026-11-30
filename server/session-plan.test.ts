@@ -407,6 +407,37 @@ describe("SessionPlans", () => {
     expect(plans.contextOf("p2")).toEqual({ used: 64_600, window: 258_400 });
   });
 
+  it("counts a Codex terminal until its own completion, then clears the next count on session change", async () => {
+    const f = file("rollout.jsonl");
+    const next = file("next.jsonl");
+    const [start, answer, completed] = readFileSync(new URL("./fixtures/codex-background/0.166.0-unpolled.jsonl", import.meta.url), "utf8").trimEnd().split("\n");
+    const counts: number[] = [];
+    const plans = new SessionPlans({
+      claudePath: () => null,
+      codexPath: async (seen) => seen.agent_session?.value === "next" ? next.path : f.path,
+      onChange: () => {},
+      onBackground: (_id, count) => counts.push(count),
+    });
+    await plans.refresh([pane("p2", "codex")]);
+    appendFileSync(f.path, `${start}\n${answer}\n`);
+    f.add({ timestamp: at(1), type: "event_msg", payload: { type: "task_complete" } });
+    plans.poll();
+    plans.poll();
+    expect(counts).toEqual([1]);
+    expect(plans.backgroundOf("p2")).toBe(1);
+    appendFileSync(f.path, `${completed}\n`);
+    plans.poll();
+    expect(counts).toEqual([1, 0]);
+
+    writeFileSync(f.path, `${start}\n${answer}\n`);
+    plans.poll();
+    expect(counts).toEqual([1, 0, 1]);
+    await plans.refresh([pane("p2", "codex", "next")]);
+    expect(plans.backgroundOf("p2")).toBe(0);
+    plans.poll();
+    expect(counts).toEqual([1, 0, 1, 0]);
+  });
+
   it("tells a pane's summary as its plan moves, reads nothing while its transcript is as it was, and clears it when the pane runs something else", async () => {
     const s = claude();
     const changes: [string, PlanSummary | null][] = [];

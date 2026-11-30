@@ -29,12 +29,13 @@ export interface FileRequester { bridgeAuthorized: boolean; requestHost: string 
 const mayBeClaudeTemp = (path: string): boolean => claudeTempBases().some((base) => path.startsWith(base + sep));
 
 /** The temp folder of the Claude Code session in a pane, or null when the pane runs none or it has none. */
-export async function paneClaudeTempFolder(paneId: string): Promise<string | null> {
+export async function paneClaudeTempFolder({ paneId, expected }: { paneId: string; expected?: { path: string; startedAt: number | null } }): Promise<string | null> {
   try {
     const pane = await paneGet(paneId);
     if (resolveAgent(pane).agent !== "claude") return null;
     const session = await claudePaneSession(pane);
     if (session === null) return null;
+    if (expected && (session.path !== expected.path || session.startedAt !== expected.startedAt)) return null;
     const own = session.pid === null ? null : processClaudeTmpDir(session.pid);
     return await claudeSessionTempDir(session.path, [...new Set([own, tmpdir(), "/tmp"].filter((root) => root !== null))]);
   } catch { return null; /* herdr busy or the pane gone: the path stays not found */ }
@@ -120,7 +121,7 @@ async function fileRoute(request: Request, url: URL, pathname: string, { bridgeA
     try { cwd = (await paneContext(paneId)).cwd; } catch { paneUnread = true; /* an absolute path still opens */ }
   }
   const path = url.searchParams.get("path") ?? "";
-  const found = await findFile(path, cwd, () => paneId ? paneClaudeTempFolder(paneId) : Promise.resolve(null), paneId ? mayBeClaudeTemp : undefined);
+  const found = await findFile(path, cwd, () => paneId ? paneClaudeTempFolder({ paneId }) : Promise.resolve(null), paneId ? mayBeClaudeTemp : undefined);
   // a relative path whose pane could not be read was not looked for: the chat keeps its link (src/lib/fileNameLookup.ts)
   if (found === null && paneUnread && !isAbsolute(path)) return jsonResponse({ error: { code: "pane_unknown", message: "the pane a relative path belongs to could not be read" } }, 404);
   if (found === null) return jsonResponse({ error: { code: "not_found", message: "no readable file at that path" } }, 404);

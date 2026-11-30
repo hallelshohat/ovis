@@ -7,6 +7,7 @@
   --next-chat-green: var(--status-done);
   --next-chat-ease: cubic-bezier(.22, 1, .36, 1);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto auto minmax(0, 1fr) auto;
   flex: 1 1 auto;
   min-width: 0;
@@ -17,6 +18,7 @@
 }
 .next-chat-header {
   grid-row: 1;
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -229,6 +231,19 @@
 .next-chat-choices label { display: inline-flex; align-items: baseline; gap: .3rem; }
 .next-chat-body { position: relative; }
 .next-chat-header-actions { display: flex; align-items: center; gap: .55rem; }
+.next-chat-header-actions .bg-tasks-toggle { white-space: nowrap; }
+.next-chat-header-actions .bg-tasks-menu {
+  inset: calc(100% + var(--space-1)) var(--next-chat-inset) auto auto;
+  width: min(25rem, calc(100% - 2 * var(--next-chat-inset)));
+  max-height: min(55dvh, 28rem);
+}
+@media (pointer: coarse) {
+  .next-chat-header-actions .bg-tasks-toggle { min-height: var(--touch-target); }
+}
+@media (max-width: 480px) {
+  .next-chat-header-actions .next-chat-live { font-size: 0; gap: 0; }
+  .next-chat-header-actions .next-chat-live svg { width: var(--icon-size-sm); height: var(--icon-size-sm); }
+}
 .next-chat-search-toggle svg { display: block; width: 1rem; height: 1rem; }
 .next-chat-search {
   position: absolute;
