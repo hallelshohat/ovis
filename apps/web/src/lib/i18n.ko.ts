@@ -1,3 +1,4 @@
+import { MISSION_CONTROL_KO } from "./i18n/mission-control.ko.ts";
 import { SETTINGS_KO } from "./i18n/settings.ko.ts";
 import { SETTINGS_ACCESS_KO } from "./i18n/settings-access.ko.ts";
 import { SETTINGS_AGENTS_KO } from "./i18n/settings-agents.ko.ts";
@@ -800,6 +801,7 @@ const BASE: Record<string, string> = {
 
 export const KO_PARTS: Record<string, Record<string, string>> = {
   base: BASE,
+  "mission-control": MISSION_CONTROL_KO,
   settings: { ...SETTINGS_KO, ...SETTINGS_ACCESS_KO, ...SETTINGS_COMPOSER_KO, ...SETTINGS_LAYOUT_KO, ...SETTINGS_GHOSTTY_KO, ...SETTINGS_AGENTS_KO, ...SETTINGS_GITHUB_KO, ...SETTINGS_HELP_KO },
   terminal: TERMINAL_KO,
   composer: COMPOSER_KO,
