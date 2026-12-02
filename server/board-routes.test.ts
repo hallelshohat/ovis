@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { handleBoardCoordinator, handleBoardRequest, type BoardRun } from "./board-routes.ts";
 
+const getTasks = () => new Request("http://ovis.test/api/board/tasks");
 const post = (body: unknown) => new Request("http://ovis.test/api/board/action", { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json" } });
 const ok = (stdout: string): BoardRun => ({ code: 0, stdout, stderr: "" });
 type Row = Record<string, unknown>;
@@ -37,16 +38,49 @@ const approve = (id: string, stage: string, kind: string, seen: [string | null, 
 describe("board routes", () => {
   it("lists the board's tasks with their checkouts, what they ask and what a merge is checked against", async () => {
     const fake = board([
-      { id: "ovis/5", state: "done", stage: "approval", title: "A task", msg: "x", worktree: "/w/ovis-5", pr: "https://github.com/o/r/pull/5", reviewedHead: "abc" },
-      { id: "ovis/6", state: "blocked", stage: "asks", kind: "permission", title: "Asks" },
+      { id: "ovis/5", key: "OVS", n: 5, state: "done", stage: "approval", title: "A task", msg: "x", worktree: "/w/ovis-5", pr: "https://github.com/o/r/pull/5", reviewedHead: "abc" },
+      { id: "ovis/6", key: "OVS", n: 6, state: "blocked", stage: "asks", kind: "permission", title: "Asks" },
       { id: "ovis/7", state: "done", stage: "done", title: "Archived", archivedAt: 5 },
       { junk: true },
     ]);
     const response = (await handleBoardRequest(new Request("http://ovis.test/api/board/tasks"), "/api/board/tasks", fake.run))!;
     expect(fake.calls).toEqual([["remote", "list"]]);
     expect(await response.json()).toEqual({ tasks: [
-      { id: "ovis/5", state: "done", stage: "approval", kind: "", title: "A task", worktree: "/w/ovis-5", pr: "https://github.com/o/r/pull/5", reviewedHead: "abc" },
-      { id: "ovis/6", state: "blocked", stage: "asks", kind: "permission", title: "Asks", worktree: null, pr: null, reviewedHead: null },
+      { id: "ovis/5", name: "OVS-5", parent: null, merged: false, archived: false, waitsFor: [], messages: [], state: "done", stage: "approval", kind: "", title: "A task", worktree: "/w/ovis-5", pr: "https://github.com/o/r/pull/5", reviewedHead: "abc" },
+      { id: "ovis/6", name: "OVS-6", parent: null, merged: false, archived: false, waitsFor: [], messages: [], state: "blocked", stage: "asks", kind: "permission", title: "Asks", worktree: null, pr: null, reviewedHead: null },
+    ] });
+  });
+
+  it("keeps archived children and reads only messages between a parent and its children", async () => {
+    const fake = board([
+      { id: "main/256", key: "MAIN", n: 256, title: "Parent" },
+      { id: "main/261", key: "MAIN", n: 261, title: "First", description: "Parent: MAIN-256. Details", archivedAt: 5, mergedAt: 4 },
+      { id: "main/262", key: "MAIN", n: 262, title: "Second", description: "Parent: main/256", afterLeft: ["main/261"], afterNames: { "main/261": "MAIN-261" } },
+      { id: "main/263", key: "MAIN", n: 263, title: "Third", description: "Parent: main-256" },
+      { id: "main/290", key: "MAIN", n: 290, title: "Archived root", archivedAt: 6 },
+      { id: "main/291", key: "MAIN", n: 291, title: "Orphan", description: "Parent: MAIN-290" },
+    ]);
+    const head = "From main/256: ".padEnd(200, "x");
+    const records: Record<string, unknown[]> = {
+      "main/256": [
+        { at: 1, head: "From MAIN-261: Shipped", typed: true },
+        { at: 1, head: "From MAIN-999: Unrelated" },
+        { at: 3, head: "From MAIN-261: Shipped" },
+      ],
+      "main/262": [{ at: 2, head }],
+      "main/263": [{ at: 4, head: "From MAIN-262: Sibling" }],
+    };
+    const read = async (id: string) => (records[id] ?? []).map((entry) => JSON.stringify(entry)).join("\n");
+    const response = (await handleBoardRequest(getTasks(), "/api/board/tasks", fake.run, read))!;
+    expect(await response.json()).toEqual({ tasks: [
+      expect.objectContaining({ id: "main/256", name: "MAIN-256", messages: [
+        { from: "MAIN-256", to: "MAIN-262", at: 2, text: head.slice("From main/256: ".length) + "…" },
+        { from: "MAIN-261", to: "MAIN-256", at: 3, text: "Shipped" },
+      ] }),
+      expect.objectContaining({ id: "main/261", parent: "main/256", archived: true, merged: true, messages: [] }),
+      expect.objectContaining({ id: "main/262", parent: "main/256", waitsFor: ["MAIN-261"] }),
+      expect.objectContaining({ id: "main/263", parent: "main/256" }),
+      expect.objectContaining({ id: "main/291", parent: "main/290" }),
     ] });
   });
 
@@ -119,6 +153,73 @@ describe("board routes", () => {
   });
 });
 
+
+describe("splitting a board task", () => {
+  const parent = { id: "main/256", key: "MAIN", n: 256, title: "Parent", description: "Keep this description." };
+  const layers = [
+    { title: "Data", scope: "Add the schema." },
+    { title: "API", scope: "Add the endpoint." },
+    { title: "UI", scope: "Add the dialog." },
+  ];
+  const ask = (id = parent.id) => post({ action: "split", id, layers });
+
+  function splitBoard({ rows = [parent], refuseSecond = false }: { rows?: Row[]; refuseSecond?: boolean } = {}) {
+    const fake = board(rows);
+    let added = 260;
+    const run = async (args: string[]) => {
+      if (args[0] !== "add") return fake.run(args);
+      fake.calls.push(args);
+      if (added === 261 && refuseSecond) return { code: 1, stdout: "", stderr: "Can't delegate API" };
+      return ok(`main/${++added}: added`);
+    };
+    return { run, calls: fake.calls };
+  }
+
+  it("delegates the layers in a chain, updates the description and tells the parent", async () => {
+    const { run, calls } = splitBoard();
+    const response = (await handleBoardRequest(ask("MAIN-256"), "/api/board/action", run))!;
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ message: "MAIN-256 split into main/261, main/262, main/263" });
+    expect(calls.map((args) => args[0])).toEqual(["remote", "add", "add", "add", "describe", "tell"]);
+    expect(calls[0]).toEqual(["remote", "list"]);
+    for (const [index, layer] of layers.entries()) {
+      const args = calls[index + 1]!;
+      const desc = args[5]!;
+      expect(args).toEqual(["add", layer.title, "--repo", "main", "--desc", desc, "--delegate", ...(index ? ["--after", `main/${260 + index}`] : [])]);
+      expect(desc).toStartWith(`Parent: MAIN-256\nLayer ${index + 1}/3 of a stack split from MAIN-256 ("Parent"); the layers merge in order: 1/3 Data; 2/3 API; 3/3 UI`);
+      expect(desc).toEndWith(`## This layer\n${layer.scope}`);
+    }
+    expect(calls[4]?.slice(0, 2)).toEqual(["describe", "main/256"]);
+    expect(calls[4]?.[2]).toMatch(/^Keep this description\.\n\n## Decisions by the human\n- \d{4}-\d{2}-\d{2}: split into stacked PRs: main\/261 1\/3 Data, main\/262 2\/3 API, main\/263 3\/3 UI$/);
+    expect(calls[5]?.slice(0, 2)).toEqual(["tell", "main/256"]);
+    expect(calls[5]?.[2]).toContain('main/261 (1/3 Data), main/262 (2/3 API), main/263 (3/3 UI). Do not implement them here.');
+  });
+
+  it("reports the layer already created when the second add is refused", async () => {
+    const { run, calls } = splitBoard({ refuseSecond: true });
+    const response = (await handleBoardRequest(ask(), "/api/board/action", run))!;
+    expect(response.status).toBe(422);
+    expect(await response.json()).toEqual({ error: { code: "board_refused", message: "Created main/261 before the board refused layer 2: Can't delegate API" } });
+    expect(calls.map((args) => args[0])).toEqual(["remote", "add", "add"]);
+  });
+
+  it("refuses missing or archived parents and parents that already have a child", async () => {
+    for (const rows of [[], [{ ...parent, archivedAt: 5 }], [parent, { id: "main/261", title: "Child", description: "Parent: MAIN-256", archivedAt: 5 }]]) {
+      const { run, calls } = splitBoard({ rows });
+      const response = (await handleBoardRequest(ask(), "/api/board/action", run))!;
+      expect(response.status).toBe(422);
+      expect(calls).toEqual([["remote", "list"]]);
+    }
+  });
+
+  it("rejects invalid input before running the board", async () => {
+    const { run, calls } = splitBoard();
+    const response = (await handleBoardRequest(post({ action: "split", id: parent.id, layers: layers.slice(0, 1) }), "/api/board/action", run))!;
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: { code: "invalid_board_action" } });
+    expect(calls).toEqual([]);
+  });
+});
 
 describe("Mission Control Coordinator", () => {
   it("uses the selected socket, never starts on GET and verifies the pane", async () => {

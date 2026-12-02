@@ -427,6 +427,8 @@ const BASE: Record<string, string> = {
   "Search conversation": "대화 검색",
 
   "Browse": "찾아보기",
+  "Scope": "범위",
+  "Title": "제목",
   "Cancel": "취소",
   "Install": "설치",
   "Installed": "설치됨",
