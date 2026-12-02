@@ -385,6 +385,8 @@ const BASE: Record<string, string> = {
   "Search conversation": "会話を検索",
 
   "Browse": "参照",
+  "Scope": "範囲",
+  "Title": "タイトル",
   "Cancel": "キャンセル",
   "Install": "インストール",
   "Installed": "インストール済み",

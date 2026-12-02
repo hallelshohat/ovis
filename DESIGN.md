@@ -1950,6 +1950,12 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   shows where the task now stands; every other row, menu and pane stays usable. The design
   follows the web Board's own buttons and questions (same words, a merge and a remove ask first) and
   Linear's archive toast with Undo.
+- In Board tasks, a parent with a stack shows its merged count and next child. Its disclosure opens
+  by default and shows each layer in merge order, with its PR, waits and archive status. The
+  parent’s Messages disclosure shows conversation excerpts from the board. Split into stacked PRs
+  opens a form with one title and scope per layer. The separate PR per layer follows
+  [Conductor’s issue-to-PR workflow](https://www.conductor.build/docs/guides/issue-to-pr).
+  Ovis shows the board’s dependency order because it starts each layer when the previous one merges.
 - **Mission Control** opens from the board PC's header. The amber Needs you strip puts the
   oldest board waits first and uses the same guarded approvals as Board tasks. Six lanes show
   the path from To do through Done today. A confirmed board link and checkout open the agent's
