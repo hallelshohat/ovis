@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { boardApproveKind, boardCommand, boardTaskOf, isBoardTaskId, NOT_A_MERGE, type BoardTask } from "./board-tasks.ts";
+import { boardApproveKind, boardCommand, boardTaskOf, groupBoardTasks, isBoardTaskId, NOT_A_MERGE, parentRef, type BoardTask } from "./board-tasks.ts";
 
 /** the request inside `remote do <base64>` */
 const sent = (args: string[] | null) => { expect(args?.slice(0, 2)).toEqual(["remote", "do"]); return JSON.parse(atob(args![2]!)) as unknown; };
@@ -58,7 +58,7 @@ describe("boardApproveKind", () => {
 });
 
 describe("boardTaskOf", () => {
-  const task = (id: string, title: string, worktree: string | null): BoardTask => ({ id, title, worktree, state: "done", stage: "done", kind: "", pr: null, reviewedHead: null });
+  const task = (id: string, title: string, worktree: string | null): BoardTask => ({ id, title, worktree, state: "done", stage: "done", kind: "", pr: null, reviewedHead: null, name: id, parent: null, waitsFor: [], merged: false, archived: false, messages: [] });
   // two tasks may share a title: only the checkout tells them apart
   const tasks = [task("api/1", "export-guard", "/w/api/feat-export-guard"), task("api/2", "export-guard", "/w/api/fix-flaky"), task("api/3", "research", null)];
   const on = (checkout_path: string, is_linked_worktree = true) => ({ worktree: { checkout_path, is_linked_worktree } });
@@ -71,5 +71,30 @@ describe("boardTaskOf", () => {
     expect(boardTaskOf(on("/w/api/fix-flaky", false), tasks)).toBeNull();
     expect(boardTaskOf({}, tasks)).toBeNull();
     expect(boardTaskOf(on("/w/api/fix-flaky"), [...tasks, task("api/4", "again", "/w/api/fix-flaky")])).toBeNull();
+  });
+});
+
+describe("parentRef", () => {
+  it("reads a key or repo id from the first line", () => {
+    expect(parentRef("Parent: MAIN-256. Linear …")).toBe("MAIN-256");
+    expect(parentRef("Parent: main/256\nMore details")).toBe("main/256");
+    expect(parentRef("Fix x\nParent: MAIN-1")).toBeNull();
+    expect(parentRef("Parent:\nMAIN-256")).toBeNull();
+  });
+});
+
+describe("groupBoardTasks", () => {
+  it("keeps root order, sorts children by number and leaves deeper tasks visible", () => {
+    const root = { id: "main/256", parent: null };
+    const child = { id: "main/261", parent: root.id };
+    const second = { id: "main/262", parent: root.id };
+    const third = { id: "main/263", parent: root.id };
+    const orphan = { id: "main/9", parent: "main/999" };
+    const grandchild = { id: "main/264", parent: child.id };
+    expect(groupBoardTasks([root, child, third, second, orphan, grandchild])).toEqual([
+      { task: root, children: [child, second, third] },
+      { task: orphan, children: [] },
+      { task: grandchild, children: [] },
+    ]);
   });
 });
