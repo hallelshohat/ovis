@@ -1,6 +1,6 @@
 /**
  * A yes-or-no question before something that cannot be undone. Cancel takes the focus, so Enter
- * answers no; Escape and the scrim answer no as well, and Tab stays between the two buttons.
+ * answers no; Escape and the scrim answer no as well, and Tab stays in the dialog.
  */
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -13,18 +13,21 @@ import { nativeModalOver, useFocusTrap } from "../lib/useFocusTrap.ts";
 import { useSheetSwipe } from "../lib/sheets.ts";
 import { usePhoneSheetBack } from "../lib/sheetHistory.ts";
 
+export interface ConfirmChoice { label: string; action: string; run: () => Promise<void> }
+
 interface Props {
   title: string;
   body: string;
   confirmLabel: string;
   onConfirm: () => Promise<void>;
+  choices?: ConfirmChoice[];
   escalation?: { label: string; code: string; run: () => Promise<void> };
   onClose: () => void;
   /** what the question also covers, below its body (DevicesPanel: the Tailscale devices a removal keeps out) */
   children?: ReactNode;
 }
 
-export function ConfirmDialog({ title, body, confirmLabel, onConfirm, escalation, onClose, children }: Props) {
+export function ConfirmDialog({ title, body, confirmLabel, onConfirm, choices, escalation, onClose, children }: Props) {
   const t = useT();
   const id = useId();
   const cancel = useRef<HTMLButtonElement>(null);
@@ -36,6 +39,8 @@ export function ConfirmDialog({ title, body, confirmLabel, onConfirm, escalation
   usePhoneSheetBack(() => { if (pending) return false; onClose(); });
   const [error, setError] = useState<string | null>(null);
   const [escalated, setEscalated] = useState(false);
+  const [choiceIndex, setChoiceIndex] = useState(0);
+  const choice = choices?.[choiceIndex];
 
   // both buttons disable while the deed runs, which would drop the focus into the page: the
   // dialog itself holds it, and Tab stays put until the dialog goes
@@ -55,7 +60,7 @@ export function ConfirmDialog({ title, body, confirmLabel, onConfirm, escalation
   const confirm = async (): Promise<void> => {
     setPending(true);
     setError(null);
-    const deed = escalated && escalation ? escalation.run : onConfirm;
+    const deed = escalated && escalation ? escalation.run : choice?.run ?? onConfirm;
     try { await deed(); done.current = true; }
     catch (reason: unknown) {
       setError(reason instanceof ApiError ? reason.detail : reason instanceof Error ? reason.message : String(reason));
@@ -71,11 +76,19 @@ export function ConfirmDialog({ title, body, confirmLabel, onConfirm, escalation
         <div className="modal-body">
           <p className="confirm-body" id={`${id}-body`}>{body}</p>
           {children}
+          {choices && <fieldset className="confirm-choices" aria-labelledby={`${id}-title`} disabled={pending}>
+            {choices.map(({ label }, index) => (
+              <label key={label}>
+                <input type="radio" name={`${id}-choice`} checked={index === choiceIndex} onChange={() => setChoiceIndex(index)} />
+                {label}
+              </label>
+            ))}
+          </fieldset>}
           {error && <p className="confirm-error" role="alert">{error}</p>}
         </div>
         <footer className="modal-footer">
           <button ref={cancel} type="button" className="btn" disabled={pending} onClick={onClose}>{t("Cancel")}</button>
-          <button ref={action} type="button" className="btn btn-danger" disabled={pending} onClick={() => void confirm()}>{escalated && escalation ? escalation.label : confirmLabel}</button>
+          <button ref={action} type="button" className="btn btn-danger" disabled={pending} onClick={() => void confirm()}>{escalated && escalation ? escalation.label : choice?.action ?? confirmLabel}</button>
         </footer>
       </div>
     </div>,
