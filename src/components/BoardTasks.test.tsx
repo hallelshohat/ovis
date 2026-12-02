@@ -74,7 +74,7 @@ it("validates two layers, keeps a refusal inline, and closes after success", asy
     if (requests.length === 1) throw new Error("The board refused this layer");
   });
   const split = root.findAllByType("button").filter((node) => shown(node) === "Split into stacked PRs…");
-  expect(split).toHaveLength(1);
+  expect(split).toHaveLength(2);
   await act(async () => { split[0]!.props.onClick(); });
   expect(button(root, "Create 2 tasks")?.props.disabled).toBe(true);
   const titles = root.findAllByType("input");

@@ -110,7 +110,7 @@ export function boardTaskItems(task: BoardTask, board: Board, ask: (question: Bo
     { id: "board-archive", label: t("Archive task"), icon: Archive, divider: true, run: () => board.run({ action: "archive", id: task.id }, { action: "restore", id: task.id }) },
     ...(task.state === "working" ? [{ id: "board-stop", label: t("Stop agent"), icon: Square, run: () => board.run({ action: "stop", id: task.id }) }] : []),
     ...(approval ? [approval] : []),
-    ...(onSplit && task.parent === null && !task.archived && task.state !== "done"
+    ...(onSplit && task.parent === null && !task.archived
       ? [{ id: "board-split", label: t("Split into stacked PRs…"), icon: Layers, run: onSplit }] : []),
     { id: "board-clear", label: t("Remove task…"), icon: Trash2, danger: true, run: () => ask({
       title: t("Remove task {task}?", { task: name }),
@@ -262,7 +262,7 @@ function BoardMessages({ messages }: { messages: BoardTask["messages"] }) {
     <details className="board-task-messages">
       <summary>{t("Messages ({n})", { n: messages.length })}</summary>
       <ol>{messages.map(({ from, to, at, text }, index) => {
-        const date = new Date(at * 1000);
+        const date = new Date(at);
         return <li key={index}>
           <div className="board-task-head"><span>{from} → {to}</span><time>{date.toLocaleString(locale)}</time></div>
           <p>{text}</p>
