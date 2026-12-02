@@ -1956,6 +1956,11 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   opens a form with one title and scope per layer. The separate PR per layer follows
   [Conductor’s issue-to-PR workflow](https://www.conductor.build/docs/guides/issue-to-pr).
   Ovis shows the board’s dependency order because it starts each layer when the previous one merges.
+- In the sidebar, a parent workspace shows its stack's merge count and next task. Its disclosure
+  reveals indented layers in stack order, including waiting tasks that have no workspace yet.
+  The nesting and count follow Linear's sub-issues, and the layer order follows Graphite's PR
+  stacks. [Linear’s display options](https://linear.app/docs/display-options),
+  [Graphite’s Stack section](https://graphite.com/docs/pr-page-overview).
 - **Mission Control** opens from the board PC's header. The amber Needs you strip puts the
   oldest board waits first and uses the same guarded approvals as Board tasks. Six lanes show
   the path from To do through Done today. A confirmed board link and checkout open the agent's

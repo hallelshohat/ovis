@@ -330,26 +330,34 @@ button.sidebar-section-label:focus-visible { outline-offset: calc(var(--ring-off
   cursor: pointer;
 }
 
-.worktree-children .workspace-header { padding-left: var(--side-box); }
+.worktree-children {
+  --worktree-indent: var(--side-box);
+}
 
-.worktree-children .workspace-group > .workspace-header::before,
-.worktree-children .workspace-group > .workspace-header::after {
+.task-stack-children {
+  --worktree-indent: calc(2 * var(--side-box));
+}
+
+.worktree-children .workspace-header { padding-left: var(--worktree-indent); }
+
+.worktree-children :is(.workspace-group, .task-stack-queued) > .workspace-header::before,
+.worktree-children :is(.workspace-group, .task-stack-queued) > .workspace-header::after {
   position: absolute;
-  left: calc(var(--side-box) / 2);
+  left: calc(var(--worktree-indent) - var(--side-box) / 2);
   content: "";
   background: var(--border-strong);
   pointer-events: none;
 }
 
-.worktree-children .workspace-group > .workspace-header::before {
+.worktree-children :is(.workspace-group, .task-stack-queued) > .workspace-header::before {
   top: 0;
   bottom: 0;
   width: var(--hairline);
 }
 
-.worktree-children .workspace-group:last-child > .workspace-header::before { bottom: 50%; }
+.worktree-children :is(.workspace-group, .task-stack-queued):last-child > .workspace-header::before { bottom: 50%; }
 
-.worktree-children .workspace-group > .workspace-header::after {
+.worktree-children :is(.workspace-group, .task-stack-queued) > .workspace-header::after {
   top: 50%;
   width: calc(var(--side-box) / 2 - var(--space-1));
   height: var(--hairline);
@@ -362,7 +370,18 @@ button.sidebar-section-label:focus-visible { outline-offset: calc(var(--ring-off
   list-style: none;
 }
 
-.worktree-children .workspace-agents { --agent-indent: calc(2 * var(--side-box)); }
+.worktree-children .workspace-agents { --agent-indent: calc(var(--worktree-indent) + var(--side-box)); }
+
+.workspace-stack-note {
+  margin: 0;
+  padding: 0 var(--side-box) var(--space-1) var(--worktree-indent);
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+  overflow-wrap: anywhere;
+}
+
+.task-stack-queued > .workspace-header { padding-right: 0; }
+.task-stack-queued .workspace-name { flex: auto; }
 
 .workspace-agent {
   position: relative;
@@ -498,7 +517,7 @@ button.sidebar-section-label:focus-visible { outline-offset: calc(var(--ring-off
 .worktree-children .workspace-group:not(:last-child) .workspace-agent::before {
   top: 0;
   bottom: 0;
-  left: calc(var(--side-box) / 2);
+  left: calc(var(--worktree-indent) - var(--side-box) / 2);
   width: var(--hairline);
 }
 
@@ -521,7 +540,7 @@ button.sidebar-section-label:focus-visible { outline-offset: calc(var(--ring-off
   color: var(--text-dim);
 }
 
-.sidebar-row-action.workspace-toggle {
+.sidebar-row-action:is(.workspace-toggle, .task-stack-toggle) {
   position: relative;
   flex: 0 0 var(--side-box);
   width: var(--side-box);
@@ -541,7 +560,7 @@ button.sidebar-section-label:focus-visible { outline-offset: calc(var(--ring-off
   justify-content: center;
 }
 
-.sidebar-row-action.workspace-toggle svg {
+.sidebar-row-action:is(.workspace-toggle, .task-stack-toggle) svg {
   width: var(--icon-size);
   height: var(--icon-size);
 }
@@ -659,10 +678,18 @@ button.sidebar-section-label:focus-visible { outline-offset: calc(var(--ring-off
 
 .workspace-details > .background-count { margin-inline-start: 0; }
 
-.workspace-key {
+.workspace-key,
+.workspace-stack-layer,
+.workspace-stack-task {
   flex: none;
   font-size: var(--fs-2xs);
   white-space: nowrap;
+}
+
+.workspace-stack-layer,
+.workspace-stack-task {
+  color: var(--text-dim);
+  font-family: var(--font-mono);
 }
 
 .workspace-details .workspace-place { flex: 0 1000 auto; }
@@ -1103,7 +1130,7 @@ button.sidebar-section-label:focus-visible { outline-offset: calc(var(--ring-off
     --side-action: var(--touch-target);
   }
 
-  .sidebar-row-action.workspace-toggle {
+  .sidebar-row-action:is(.workspace-toggle, .task-stack-toggle) {
     position: relative;
     z-index: 1;
     flex-basis: var(--touch-target);
