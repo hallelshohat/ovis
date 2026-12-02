@@ -9,7 +9,7 @@
   overflow-wrap: anywhere;
 }
 .board-note.is-failed { color: var(--status-blocked); }
-.board-note-text { flex: 1; min-width: 0; }
+.board-note-text { flex: 1; min-width: 0; white-space: pre-wrap; }
 .board-note-action { flex: none; }
 .board-note-dismiss {
   flex: none;

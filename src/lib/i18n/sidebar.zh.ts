@@ -90,7 +90,7 @@ export const SIDEBAR_ZH: Record<string, string> = {
   "Pull request #{number}, closed": "拉取请求 #{number}，已关闭",
   "Archive task…": "归档任务…",
   "Archive task {task}?": "归档任务 {task}？",
-  "The task leaves the board's list and its agent stops; Restore brings it back.": "任务将移出看板列表，其代理将停止。恢复后可重新显示任务。",
+  "Archiving the group stops working agents before their tasks leave the board. Undo restores the tasks.": "归档整个组时，正在工作的代理会在各自任务移出看板前停止。撤销可恢复这些任务。",
   "Archive parent and its {n} children": "归档父任务及其 {n} 个子任务",
   "Archive parent only": "仅归档父任务",
   "Archive {n} tasks": "归档 {n} 个任务",

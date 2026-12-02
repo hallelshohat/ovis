@@ -13,7 +13,7 @@ import { Archive, Check, ChevronDown, ChevronRight, GitMerge, Layers, LayoutDash
 
 import "./BoardTasks.css";
 
-import { boardApproveKind, boardTaskChildren, boardTaskRepo, groupBoardTasks, stackProgress, splitLayers, type BoardActionRequest, type BoardTask, type SplitLayer } from "../../shared/board-tasks.ts";
+import { boardApproveKind, boardArchiveStopsAgent, boardTaskChildren, boardTaskRepo, groupBoardTasks, stackProgress, splitLayers, type BoardActionRequest, type BoardTask, type SplitLayer } from "../../shared/board-tasks.ts";
 import { ApiError } from "../lib/api.ts";
 import { ExternalLink, isWebLink } from "../lib/externalLink.ts";
 import { useLocale, useT } from "../lib/i18n.ts";
@@ -132,10 +132,10 @@ export function boardTaskItems({ task, board, ask, t, leave = (deed) => deed(), 
       if (!liveChildren.length) return archive();
       ask({
         title: t("Archive task {task}?", { task: name }),
-        body: t("The task leaves the board's list and its agent stops; Restore brings it back."),
+        body: t("Archiving the group stops working agents before their tasks leave the board. Undo restores the tasks."),
         action: t("Archive"),
         run: () => leave(async () => archive()),
-        details: boardFamilyDetails({ task, children: liveChildren, t }),
+        details: boardFamilyDetails({ task, children: liveChildren, t, archiving: true }),
         choices: [
           { label: t("Archive parent and its {n} children", { n: liveChildren.length }), action: t("Archive {n} tasks", { n: liveChildren.length + 1 }), run: () => leave(async () => archive(liveChildren.map((child) => child.id))) },
           { label: t("Archive parent only"), action: t("Archive"), run: () => leave(async () => archive()) },
@@ -162,7 +162,9 @@ export function boardTaskItems({ task, board, ask, t, leave = (deed) => deed(), 
   ];
 }
 
-function boardFamilyDetails({ task, children, t }: { task: BoardTask; children: BoardTask[]; t: ReturnType<typeof useT> }) {
+function boardFamilyDetails({ task, children, t, archiving = false }: {
+  task: BoardTask; children: BoardTask[]; t: ReturnType<typeof useT>; archiving?: boolean;
+}) {
   return <>
     <ul className="board-family">
       {children.map((child) => <li key={child.id} className="board-task-head">
@@ -172,8 +174,8 @@ function boardFamilyDetails({ task, children, t }: { task: BoardTask; children: 
         {child.archived && <span className="board-task-state">{t("archived")}</span>}
       </li>)}
     </ul>
-    {[task, ...children].map(({ id, name, state, pr, merged }) => <Fragment key={id}>
-      {state === "working" && <p className="board-family-warning">{t("{name} is working; its agent will stop", { name })}</p>}
+    {[task, ...children].map(({ id, name, state, stage, pr, merged }) => <Fragment key={id}>
+      {(archiving ? boardArchiveStopsAgent({ state, stage }) : state === "working") && <p className="board-family-warning">{t("{name} is working; its agent will stop", { name })}</p>}
       {pr && !merged && <p className="board-family-warning">{t("{name} has an open PR", { name })}</p>}
     </Fragment>)}
   </>;

@@ -106,6 +106,10 @@ export function boardFamilyCommands({ action, id, children }: BoardFamilyRequest
   return ids.map((taskId) => [action, taskId]);
 }
 
+export function boardArchiveStopsAgent({ state, stage }: { state?: string | null; stage?: string | null }): boolean {
+  return state === "working" && stage !== "merging" && stage !== "progress";
+}
+
 const base64 = (text: string): string => btoa(String.fromCharCode(...new TextEncoder().encode(text)));
 
 /** The board's arguments for a request, or null when the request is not a valid one. */

@@ -90,7 +90,7 @@ export const SIDEBAR_KO: Record<string, string> = {
   "Pull request #{number}, closed": "풀 리퀘스트 #{number}, 닫힘",
   "Archive task…": "작업 보관…",
   "Archive task {task}?": "작업 {task}을(를) 보관할까요?",
-  "The task leaves the board's list and its agent stops; Restore brings it back.": "작업이 보드 목록에서 사라지고 에이전트가 중지됩니다. 복원하면 다시 표시됩니다.",
+  "Archiving the group stops working agents before their tasks leave the board. Undo restores the tasks.": "그룹을 보관하면 각 작업이 보드에서 사라지기 전에 작업 중인 에이전트가 중지됩니다. 실행 취소로 작업을 복원할 수 있습니다.",
   "Archive parent and its {n} children": "상위 작업과 하위 작업 {n}개 보관",
   "Archive parent only": "상위 작업만 보관",
   "Archive {n} tasks": "작업 {n}개 보관",

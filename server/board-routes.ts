@@ -11,7 +11,7 @@ import { existsSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { boardApproveExpectation, boardCommand, boardFamilyCommands, boardFamilyRequest, boardTaskRepo, isBoardTaskId, MAX_FAMILY_CHILDREN, parentRef, splitLayers, type BoardActionResult, type BoardFamilyRequest, type BoardMessage, type BoardTask, type SplitLayer } from "../shared/board-tasks.ts";
+import { boardApproveExpectation, boardArchiveStopsAgent, boardCommand, boardFamilyCommands, boardFamilyRequest, boardTaskRepo, isBoardTaskId, MAX_FAMILY_CHILDREN, parentRef, splitLayers, type BoardActionResult, type BoardFamilyRequest, type BoardMessage, type BoardTask, type SplitLayer } from "../shared/board-tasks.ts";
 import type { BoardCoordinator } from "../shared/mission-control.ts";
 import type { SessionSnapshot } from "../shared/protocol.ts";
 import { badRequest, jsonResponse, readJsonObject, setRequestRoute } from "./http.ts";
@@ -31,7 +31,7 @@ function boardBinary(): string | null {
 export const runBoard: BoardRunner = async (args, socket) => {
   const binary = boardBinary();
   if (binary === null) return null;
-  // an approve merges and an archive stops an agent first: give it most of the request's minute
+  // An approve can merge and cleanup can take a while: give a command most of the request's minute.
   const proc = Bun.spawn([binary, ...args], {
     stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 50_000,
     ...(socket === undefined ? {} : { env: { ...process.env, HERDR_SOCKET_PATH: socket } }),
@@ -43,6 +43,7 @@ export const runBoard: BoardRunner = async (args, socket) => {
 const unavailable = () => jsonResponse({ error: { code: "board_unavailable", message: "the herdr-projects board is not installed on this PC" } }, 404);
 /** the board's refusal in its own words */
 const boardRefusal = (message: string) => jsonResponse({ error: { code: "board_refused", message } }, 422);
+const boardOutput = ({ stdout, stderr }: BoardRun) => stdout || stderr;
 const boardWords = (run: BoardRun | null) => run === null ? "herdr-projects is unavailable" : run.stderr || run.stdout || `herdr-projects exited with ${run.code}`;
 const refused = (run: BoardRun) => boardRefusal(boardWords(run));
 
@@ -69,7 +70,9 @@ const visibleRow = z.object({
   afterNames: z.record(z.string(), z.string()).nullish().catch(null),
   mergedAt: z.number().nullish().catch(null),
   id: z.string(), title: z.string(), archivedAt: z.unknown().optional(),
-  state: z.unknown().optional(), stage: z.unknown().optional(), kind: z.unknown().optional(), worktree: z.unknown().optional(), pr: z.unknown().optional(), reviewedHead: z.unknown().optional(),
+  autoMerge: z.boolean().catch(false), mergeIntent: z.boolean().catch(false),
+  state: z.string().nullish().catch(null), stage: z.string().nullish().catch(null),
+  kind: z.unknown().optional(), worktree: z.unknown().optional(), pr: z.unknown().optional(), reviewedHead: z.unknown().optional(),
 });
 
 function parseBoardOutput(stdout: string): unknown {
@@ -160,7 +163,7 @@ async function listTasks({ run, said }: { run: BoardRunner; said: SaidReader }):
   const tasks: BoardTask[] = rows.filter((row) => !row.archived || (row.parent !== null && active.has(row.parent))).map((row) => ({
     id: row.id, name: row.name, title: row.title, parent: row.parent, merged: Boolean(row.mergedAt), archived: row.archived,
     waitsFor: (row.afterLeft ?? []).map((id) => row.afterNames?.[id] ?? id),
-    state: String(row.state ?? ""), stage: String(row.stage ?? ""), kind: String(row.kind ?? ""),
+    state: row.state ?? "", stage: row.stage ?? "", kind: String(row.kind ?? ""),
     worktree: text(row.worktree), pr: text(row.pr), reviewedHead: text(row.reviewedHead), messages: [],
   }));
   const childrenByParent = new Map<string, BoardTask[]>();
@@ -319,7 +322,7 @@ export async function handleBoardRequest(request: Request, pathname: string, run
       if (said.ok !== true) return refused({ code: 1, stdout: "", stderr: typeof said.msg === "string" ? said.msg : "the board refused" });
       return jsonResponse({ message: typeof said.msg === "string" ? said.msg : "" } satisfies BoardActionResult);
     }
-    return jsonResponse({ message: answer.stdout || answer.stderr } satisfies BoardActionResult);
+    return jsonResponse({ message: boardOutput(answer) } satisfies BoardActionResult);
   }
   return null;
 }
@@ -331,41 +334,74 @@ async function familyAction({ family, run }: { family: BoardFamilyRequest; run: 
   if (familyBusy) return boardRefusal("The board is already acting on a task with its children. Try again when it finishes.");
   familyBusy = true;
   try {
-    const rows = await linkedRows(run);
-    if (rows instanceof Response) return rows;
-    const changed = changedFamilyTasks({ family, rows });
-    const verb = familyVerbs[family.action];
-    const names = new Map(rows.map((row) => [row.id, row.name]));
-    const name = (id: string) => names.get(id) ?? id;
-    if (changed.length) {
-      const message = `${changed.map(name).join(", ")} changed since you were asked. Check the children of ${name(family.id)} and their archive status. Nothing was ${verb.toLowerCase()}. Look again.`;
-      return jsonResponse({ error: { code: "board_task_moved", message } }, 409);
-    }
-
-    const done: string[] = [];
-    for (const args of boardFamilyCommands(family)) {
-      const task = name(args[1]);
-      const answer = await run(args).catch(() => null);
-      if (answer === null && done.length === 0) return unavailable();
-      if (answer?.code !== 0) {
-        return boardRefusal(done.length
-          ? `${verb} ${done.join(", ")} before the board refused ${task}: ${boardWords(answer)}`
-          : `The board refused ${task}: ${boardWords(answer)}. Nothing was ${verb.toLowerCase()}.`);
-      }
-      done.push(task);
-    }
-    return jsonResponse({ message: `${verb} ${name(family.id)} and its ${family.children.length} child tasks: ${family.children.map(name).join(", ")}` } satisfies BoardActionResult);
+    return await runFamilyCommands({ family, run });
   } finally {
     familyBusy = false;
   }
 }
 
-function changedFamilyTasks({ family, rows }: { family: BoardFamilyRequest; rows: LinkedRow[] }): string[] {
+async function runFamilyCommands({ family, run }: { family: BoardFamilyRequest; run: BoardRunner }): Promise<Response> {
+  const verb = familyVerbs[family.action];
+  const names = new Map<string, string>();
+  const completed = new Set<string>();
+  const notices: string[] = [];
+  const name = (id: string) => names.get(id) ?? id;
+  const done = () => `${verb} ${[...completed].map(name).join(", ")}`;
+  const nothing = `Nothing was ${verb.toLowerCase()}.`;
+  const withNotices = (message: string) => [message, ...notices].join("\n");
+  const checkedRows = async () => {
+    const rows = await linkedRows(run).catch(() => unavailable());
+    const progress = completed.size ? `${done()}.` : nothing;
+    if (rows instanceof Response) {
+      if (!completed.size && !notices.length) return rows;
+      return boardRefusal(withNotices(`${progress} The board could not be checked again.`));
+    }
+    for (const row of rows) names.set(row.id, row.name);
+    const changed = changedFamilyTasks({ family, rows, completed });
+    if (!changed.length) return rows;
+    const message = `${progress} ${changed.map(name).join(", ")} changed since you were asked. Check the children of ${name(family.id)} and their archive status.`;
+    return jsonResponse({ error: { code: "board_task_moved", message: withNotices(message) } }, 409);
+  };
+  const refusal = ({ target, answer }: { target: string; answer: BoardRun | null }) => {
+    if (answer === null && !completed.size && !notices.length) return unavailable();
+    const reason = `${target}: ${boardWords(answer)}`;
+    return boardRefusal(withNotices(completed.size ? `${done()} before the board refused ${reason}` : `The board refused ${reason}. ${nothing}`));
+  };
+
+  for (const args of boardFamilyCommands(family)) {
+    const [action, id] = args;
+    const rows = await checkedRows();
+    if (rows instanceof Response) return rows;
+    const row = rows.find((row) => row.id === id);
+    if (action === "archive" && row && needsStopForArchive(row)) {
+      const answer = await run(["stop", id]).catch(() => null);
+      if (answer?.code !== 0) return refusal({ target: `to stop ${name(id)}`, answer });
+      notices.push(boardOutput(answer) || `Stopped ${name(id)}.`);
+      // Another board client can edit the task while the stop runs.
+      const fresh = await checkedRows();
+      if (fresh instanceof Response) return fresh;
+    }
+    const answer = await run(args).catch(() => null);
+    if (answer?.code !== 0) return refusal({ target: name(id), answer });
+    completed.add(id);
+    const words = boardOutput(answer);
+    if (action === "clear" && words && words !== `${id}: removed`) notices.push(words);
+  }
+  const message = `${verb} ${name(family.id)} and its ${family.children.length} child tasks: ${family.children.map(name).join(", ")}`;
+  return jsonResponse({ message: withNotices(message) } satisfies BoardActionResult);
+}
+
+function needsStopForArchive(row: LinkedRow): boolean {
+  // Leave active merges to the board's own archive guard.
+  return boardArchiveStopsAgent(row) && !row.autoMerge && !row.mergeIntent;
+}
+
+function changedFamilyTasks({ family, rows, completed }: { family: BoardFamilyRequest; rows: LinkedRow[]; completed: ReadonlySet<string> }): string[] {
   const { action, id, children } = family;
   const eligible = (row: LinkedRow) => action === "clear" || row.archived === (action === "restore");
-  const current = new Set(rows.filter((row) => row.parent === id && eligible(row)).map((row) => row.id));
-  const changed = children.filter((child) => !current.has(child));
-  if (!rows.some((row) => row.id === id && eligible(row))) changed.unshift(id);
+  const current = new Set(rows.filter((row) => row.parent === id && eligible(row) && !completed.has(row.id)).map((row) => row.id));
+  const changed = children.filter((child) => !completed.has(child) && !current.has(child));
+  if (!rows.some((row) => row.id === id && (completed.has(id) || eligible(row)))) changed.unshift(id);
   // Undo restores only the tasks this archive moved, leaving earlier archives in place.
   if (action !== "restore") {
     for (const child of current) if (!children.includes(child)) changed.push(child);

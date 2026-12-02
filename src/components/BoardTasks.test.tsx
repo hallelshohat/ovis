@@ -141,11 +141,23 @@ it("archives only live children and offers Undo for the same tasks", async () =>
   expect(words).toContain("MAIN-261");
   expect(words).toContain("MAIN-262");
   expect(words).not.toContain("MAIN-263");
+  expect(words).toContain("MAIN-261 is working; its agent will stop");
   expect(words).toContain("Archive parent and its 2 children");
   await click(button(dialog(root), "Archive 3 tasks"));
   const scope = { id: "main/256", children: ["main/261", "main/262"] };
   expect(requests).toEqual([{ action: "archive", ...scope }, { action: "restore", ...scope }]);
   expect(root.findAllByProps({ role: "alertdialog" })).toHaveLength(0);
+});
+
+it("archives only the parent when selected and does not promise to stop an active merge", async () => {
+  const requests: (BoardActionRequest | undefined)[] = [];
+  const merging = task(261, { parent: "main/256", state: "working", stage: "merging" });
+  const root = await open([family[0]!, merging], undefined, (request, undo) => requests.push(request, undo));
+  await click(button(root.findByProps({ "data-task": "main/256" }), "Archive task…"));
+  expect(shown(dialog(root))).not.toContain("its agent will stop");
+  await act(async () => dialog(root).findAllByType("input")[1]!.props.onChange());
+  await click(button(dialog(root), "Archive"));
+  expect(requests).toEqual([{ action: "archive", id: "main/256" }, { action: "restore", id: "main/256" }]);
 });
 
 it("keeps one-click archive and plain remove for a task without children", async () => {
