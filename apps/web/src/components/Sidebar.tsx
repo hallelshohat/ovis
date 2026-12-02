@@ -48,7 +48,7 @@ import { shownTabLabels, subscribeTabLabels } from "../lib/tabLabels.ts";
 import { customTabLabel, hasAgentConversationTitle, learnedAgentTitle } from "../lib/tabName.ts";
 import { PANE_DRAG_TYPE, paneDragData } from "../lib/split.ts";
 import { paneDrag } from "../lib/paneDrag.ts";
-import { publishWorkspaceRows, workspaceRows } from "../lib/adjacentTarget.ts";
+import { publishWorkspaceRows } from "../lib/adjacentTarget.ts";
 import { currentSidebarPins, pinnedGroupIds, pinnedWorkspaceIds, pruneWorkspacePins, reorderWorkspacePins, setSidebarPins, splitPinnedGroups, subscribeSidebarPins, toggleSidebarPin, workspacePinKey, type WorkspaceGroup } from "../lib/sidebarPins.ts";
 import { worktreeCollapsedKey, storedWorktreeCollapsed, agentsFoldKey, storedAgentsFolded, backgroundFoldKey, storedBackgroundFolded, displayPaneTitle, RestoreErrorBadge, StatusBadge, BackgroundBadge, PlanBadge, ContextBadge, compactWorktreeName, sameName, compactBranch, onRowContextMenu } from "./SidebarParts.tsx";
 import { paneAfterClose } from "../lib/paneAfterClose.ts";
@@ -208,6 +208,7 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
   const workspaceRoot = useRef<HTMLDivElement>(null);
   const revealOpenedWorkspace = useRef<string | null>(null);
   const [collapsedWorktrees, setCollapsedWorktrees] = useState<Set<string>>(() => storedWorktreeCollapsed(machineId, snapshot?.workspaces.flatMap((workspace) => workspace.worktree ? [workspace.worktree.repo_key] : []) ?? []));
+  const [foldedStacks, setFoldedStacks] = useState<Set<string>>(() => new Set());
   const viewedWorkspaceId = selectedPaneId ? snapshot?.panes.find((pane) => pane.pane_id === selectedPaneId)?.workspace_id : undefined;
   useEffect(() => {
     if (selectedPaneId && viewedWorkspaceId) rememberViewedPane("workspace", machineId, viewedWorkspaceId, selectedPaneId);
@@ -302,14 +303,59 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
   const parts = (groups: WorkspaceGroup<WorkspaceInfo>[]): Parts => {
     if (!backgroundApart) return { people: groups, background: [], shown: [] };
     const { people, background } = splitBackgroundGroups(groups, worktreeIds);
-    const drawn = background.filter(drawnGroup);
+    const drawn = background.filter(({ workspace }) => hasWorkspacePanes(workspace));
     return { people, background: drawn, shown: backgroundFolded ? drawn.filter(inSight) : drawn };
   };
   const visibleBackground = () => backgroundApart && backgroundFolded ? parts(visibleGroups.rest).shown.map((group) => group.workspace.workspace_id).join("\n") : "";
   useSyncExternalStore(store.subscribe, visibleBackground, visibleBackground);
   const visibleParts = parts(visibleGroups.rest);
   const movableParts = parts(shownGroups.rest);
-  const drawnRows = workspaceRows([...visibleGroups.pinned, ...visibleParts.people, ...visibleParts.shown], (group) => worktreesFolded(group.workspace.worktree?.repo_key ?? "", group.children), viewedWorkspaceId ?? null).join("\n");
+  const board = useBoard({ includeArchived: true });
+  const { refresh: refreshBoard } = board;
+  const menuWorkspaceId = menu?.workspace.workspace_id;
+  const linkedCheckouts = JSON.stringify(snapshot?.workspaces.flatMap(({ worktree }) => worktree?.is_linked_worktree ? [worktree.checkout_path] : []).sort() ?? []);
+  useEffect(() => {
+    if (watching) return;
+    void refreshBoard();
+    const timer = setInterval(() => void refreshBoard(), BOARD_REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [watching, refreshBoard, linkedCheckouts]);
+  useEffect(() => { if (menuWorkspaceId !== undefined && !watching) void refreshBoard(); }, [menuWorkspaceId, watching, refreshBoard]);
+
+  const stackKey = (task: BoardTask) => `stack:${machineId}\n${task.id}`;
+  const isStackFolded = (stack: NonNullable<StackedRow<WorkspaceInfo>["stack"]>): boolean => {
+    const key = stackKey(stack.task);
+    const folded = foldedStacks.has(key);
+    if (filtered === null) return folded;
+    return filterFolds.get(key) ?? (folded && !stack.children.some(({ workspace }) => workspace && filtered.revealedWorkspaces.has(workspace.workspace_id)));
+  };
+  const toggleStack = (stack: NonNullable<StackedRow<WorkspaceInfo>["stack"]>): void => {
+    const key = stackKey(stack.task);
+    if (filtered !== null) {
+      const folded = isStackFolded(stack);
+      setFilterFolds((current) => new Map(current).set(key, !folded));
+      return;
+    }
+    setFoldedStacks((current) => {
+      const next = new Set(current);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
+  };
+  const stackId = (workspace: WorkspaceInfo) => `${rosterId}-stack-${encodeURIComponent(workspace.workspace_id)}`;
+  const groups = [...visibleGroups.pinned, ...visibleParts.people, ...visibleParts.shown];
+  const stackRows = new Map(groups.map((group) => {
+    const folded = worktreesFolded(group.workspace.worktree?.repo_key ?? "", group.children);
+    const shown = group.children.filter((child) => (!folded || child.workspace_id === viewedWorkspaceId) && hasWorkspacePanes(child));
+    return [group, stackWorkspaces(shown, watching ? [] : board.tasks ?? [], snapshot?.workspaces)] as const;
+  }));
+  const drawnRows = groups.flatMap((group) => [
+    group.workspace.workspace_id,
+    ...(stackRows.get(group) ?? []).flatMap(({ workspace, stack }) => {
+      const members = stack && !isStackFolded(stack) ? stack.children : [];
+      return [workspace.workspace_id, ...members.flatMap((child) => child.workspace?.workspace_id ?? [])];
+    }),
+  ]).join("\n");
   useEffect(() => publishWorkspaceRows(machineId, drawnRows === "" ? [] : drawnRows.split("\n")), [machineId, drawnRows]);
   const fixedIds = useMemo(() => new Set([...pinnedGroupIds(worktreeGroups, pinnedIds, (workspace) => workspace.workspace_id)].filter((id) => !pinnedIds.includes(id))), [worktreeGroups, pinnedIds]);
   const stillIds = new Set(backgroundFolded ? movableParts.background.flatMap((group) => [group.workspace, ...group.children].map((member) => member.workspace_id)) : []);
@@ -446,15 +492,6 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
     if (snapshot === null || !moveOffered || snapshot.panes.filter((candidate) => candidate.tab_id === pane.tab_id).length !== 1) return [];
     return moveDestinations(snapshot.workspaces, pane, pane.workspace_id);
   };
-
-  // the herdr-projects board's tasks (components/BoardTasks.tsx), read again each time a row menu opens
-  // and after each action: a row on a task's own checkout gets the board's actions. A PC without the
-  // board answers 404, and its menus stay as they were
-  const board = useBoard();
-  const { refresh: refreshBoard } = board;
-  const menuWorkspaceId = menu?.workspace.workspace_id;
-  useEffect(() => { if (menuWorkspaceId !== undefined && !watching) void refreshBoard(); }, [menuWorkspaceId, watching, refreshBoard]);
-
 
   // A close takes the workspace with it, so it asks first, as herdr's ui.confirm_close does.
   // Non-escalating closes tombstone immediately, switch selection to the fallback pane, dismiss
@@ -803,7 +840,13 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
     </li>;
   }}</RosterPane>;
 
-  const renderWorkspaceRow = (workspace: WorkspaceInfo, children: WorkspaceInfo[] = [], nested = false, drop?: "before" | "after") => {
+  const waitsText = (task: BoardTask) => !task.merged && task.waitsFor.length > 0
+    ? t("waits for {names}", { names: task.waitsFor.join(", ") }) : null;
+  const stackProgressText = ({ merged, n, next }: StackProgress) => next
+    ? t("{merged} of {n} merged, next: {name}", { merged, n, name: next.name }) : t("{merged} of {n} merged", { merged, n });
+
+  const renderWorkspaceRow = (workspace: WorkspaceInfo, children: WorkspaceInfo[] = [], nested = false, drop?: "before" | "after",
+    stack: StackedRow<WorkspaceInfo>["stack"] = null, layer: StackChild<WorkspaceInfo> | null = null) => {
     const panes = panesByWorkspace.get(workspace.workspace_id) ?? EMPTY_PANES;
     if (panes.length === 0) return null;
     const initialPane = currentPane(workspace, panes);
@@ -888,7 +931,15 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
         onContextMenu={(event) => onRowContextMenu(event, toggleMenu)}>
         {/* a workspace leads with its own face, the project's icon or else a folder; when linked
             worktrees sit under it, that face is also the fold, and turns to an open or closed folder under a pointer */}
-        {nested ? null : children.length > 0 && repoKey !== undefined ? <button
+        {stack && stack.children.length > 0 && <button
+          type="button"
+          className="sidebar-row-action task-stack-toggle"
+          aria-label={t("Child tasks for {name}", { name: stack.task.name })}
+          aria-expanded={!stackFolded}
+          aria-controls={stackId(workspace)}
+          onClick={() => toggleStack(stack)}
+        >{stackFolded ? <ChevronRight aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}</button>}
+        {!nested && (repoFold ? <button
           type="button"
           className="sidebar-row-action workspace-toggle group/wt relative flex-[0_0_var(--side-box)] w-[var(--side-box)] self-stretch h-auto rounded-md text-text hover:text-text-strong [&_.sidebar-mark]:basis-auto [&_.sidebar-mark]:w-auto [&_svg]:w-[var(--icon-size)] [&_svg]:h-[var(--icon-size)] group-hover/wh:[&_.sidebar-mark]:invisible focus-visible:[&_.sidebar-mark]:invisible [@media(hover:none)]:[&_.sidebar-mark]:invisible [@media(pointer:coarse)]:z-[1] [@media(pointer:coarse)]:basis-[var(--touch-target)] [@media(pointer:coarse)]:w-[var(--touch-target)] [@media(pointer:coarse)]:ms-[calc(var(--side-box)-var(--touch-target))] [@media(pointer:coarse)]:me-0 [@media(pointer:coarse)]:ps-[calc(var(--touch-target)-var(--side-box))]"
           aria-label={collapsed ? t("Expand worktrees of {name}", { name: workspace.label }) : t("Collapse worktrees of {name}", { name: workspace.label })}
@@ -1046,10 +1097,32 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
     </li>;
   };
 
-  const renderGroup = ({ workspace, children }: WorkspaceGroup<WorkspaceInfo>) => {
-    const folded = worktreesFolded(workspace.worktree?.repo_key ?? "", children);
-    const shownChildren = children.filter((child) => !folded || child.workspace_id === viewedWorkspaceId);
-    const childrenHidden = shownChildren.length === 0;
+  const renderQueuedChild = ({ task, layer }: StackChild<WorkspaceInfo>) => {
+    const waits = waitsText(task);
+    const settledStatus = task.merged ? "done" : "idle";
+    const label = task.merged ? t("Merged") : waits ?? task.state;
+    return <li key={task.id} className="workspace task-stack-queued" data-task={task.id}>
+      <div className="workspace-header">
+        <span className="workspace-copy">
+          <span className="workspace-line">
+            <span className="workspace-stack-layer">{layer}</span>
+            <span className="workspace-stack-task">{task.name}</span>
+            {task.merged && <span className="workspace-stack-task" aria-hidden="true">{label}</span>}
+          </span>
+          <span className="workspace-name" title={task.title}>{task.title}</span>
+        </span>
+        <span className="sidebar-pane-meta">
+          <StatusBadge compact status={waits ? "waiting" : settledStatus} label={label} />
+        </span>
+      </div>
+      {waits && <p className="workspace-stack-note">{waits}</p>}
+    </li>;
+  };
+
+  const renderGroup = (group: WorkspaceGroup<WorkspaceInfo>) => {
+    const { workspace, children } = group;
+    const rows = stackRows.get(group) ?? [];
+    const childrenHidden = rows.length === 0;
     const afterChildren = dropMark?.id === workspace.workspace_id && dropMark.children;
     return <Fragment key={workspace.workspace_id}>
       {renderWorkspaceRow(workspace, children, false, dropMark?.id === workspace.workspace_id && (!dropMark.children || childrenHidden) ? dropMark.side : undefined)}
