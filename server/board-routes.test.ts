@@ -382,6 +382,20 @@ describe("board family actions", () => {
     expect(fake.calls).toEqual(checkedCalls([["archive", "main/261"]]));
   });
 
+  it("leaves an approved merge intent on a reviewing child intact", async () => {
+    const intent = { head: "approved-head", auto: false };
+    const task = { ...rows[1]!, state: "working", stage: "reviewing", mergeIntent: intent };
+    const fake = familyBoard({
+      tasks: rows.map((row) => row.id === task.id ? task : row),
+      reply: ([action]) => action === "archive" ? { code: 1, stdout: "", stderr: "An automatic merge must finish first" } : undefined,
+    });
+    const response = await send({ action: "archive", id, children }, fake.run);
+    expect(response?.status).toBe(422);
+    expect(await response?.json()).toMatchObject({ error: { message: expect.stringContaining("An automatic merge must finish first") } });
+    expect(fake.calls).toEqual(checkedCalls([["archive", task.id]]));
+    expect(fake.current.find((row) => row["id"] === task.id)).toEqual(task);
+  });
+
   it("rechecks the child after stopping it, before archiving it", async () => {
     const fake = familyBoard({ tasks: rows.map((row) => row.n === 261 ? { ...row, state: "working" } : row) });
     const moved = fake.current.find((row) => row["id"] === "main/261")!;

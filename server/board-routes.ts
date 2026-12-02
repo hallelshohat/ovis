@@ -70,7 +70,8 @@ const visibleRow = z.object({
   afterNames: z.record(z.string(), z.string()).nullish().catch(null),
   mergedAt: z.number().nullish().catch(null),
   id: z.string(), title: z.string(), archivedAt: z.unknown().optional(),
-  autoMerge: z.boolean().catch(false), mergeIntent: z.boolean().catch(false),
+  // The board tests presence with JSON truthiness. An approved merge intent is an object.
+  autoMerge: z.coerce.boolean().default(false), mergeIntent: z.coerce.boolean().default(false),
   state: z.string().nullish().catch(null), stage: z.string().nullish().catch(null),
   kind: z.unknown().optional(), worktree: z.unknown().optional(), pr: z.unknown().optional(), reviewedHead: z.unknown().optional(),
 });
