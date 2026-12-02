@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { boardApproveKind, boardCommand, boardTaskOf, groupBoardTasks, isBoardTaskId, NOT_A_MERGE, parentRef, splitLayers, type BoardTask } from "./board-tasks.ts";
+import { boardApproveKind, boardCommand, boardTaskOf, groupBoardTasks, isBoardTaskId, NOT_A_MERGE, parentRef, splitLayers, stackProgress, stackWorkspaces, type BoardTask } from "./board-tasks.ts";
 
 /** the request inside `remote do <base64>` */
 const sent = (args: string[] | null) => { expect(args?.slice(0, 2)).toEqual(["remote", "do"]); return JSON.parse(atob(args![2]!)) as unknown; };
@@ -109,5 +109,56 @@ describe("splitLayers", () => {
     for (const invalid of [{ ...layer, title: " " }, { ...layer, title: "a".repeat(61) }, { ...layer, scope: " " }, { ...layer, scope: "s".repeat(4001) }]) {
       expect(validate([layer, invalid])).toBeNull();
     }
+  });
+});
+
+describe("stackWorkspaces", () => {
+  const parent: BoardTask = {
+    id: "main/256", name: "MAIN-256", title: "Assess harm of skipped IPv6 and prefix-list SG rules",
+    parent: null, worktree: "/w/256", waitsFor: [], merged: false, archived: false,
+    messages: [], state: "working", stage: "build", kind: "", pr: null, reviewedHead: null,
+  };
+  const first = { ...parent, id: "main/261", name: "MAIN-261", parent: parent.id, title: "RD-16759 1/3", worktree: "/w/261" };
+  const second = { ...first, id: "main/262", name: "MAIN-262", title: "RD-16759 2/3", worktree: null, waitsFor: [first.name] };
+  const third = { ...second, id: "main/263", name: "MAIN-263", title: "RD-16759 3/3", waitsFor: [second.name] };
+  const unrelated = { ...parent, id: "main/300", name: "MAIN-300", worktree: "/w/300" };
+  const workspace = (n: number) => ({ workspace_id: `ws${n}`, worktree: { checkout_path: `/w/${n}`, is_linked_worktree: true } });
+  const siblings = [workspace(300), workspace(261), workspace(256)];
+  const tasks = [unrelated, third, parent, first, second];
+
+  it("nests child spaces and queued children under the parent", () => {
+    const rows = stackWorkspaces(siblings, tasks);
+    expect(rows.map(({ workspace }) => workspace.workspace_id)).toEqual(["ws300", "ws256"]);
+    const stack = rows[1]?.stack;
+    expect(stack?.children.map((child) => [child.task.name, child.layer, child.workspace?.workspace_id ?? null])).toEqual([
+      ["MAIN-261", "1/3", "ws261"], ["MAIN-262", "2/3", null], ["MAIN-263", "3/3", null],
+    ]);
+    expect(stack?.progress).toEqual({ merged: 0, n: 3, next: first });
+  });
+
+  it("counts archived merged children", () => {
+    const merged = { ...first, archived: true, merged: true, worktree: null };
+    const stack = stackWorkspaces([workspace(256)], [parent, merged, second, third])[0]?.stack;
+    expect(stack?.progress).toEqual({ merged: 1, n: 3, next: second });
+    expect(stack?.children[0]).toEqual({ task: merged, layer: "1/3", workspace: null });
+  });
+
+  it("keeps a child at the top level when its parent has no space here", () => {
+    const child = workspace(261);
+    expect(stackWorkspaces([child], tasks)).toEqual([{ workspace: child, stack: null }]);
+    expect(stackWorkspaces([child, workspace(256)], [first, { ...parent, archived: true }]).map((row) => row.stack)).toEqual([null, null]);
+  });
+
+  it("keeps an ambiguous checkout at the top level", () => {
+    const rows = stackWorkspaces(siblings, [...tasks, { ...first, id: "main/264", parent: null }]);
+    expect(rows.find(({ workspace }) => workspace.workspace_id === "ws261")?.stack).toBeNull();
+  });
+
+  it("keeps siblings unchanged without tasks", () => {
+    expect(stackWorkspaces(siblings, [])).toEqual(siblings.map((workspace) => ({ workspace, stack: null })));
+  });
+
+  it("has no next child when all have merged", () => {
+    expect(stackProgress([first, second, third].map((task) => ({ ...task, merged: true })))).toEqual({ merged: 3, n: 3, next: null });
   });
 });
