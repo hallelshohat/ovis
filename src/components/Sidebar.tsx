@@ -1,5 +1,5 @@
 import { tally, usageCounters } from "../lib/usageCounters.ts";
-import { Fragment, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type AnimationEvent, type DragEvent, type KeyboardEvent, type MouseEvent } from "react";
+import { Fragment, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type AnimationEvent, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { Bot, ChevronDown, ChevronRight, Ellipsis, Folder, FolderOpen, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, History, Layers, ListChecks, Pencil, Pin, PinOff, Plus, Terminal, Trash2, TriangleAlert, X } from "lucide-react";
 import { PaneLeadBadge } from "./PullRequestBadge.tsx";
 import { StatusTip } from "./StatusTip.tsx";
@@ -20,7 +20,7 @@ import type { AppActions } from "../lib/actions.ts";
 import { indicatorGlyph, knownStatus, STATUS_WORD } from "../lib/status.ts";
 import { AgentMark } from "./AgentMark.tsx";
 import { WorkspaceFavicon } from "./WorkspaceFavicon.tsx";
-import { ConfirmDialog } from "./ConfirmDialog.tsx";
+import { ConfirmDialog, type ConfirmChoice } from "./ConfirmDialog.tsx";
 import { agentTabMenuItems, agentTabMoveItems } from "./agentTabMenu.ts";
 import { BoardNoteView, boardTaskItems, useBoard } from "./BoardTasks.tsx";
 import { RowMenu, type RowMenuItem } from "./RowMenu.tsx";
@@ -339,7 +339,8 @@ function closeScope(shown: SessionSnapshot | null, workspaceId: string, group: b
 }
 
 interface ConfirmState { title: string; body: string; action?: string; run: () => Promise<void>;
-  closes?: CloseScope; escalation?: { label: string; code: string; run: () => Promise<void> } }
+  closes?: CloseScope; escalation?: { label: string; code: string; run: () => Promise<void> };
+  choices?: ConfirmChoice[]; details?: ReactNode }
 
 export interface SidebarProps {
   snapshot: SessionSnapshot | null;
@@ -739,7 +740,7 @@ export function Sidebar({ snapshot, online, selectedPaneId, actions, watching = 
     const folded = repoFold && worktreesFolded(repoKey, rowWorktrees);
     // the board's actions on a task's space; every task, the done ones at once too, in the PC's Board tasks
     const task = board.tasks && !watching ? boardTaskOf(workspace, board.tasks.filter((task) => !task.archived)) : null;
-    const boardItems = task ? boardTaskItems(task, board, setConfirm, t, leave) : [];
+    const boardItems = task ? boardTaskItems({ task, board, ask: setConfirm, t, leave }) : [];
     const ownAgents = agentTree ? agentRows.filter((entry) => entry.pane.workspace_id === workspace.workspace_id && (filtered === null || filtered.panes.has(entry.pane.pane_id))) : [];
     const agentsAway = ownAgents.length > 0 && agentsFolded(workspace.workspace_id, ownAgents);
     const pinned = pinnedIds.includes(workspace.workspace_id);
@@ -1168,7 +1169,8 @@ export function Sidebar({ snapshot, online, selectedPaneId, actions, watching = 
     const waits = waitsText(task);
     const settledStatus = task.merged ? "done" : "idle";
     const label = task.merged ? t("Merged") : waits ?? task.state;
-    return <li key={task.id} className="workspace task-stack-queued" data-task={task.id}>
+    const pending = board.pending(task.id);
+    return <li key={task.id} className={`workspace task-stack-queued${pending ? " is-board-pending" : ""}`} data-task={task.id} aria-busy={pending ? true : undefined}>
       <div className="workspace-header">
         <span className="workspace-copy">
           <span className="workspace-line">
@@ -1183,6 +1185,7 @@ export function Sidebar({ snapshot, online, selectedPaneId, actions, watching = 
         </span>
       </div>
       {waits && <p className="workspace-stack-note">{waits}</p>}
+      {pending && <p className="workspace-board-pending" role="status">{pending.word}</p>}
     </li>;
   };
 
@@ -1248,7 +1251,9 @@ export function Sidebar({ snapshot, online, selectedPaneId, actions, watching = 
         items={agentMenuMoves(agentMenu)} />}
       {agentMenu && !agentMenu.workspaces && <RowMenu key="agent" anchor={agentMenu.anchor} point={agentMenu.point} restoreFocusTo={agentMenu.previousFocus} title={agentMenu.title} subtitle={agentMenu.place ?? undefined} items={agentMenuItems(agentMenu)} onClose={closeAgentMenu}
         header={<span className="row-menu-target"><span className="row-menu-target-name" title={agentMenu.title}>{agentMenu.title}</span>{agentMenu.place && <span className="row-menu-target-place" title={agentMenu.place}>{agentMenu.place}</span>}</span>} />}
-      {confirm && <ConfirmDialog title={confirm.title} body={confirm.body} confirmLabel={confirm.action ?? t("Close")} onConfirm={confirm.run} escalation={confirm.escalation} onClose={() => setConfirm(null)} />}
+      {confirm && <ConfirmDialog title={confirm.title} body={confirm.body} confirmLabel={confirm.action ?? t("Close")} onConfirm={confirm.run}
+        choices={confirm.choices} escalation={confirm.escalation} onClose={() => setConfirm(null)}
+      >{confirm.details}</ConfirmDialog>}
       {worktreeDialog && <WorktreeDialog mode={worktreeDialog.mode} workspace={worktreeDialog.workspace} workspaces={snapshot?.workspaces ?? []} onClose={() => setWorktreeDialog(null)} onOpenPane={(paneId) => { setWorktreeDialog(null); actions.selectPane(paneId); }} onOpened={(opened) => {
         rememberOpened(opened);
         revealOpenedWorkspace.current = opened.workspace_id;
