@@ -17,7 +17,7 @@ import type { AppActions } from "../lib/actions.ts";
 import { rollupStatus } from "../lib/status.ts";
 import { AgentMark } from "./AgentMark.tsx";
 import { WorkspaceFavicon } from "./WorkspaceFavicon.tsx";
-import { ConfirmDialog } from "./ConfirmDialog.tsx";
+import { ConfirmDialog, type ConfirmChoice } from "./ConfirmDialog.tsx";
 import { agentTabMenuItems, agentTabMoveItems } from "./agentTabMenu.ts";
 import { BoardNoteView, boardTaskItems, useBoard } from "./BoardTasks.tsx";
 import { RowMenu, type RowMenuItem } from "./RowMenu.tsx";
@@ -1068,7 +1068,8 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
     const waits = waitsText(task);
     const settledStatus = task.merged ? "done" : "idle";
     const label = task.merged ? t("Merged") : waits ?? task.state;
-    return <li key={task.id} className="workspace task-stack-queued" data-task={task.id}>
+    const pending = board.pending(task.id);
+    return <li key={task.id} className={`workspace task-stack-queued${pending ? " is-board-pending" : ""}`} data-task={task.id} aria-busy={pending ? true : undefined}>
       <div className="workspace-header">
         <span className="workspace-copy">
           <span className="workspace-line">
@@ -1083,6 +1084,7 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
         </span>
       </div>
       {waits && <p className="workspace-stack-note">{waits}</p>}
+      {pending && <p className="workspace-board-pending" role="status">{pending.word}</p>}
     </li>;
   };
 
@@ -1144,7 +1146,9 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
         items={agentMenuMoves(agentMenu)} />}
       {agentMenu && !agentMenu.workspaces && <RowMenu key="agent" anchor={agentMenu.anchor} point={agentMenu.point} restoreFocusTo={agentMenu.previousFocus} title={agentMenu.title} subtitle={agentMenu.place ?? undefined} items={agentMenuItems(agentMenu)} onClose={closeAgentMenu}
         header={<span className="row-menu-target"><span className="row-menu-target-name" title={agentMenu.title}>{agentMenu.title}</span>{agentMenu.place && <span className="row-menu-target-place" title={agentMenu.place}>{agentMenu.place}</span>}</span>} />}
-      {confirm && <ConfirmDialog title={confirm.title} body={confirm.body} confirmLabel={confirm.action ?? t("Close")} onConfirm={confirm.run} escalation={confirm.escalation} onClose={() => setConfirm(null)} />}
+      {confirm && <ConfirmDialog title={confirm.title} body={confirm.body} confirmLabel={confirm.action ?? t("Close")} onConfirm={confirm.run}
+        choices={confirm.choices} escalation={confirm.escalation} onClose={() => setConfirm(null)}
+      >{confirm.details}</ConfirmDialog>}
       {worktreeDialog && <WorktreeDialog mode={worktreeDialog.mode} workspace={worktreeDialog.workspace} workspaces={snapshot?.workspaces ?? []} onClose={() => setWorktreeDialog(null)} onOpenPane={(paneId) => { setWorktreeDialog(null); actions.selectPane(paneId); }} onOpened={(opened) => {
         const repoKey = worktreeDialog.workspace.worktree?.repo_key;
         rememberOpened(opened, repoKey);

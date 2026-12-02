@@ -18,6 +18,8 @@ import {
   UiDialogTitle,
 } from "./ui/Dialog.tsx";
 
+export interface ConfirmChoice { label: string; action: string; run: () => Promise<void>; details?: ReactNode }
+
 interface Props {
   title: string;
   body: string;
@@ -29,7 +31,7 @@ interface Props {
   children?: ReactNode;
 }
 
-export function ConfirmDialog({ title, body, confirmLabel, onConfirm, escalation, onClose, children }: Props) {
+export function ConfirmDialog({ title, body, confirmLabel, onConfirm, choices, escalation, onClose, children }: Props) {
   const t = useT();
   const surface = useRef<HTMLDivElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
@@ -37,6 +39,8 @@ export function ConfirmDialog({ title, body, confirmLabel, onConfirm, escalation
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [escalated, setEscalated] = useState(false);
+  const [choiceIndex, setChoiceIndex] = useState(0);
+  const choice = choices?.[choiceIndex];
 
   // both buttons disable while the deed runs, which would drop the focus into the page: the
   // dialog itself holds it, and Tab stays put until the dialog goes
