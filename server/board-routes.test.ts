@@ -154,6 +154,73 @@ describe("board routes", () => {
 });
 
 
+describe("splitting a board task", () => {
+  const parent = { id: "main/256", key: "MAIN", n: 256, title: "Parent", description: "Keep this description." };
+  const layers = [
+    { title: "Data", scope: "Add the schema." },
+    { title: "API", scope: "Add the endpoint." },
+    { title: "UI", scope: "Add the dialog." },
+  ];
+  const ask = (id = parent.id) => post({ action: "split", id, layers });
+
+  function splitBoard({ rows = [parent], refuseSecond = false }: { rows?: Row[]; refuseSecond?: boolean } = {}) {
+    const fake = board(rows);
+    let added = 260;
+    const run = async (args: string[]) => {
+      if (args[0] !== "add") return fake.run(args);
+      fake.calls.push(args);
+      if (added === 261 && refuseSecond) return { code: 1, stdout: "", stderr: "Can't delegate API" };
+      return ok(`main/${++added}: added`);
+    };
+    return { run, calls: fake.calls };
+  }
+
+  it("delegates the layers in a chain, updates the description and tells the parent", async () => {
+    const { run, calls } = splitBoard();
+    const response = (await handleBoardRequest(ask("MAIN-256"), "/api/board/action", run))!;
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ message: "MAIN-256 split into main/261, main/262, main/263" });
+    expect(calls.map((args) => args[0])).toEqual(["remote", "add", "add", "add", "describe", "tell"]);
+    expect(calls[0]).toEqual(["remote", "list"]);
+    for (const [index, layer] of layers.entries()) {
+      const args = calls[index + 1]!;
+      const desc = args[5]!;
+      expect(args).toEqual(["add", layer.title, "--repo", "main", "--desc", desc, "--delegate", ...(index ? ["--after", `main/${260 + index}`] : [])]);
+      expect(desc).toStartWith(`Parent: MAIN-256\nLayer ${index + 1}/3 of a stack split from MAIN-256 ("Parent"); the layers merge in order: 1/3 Data; 2/3 API; 3/3 UI`);
+      expect(desc).toEndWith(`## This layer\n${layer.scope}`);
+    }
+    expect(calls[4]?.slice(0, 2)).toEqual(["describe", "main/256"]);
+    expect(calls[4]?.[2]).toMatch(/^Keep this description\.\n\n## Decisions by the human\n- \d{4}-\d{2}-\d{2}: split into stacked PRs: main\/261 1\/3 Data, main\/262 2\/3 API, main\/263 3\/3 UI$/);
+    expect(calls[5]?.slice(0, 2)).toEqual(["tell", "main/256"]);
+    expect(calls[5]?.[2]).toContain('main/261 (1/3 Data), main/262 (2/3 API), main/263 (3/3 UI). Do not implement them here.');
+  });
+
+  it("reports the layer already created when the second add is refused", async () => {
+    const { run, calls } = splitBoard({ refuseSecond: true });
+    const response = (await handleBoardRequest(ask(), "/api/board/action", run))!;
+    expect(response.status).toBe(422);
+    expect(await response.json()).toEqual({ error: { code: "board_refused", message: "Created main/261 before the board refused layer 2: Can't delegate API" } });
+    expect(calls.map((args) => args[0])).toEqual(["remote", "add", "add"]);
+  });
+
+  it("refuses missing or archived parents and parents that already have a child", async () => {
+    for (const rows of [[], [{ ...parent, archivedAt: 5 }], [parent, { id: "main/261", title: "Child", description: "Parent: MAIN-256", archivedAt: 5 }]]) {
+      const { run, calls } = splitBoard({ rows });
+      const response = (await handleBoardRequest(ask(), "/api/board/action", run))!;
+      expect(response.status).toBe(422);
+      expect(calls).toEqual([["remote", "list"]]);
+    }
+  });
+
+  it("rejects invalid input before running the board", async () => {
+    const { run, calls } = splitBoard();
+    const response = (await handleBoardRequest(post({ action: "split", id: parent.id, layers: layers.slice(0, 1) }), "/api/board/action", run))!;
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: { code: "invalid_board_action" } });
+    expect(calls).toEqual([]);
+  });
+});
+
 describe("Mission Control Coordinator", () => {
   it("uses the selected socket, never starts on GET and verifies the pane", async () => {
     const socket = "/fixture/herdr.sock";

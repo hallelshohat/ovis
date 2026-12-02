@@ -7,10 +7,10 @@
  */
 import { z } from "zod";
 import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { boardApproveExpectation, boardCommand, isBoardTaskId, parentRef, type BoardActionResult, type BoardMessage, type BoardTask } from "../shared/board-tasks.ts";
+import { boardApproveExpectation, boardCommand, boardTaskRepo, isBoardTaskId, parentRef, splitLayers, type BoardActionResult, type BoardMessage, type BoardTask, type SplitLayer } from "../shared/board-tasks.ts";
 import type { BoardCoordinator } from "../shared/mission-control.ts";
 import type { SessionSnapshot } from "../shared/protocol.ts";
 import { badRequest, jsonResponse, readJsonObject, setRequestRoute } from "./http.ts";
@@ -41,7 +41,9 @@ export const runBoard: BoardRunner = async (args, socket) => {
 
 const unavailable = () => jsonResponse({ error: { code: "board_unavailable", message: "the herdr-projects board is not installed on this PC" } }, 404);
 /** the board's refusal in its own words */
-const refused = (run: BoardRun) => jsonResponse({ error: { code: "board_refused", message: run.stderr || run.stdout || `herdr-projects exited with ${run.code}` } }, 422);
+const boardRefusal = (message: string) => jsonResponse({ error: { code: "board_refused", message } }, 422);
+const boardWords = (run: BoardRun | null) => run === null ? "herdr-projects is unavailable" : run.stderr || run.stdout || `herdr-projects exited with ${run.code}`;
+const refused = (run: BoardRun) => boardRefusal(boardWords(run));
 
 /**
  * Every task on the board, from the board's own machine answer (`remote list`, what its web Board and
@@ -61,6 +63,7 @@ const visibleRow = z.object({
   key: z.string().nullish().catch(null),
   n: z.union([z.number().int(), z.string()]).nullish().catch(null),
   description: z.string().nullish().catch(null),
+  plan: z.object({ file: z.string() }).nullish().catch(null),
   afterLeft: z.array(z.string()).nullish().catch(null),
   afterNames: z.record(z.string(), z.string()).nullish().catch(null),
   mergedAt: z.number().nullish().catch(null),
@@ -194,6 +197,75 @@ async function taskMessages({ to, senders, said }: { to: BoardTask; senders: Boa
   });
 }
 
+let splitting = false;
+
+async function splitTask({ id, layers, run }: { id: string; layers: SplitLayer[]; run: BoardRunner }): Promise<Response> {
+  if (splitting) return boardRefusal("The board is already splitting a task. Try again when it finishes.");
+  splitting = true;
+  try {
+    const rows = await linkedRows(run);
+    if (rows instanceof Response) return rows;
+    const parent = rows.find((row) => row.id === id || row.name.toUpperCase() === id.toUpperCase());
+    if (!parent || parent.archived || !parent.id.includes("/") || !isBoardTaskId(parent.id)) {
+      return boardRefusal(`${id} is missing or archived.`);
+    }
+    if (rows.some((row) => row.parent === parent.id)) return boardRefusal(`${parent.name} already has child tasks.`);
+    return await createStack({ parent, layers, run });
+  } finally {
+    splitting = false;
+  }
+}
+
+type LinkedRow = Exclude<Awaited<ReturnType<typeof linkedRows>>, Response>[number];
+
+async function createStack({ parent, layers, run }: { parent: LinkedRow; layers: SplitLayer[]; run: BoardRunner }): Promise<Response> {
+  const repo = boardTaskRepo(parent);
+  const bin = boardBinary() ?? "herdr-projects";
+  const plan = await splitPlan(parent);
+  const order = layers.map((layer, index) => `${index + 1}/${layers.length} ${layer.title}`);
+  const children: string[] = [];
+  const command = (args: string[]) => run(args).catch(() => null);
+  for (const [index, layer] of layers.entries()) {
+    const desc = [
+      `Parent: ${parent.name}`,
+      `Layer ${index + 1}/${layers.length} of a stack split from ${parent.name} ("${parent.title}"); the layers merge in order: ${order.join("; ")}`,
+      ...(plan ? [`Plan: ${plan} (written by ${parent.name}).`] : []),
+      "Ship only this layer, in its own PR. It starts once the layer before it is merged.",
+      `Talk through the parent: send your questions and your closing summary to ${parent.name} with`,
+      `${bin} tell ${parent.name} "From <your task id>: <text>"`,
+      `(as well as in your closing note). ${parent.name} answers you the same way.`,
+      "", "## This layer", layer.scope,
+    ].join("\n");
+    const previous = children.at(-1);
+    const answer = await command(["add", layer.title, "--repo", repo, "--desc", desc, "--delegate", ...(previous ? ["--after", previous] : [])]);
+    const child = answer?.code === 0 ? /^(\S+\/\d+): added\b/.exec(answer.stdout)?.[1] : undefined;
+    if (!child || !isBoardTaskId(child) || boardTaskRepo({ id: child }) !== repo) {
+      const created = children.length ? `Created ${children.join(", ")} before the board refused` : "The board refused";
+      return boardRefusal(`${created} layer ${index + 1}: ${boardWords(answer)}`);
+    }
+    children.push(child);
+  }
+
+  const original = parent.description ?? "";
+  const heading = "## Decisions by the human";
+  const description = original.split(/\r?\n/).includes(heading) ? `${original.trimEnd()}\n` : `${original}\n\n${heading}\n`;
+  const decision = `- ${new Date().toISOString().slice(0, 10)}: split into stacked PRs: ${children.map((id, index) => `${id} ${order[index]}`).join(", ")}`;
+  const message = `Decision by the human: this task is split into stacked PRs, one task each, started in order as each merges: ${children.map((id, index) => `${id} (${order[index]})`).join(", ")}. Do not implement them here. Their agents send questions and closing summaries to you starting with "From <child>:"; answer each with ${bin} tell <child> "From ${parent.name}: <text>".`;
+  for (const args of [["describe", parent.id, description + decision], ["tell", parent.id, message]]) {
+    const answer = await command(args);
+    if (answer?.code !== 0) return boardRefusal(`Created ${children.join(", ")}, but the board could not ${args[0]} ${parent.name}: ${boardWords(answer)}`);
+  }
+  return jsonResponse({ message: `${parent.name} split into ${children.join(", ")}` } satisfies BoardActionResult);
+}
+
+async function splitPlan(parent: LinkedRow): Promise<string | null> {
+  const file = parent.plan?.file;
+  if (!file || file === "." || file === ".." || /[/\\]/.test(file)) return null;
+  const path = join(boardHome(), "data", "tasks", parent.id, "artifacts", "plan", file);
+  const info = await stat(path).catch(() => null);
+  return info?.isFile() ? path : null;
+}
+
 /** The answer for a board route, or null when the path is not one. */
 export async function handleBoardRequest(request: Request, pathname: string, run: BoardRunner = runBoard, said: SaidReader = readSaid): Promise<Response | null> {
   if (pathname === "/api/board/tasks") {
@@ -208,6 +280,14 @@ export async function handleBoardRequest(request: Request, pathname: string, run
     if (request.method !== "POST") return badRequest("method_not_allowed", "use POST");
     const payload = await readJsonObject(request);
     if (payload instanceof Response) return payload;
+    if (payload["action"] === "split") {
+      const id = payload["id"];
+      const layers = splitLayers(payload);
+      if (typeof id !== "string" || layers === null) {
+        return badRequest("invalid_board_action", "split needs a task id and 2–10 layers with a title and scope");
+      }
+      return splitTask({ id, layers, run });
+    }
     const args = boardCommand(payload);
     if (args === null) return badRequest("invalid_board_action", "action must be archive, restore, clear or stop with a task id (OVS-5 or repo/5), approve with a task id and the stage and kind it was offered for, or archive-done with an optional repo");
     // approve does what the task's step asks when the board acts (a yes to a plan, a permission, or a

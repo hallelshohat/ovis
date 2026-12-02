@@ -4,6 +4,8 @@
  * the herdr workspace on the task's own checkout, which is how a sidebar row finds its task.
  */
 
+import { z } from "zod";
+
 export interface BoardMessage { from: string; to: string; at: number; text: string }
 
 /** One task from the board's machine list. */
@@ -44,7 +46,19 @@ export interface BoardApproveExpectation { stage: string; kind: string; seen: [s
 /** the `seen` of an approve that is not a merge: no pull request or commit is ever this */
 export const NOT_A_MERGE = "ovis:not-a-merge";
 
+const splitLayer = z.object({
+  title: z.string().trim().min(1).max(60),
+  scope: z.string().trim().min(1).max(4000),
+});
+export type SplitLayer = z.infer<typeof splitLayer>;
+const splitRequest = z.object({
+  action: z.literal("split"),
+  id: z.string().refine(isBoardTaskId),
+  layers: z.array(splitLayer).min(2).max(10),
+});
+
 export type BoardActionRequest =
+  | z.infer<typeof splitRequest>
   | { action: Exclude<BoardTaskAction, "approve">; id: string }
   /** refused unless the task still stands where the menu showed it, so a stale plan yes never merges */
   | { action: "approve"; id: string; expect: BoardApproveExpectation }
@@ -66,6 +80,11 @@ export function isBoardTaskId(id: string): boolean {
 }
 
 export const isBoardRepoName = (repo: string): boolean => REPO_NAME.test(repo);
+
+export function splitLayers(request: unknown): SplitLayer[] | null {
+  const parsed = splitRequest.safeParse(request);
+  return parsed.success ? parsed.data.layers : null;
+}
 
 const base64 = (text: string): string => btoa(String.fromCharCode(...new TextEncoder().encode(text)));
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { boardApproveKind, boardCommand, boardTaskOf, groupBoardTasks, isBoardTaskId, NOT_A_MERGE, parentRef, type BoardTask } from "./board-tasks.ts";
+import { boardApproveKind, boardCommand, boardTaskOf, groupBoardTasks, isBoardTaskId, NOT_A_MERGE, parentRef, splitLayers, type BoardTask } from "./board-tasks.ts";
 
 /** the request inside `remote do <base64>` */
 const sent = (args: string[] | null) => { expect(args?.slice(0, 2)).toEqual(["remote", "do"]); return JSON.parse(atob(args![2]!)) as unknown; };
@@ -96,5 +96,18 @@ describe("groupBoardTasks", () => {
       { task: orphan, children: [] },
       { task: grandchild, children: [] },
     ]);
+  });
+});
+
+describe("splitLayers", () => {
+  it("trims valid layers and rejects counts or content outside the limits", () => {
+    const layer = { title: "  API  ", scope: "\n Add a route.  " };
+    const validate = (layers: unknown) => splitLayers({ action: "split", id: "main/256", layers });
+    expect(validate([layer, layer])).toEqual(Array(2).fill({ title: "API", scope: "Add a route." }));
+    expect(validate([layer])).toBeNull();
+    expect(validate(Array(11).fill(layer))).toBeNull();
+    for (const invalid of [{ ...layer, title: " " }, { ...layer, title: "a".repeat(61) }, { ...layer, scope: " " }, { ...layer, scope: "s".repeat(4001) }]) {
+      expect(validate([layer, invalid])).toBeNull();
+    }
   });
 });
