@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { handleBoardCoordinator, handleBoardRequest, type BoardRun } from "./board-routes.ts";
 
+const getTasks = () => new Request("http://ovis.test/api/board/tasks");
 const post = (body: unknown) => new Request("http://ovis.test/api/board/action", { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json" } });
 const ok = (stdout: string): BoardRun => ({ code: 0, stdout, stderr: "" });
 type Row = Record<string, unknown>;
@@ -37,16 +38,49 @@ const approve = (id: string, stage: string, kind: string, seen: [string | null, 
 describe("board routes", () => {
   it("lists the board's tasks with their checkouts, what they ask and what a merge is checked against", async () => {
     const fake = board([
-      { id: "ovis/5", state: "done", stage: "approval", title: "A task", msg: "x", worktree: "/w/ovis-5", pr: "https://github.com/o/r/pull/5", reviewedHead: "abc" },
-      { id: "ovis/6", state: "blocked", stage: "asks", kind: "permission", title: "Asks" },
+      { id: "ovis/5", key: "OVS", n: 5, state: "done", stage: "approval", title: "A task", msg: "x", worktree: "/w/ovis-5", pr: "https://github.com/o/r/pull/5", reviewedHead: "abc" },
+      { id: "ovis/6", key: "OVS", n: 6, state: "blocked", stage: "asks", kind: "permission", title: "Asks" },
       { id: "ovis/7", state: "done", stage: "done", title: "Archived", archivedAt: 5 },
       { junk: true },
     ]);
     const response = (await handleBoardRequest(new Request("http://ovis.test/api/board/tasks"), "/api/board/tasks", fake.run))!;
     expect(fake.calls).toEqual([["remote", "list"]]);
     expect(await response.json()).toEqual({ tasks: [
-      { id: "ovis/5", state: "done", stage: "approval", kind: "", title: "A task", worktree: "/w/ovis-5", pr: "https://github.com/o/r/pull/5", reviewedHead: "abc" },
-      { id: "ovis/6", state: "blocked", stage: "asks", kind: "permission", title: "Asks", worktree: null, pr: null, reviewedHead: null },
+      { id: "ovis/5", name: "OVS-5", parent: null, merged: false, archived: false, waitsFor: [], messages: [], state: "done", stage: "approval", kind: "", title: "A task", worktree: "/w/ovis-5", pr: "https://github.com/o/r/pull/5", reviewedHead: "abc" },
+      { id: "ovis/6", name: "OVS-6", parent: null, merged: false, archived: false, waitsFor: [], messages: [], state: "blocked", stage: "asks", kind: "permission", title: "Asks", worktree: null, pr: null, reviewedHead: null },
+    ] });
+  });
+
+  it("keeps archived children and reads only messages between a parent and its children", async () => {
+    const fake = board([
+      { id: "main/256", key: "MAIN", n: 256, title: "Parent" },
+      { id: "main/261", key: "MAIN", n: 261, title: "First", description: "Parent: MAIN-256. Details", archivedAt: 5, mergedAt: 4 },
+      { id: "main/262", key: "MAIN", n: 262, title: "Second", description: "Parent: main/256", afterLeft: ["main/261"], afterNames: { "main/261": "MAIN-261" } },
+      { id: "main/263", key: "MAIN", n: 263, title: "Third", description: "Parent: main-256" },
+      { id: "main/290", key: "MAIN", n: 290, title: "Archived root", archivedAt: 6 },
+      { id: "main/291", key: "MAIN", n: 291, title: "Orphan", description: "Parent: MAIN-290" },
+    ]);
+    const head = "From main/256: ".padEnd(200, "x");
+    const records: Record<string, unknown[]> = {
+      "main/256": [
+        { at: 1, head: "From MAIN-261: Shipped", typed: true },
+        { at: 1, head: "From MAIN-999: Unrelated" },
+        { at: 3, head: "From MAIN-261: Shipped" },
+      ],
+      "main/262": [{ at: 2, head }],
+      "main/263": [{ at: 4, head: "From MAIN-262: Sibling" }],
+    };
+    const read = async (id: string) => (records[id] ?? []).map((entry) => JSON.stringify(entry)).join("\n");
+    const response = (await handleBoardRequest(getTasks(), "/api/board/tasks", fake.run, read))!;
+    expect(await response.json()).toEqual({ tasks: [
+      expect.objectContaining({ id: "main/256", name: "MAIN-256", messages: [
+        { from: "MAIN-256", to: "MAIN-262", at: 2, text: head.slice("From main/256: ".length) + "…" },
+        { from: "MAIN-261", to: "MAIN-256", at: 3, text: "Shipped" },
+      ] }),
+      expect.objectContaining({ id: "main/261", parent: "main/256", archived: true, merged: true, messages: [] }),
+      expect.objectContaining({ id: "main/262", parent: "main/256", waitsFor: ["MAIN-261"] }),
+      expect.objectContaining({ id: "main/263", parent: "main/256" }),
+      expect.objectContaining({ id: "main/291", parent: "main/290" }),
     ] });
   });
 

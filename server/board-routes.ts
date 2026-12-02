@@ -7,9 +7,10 @@
  */
 import { z } from "zod";
 import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { boardApproveExpectation, boardCommand, type BoardActionResult, type BoardTask } from "../shared/board-tasks.ts";
+import { boardApproveExpectation, boardCommand, isBoardTaskId, parentRef, type BoardActionResult, type BoardMessage, type BoardTask } from "../shared/board-tasks.ts";
 import type { BoardCoordinator } from "../shared/mission-control.ts";
 import type { SessionSnapshot } from "../shared/protocol.ts";
 import { badRequest, jsonResponse, readJsonObject, setRequestRoute } from "./http.ts";
@@ -57,6 +58,12 @@ export async function readBoardRows(run: BoardRunner = runBoard): Promise<unknow
 
 const boardListSchema = z.object({ tasks: z.array(z.unknown()).default([]) });
 const visibleRow = z.object({
+  key: z.string().nullish().catch(null),
+  n: z.union([z.number().int(), z.string()]).nullish().catch(null),
+  description: z.string().nullish().catch(null),
+  afterLeft: z.array(z.string()).nullish().catch(null),
+  afterNames: z.record(z.string(), z.string()).nullish().catch(null),
+  mergedAt: z.number().nullish().catch(null),
   id: z.string(), title: z.string(), archivedAt: z.unknown().optional(),
   state: z.unknown().optional(), stage: z.unknown().optional(), kind: z.unknown().optional(), worktree: z.unknown().optional(), pr: z.unknown().optional(), reviewedHead: z.unknown().optional(),
 });
@@ -110,25 +117,89 @@ function unreadableCoordinator(): Response {
   return jsonResponse({ error: { code: "board_unreadable", message: "herdr-projects gave no Coordinator status" } }, 502);
 }
 
-async function listTasks(run: BoardRunner): Promise<BoardTask[] | Response> {
+function boardHome(): string {
+  return process.env["HERDR_PROJECTS_HOME"] || join(homedir(), ".herdr-projects");
+}
+
+type SaidReader = (id: string) => Promise<string>;
+
+const readSaid: SaidReader = async (id) => {
+  if (!id.includes("/") || !isBoardTaskId(id)) return "";
+  return readFile(join(boardHome(), "data", "tasks", id, "said-by.jsonl"), "utf8").catch(() => "");
+};
+
+function boardRowName(row: z.infer<typeof visibleRow>): string {
+  return row.key && row.n != null ? `${row.key}-${row.n}` : row.id;
+}
+
+async function linkedRows(run: BoardRunner) {
   const rows = await readBoardRows(run);
   if (rows instanceof Response) return rows;
+  const parsed = rows.flatMap((row) => {
+    const result = visibleRow.safeParse(row);
+    return result.success ? [result.data] : [];
+  });
+  const ids = new Set(parsed.map((row) => row.id));
+  const names = new Map(parsed.map((row) => [boardRowName(row).toUpperCase(), row.id]));
+  return parsed.map((row) => {
+    const ref = parentRef(row.description ?? "");
+    const parent = ref && (ids.has(ref) ? ref : names.get(ref.toUpperCase()));
+    return { ...row, name: boardRowName(row), parent: parent && parent !== row.id ? parent : null, archived: Boolean(row.archivedAt) };
+  });
+}
+
+async function listTasks({ run, said }: { run: BoardRunner; said: SaidReader }): Promise<BoardTask[] | Response> {
+  const rows = await linkedRows(run);
+  if (rows instanceof Response) return rows;
+  const active = new Set(rows.filter((row) => !row.archived).map((row) => row.id));
   const text = (value: unknown): string | null => typeof value === "string" && value !== "" ? value : null;
-  return rows.flatMap((row) => {
-    const parsed = visibleRow.safeParse(row);
-    if (!parsed.success || parsed.data.archivedAt) return [];
-    const task = parsed.data;
-    return [{ id: task.id, title: task.title, state: String(task.state ?? ""), stage: String(task.stage ?? ""), kind: String(task.kind ?? ""),
-      worktree: text(task.worktree), pr: text(task.pr), reviewedHead: text(task.reviewedHead) }];
+  const tasks: BoardTask[] = rows.filter((row) => !row.archived || (row.parent !== null && active.has(row.parent))).map((row) => ({
+    id: row.id, name: row.name, title: row.title, parent: row.parent, merged: Boolean(row.mergedAt), archived: row.archived,
+    waitsFor: (row.afterLeft ?? []).map((id) => row.afterNames?.[id] ?? id),
+    state: String(row.state ?? ""), stage: String(row.stage ?? ""), kind: String(row.kind ?? ""),
+    worktree: text(row.worktree), pr: text(row.pr), reviewedHead: text(row.reviewedHead), messages: [],
+  }));
+  const childrenByParent = new Map<string, BoardTask[]>();
+  for (const task of tasks) {
+    if (task.parent === null) continue;
+    const children = childrenByParent.get(task.parent) ?? [];
+    children.push(task);
+    childrenByParent.set(task.parent, children);
+  }
+  await Promise.all(tasks.map(async (task) => {
+    const children = childrenByParent.get(task.id);
+    if (!children) return;
+    const messages = await Promise.all([
+      taskMessages({ to: task, senders: children, said }),
+      ...children.map((child) => taskMessages({ to: child, senders: [task], said })),
+    ]);
+    task.messages = messages.flat().sort((a, b) => a.at - b.at);
+  }));
+  return tasks;
+}
+
+const saidEntry = z.object({ at: z.number(), head: z.string(), typed: z.never().optional() });
+const SAID_HEAD_LIMIT = 200;
+
+async function taskMessages({ to, senders, said }: { to: BoardTask; senders: BoardTask[]; said: SaidReader }): Promise<BoardMessage[]> {
+  const names = new Map(senders.flatMap((sender) => [[sender.id, sender.name], [sender.name.toUpperCase(), sender.name]] as const));
+  return (await said(to.id)).split("\n").flatMap((line) => {
+    const entry = saidEntry.safeParse(parseBoardOutput(line));
+    if (!entry.success) return [];
+    const { at, head } = entry.data;
+    const prefix = /^From\s+(\S+?):\s*/.exec(head);
+    if (!prefix?.[1]) return [];
+    const from = names.get(prefix[1]) ?? names.get(prefix[1].toUpperCase());
+    return from ? [{ from, to: to.name, at, text: head.slice(prefix[0].length) + (head.length === SAID_HEAD_LIMIT ? "…" : "") }] : [];
   });
 }
 
 /** The answer for a board route, or null when the path is not one. */
-export async function handleBoardRequest(request: Request, pathname: string, run: BoardRunner = runBoard): Promise<Response | null> {
+export async function handleBoardRequest(request: Request, pathname: string, run: BoardRunner = runBoard, said: SaidReader = readSaid): Promise<Response | null> {
   if (pathname === "/api/board/tasks") {
     setRequestRoute(pathname);
     if (request.method !== "GET") return badRequest("method_not_allowed", "use GET");
-    const tasks = await listTasks(run);
+    const tasks = await listTasks({ run, said });
     if (tasks instanceof Response) return tasks;
     return jsonResponse({ tasks }, 200, { "cache-control": "no-store" });
   }
@@ -144,11 +215,11 @@ export async function handleBoardRequest(request: Request, pathname: string, run
     // (shared/board-tasks.ts). This early look only says sooner, in words, that the task moved on.
     const expected = boardApproveExpectation(payload);
     if (expected !== null) {
-      const tasks = await listTasks(run);
+      const tasks = await linkedRows(run);
       if (tasks instanceof Response) return tasks;
       const id = String((payload as { id?: unknown }).id);
-      const now = tasks.find((task) => task.id === id);
-      if (!now || now.stage !== expected.stage || now.kind !== expected.kind) {
+      const now = tasks.find((task) => task.id === id && !task.archived);
+      if (!now || String(now.stage ?? "") !== expected.stage || String(now.kind ?? "") !== expected.kind) {
         return jsonResponse({ error: { code: "board_task_moved", message: `${id} is no longer where it was shown (now: ${now ? [now.stage, now.kind].filter(Boolean).join(", ") : "not on the board"}). Look at it again before approving.` } }, 409);
       }
     }
