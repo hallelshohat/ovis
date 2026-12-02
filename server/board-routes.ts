@@ -399,7 +399,7 @@ async function runFamilyStep({ args, parent, stop, run }: {
   args: ReturnType<typeof boardFamilyCommands>[number]; parent: string | null; stop: boolean; run: BoardRunner;
 }): Promise<FamilyStepReply | null> {
   const [action, id] = args;
-  const guarded = action === "archive" || (action === "clear" && parent !== null);
+  const guarded = action !== "restore";
   const command = guarded
     ? ["remote", "do", btoa(JSON.stringify({ action: `guarded-${action}`, id, parent, ...(action === "archive" ? { stop } : {}) }))]
     : args;

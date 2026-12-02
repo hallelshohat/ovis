@@ -90,7 +90,7 @@ export const SIDEBAR_JA: Record<string, string> = {
   "Pull request #{number}, closed": "プルリクエスト #{number}、クローズ済み",
   "Archive task…": "タスクをアーカイブ…",
   "Archive task {task}?": "タスク {task} をアーカイブしますか？",
-  "Archiving the group stops working agents before their tasks leave the board. Undo restores the tasks.": "グループをアーカイブすると、各タスクがボードから外れる前に作業中のエージェントが停止します。元に戻すとタスクが復元されます。",
+  "Undo restores archived tasks to the board.": "元に戻すと、アーカイブしたタスクがボードに復元されます。",
   "Archive parent and its {n} children": "親タスクと子タスク {n} 件をアーカイブ",
   "Archive parent only": "親タスクのみアーカイブ",
   "Archive {n} tasks": "{n} 件のタスクをアーカイブ",

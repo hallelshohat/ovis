@@ -296,7 +296,7 @@ describe("board family actions", () => {
   const guardedCall = (args: string[], stop = false) => {
     const [action, taskId] = args;
     const parent = taskId === id ? null : id;
-    if (action === "restore" || (action === "clear" && parent === null)) return args;
+    if (action === "restore") return args;
     return ["remote", "do", btoa(JSON.stringify({
       action: `guarded-${action}`, id: taskId, parent, ...(action === "archive" ? { stop } : {}),
     }))];
@@ -437,6 +437,27 @@ describe("board family actions", () => {
     expect(body.error.message).toContain(notice);
     expect(fake.calls).toEqual(checkedCalls([["clear", "main/261"], ["clear", "main/262"]]));
     expect(fake.current.map((row) => row["id"])).toEqual([id, "main/262", "main/263", "main/300"]);
+  });
+
+  it("refuses the guarded parent clear if another child attaches after the final list", async () => {
+    const fake = familyBoard();
+    const late = fake.current.find((row) => row["id"] === "main/300")!;
+    const response = await send({ action: "clear", id, children }, async (args) => {
+      const request = guardedRequest(args);
+      if (request?.action === "guarded-clear" && request.id === id) {
+        expect(request.parent).toBeNull();
+        late["description"] = "Parent: MAIN-256";
+        fake.calls.push(args);
+        return guardedReply({ ok: false, code: "board_task_moved", msg: "main/300 is still a child of main/256." });
+      }
+      return fake.run(args);
+    });
+    expect(response?.status).toBe(409);
+    const body = await response?.json();
+    expect(body.error.code).toBe("board_task_moved");
+    expect(body.error.message).toContain("Removed MAIN-261, MAIN-262, MAIN-263.");
+    expect(body.error.message).toContain("main/300");
+    expect(fake.current.map((row) => row["id"])).toEqual([id, "main/300"]);
   });
 
   it("preserves a merge that takes effect after the final list", async () => {

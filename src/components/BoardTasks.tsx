@@ -132,12 +132,16 @@ export function boardTaskItems({ task, board, ask, t, leave = (deed) => deed(), 
       if (!liveChildren.length) return archive();
       ask({
         title: t("Archive task {task}?", { task: name }),
-        body: t("Archiving the group stops working agents before their tasks leave the board. Undo restores the tasks."),
+        body: t("Undo restores archived tasks to the board."),
         action: t("Archive"),
         run: () => leave(async () => archive()),
-        details: boardFamilyDetails({ task, children: liveChildren, t, archiving: true }),
         choices: [
-          { label: t("Archive parent and its {n} children", { n: liveChildren.length }), action: t("Archive {n} tasks", { n: liveChildren.length + 1 }), run: () => leave(async () => archive(liveChildren.map((child) => child.id))) },
+          {
+            label: t("Archive parent and its {n} children", { n: liveChildren.length }),
+            action: t("Archive {n} tasks", { n: liveChildren.length + 1 }),
+            run: () => leave(async () => archive(liveChildren.map((child) => child.id))),
+            details: boardFamilyDetails({ task, children: liveChildren, t, archiving: true }),
+          },
           { label: t("Archive parent only"), action: t("Archive"), run: () => leave(async () => archive()) },
         ],
       });

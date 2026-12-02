@@ -13,7 +13,7 @@ import { nativeModalOver, useFocusTrap } from "../lib/useFocusTrap.ts";
 import { useSheetSwipe } from "../lib/sheets.ts";
 import { usePhoneSheetBack } from "../lib/sheetHistory.ts";
 
-export interface ConfirmChoice { label: string; action: string; run: () => Promise<void> }
+export interface ConfirmChoice { label: string; action: string; run: () => Promise<void>; details?: ReactNode }
 
 interface Props {
   title: string;
@@ -76,6 +76,7 @@ export function ConfirmDialog({ title, body, confirmLabel, onConfirm, choices, e
         <div className="modal-body">
           <p className="confirm-body" id={`${id}-body`}>{body}</p>
           {children}
+          {choice?.details}
           {choices && <fieldset className="confirm-choices" aria-labelledby={`${id}-title`} disabled={pending}>
             {choices.map(({ label }, index) => (
               <label key={label}>

@@ -149,13 +149,19 @@ it("archives only live children and offers Undo for the same tasks", async () =>
   expect(root.findAllByProps({ role: "alertdialog" })).toHaveLength(0);
 });
 
-it("archives only the parent when selected and does not promise to stop an active merge", async () => {
+it("shows stop warnings only for the group archive choice", async () => {
   const requests: (BoardActionRequest | undefined)[] = [];
   const merging = task(261, { parent: "main/256", state: "working", stage: "merging" });
-  const root = await open([family[0]!, merging], undefined, (request, undo) => requests.push(request, undo));
+  const parent = task(256, { state: "working", stage: "working" });
+  const working = task(262, { parent: parent.id, state: "working", stage: "working" });
+  const root = await open([parent, merging, working], undefined, (request, undo) => requests.push(request, undo));
   await click(button(root.findByProps({ "data-task": "main/256" }), "Archive task…"));
-  expect(shown(dialog(root))).not.toContain("its agent will stop");
+  const group = shown(dialog(root));
+  expect(group).toContain("MAIN-256 is working; its agent will stop");
+  expect(group).toContain("MAIN-262 is working; its agent will stop");
+  expect(group).not.toContain("MAIN-261 is working; its agent will stop");
   await act(async () => dialog(root).findAllByType("input")[1]!.props.onChange());
+  expect(shown(dialog(root))).not.toContain("its agent will stop");
   await click(button(dialog(root), "Archive"));
   expect(requests).toEqual([{ action: "archive", id: "main/256" }, { action: "restore", id: "main/256" }]);
 });
