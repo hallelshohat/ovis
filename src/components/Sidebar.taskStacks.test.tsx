@@ -48,17 +48,21 @@ describe("task stacks in the sidebar", () => {
   let listed: BoardTask[] | null;
   let fetch: ReturnType<typeof spyOn> | undefined;
   let heldResponse: Promise<Response> | undefined;
+  let heldAction: Promise<Response> | undefined;
 
   beforeEach(() => {
-    for (const key of ["window", "document", "navigator", "getComputedStyle", "localStorage", "IS_REACT_ACT_ENVIRONMENT"]) descriptors.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+    for (const key of ["window", "document", "navigator", "getComputedStyle", "HTMLElement", "localStorage", "IS_REACT_ACT_ENVIRONMENT"]) descriptors.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
     stored.clear();
     listed = tasks;
     heldResponse = undefined;
+    heldAction = undefined;
     const storage = { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => { stored.set(key, value); }, removeItem: (key: string) => { stored.delete(key); } };
     const events = new EventTarget();
     const matchMedia = (query: string) => ({ matches: query === SHEET_QUERY, addEventListener() {}, removeEventListener() {} });
     const define = (key: string, value: unknown) => Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
     define("IS_REACT_ACT_ENVIRONMENT", true);
+    define("HTMLElement", class {});
+
     define("localStorage", storage);
     define("navigator", { languages: ["en-US"], platform: "Linux" });
     define("window", { localStorage: storage, matchMedia, addEventListener: events.addEventListener.bind(events), removeEventListener: events.removeEventListener.bind(events), requestAnimationFrame: () => 1, cancelAnimationFrame() {}, setTimeout, clearTimeout });
@@ -71,6 +75,7 @@ describe("task stacks in the sidebar", () => {
         if (held) return held;
         if (listed) return Response.json({ tasks: listed });
       }
+      if (String(input) === "/api/board/action" && heldAction) return heldAction;
       return Response.json({ error: "not_found" }, { status: 404 });
     }, { preconnect: globalThis.fetch.preconnect }));
     pinsBefore = currentSidebarPins();
@@ -122,6 +127,25 @@ describe("task stacks in the sidebar", () => {
       ["3/3", "main/263", "waits for MAIN-262", "waits for MAIN-262"],
     ]);
     expect(drawnWorkspaceRows("local")).toEqual(["repo", "ws300", "ws256", "ws261"]);
+  });
+
+  it("opens the parent confirmation and marks the children pending", async () => {
+    const action = Promise.withResolvers<Response>();
+    heldAction = action.promise;
+    await draw();
+    const anchor = { isConnected: true, focus() {}, getBoundingClientRect: () => ({ left: 0, right: 0, top: 0, bottom: 0 }) };
+    await act(async () => row("ws256").findByProps({ className: "sidebar-row-action row-menu-toggle" }).props.onClick({ currentTarget: anchor }));
+    await act(async () => renderer!.root.findByProps({ "data-item": "board-clear" }).props.onClick());
+    const question = renderer!.root.findByProps({ role: "alertdialog" });
+    expect(question.findAllByType("input").map((radio) => radio.props.checked)).toEqual([true, false]);
+    await act(async () => question.findByProps({ className: "btn btn-danger" }).props.onClick());
+    expect(row("ws256").props["aria-busy"]).toBe(true);
+    expect(row("ws261").props["aria-busy"]).toBe(true);
+    expect(stack().findByProps({ "data-task": "main/262" }).props["aria-busy"]).toBe(true);
+
+    expect(row("ws300").props["aria-busy"]).toBeUndefined();
+    await act(async () => action.resolve(Response.json({ message: "Removed" })));
+    expect(row("ws261").props["aria-busy"]).toBeUndefined();
   });
 
   it("folds the stack", async () => {

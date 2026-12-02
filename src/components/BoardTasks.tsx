@@ -7,13 +7,13 @@
  * The board can take a while (an archive stops the agent and cleans its checkout up): an action runs
  * in the background, its task drawn greyed with what is under way, and nothing else waits for it.
  */
-import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Archive, Check, ChevronDown, ChevronRight, GitMerge, Layers, LayoutDashboard, ListChecks, ShieldCheck, Square, Trash2, X } from "lucide-react";
 
 import "./BoardTasks.css";
 
-import { boardApproveKind, boardTaskRepo, groupBoardTasks, stackProgress, splitLayers, type BoardActionRequest, type BoardTask, type SplitLayer } from "../../shared/board-tasks.ts";
+import { boardApproveKind, boardArchiveStopsAgent, boardTaskChildren, boardTaskRepo, groupBoardTasks, stackProgress, splitLayers, type BoardActionRequest, type BoardTask, type SplitLayer } from "../../shared/board-tasks.ts";
 import { ApiError } from "../lib/api.ts";
 import { ExternalLink, isWebLink } from "../lib/externalLink.ts";
 import { useLocale, useT } from "../lib/i18n.ts";
@@ -22,7 +22,7 @@ import { useFocusTrap } from "../lib/useFocusTrap.ts";
 import { useSheetSwipe } from "../lib/sheets.ts";
 import { usePhoneSheetBack } from "../lib/sheetHistory.ts";
 import { userErrorMessage } from "../lib/userError.ts";
-import { ConfirmDialog } from "./ConfirmDialog.tsx";
+import { ConfirmDialog, type ConfirmChoice } from "./ConfirmDialog.tsx";
 import type { RowMenuItem } from "./RowMenu.tsx";
 
 /** long enough to reach Undo */
@@ -32,7 +32,7 @@ const BOARD_NOTE_MS = 10000;
 export interface BoardNote { message: string; failed: boolean; undo?: () => void }
 
 /** a question before an action, in ConfirmDialog's terms */
-export interface BoardQuestion { title: string; body: string; action: string; run: () => Promise<void> }
+export interface BoardQuestion { title: string; body: string; action: string; run: () => Promise<void>; choices?: ConfirmChoice[]; details?: ReactNode }
 
 /** what is under way on a task while the board does it, as its row says it */
 export interface BoardPending { word: string; worktree: string | null }
@@ -76,13 +76,19 @@ export function useBoard({ includeArchived = false } = {}) {
   const pending = (id: string): BoardPending | undefined => pendingAll.get(`${machineId}\n${id}`);
   /** the board does it and says so; its task is greyed meanwhile; a refusal throws */
   const act = async (request: BoardActionRequest, undo?: BoardActionRequest): Promise<void> => {
-    const key = request.action === "archive-done" ? null : `${machineId}\n${request.id}`;
+    const keys: string[] = [];
     if (request.action !== "archive-done") {
       const task = tasks?.find((candidate) => candidate.id === request.id);
       // a task's row while the board does this to it
       const word = request.action === "archive" ? t("Archiving…") : request.action === "restore" ? t("Restoring…") : request.action === "clear" ? t("Removing…") : request.action === "stop" ? t("Stopping…")
         : request.action === "split" ? t("Splitting…") : task && boardApproveKind(task) === "merge" ? t("Merging…") : t("Approving…");
-      setPending(key!, { word, worktree: task?.worktree ?? null });
+      const ids = [request.id, ...("children" in request ? request.children ?? [] : [])];
+      for (const id of ids) {
+        const key = `${machineId}\n${id}`;
+        if (pendingByKey.has(key)) continue;
+        keys.push(key);
+        setPending(key, { word, worktree: tasks?.find((candidate) => candidate.id === id)?.worktree ?? null });
+      }
     }
     try {
       const { message } = await boardAction(request);
@@ -90,7 +96,7 @@ export function useBoard({ includeArchived = false } = {}) {
     } finally {
       // the row stays greyed until the list shows where the task now stands
       await refresh();
-      if (key) setPending(key, null);
+      for (const key of keys) setPending(key, null);
     }
   };
   /** an action without a question: its refusal shows in the note */
@@ -107,11 +113,39 @@ type Board = ReturnType<typeof useBoard>;
  * A task's actions where it stands now. `leave` wraps an asked action whose task's space closes
  * (the sidebar moves the focus off the row that goes).
  */
-export function boardTaskItems(task: BoardTask, board: Board, ask: (question: BoardQuestion) => void, t: ReturnType<typeof useT>, leave: (deed: () => Promise<void>) => Promise<void> = (deed) => deed(), onSplit?: () => void): RowMenuItem[] {
+export function boardTaskItems({ task, board, ask, t, leave = (deed) => deed(), onSplit, children = boardTaskChildren(task, board.tasks ?? []) }: {
+  task: BoardTask; board: Board; ask: (question: BoardQuestion) => void; t: ReturnType<typeof useT>;
+  leave?: (deed: () => Promise<void>) => Promise<void>; onSplit?: () => void; children?: BoardTask[];
+}): RowMenuItem[] {
   const name = `${task.id} “${task.title}”`;
   const approval = boardApprovalItem({ task, board, ask, t, leave });
+  const liveChildren = children.filter((child) => !child.archived);
+  const archive = (children?: string[]) => {
+    const scope = children ? { id: task.id, children } : { id: task.id };
+    board.run({ action: "archive", ...scope }, { action: "restore", ...scope });
+  };
+  const remove = (children?: string[]) => leave(async () => board.run({
+    action: "clear", id: task.id, ...(children ? { children } : {}),
+  }));
   return [
-    { id: "board-archive", label: t("Archive task"), icon: Archive, divider: true, run: () => board.run({ action: "archive", id: task.id }, { action: "restore", id: task.id }) },
+    { id: "board-archive", label: liveChildren.length ? t("Archive task…") : t("Archive task"), icon: Archive, divider: true, run: () => {
+      if (!liveChildren.length) return archive();
+      ask({
+        title: t("Archive task {task}?", { task: name }),
+        body: t("Undo restores archived tasks to the board."),
+        action: t("Archive"),
+        run: () => leave(async () => archive()),
+        choices: [
+          {
+            label: t("Archive parent and its {n} children", { n: liveChildren.length }),
+            action: t("Archive {n} tasks", { n: liveChildren.length + 1 }),
+            run: () => leave(async () => archive(liveChildren.map((child) => child.id))),
+            details: boardFamilyDetails({ task, children: liveChildren, t, archiving: true }),
+          },
+          { label: t("Archive parent only"), action: t("Archive"), run: () => leave(async () => archive()) },
+        ],
+      });
+    } },
     ...(task.state === "working" ? [{ id: "board-stop", label: t("Stop agent"), icon: Square, run: () => board.run({ action: "stop", id: task.id }) }] : []),
     ...(approval ? [approval] : []),
     ...(onSplit && task.parent === null && !task.archived
@@ -120,9 +154,35 @@ export function boardTaskItems(task: BoardTask, board: Board, ask: (question: Bo
       title: t("Remove task {task}?", { task: name }),
       body: t("The task leaves the board with its description and reviews, and its worktree is removed. Work in it that is not saved or not merged is kept."),
       action: t("Remove"),
-      run: () => leave(async () => board.run({ action: "clear", id: task.id })),
+      run: () => remove(),
+      ...(children.length ? {
+        details: boardFamilyDetails({ task, children, t }),
+        choices: [
+          { label: t("Remove parent and its {n} children", { n: children.length }), action: t("Remove {n} tasks", { n: children.length + 1 }), run: () => remove(children.map((child) => child.id)) },
+          { label: t("Remove parent only"), action: t("Remove"), run: () => remove() },
+        ],
+      } : {}),
     }) },
   ];
+}
+
+function boardFamilyDetails({ task, children, t, archiving = false }: {
+  task: BoardTask; children: BoardTask[]; t: ReturnType<typeof useT>; archiving?: boolean;
+}) {
+  return <>
+    <ul className="board-family">
+      {children.map((child) => <li key={child.id} className="board-task-head">
+        <span className="board-task-id">{child.name}</span>
+        <span className="board-task-title">{child.title}</span>
+        <span className="board-task-state">{child.stage || child.state}</span>
+        {child.archived && <span className="board-task-state">{t("archived")}</span>}
+      </li>)}
+    </ul>
+    {[task, ...children].map(({ id, name, state, stage, pr, merged }) => <Fragment key={id}>
+      {(archiving ? boardArchiveStopsAgent({ state, stage }) : state === "working") && <p className="board-family-warning">{t("{name} is working; its agent will stop", { name })}</p>}
+      {pr && !merged && <p className="board-family-warning">{t("{name} has an open PR", { name })}</p>}
+    </Fragment>)}
+  </>;
 }
 
 export function boardApprovalItem({ task, board, ask, t, leave = deed => deed() }: {
@@ -162,6 +222,7 @@ export function BoardTasksDialog({ board, title, onClose }: { board: Board; titl
   const t = useT();
   const id = useId();
   const [question, setQuestion] = useState<BoardQuestion | null>(null);
+  const finishQuestion = async (run: () => Promise<void>) => { await run(); setQuestion(null); };
   const [split, setSplit] = useState<BoardTask | null>(null);
   const overlayOpen = question !== null || split !== null;
   const surface = useFocusTrap<HTMLDivElement>(true, { paused: overlayOpen });
@@ -196,7 +257,10 @@ export function BoardTasksDialog({ board, title, onClose }: { board: Board; titl
         </div>
       </div>
       {split && <SplitDialog task={split} board={board} onClose={() => setSplit(null)} />}
-      {question && <ConfirmDialog title={question.title} body={question.body} confirmLabel={question.action} onConfirm={async () => { await question.run(); setQuestion(null); }} onClose={() => setQuestion(null)} />}
+      {question && <ConfirmDialog title={question.title} body={question.body} confirmLabel={question.action}
+        onConfirm={() => finishQuestion(question.run)} onClose={() => setQuestion(null)}
+        choices={question.choices?.map((choice) => ({ ...choice, run: () => finishQuestion(choice.run) }))}
+      >{question.details}</ConfirmDialog>}
     </div>,
     document.body,
   );
@@ -213,7 +277,7 @@ function BoardTaskGroup({ task, children, board, ask, split }: TaskRowProps & { 
   const progress = { merged, n };
   const Chevron = open ? ChevronDown : ChevronRight;
   return (
-    <BoardTaskRow task={task} board={board} ask={ask} toggle={
+    <BoardTaskRow task={task} board={board} ask={ask} childTasks={children} toggle={
       <button type="button" className="icon-button board-task-toggle" aria-label={t("Child tasks for {name}", { name: task.name })}
         aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}><Chevron aria-hidden="true" /></button>
     }>
@@ -228,8 +292,8 @@ function BoardTaskGroup({ task, children, board, ask, split }: TaskRowProps & { 
   );
 }
 
-function BoardTaskRow({ task, board, ask, onSplit, layer, toggle, children }: TaskRowProps & {
-  onSplit?: () => void; layer?: string; toggle?: ReactNode; children?: ReactNode;
+function BoardTaskRow({ task, board, ask, onSplit, layer, toggle, children, childTasks = [] }: TaskRowProps & {
+  onSplit?: () => void; layer?: string; toggle?: ReactNode; children?: ReactNode; childTasks?: BoardTask[];
 }) {
   const t = useT();
   const pending = board.pending(task.id);
@@ -248,7 +312,7 @@ function BoardTaskRow({ task, board, ask, onSplit, layer, toggle, children }: Ta
       {layer && task.waitsFor.length > 0 && <p className="board-task-meta">{t("waits for {names}", { names: task.waitsFor.join(", ") })}</p>}
       {pending && <p className="board-task-pending" role="status">{pending.word}</p>}
       {!pending && !task.archived && <div className="board-task-actions">
-        {boardTaskItems(task, board, ask, t, undefined, onSplit).map((item) => <BoardActionButton key={item.id} {...item} />)}
+        {boardTaskItems({ task, board, ask, t, onSplit, children: childTasks }).map((item) => <BoardActionButton key={item.id} {...item} />)}
       </div>}
       {children}
     </li>
