@@ -162,3 +162,43 @@ export function groupBoardTasks<T extends Pick<BoardTask, "id" | "parent">>(task
     task, children: (childrenById.get(task.id) ?? []).sort((a, b) => number(a.id) - number(b.id)),
   }));
 }
+
+export interface StackProgress { merged: number; n: number; next: BoardTask | null }
+
+export function stackProgress(children: readonly BoardTask[]): StackProgress {
+  return {
+    merged: children.filter((child) => child.merged).length,
+    n: children.length,
+    next: children.find((child) => !child.merged) ?? null,
+  };
+}
+
+export interface StackChild<W> { task: BoardTask; workspace: W | null; layer: string }
+
+export interface StackedRow<W> {
+  workspace: W;
+  stack: { task: BoardTask; children: StackChild<W>[]; progress: StackProgress } | null;
+}
+
+type Checkout = Parameters<typeof boardTaskOf>[0];
+
+export function stackWorkspaces<W extends Checkout>(siblings: readonly W[], tasks: readonly BoardTask[]): StackedRow<W>[] {
+  const liveTasks = tasks.filter((task) => !task.archived);
+  const rows = siblings.map((workspace) => ({ workspace, task: boardTaskOf(workspace, liveTasks) }));
+  const spacesByTask = new Map(rows.flatMap(({ workspace, task }) => task ? [[task.id, workspace] as const] : []));
+  const nestedSpaces = new Set<W>();
+  const stacksByTask = new Map<string, NonNullable<StackedRow<W>["stack"]>>();
+
+  for (const { task, children } of groupBoardTasks(tasks)) {
+    if (!spacesByTask.has(task.id) || !children.length) continue;
+    const stackChildren = children.map((child, index) => {
+      const workspace = spacesByTask.get(child.id) ?? null;
+      if (workspace) nestedSpaces.add(workspace);
+      return { task: child, workspace, layer: `${index + 1}/${children.length}` };
+    });
+    stacksByTask.set(task.id, { task, children: stackChildren, progress: stackProgress(children) });
+  }
+  return rows.filter(({ workspace }) => !nestedSpaces.has(workspace)).map(({ workspace, task }) => ({
+    workspace, stack: task ? stacksByTask.get(task.id) ?? null : null,
+  }));
+}

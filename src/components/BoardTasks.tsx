@@ -13,7 +13,7 @@ import { Archive, Check, ChevronDown, ChevronRight, GitMerge, Layers, LayoutDash
 
 import "./BoardTasks.css";
 
-import { boardApproveKind, boardTaskRepo, groupBoardTasks, splitLayers, type BoardActionRequest, type BoardTask, type SplitLayer } from "../../shared/board-tasks.ts";
+import { boardApproveKind, boardTaskRepo, groupBoardTasks, stackProgress, splitLayers, type BoardActionRequest, type BoardTask, type SplitLayer } from "../../shared/board-tasks.ts";
 import { ApiError } from "../lib/api.ts";
 import { ExternalLink, isWebLink } from "../lib/externalLink.ts";
 import { useLocale, useT } from "../lib/i18n.ts";
@@ -205,8 +205,8 @@ function BoardTaskGroup({ task, children, board, ask, split }: TaskRowProps & { 
   const id = useId();
   const [open, setOpen] = useState(true);
   if (!children.length) return <BoardTaskRow task={task} board={board} ask={ask} onSplit={() => split(task)} />;
-  const next = children.find((child) => !child.merged);
-  const progress = { merged: children.filter((child) => child.merged).length, n: children.length };
+  const { merged, n, next } = stackProgress(children);
+  const progress = { merged, n };
   const Chevron = open ? ChevronDown : ChevronRight;
   return (
     <BoardTaskRow task={task} board={board} ask={ask} toggle={
