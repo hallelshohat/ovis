@@ -329,6 +329,10 @@ export async function handleBoardRequest(request: Request, pathname: string, run
 }
 
 const familyVerbs = { archive: "Archived", restore: "Restored", clear: "Removed" } satisfies Record<BoardFamilyRequest["action"], string>;
+const familyStepReply = z.object({
+  ok: z.boolean(), msg: z.string(), code: z.string().optional(), stopped: z.string().optional(),
+});
+type FamilyStepReply = z.infer<typeof familyStepReply>;
 let familyBusy = false;
 
 async function familyAction({ family, run }: { family: BoardFamilyRequest; run: BoardRunner }): Promise<Response> {
@@ -349,24 +353,29 @@ async function runFamilyCommands({ family, run }: { family: BoardFamilyRequest; 
   const name = (id: string) => names.get(id) ?? id;
   const done = () => `${verb} ${[...completed].map(name).join(", ")}`;
   const nothing = `Nothing was ${verb.toLowerCase()}.`;
+  const progress = () => completed.size ? `${done()}.` : nothing;
   const withNotices = (message: string) => [message, ...notices].join("\n");
+  const moved = (message: string) => jsonResponse({
+    error: { code: "board_task_moved", message: withNotices(`${progress()} ${message}`) },
+  }, 409);
   const checkedRows = async () => {
     const rows = await linkedRows(run).catch(() => unavailable());
-    const progress = completed.size ? `${done()}.` : nothing;
     if (rows instanceof Response) {
       if (!completed.size && !notices.length) return rows;
-      return boardRefusal(withNotices(`${progress} The board could not be checked again.`));
+      return boardRefusal(withNotices(`${progress()} The board could not be checked again.`));
     }
     for (const row of rows) names.set(row.id, row.name);
     const changed = changedFamilyTasks({ family, rows, completed });
     if (!changed.length) return rows;
-    const message = `${progress} ${changed.map(name).join(", ")} changed since you were asked. Check the children of ${name(family.id)} and their archive status.`;
-    return jsonResponse({ error: { code: "board_task_moved", message: withNotices(message) } }, 409);
+    return moved(`${changed.map(name).join(", ")} changed since you were asked. Check the children of ${name(family.id)} and their archive status.`);
   };
-  const refusal = ({ target, answer }: { target: string; answer: BoardRun | null }) => {
+  const refusal = ({ target, answer }: { target: string; answer: FamilyStepReply | null }) => {
     if (answer === null && !completed.size && !notices.length) return unavailable();
-    const reason = `${target}: ${boardWords(answer)}`;
-    return boardRefusal(withNotices(completed.size ? `${done()} before the board refused ${reason}` : `The board refused ${reason}. ${nothing}`));
+    const reason = `${target}: ${answer?.msg ?? boardWords(null)}`;
+    const sentence = /[.!?]$/.test(reason) ? reason : `${reason}.`;
+    return boardRefusal(withNotices(completed.size
+      ? `${done()} before the board refused ${reason}`
+      : `The board refused ${sentence} ${nothing}`));
   };
 
   for (const args of boardFamilyCommands(family)) {
@@ -374,22 +383,36 @@ async function runFamilyCommands({ family, run }: { family: BoardFamilyRequest; 
     const rows = await checkedRows();
     if (rows instanceof Response) return rows;
     const row = rows.find((row) => row.id === id);
-    if (action === "archive" && row && needsStopForArchive(row)) {
-      const answer = await run(["stop", id]).catch(() => null);
-      if (answer?.code !== 0) return refusal({ target: `to stop ${name(id)}`, answer });
-      notices.push(boardOutput(answer) || `Stopped ${name(id)}.`);
-      // Another board client can edit the task while the stop runs.
-      const fresh = await checkedRows();
-      if (fresh instanceof Response) return fresh;
-    }
-    const answer = await run(args).catch(() => null);
-    if (answer?.code !== 0) return refusal({ target: name(id), answer });
+    const parent = id === family.id ? null : family.id;
+    const answer = await runFamilyStep({ args, parent, stop: row !== undefined && needsStopForArchive(row), run });
+    if (answer?.stopped) notices.push(answer.stopped);
+    if (!answer?.ok && answer?.code === "board_task_moved") return moved(answer.msg);
+    if (!answer?.ok) return refusal({ target: name(id), answer });
     completed.add(id);
-    const words = boardOutput(answer);
-    if (action === "clear" && words && words !== `${id}: removed`) notices.push(words);
+    if (action === "clear" && answer.msg && answer.msg !== `${id}: removed`) notices.push(answer.msg);
   }
   const message = `${verb} ${name(family.id)} and its ${family.children.length} child tasks: ${family.children.map(name).join(", ")}`;
   return jsonResponse({ message: withNotices(message) } satisfies BoardActionResult);
+}
+
+async function runFamilyStep({ args, parent, stop, run }: {
+  args: ReturnType<typeof boardFamilyCommands>[number]; parent: string | null; stop: boolean; run: BoardRunner;
+}): Promise<FamilyStepReply | null> {
+  const [action, id] = args;
+  const guarded = action === "archive" || (action === "clear" && parent !== null);
+  const command = guarded
+    ? ["remote", "do", btoa(JSON.stringify({ action: `guarded-${action}`, id, parent, ...(action === "archive" ? { stop } : {}) }))]
+    : args;
+  const answer = await run(command).catch(() => null);
+  if (answer === null) return null;
+  if (answer.code !== 0) return { ok: false, msg: boardWords(answer) };
+  if (!guarded) return { ok: true, msg: boardOutput(answer) };
+  const result = familyStepReply.safeParse(parseBoardOutput(answer.stdout));
+  if (!result.success) return { ok: false, msg: "The board returned no guarded action result." };
+  if (!result.data.ok && result.data.msg === `Unknown action guarded-${action}`) {
+    return { ok: false, msg: "Update herdr-projects to act on a task with its children." };
+  }
+  return result.data;
 }
 
 function needsStopForArchive(row: LinkedRow): boolean {

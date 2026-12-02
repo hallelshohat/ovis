@@ -257,27 +257,53 @@ describe("board family actions", () => {
   }));
   const send = (body: unknown, run: ReturnType<typeof board>["run"]) => handleBoardRequest(post(body), "/api/board/action", run);
 
+  type Guarded = { action: "guarded-archive" | "guarded-clear"; id: string; parent: string | null; stop?: boolean };
+  const guardedRequest = (args: string[]): Guarded | null => args[0] === "remote" && args[1] === "do"
+    ? JSON.parse(atob(args[2]!)) : null;
+  const guardedReply = (data: { ok: boolean; msg: string; code?: string; stopped?: string }) => ok(JSON.stringify(data));
+
   function familyBoard({ tasks = rows, reply }: { tasks?: Row[]; reply?: (args: string[]) => BoardRun | undefined } = {}) {
     const current = tasks.map((row) => ({ ...row }));
     const fake = board(current, ok(""));
     return { calls: fake.calls, current, run: async (args: string[]) => {
-      const listed = await fake.run(args);
-      const [action, taskId] = args;
-      if (action === "remote") return listed;
-      const answer = reply?.(args) ?? listed;
-      if (answer?.code !== 0) return answer;
+      if (args[0] === "remote" && args[1] === "list") return fake.run(args);
+      fake.calls.push(args);
+      const request = guardedRequest(args);
+      const guardedAction = request?.action === "guarded-clear" ? "clear" : "archive";
+      const [action, taskId] = request ? [guardedAction, request.id] : args;
       const index = current.findIndex((row) => row["id"] === taskId);
       const task = current[index];
       if (!task) return { code: 1, stdout: "", stderr: "task missing" };
-      if (action === "clear") current.splice(index, 1);
-      if (action === "archive") task["archivedAt"] = 5;
-      if (action === "restore") task["archivedAt"] = null;
-      if (action === "stop") Object.assign(task, { state: "idle", stage: "stopped" });
-      return answer;
+      if (request?.parent && task["description"] !== "Parent: MAIN-256") {
+        return guardedReply({ ok: false, code: "board_task_moved", msg: "Child changed parents" });
+      }
+      let stopped: string | undefined;
+      if (request?.stop && task["state"] === "working" && !task["mergeIntent"] && !task["autoMerge"]) {
+        reply?.(["stop", taskId!]);
+        Object.assign(task, { state: "idle", stage: "stopped" });
+        stopped = `Stopped ${taskId}.`;
+      }
+      const answer = reply?.([action!, taskId!]) ?? ok("");
+      if (answer.code === 0) {
+        if (action === "clear") current.splice(index, 1);
+        if (action === "archive") task["archivedAt"] = 5;
+        if (action === "restore") task["archivedAt"] = null;
+      }
+      return request ? guardedReply({ ok: answer.code === 0, msg: answer.stdout || answer.stderr, stopped }) : answer;
     } };
   }
 
-  const checkedCalls = (commands: string[][]) => commands.flatMap((args) => [["remote", "list"], args]);
+  const guardedCall = (args: string[], stop = false) => {
+    const [action, taskId] = args;
+    const parent = taskId === id ? null : id;
+    if (action === "restore" || (action === "clear" && parent === null)) return args;
+    return ["remote", "do", btoa(JSON.stringify({
+      action: `guarded-${action}`, id: taskId, parent, ...(action === "archive" ? { stop } : {}),
+    }))];
+  };
+  const checkedCalls = (commands: string[][], working: string[] = []) => commands.flatMap((args) => [
+    ["remote", "list"], guardedCall(args, working.includes(args[1] ?? "")),
+  ]);
 
   it.each([
     ["clear", [...children, id], "Removed"],
@@ -334,9 +360,9 @@ describe("board family actions", () => {
     const firstNotice = "main/261: removed. Kept, so no work is lost: /worktrees/first child";
     const response = await send({ action: "clear", id, children }, async (args) => {
       const result = await fake.run(args);
-      if (args[0] === "clear" && args[1] === "main/261") {
+      if (guardedRequest(args)?.id === "main/261") {
         moved["description"] = "Parent: MAIN-300";
-        return ok(firstNotice);
+        return guardedReply({ ok: true, msg: firstNotice });
       }
       return result;
     });
@@ -345,7 +371,7 @@ describe("board family actions", () => {
     expect(body.error.code).toBe("board_task_moved");
     expect(body.error.message).toMatch(/Removed MAIN-261.*MAIN-262/s);
     expect(body.error.message).toContain(firstNotice);
-    expect(fake.calls).toEqual([["remote", "list"], ["clear", "main/261"], ["remote", "list"]]);
+    expect(fake.calls).toEqual([...checkedCalls([["clear", "main/261"]]), ["remote", "list"]]);
     expect(fake.current.map((row) => row["id"])).toEqual([id, "main/262", "main/263", "main/300"]);
   });
 
@@ -369,7 +395,7 @@ describe("board family actions", () => {
     });
     const response = await send({ action: "archive", id, children }, fake.run);
     expect(response?.status).toBe(200);
-    expect(fake.calls).toEqual(checkedCalls([["stop", "main/261"], ...children.map((child) => ["archive", child]), ["stop", id], ["archive", id]]));
+    expect(fake.calls).toEqual(checkedCalls([...children, id].map((child) => ["archive", child]), [id, "main/261"]));
   });
 
   it("lets the board refuse an automatic merge without stopping it", async () => {
@@ -396,17 +422,53 @@ describe("board family actions", () => {
     expect(fake.current.find((row) => row["id"] === task.id)).toEqual(task);
   });
 
-  it("rechecks the child after stopping it, before archiving it", async () => {
-    const fake = familyBoard({ tasks: rows.map((row) => row.n === 261 ? { ...row, state: "working" } : row) });
-    const moved = fake.current.find((row) => row["id"] === "main/261")!;
-    const response = await send({ action: "archive", id, children }, async (args) => {
-      const result = await fake.run(args);
-      if (args[0] === "stop") moved["description"] = "Parent: MAIN-300";
-      return result;
+  it("reports a reparenting at the guarded clear boundary and preserves earlier notices", async () => {
+    const notice = "Kept, so no work is lost: /worktrees/first";
+    const fake = familyBoard({ reply: ([, taskId]) => taskId === "main/261" ? ok(notice) : undefined });
+    const moved = fake.current.find((row) => row["id"] === "main/262")!;
+    const response = await send({ action: "clear", id, children }, async (args) => {
+      if (guardedRequest(args)?.id === "main/262") moved["description"] = "Parent: MAIN-300";
+      return fake.run(args);
     });
     expect(response?.status).toBe(409);
-    expect(await response?.json()).toMatchObject({ error: { code: "board_task_moved", message: expect.stringContaining("Stopped MAIN-261") } });
-    expect(fake.calls).toEqual([["remote", "list"], ["stop", "main/261"], ["remote", "list"]]);
+    const body = await response?.json();
+    expect(body.error.code).toBe("board_task_moved");
+    expect(body.error.message).toContain("Removed MAIN-261.");
+    expect(body.error.message).toContain(notice);
+    expect(fake.calls).toEqual(checkedCalls([["clear", "main/261"], ["clear", "main/262"]]));
+    expect(fake.current.map((row) => row["id"])).toEqual([id, "main/262", "main/263", "main/300"]);
+  });
+
+  it("preserves a merge that takes effect after the final list", async () => {
+    const fake = familyBoard({
+      tasks: rows.map((row) => row.n === 261 ? { ...row, state: "working", stage: "reviewing" } : row),
+      reply: ([action]) => action === "archive" ? { code: 1, stdout: "", stderr: "An automatic merge must finish first" } : undefined,
+    });
+    const child = fake.current.find((row) => row["id"] === "main/261")!;
+    const intent = { head: "approved-head" };
+    const response = await send({ action: "archive", id, children }, async (args) => {
+      if (guardedRequest(args)?.id === "main/261") child["mergeIntent"] = intent;
+      return fake.run(args);
+    });
+    expect(response?.status).toBe(422);
+    expect(fake.calls).toEqual(checkedCalls([["archive", "main/261"]], ["main/261"]));
+    expect(child).toMatchObject({ stage: "reviewing", mergeIntent: intent });
+    expect(child["archivedAt"]).toBeUndefined();
+  });
+
+  it.each(["clear", "archive"])("refuses %s without a fallback on an older board", async (action) => {
+    const fake = familyBoard();
+    const response = await send({ action, id, children }, async (args) => {
+      if (guardedRequest(args)) {
+        fake.calls.push(args);
+        return guardedReply({ ok: false, msg: `Unknown action guarded-${action}` });
+      }
+      return fake.run(args);
+    });
+    expect(response?.status).toBe(422);
+    expect(await response?.json()).toMatchObject({ error: { message: expect.stringContaining("Update herdr-projects") } });
+    expect(fake.calls).toEqual(checkedCalls([[action, "main/261"]]));
+    expect(fake.current).toEqual(rows);
   });
 
   it("validates family actions before calling the board", async () => {
