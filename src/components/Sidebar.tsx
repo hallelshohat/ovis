@@ -536,7 +536,7 @@ export function Sidebar({ snapshot, online, selectedPaneId, actions, watching = 
   const stackRows = new Map(groups.map((group) => {
     const folded = worktreesFolded(group.workspace.worktree?.repo_key ?? "", group.children);
     const shown = group.children.filter((child) => (!folded || child.workspace_id === viewedWorkspaceId) && hasWorkspacePanes(child));
-    return [group, stackWorkspaces(shown, watching ? [] : board.tasks ?? [])] as const;
+    return [group, stackWorkspaces(shown, watching ? [] : board.tasks ?? [], snapshot?.workspaces)] as const;
   }));
   const drawnRows = groups.flatMap((group) => [
     group.workspace.workspace_id,
@@ -984,7 +984,7 @@ export function Sidebar({ snapshot, online, selectedPaneId, actions, watching = 
         onContextMenu={(event) => onRowContextMenu(event, toggleMenu)}>
         {/* a workspace leads with its own face, the project's icon or else a folder; when linked
             worktrees sit under it, that face is also the fold, and turns to an open or closed folder under a pointer */}
-        {stack && <button
+        {stack && stack.children.length > 0 && <button
           type="button"
           className="sidebar-row-action task-stack-toggle"
           aria-label={t("Child tasks for {name}", { name: stack.task.name })}
@@ -1123,7 +1123,7 @@ export function Sidebar({ snapshot, online, selectedPaneId, actions, watching = 
       ><ul className="workspace-list">
         {rows.map(({ workspace: row, stack }) => <Fragment key={row.workspace_id}>
           {renderWorkspaceRow(row, [], true, dropMark?.id === row.workspace_id ? dropMark.side : undefined, stack)}
-          {stack && <li className="task-stack-children" id={stackId(row)} hidden={foldedStacks.has(stackKey(stack.task))}>
+          {stack && stack.children.length > 0 && <li className="task-stack-children" id={stackId(row)} hidden={foldedStacks.has(stackKey(stack.task))}>
             <ul className="workspace-list">{stack.children.map((child) => child.workspace
               ? renderWorkspaceRow(child.workspace, [], true, dropMark?.id === child.workspace.workspace_id ? dropMark.side : undefined, null, child)
               : renderQueuedChild(child))}</ul>

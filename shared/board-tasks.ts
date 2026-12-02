@@ -182,19 +182,22 @@ export interface StackedRow<W> {
 
 type Checkout = Parameters<typeof boardTaskOf>[0];
 
-export function stackWorkspaces<W extends Checkout>(siblings: readonly W[], tasks: readonly BoardTask[]): StackedRow<W>[] {
+export function stackWorkspaces<W extends Checkout>(siblings: readonly W[], tasks: readonly BoardTask[], workspaces: readonly Checkout[] = siblings): StackedRow<W>[] {
+  if (!siblings.length || !tasks.length) return siblings.map((workspace) => ({ workspace, stack: null }));
   const liveTasks = tasks.filter((task) => !task.archived);
   const rows = siblings.map((workspace) => ({ workspace, task: boardTaskOf(workspace, liveTasks) }));
   const spacesByTask = new Map(rows.flatMap(({ workspace, task }) => task ? [[task.id, workspace] as const] : []));
   const nestedSpaces = new Set<W>();
   const stacksByTask = new Map<string, NonNullable<StackedRow<W>["stack"]>>();
+  const openCheckouts = new Set(workspaces.flatMap(({ worktree }) => worktree?.is_linked_worktree ? [trimSlash(worktree.checkout_path)] : []));
 
   for (const { task, children } of groupBoardTasks(tasks)) {
     if (!spacesByTask.has(task.id) || !children.length) continue;
-    const stackChildren = children.map((child, index) => {
+    const stackChildren = children.flatMap((child, index) => {
       const workspace = spacesByTask.get(child.id) ?? null;
+      if (!workspace && !child.archived && child.worktree && openCheckouts.has(trimSlash(child.worktree))) return [];
       if (workspace) nestedSpaces.add(workspace);
-      return { task: child, workspace, layer: `${index + 1}/${children.length}` };
+      return [{ task: child, workspace, layer: `${index + 1}/${children.length}` }];
     });
     stacksByTask.set(task.id, { task, children: stackChildren, progress: stackProgress(children) });
   }

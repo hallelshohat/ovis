@@ -59,10 +59,14 @@ export function useBoard({ includeArchived = false } = {}) {
   // null: not asked yet, or this PC has no board (404) or did not answer
   const [tasks, setTasks] = useState<BoardTask[] | null>(null);
   const [note, setNote] = useState<BoardNote | null>(null);
-  const refresh = useCallback(() => fetchBoardTasks().then(
-    (listed) => setTasks(includeArchived ? listed : listed.filter((task) => !task.archived)),
-    () => setTasks(null),
-  ), [fetchBoardTasks, includeArchived]);
+  const reads = useRef({ issued: 0, applied: 0 });
+  const refresh = useCallback(async () => {
+    const sequence = ++reads.current.issued;
+    const listed = await fetchBoardTasks().catch(() => null);
+    if (sequence < reads.current.applied) return;
+    reads.current.applied = sequence;
+    setTasks(includeArchived ? listed : listed?.filter((task) => !task.archived) ?? null);
+  }, [fetchBoardTasks, includeArchived]);
   useEffect(() => {
     if (note === null || note.failed) return;
     const timer = window.setTimeout(() => setNote(null), BOARD_NOTE_MS);

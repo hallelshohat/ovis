@@ -8,7 +8,9 @@ import type { AppActions } from "../lib/actions.ts";
 import { drawnWorkspaceRows } from "../lib/adjacentTarget.ts";
 import { AppLayoutContext, appLayoutOf } from "../lib/machineContext.tsx";
 import { SettingsProvider } from "../lib/settings.ts";
-import { currentSidebarPins, setSidebarPins } from "../lib/sidebarPins.ts";
+import { sidebarFilter } from "../lib/sidebarFilter.ts";
+import { SidebarFilterProvider } from "../lib/sidebarFilterContext.ts";
+import { currentSidebarPins, setSidebarPins, workspacePinKey } from "../lib/sidebarPins.ts";
 import { SHEET_QUERY } from "../lib/sheets.ts";
 import { Sidebar } from "./Sidebar.tsx";
 
@@ -45,11 +47,13 @@ describe("task stacks in the sidebar", () => {
   let pinsBefore: string[];
   let listed: BoardTask[] | null;
   let fetch: ReturnType<typeof spyOn> | undefined;
+  let heldResponse: Promise<Response> | undefined;
 
   beforeEach(() => {
     for (const key of ["window", "document", "navigator", "getComputedStyle", "localStorage", "IS_REACT_ACT_ENVIRONMENT"]) descriptors.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
     stored.clear();
     listed = tasks;
+    heldResponse = undefined;
     const storage = { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => { stored.set(key, value); }, removeItem: (key: string) => { stored.delete(key); } };
     const events = new EventTarget();
     const matchMedia = (query: string) => ({ matches: query === SHEET_QUERY, addEventListener() {}, removeEventListener() {} });
@@ -60,9 +64,15 @@ describe("task stacks in the sidebar", () => {
     define("window", { localStorage: storage, matchMedia, addEventListener: events.addEventListener.bind(events), removeEventListener: events.removeEventListener.bind(events), requestAnimationFrame: () => 1, cancelAnimationFrame() {}, setTimeout, clearTimeout });
     define("document", { body: { nodeType: 1, children: [], createNodeMock: () => null }, visibilityState: "visible", activeElement: null, documentElement: { dataset: {}, style: { setProperty() {}, removeProperty() {} } }, querySelector: () => null, addEventListener: events.addEventListener.bind(events), removeEventListener: events.removeEventListener.bind(events) });
     define("getComputedStyle", () => ({ getPropertyValue: () => "" }));
-    fetch = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: Parameters<typeof globalThis.fetch>[0]) => String(input) === "/api/board/tasks" && listed
-      ? Response.json({ tasks: listed })
-      : Response.json({ error: "not_found" }, { status: 404 }), { preconnect: globalThis.fetch.preconnect }));
+    fetch = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: Parameters<typeof globalThis.fetch>[0]) => {
+      if (String(input) === "/api/board/tasks") {
+        const held = heldResponse;
+        heldResponse = undefined;
+        if (held) return held;
+        if (listed) return Response.json({ tasks: listed });
+      }
+      return Response.json({ error: "not_found" }, { status: 404 });
+    }, { preconnect: globalThis.fetch.preconnect }));
     pinsBefore = currentSidebarPins();
     setSidebarPins([]);
   });
@@ -78,10 +88,14 @@ describe("task stacks in the sidebar", () => {
     }
   });
 
-  async function draw(blocked: string[] = []) {
+  async function draw({ blocked = [], query = "" }: { blocked?: string[]; query?: string } = {}) {
+    const snapshot = roster(workspaces, blocked);
+    const filter = sidebarFilter(query, [{ id: "local", name: "Host", snapshot }], { machineId: "local", paneId: "repo:p" }, (word) => word);
     await act(async () => {
       renderer = create(<SettingsProvider><AppLayoutContext.Provider value={TUI}>
-        <Sidebar snapshot={roster(workspaces, blocked)} online selectedPaneId="repo:p" actions={actions} />
+        <SidebarFilterProvider value={{ filter, reportBranches: () => {} }}>
+          <Sidebar snapshot={snapshot} online selectedPaneId="repo:p" actions={actions} />
+        </SidebarFilterProvider>
       </AppLayoutContext.Provider></SettingsProvider>);
     });
   }
@@ -117,7 +131,7 @@ describe("task stacks in the sidebar", () => {
   });
 
   it("rolls a blocked child up to the folded parent", async () => {
-    await draw(["ws261"]);
+    await draw({ blocked: ["ws261"] });
     await act(async () => toggle().props.onClick());
     expect(row("ws256").findByProps({ role: "status" }).props["data-status"]).toBe("blocked");
   });
@@ -128,6 +142,41 @@ describe("task stacks in the sidebar", () => {
     expect(renderer!.root.findAllByProps({ className: "task-stack-children" })).toHaveLength(0);
     expect(drawnWorkspaceRows("local")).toEqual(["repo", "ws300", "ws261", "ws256"]);
     expect(row("ws261").parent).toBe(row("ws256").parent);
+  });
+
+  it("keeps queued layers and omits a live workspace hidden by the filter", async () => {
+    await draw({ query: "ws256" });
+    expect(renderer!.root.findAllByProps({ "data-workspace": "ws261" })).toHaveLength(0);
+    expect(stack().findAllByProps({ "data-task": first.id })).toHaveLength(0);
+    expect(layer(stack().findByProps({ "data-task": second.id }))).toBe("2/3");
+    expect(note(row("ws256"))).toBe("0 of 3 merged, next: MAIN-261");
+  });
+
+  it("keeps the pinned child only in Pinned", async () => {
+    await draw();
+    await act(async () => setSidebarPins([workspacePinKey("local", "ws261")]));
+    expect(renderer!.root.findByProps({ "aria-label": "Pinned" }).findByProps({ "data-workspace": "ws261" })).toBe(row("ws261"));
+    expect(stack().findAllByProps({ "data-task": first.id })).toHaveLength(0);
+    expect(layer(stack().findByProps({ "data-task": third.id }))).toBe("3/3");
+  });
+
+  it("keeps the progress note when every child workspace is outside the visible group", async () => {
+    listed = [parent, first];
+    await draw({ query: "ws256" });
+    expect(note(row("ws256"))).toBe("0 of 1 merged, next: MAIN-261");
+    expect(renderer!.root.findAllByProps({ "aria-label": "Child tasks for MAIN-256" })).toHaveLength(0);
+  });
+
+  it.each(["success", "failure"])("keeps the newer progress after a stale board %s", async (stale) => {
+    const held = Promise.withResolvers<Response>();
+    heldResponse = held.promise;
+    await draw();
+    listed = [parent, { ...first, archived: true, merged: true }, second, third];
+    const menu = row("ws256").findByProps({ "aria-label": "More for ws256" });
+    await act(async () => menu.props.onClick({ currentTarget: { isConnected: true, focus() {} } }));
+    expect(note(row("ws256"))).toBe("1 of 3 merged, next: MAIN-262");
+    await act(async () => held.resolve(stale === "success" ? Response.json({ tasks }) : new Response(null, { status: 404 })));
+    expect(note(row("ws256"))).toBe("1 of 3 merged, next: MAIN-262");
   });
 
   it("offers board actions for the live task on a checkout shared by an archived task", async () => {
