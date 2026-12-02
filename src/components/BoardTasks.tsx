@@ -7,15 +7,16 @@
  * The board can take a while (an archive stops the agent and cleans its checkout up): an action runs
  * in the background, its task drawn greyed with what is under way, and nothing else waits for it.
  */
-import { useCallback, useEffect, useId, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Archive, Check, GitMerge, LayoutDashboard, ListChecks, ShieldCheck, Square, Trash2, X, type LucideIcon } from "lucide-react";
+import { Archive, Check, ChevronDown, ChevronRight, GitMerge, Layers, LayoutDashboard, ListChecks, ShieldCheck, Square, Trash2, X } from "lucide-react";
 
 import "./BoardTasks.css";
 
-import { boardApproveKind, boardTaskRepo, type BoardActionRequest, type BoardTask } from "../../shared/board-tasks.ts";
+import { boardApproveKind, boardTaskRepo, groupBoardTasks, splitLayers, type BoardActionRequest, type BoardTask, type SplitLayer } from "../../shared/board-tasks.ts";
 import { ApiError } from "../lib/api.ts";
-import { useT } from "../lib/i18n.ts";
+import { ExternalLink, isWebLink } from "../lib/externalLink.ts";
+import { useLocale, useT } from "../lib/i18n.ts";
 import { useMachineApi, useMachineId } from "../lib/machineContext.tsx";
 import { useFocusTrap } from "../lib/useFocusTrap.ts";
 import { useSheetSwipe } from "../lib/sheets.ts";
@@ -50,7 +51,7 @@ const subscribePending = (listener: () => void) => { pendingListeners.add(listen
 const currentPending = () => pendingSnapshot;
 
 /** One PC's board: its tasks, read on `refresh`, and its actions with their note. */
-export function useBoard() {
+export function useBoard({ includeArchived = false } = {}) {
   const { boardAction, fetchBoardTasks } = useMachineApi();
   const machineId = useMachineId();
   const t = useT();
@@ -58,7 +59,10 @@ export function useBoard() {
   // null: not asked yet, or this PC has no board (404) or did not answer
   const [tasks, setTasks] = useState<BoardTask[] | null>(null);
   const [note, setNote] = useState<BoardNote | null>(null);
-  const refresh = useCallback(() => fetchBoardTasks().then(setTasks, () => setTasks(null)), [fetchBoardTasks]);
+  const refresh = useCallback(() => fetchBoardTasks().then(
+    (listed) => setTasks(includeArchived ? listed : listed.filter((task) => !task.archived)),
+    () => setTasks(null),
+  ), [fetchBoardTasks, includeArchived]);
   useEffect(() => {
     if (note === null || note.failed) return;
     const timer = window.setTimeout(() => setNote(null), BOARD_NOTE_MS);
@@ -73,7 +77,7 @@ export function useBoard() {
       const task = tasks?.find((candidate) => candidate.id === request.id);
       // a task's row while the board does this to it
       const word = request.action === "archive" ? t("Archiving…") : request.action === "restore" ? t("Restoring…") : request.action === "clear" ? t("Removing…") : request.action === "stop" ? t("Stopping…")
-        : task && boardApproveKind(task) === "merge" ? t("Merging…") : t("Approving…");
+        : request.action === "split" ? t("Splitting…") : task && boardApproveKind(task) === "merge" ? t("Merging…") : t("Approving…");
       setPending(key!, { word, worktree: task?.worktree ?? null });
     }
     try {
@@ -99,13 +103,15 @@ type Board = ReturnType<typeof useBoard>;
  * A task's actions where it stands now. `leave` wraps an asked action whose task's space closes
  * (the sidebar moves the focus off the row that goes).
  */
-export function boardTaskItems(task: BoardTask, board: Board, ask: (question: BoardQuestion) => void, t: ReturnType<typeof useT>, leave: (deed: () => Promise<void>) => Promise<void> = (deed) => deed()): RowMenuItem[] {
+export function boardTaskItems(task: BoardTask, board: Board, ask: (question: BoardQuestion) => void, t: ReturnType<typeof useT>, leave: (deed: () => Promise<void>) => Promise<void> = (deed) => deed(), onSplit?: () => void): RowMenuItem[] {
   const name = `${task.id} “${task.title}”`;
   const approval = boardApprovalItem({ task, board, ask, t, leave });
   return [
     { id: "board-archive", label: t("Archive task"), icon: Archive, divider: true, run: () => board.run({ action: "archive", id: task.id }, { action: "restore", id: task.id }) },
     ...(task.state === "working" ? [{ id: "board-stop", label: t("Stop agent"), icon: Square, run: () => board.run({ action: "stop", id: task.id }) }] : []),
     ...(approval ? [approval] : []),
+    ...(onSplit && task.parent === null && !task.archived && task.state !== "done"
+      ? [{ id: "board-split", label: t("Split into stacked PRs…"), icon: Layers, run: onSplit }] : []),
     { id: "board-clear", label: t("Remove task…"), icon: Trash2, danger: true, run: () => ask({
       title: t("Remove task {task}?", { task: name }),
       body: t("The task leaves the board with its description and reviews, and its worktree is removed. Work in it that is not saved or not merged is kept."),
@@ -152,21 +158,20 @@ export function BoardTasksDialog({ board, title, onClose }: { board: Board; titl
   const t = useT();
   const id = useId();
   const [question, setQuestion] = useState<BoardQuestion | null>(null);
-  const surface = useFocusTrap<HTMLDivElement>(question === null);
-  useSheetSwipe(surface, question === null ? onClose : null);
-  usePhoneSheetBack(() => { if (question !== null) return false; onClose(); });
+  const [split, setSplit] = useState<BoardTask | null>(null);
+  const overlayOpen = question !== null || split !== null;
+  const surface = useFocusTrap<HTMLDivElement>(true, { paused: overlayOpen });
+  useSheetSwipe(surface, overlayOpen ? null : onClose);
+  usePhoneSheetBack(() => { if (overlayOpen) return false; onClose(); });
   const { refresh } = board;
   useEffect(() => { void refresh(); }, [refresh]);
   const tasks = board.tasks ?? [];
-  const done = tasks.filter((task) => task.state === "done");
+  const done = tasks.filter((task) => task.state === "done" && !task.archived);
   const repos = [...new Set(done.map(boardTaskRepo))].sort();
-  const button = (key: string, label: string, Icon: LucideIcon, run: () => void, danger = false) => (
-    <button key={key} type="button" className={`btn btn-ghost board-task-action${danger ? " is-danger" : ""}`} onClick={run}><Icon aria-hidden="true" />{label}</button>
-  );
   return createPortal(
     <div className="modal-scrim" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <div ref={surface} className="modal board-tasks-modal" role="dialog" aria-modal="true" aria-labelledby={`${id}-title`} tabIndex={-1}
-        onKeyDown={(event) => { if (event.key === "Escape" && question === null) { event.stopPropagation(); onClose(); } }}>
+      <div ref={surface} className="modal board-tasks-modal" role="dialog" aria-modal="true" aria-labelledby={`${id}-title`} tabIndex={-1} inert={overlayOpen}
+        onKeyDown={(event) => { if (event.key === "Escape" && !overlayOpen) { event.stopPropagation(); onClose(); } }}>
         <header className="modal-header">
           <h2 className="modal-title" id={`${id}-title`}>{title}</h2>
           <button type="button" className="icon-button" aria-label={t("Close")} onClick={onClose}><X aria-hidden="true" /></button>
@@ -175,25 +180,162 @@ export function BoardTasksDialog({ board, title, onClose }: { board: Board; titl
           <BoardNoteView board={board} />
           {board.tasks === null ? <p className="board-tasks-empty" role="status">{t("Loading…")}</p>
             : tasks.length === 0 ? <p className="board-tasks-empty" role="status">{t("No tasks on the board")}</p>
-            : <ul className="board-tasks-list">{tasks.map((task) => (
-              <li key={task.id} className={`board-task${board.pending(task.id) ? " is-pending" : ""}`} data-task={task.id} aria-busy={board.pending(task.id) ? true : undefined}>
-                <div className="board-task-head">
-                  <span className="board-task-id">{task.id}</span>
-                  <span className="board-task-title">{task.title}</span>
-                  <span className={`board-task-state is-${task.state}`}>{[task.state, task.stage !== task.state ? task.stage : ""].filter(Boolean).join(" · ")}</span>
-                </div>
-                {board.pending(task.id)
-                  ? <p className="board-task-pending" role="status">{board.pending(task.id)!.word}</p>
-                  : <div className="board-task-actions">{boardTaskItems(task, board, setQuestion, t).map((item) => button(item.id, item.label, item.icon, item.run, item.danger))}</div>}
-              </li>
+            : <ul className="board-tasks-list">{groupBoardTasks(tasks).map(({ task, children }) => (
+              <BoardTaskGroup key={task.id} task={task} children={children} board={board} ask={setQuestion} split={setSplit} />
             ))}</ul>}
           {done.length > 0 && <div className="board-tasks-bulk">
-            {button("all", t("Archive done tasks in every repo ({n})", { n: done.length }), Archive, () => board.run({ action: "archive-done" }))}
-            {repos.length > 1 && repos.map((repo) => button(repo, t("Archive done tasks in {repo} ({n})", { repo, n: done.filter((task) => boardTaskRepo(task) === repo).length }), Archive, () => board.run({ action: "archive-done", repo })))}
+            <BoardActionButton label={t("Archive done tasks in every repo ({n})", { n: done.length })} icon={Archive} run={() => board.run({ action: "archive-done" })} />
+            {repos.length > 1 && repos.map((repo) => (
+              <BoardActionButton key={repo} label={t("Archive done tasks in {repo} ({n})", { repo, n: done.filter((task) => boardTaskRepo(task) === repo).length })} icon={Archive} run={() => board.run({ action: "archive-done", repo })} />
+            ))}
           </div>}
         </div>
       </div>
+      {split && <SplitDialog task={split} board={board} onClose={() => setSplit(null)} />}
       {question && <ConfirmDialog title={question.title} body={question.body} confirmLabel={question.action} onConfirm={async () => { await question.run(); setQuestion(null); }} onClose={() => setQuestion(null)} />}
+    </div>,
+    document.body,
+  );
+}
+
+type TaskRowProps = { task: BoardTask; board: Board; ask: (question: BoardQuestion) => void };
+
+function BoardTaskGroup({ task, children, board, ask, split }: TaskRowProps & { children: BoardTask[]; split: (task: BoardTask) => void }) {
+  const t = useT();
+  const id = useId();
+  const [open, setOpen] = useState(true);
+  if (!children.length) return <BoardTaskRow task={task} board={board} ask={ask} onSplit={() => split(task)} />;
+  const next = children.find((child) => !child.merged);
+  const progress = { merged: children.filter((child) => child.merged).length, n: children.length };
+  const Chevron = open ? ChevronDown : ChevronRight;
+  return (
+    <BoardTaskRow task={task} board={board} ask={ask} toggle={
+      <button type="button" className="icon-button board-task-toggle" aria-label={t("Child tasks for {name}", { name: task.name })}
+        aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}><Chevron aria-hidden="true" /></button>
+    }>
+      <p className="board-task-meta">{next ? t("{merged} of {n} merged, next: {name}", { ...progress, name: next.name }) : t("{merged} of {n} merged", progress)}</p>
+      <div id={id} hidden={!open}>
+        <ul className="board-task-children">{children.map((child, index) => (
+          <BoardTaskRow key={child.id} task={child} board={board} ask={ask} layer={`${index + 1}/${children.length}`} />
+        ))}</ul>
+        {task.messages?.length > 0 && <BoardMessages messages={task.messages} />}
+      </div>
+    </BoardTaskRow>
+  );
+}
+
+function BoardTaskRow({ task, board, ask, onSplit, layer, toggle, children }: TaskRowProps & {
+  onSplit?: () => void; layer?: string; toggle?: ReactNode; children?: ReactNode;
+}) {
+  const t = useT();
+  const pending = board.pending(task.id);
+  const pr = layer && task.pr && isWebLink(task.pr) ? task.pr : null;
+  return (
+    <li className={`board-task${pending ? " is-pending" : ""}`} data-task={task.id} aria-busy={pending ? true : undefined}>
+      <div className="board-task-head">
+        {toggle}
+        {layer && <span className="board-task-id">{layer}</span>}
+        <span className="board-task-id">{layer ? task.name : task.id}</span>
+        <span className="board-task-title">{task.title}</span>
+        <span className={`board-task-state is-${task.state}`}>{[task.state, task.stage !== task.state ? task.stage : ""].filter(Boolean).join(" · ")}</span>
+        {task.archived && <span className="board-task-state">{t("archived")}</span>}
+      </div>
+      {pr && <ExternalLink kind="link" className="board-task-pr" href={pr}>{t("Open PR")}</ExternalLink>}
+      {layer && task.waitsFor.length > 0 && <p className="board-task-meta">{t("waits for {names}", { names: task.waitsFor.join(", ") })}</p>}
+      {pending && <p className="board-task-pending" role="status">{pending.word}</p>}
+      {!pending && !task.archived && <div className="board-task-actions">
+        {boardTaskItems(task, board, ask, t, undefined, onSplit).map((item) => <BoardActionButton key={item.id} {...item} />)}
+      </div>}
+      {children}
+    </li>
+  );
+}
+
+function BoardActionButton({ label, icon: Icon, run, danger = false }: Pick<RowMenuItem, "label" | "icon" | "run" | "danger">) {
+  return <button type="button" className={`btn btn-ghost board-task-action${danger ? " is-danger" : ""}`} onClick={run}><Icon aria-hidden="true" />{label}</button>;
+}
+
+function BoardMessages({ messages }: { messages: BoardTask["messages"] }) {
+  const t = useT();
+  const locale = useLocale();
+  return (
+    <details className="board-task-messages">
+      <summary>{t("Messages ({n})", { n: messages.length })}</summary>
+      <ol>{messages.map(({ from, to, at, text }, index) => {
+        const date = new Date(at * 1000);
+        return <li key={index}>
+          <div className="board-task-head"><span>{from} → {to}</span><time>{date.toLocaleString(locale)}</time></div>
+          <p>{text}</p>
+        </li>;
+      })}</ol>
+    </details>
+  );
+}
+
+function SplitDialog({ task, board, onClose }: { task: BoardTask; board: Board; onClose: () => void }) {
+  const t = useT();
+  const id = useId();
+  const first = useRef<HTMLInputElement>(null);
+  const nextKey = useRef(2);
+  const [rows, setRows] = useState([{ key: 0, title: "", scope: "" }, { key: 1, title: "", scope: "" }]);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const surface = useFocusTrap<HTMLFormElement>(true, { initialFocus: first });
+  useSheetSwipe(surface, pending ? null : onClose);
+  usePhoneSheetBack(() => { if (pending) return false; onClose(); });
+  useEffect(() => { if (pending) surface.current?.focus(); }, [pending, surface]);
+
+  const layers = splitLayers({ action: "split", id: task.id, layers: rows });
+  const edit = ({ key, field, value }: { key: number; field: keyof SplitLayer; value: string }) => {
+    setRows((current) => current.map((row) => row.key === key ? { ...row, [field]: value } : row));
+  };
+  const add = () => {
+    const key = nextKey.current++;
+    setRows((current) => [...current, { key, title: "", scope: "" }]);
+  };
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!layers || pending) return;
+    setPending(true);
+    setError(null);
+    try {
+      await board.act({ action: "split", id: task.id, layers });
+      onClose();
+    } catch (reason) {
+      const { message, detail } = userErrorMessage(reason);
+      setError(detail ?? message);
+      setPending(false);
+    }
+  };
+  return createPortal(
+    <div className="modal-scrim" onMouseDown={(event) => { if (event.target === event.currentTarget && !pending) onClose(); }}>
+      <form ref={surface} className="modal board-split-modal" role="dialog" aria-modal="true" aria-labelledby={id} aria-busy={pending} tabIndex={-1} onSubmit={submit}
+        onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); if (!pending) onClose(); } }}>
+        <header className="modal-header"><h2 className="modal-title" id={id}>{t("Split into stacked PRs…")}</h2></header>
+        <div className="modal-body">
+          <p className="board-task-meta">{task.name} · {task.title}</p>
+          {rows.map(({ key, title, scope }, index) => (
+            <div key={key} className="board-split-layer">
+              <label className="field"><span>{t("Title")}</span>
+                <input ref={index === 0 ? first : undefined} className="input" maxLength={60} value={title} disabled={pending}
+                  onChange={(event) => edit({ key, field: "title", value: event.currentTarget.value })} />
+              </label>
+              <label className="field"><span>{t("Scope")}</span>
+                <textarea className="input" rows={3} maxLength={4000} value={scope} disabled={pending}
+                  onChange={(event) => edit({ key, field: "scope", value: event.currentTarget.value })} />
+              </label>
+              {rows.length > 2 && <button type="button" className="icon-button board-split-remove" aria-label={t("Remove layer {n}", { n: index + 1 })}
+                disabled={pending} onClick={() => setRows((current) => current.filter((row) => row.key !== key))}><X aria-hidden="true" /></button>}
+            </div>
+          ))}
+          <button type="button" className="btn board-split-add" disabled={pending || rows.length >= 10} onClick={add}>{t("Add layer")}</button>
+          {error && <p className="board-note is-failed" role="alert">{error}</p>}
+        </div>
+        <footer className="modal-footer">
+          <button type="button" className="btn" disabled={pending} onClick={onClose}>{t("Cancel")}</button>
+          <button type="submit" className="btn btn-primary" disabled={pending || !layers}>{t("Create {n} tasks", { n: rows.length })}</button>
+        </footer>
+      </form>
     </div>,
     document.body,
   );
@@ -205,7 +347,7 @@ export function BoardTasksDialog({ board, title, onClose }: { board: Board; titl
  */
 export function BoardTasksButton({ machineName, enabled, watching = false, onMission }: { machineName: string; enabled: boolean; watching?: boolean; onMission?: (() => void) | undefined }) {
   const t = useT();
-  const board = useBoard();
+  const board = useBoard({ includeArchived: true });
   const [open, setOpen] = useState(false);
   const { refresh } = board;
   useEffect(() => { if (enabled) void refresh(); }, [enabled, refresh]);

@@ -431,6 +431,8 @@ const BASE: Record<string, string> = {
   "Search conversation": "搜索对话",
 
   "Browse": "浏览",
+  "Scope": "范围",
+  "Title": "标题",
   "Cancel": "取消",
   "Install": "安装",
   "Installed": "已安装",
