@@ -58,10 +58,14 @@ export function useBoard({ includeArchived = false } = {}) {
   // null: not asked yet, or this PC has no board (404) or did not answer
   const [tasks, setTasks] = useState<BoardTask[] | null>(null);
   const [note, setNote] = useState<BoardNote | null>(null);
-  const refresh = useCallback(() => fetchBoardTasks().then(
-    (listed) => setTasks(includeArchived ? listed : listed.filter((task) => !task.archived)),
-    () => setTasks(null),
-  ), [fetchBoardTasks, includeArchived]);
+  const reads = useRef({ issued: 0, applied: 0 });
+  const refresh = useCallback(async () => {
+    const sequence = ++reads.current.issued;
+    const listed = await fetchBoardTasks().catch(() => null);
+    if (sequence < reads.current.applied) return;
+    reads.current.applied = sequence;
+    setTasks(includeArchived ? listed : listed?.filter((task) => !task.archived) ?? null);
+  }, [fetchBoardTasks, includeArchived]);
   useEffect(() => {
     if (note === null || note.failed) return;
     const timer = window.setTimeout(() => setNote(null), BOARD_NOTE_MS);
@@ -204,8 +208,8 @@ function BoardTaskGroup({ task, children, board, ask, split }: TaskRowProps & { 
   const id = useId();
   const [open, setOpen] = useState(true);
   if (!children.length) return <BoardTaskRow task={task} board={board} ask={ask} onSplit={() => split(task)} />;
-  const next = children.find((child) => !child.merged);
-  const progress = { merged: children.filter((child) => child.merged).length, n: children.length };
+  const { merged, n, next } = stackProgress(children);
+  const progress = { merged, n };
   const Chevron = open ? ChevronDown : ChevronRight;
   return (
     <BoardTaskRow task={task} board={board} ask={ask} toggle={
