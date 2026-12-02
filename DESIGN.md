@@ -1853,6 +1853,10 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   opens a form with one title and scope per layer. The separate PR per layer follows
   [Conductor’s issue-to-PR workflow](https://www.conductor.build/docs/guides/issue-to-pr).
   Ovis shows the board’s dependency order because it starts each layer when the previous one merges.
+- Removing or archiving a parent defaults to including its direct children. The confirmation
+  follows the Codex app's archive warning for running work and lists each task affected. The
+  board acts on children first, so a refusal partway through leaves the parent holding the rest.
+  [Codex archive confirmations](https://help.openai.com/en/articles/20001333-archiving-and-deleting-codex-chats-in-the-chatgpt-app).
 - In the sidebar, a parent workspace shows its stack's merge count and next task. Its disclosure
   reveals indented layers in stack order, including waiting tasks that have no workspace yet.
   The nesting and count follow Linear's sub-issues, and the layer order follows Graphite's PR
