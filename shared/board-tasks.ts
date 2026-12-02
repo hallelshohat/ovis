@@ -101,7 +101,7 @@ export function boardFamilyRequest(request: unknown): BoardFamilyRequest | null 
   return parsed.success ? parsed.data : null;
 }
 
-export function boardFamilyCommands({ action, id, children }: BoardFamilyRequest): string[][] {
+export function boardFamilyCommands({ action, id, children }: BoardFamilyRequest): [BoardFamilyAction, string][] {
   const ids = action === "restore" ? [id, ...children] : [...children, id];
   return ids.map((taskId) => [action, taskId]);
 }

@@ -1,7 +1,8 @@
 /**
  * The herdr-projects work board, acted on from the sidebar: GET /api/board/tasks lists its tasks and
- * POST /api/board/action archives, restores, removes, stops or approves one (or archives every done
- * task) through the board's own CLI. The board keeps every task's state; this only runs its command,
+ * POST /api/board/action archives, restores, removes, stops or approves a task through the board's
+ * CLI. Archive, restore and remove can include its children, and archive can act on every done
+ * task. The board keeps every task's state; this only runs its commands,
  * with an argument list (never a shell) built from a checked request (shared/board-tasks.ts). The
  * dispatcher in index.ts runs the access gate first, and a watching device makes no POST.
  */
@@ -10,7 +11,7 @@ import { existsSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { boardApproveExpectation, boardCommand, boardTaskRepo, isBoardTaskId, parentRef, splitLayers, type BoardActionResult, type BoardMessage, type BoardTask, type SplitLayer } from "../shared/board-tasks.ts";
+import { boardApproveExpectation, boardCommand, boardFamilyCommands, boardFamilyRequest, boardTaskRepo, isBoardTaskId, MAX_FAMILY_CHILDREN, parentRef, splitLayers, type BoardActionResult, type BoardFamilyRequest, type BoardMessage, type BoardTask, type SplitLayer } from "../shared/board-tasks.ts";
 import type { BoardCoordinator } from "../shared/mission-control.ts";
 import type { SessionSnapshot } from "../shared/protocol.ts";
 import { badRequest, jsonResponse, readJsonObject, setRequestRoute } from "./http.ts";
@@ -280,6 +281,11 @@ export async function handleBoardRequest(request: Request, pathname: string, run
     if (request.method !== "POST") return badRequest("method_not_allowed", "use POST");
     const payload = await readJsonObject(request);
     if (payload instanceof Response) return payload;
+    if (payload["children"] !== undefined) {
+      const family = boardFamilyRequest(payload);
+      if (family === null) return badRequest("invalid_board_action", `children goes only with archive, restore or clear: 1–${MAX_FAMILY_CHILDREN} distinct child task ids`);
+      return familyAction({ family, run });
+    }
     if (payload["action"] === "split") {
       const id = payload["id"];
       const layers = splitLayers(payload);
@@ -316,4 +322,53 @@ export async function handleBoardRequest(request: Request, pathname: string, run
     return jsonResponse({ message: answer.stdout || answer.stderr } satisfies BoardActionResult);
   }
   return null;
+}
+
+const familyVerbs = { archive: "Archived", restore: "Restored", clear: "Removed" } satisfies Record<BoardFamilyRequest["action"], string>;
+let familyBusy = false;
+
+async function familyAction({ family, run }: { family: BoardFamilyRequest; run: BoardRunner }): Promise<Response> {
+  if (familyBusy) return boardRefusal("The board is already acting on a task with its children. Try again when it finishes.");
+  familyBusy = true;
+  try {
+    const rows = await linkedRows(run);
+    if (rows instanceof Response) return rows;
+    const changed = changedFamilyTasks({ family, rows });
+    const verb = familyVerbs[family.action];
+    const names = new Map(rows.map((row) => [row.id, row.name]));
+    const name = (id: string) => names.get(id) ?? id;
+    if (changed.length) {
+      const message = `${changed.map(name).join(", ")} changed since you were asked. Check the children of ${name(family.id)} and their archive status. Nothing was ${verb.toLowerCase()}. Look again.`;
+      return jsonResponse({ error: { code: "board_task_moved", message } }, 409);
+    }
+
+    const done: string[] = [];
+    for (const args of boardFamilyCommands(family)) {
+      const task = name(args[1]);
+      const answer = await run(args).catch(() => null);
+      if (answer === null && done.length === 0) return unavailable();
+      if (answer?.code !== 0) {
+        return boardRefusal(done.length
+          ? `${verb} ${done.join(", ")} before the board refused ${task}: ${boardWords(answer)}`
+          : `The board refused ${task}: ${boardWords(answer)}. Nothing was ${verb.toLowerCase()}.`);
+      }
+      done.push(task);
+    }
+    return jsonResponse({ message: `${verb} ${name(family.id)} and its ${family.children.length} child tasks: ${family.children.map(name).join(", ")}` } satisfies BoardActionResult);
+  } finally {
+    familyBusy = false;
+  }
+}
+
+function changedFamilyTasks({ family, rows }: { family: BoardFamilyRequest; rows: LinkedRow[] }): string[] {
+  const { action, id, children } = family;
+  const eligible = (row: LinkedRow) => action === "clear" || row.archived === (action === "restore");
+  const current = new Set(rows.filter((row) => row.parent === id && eligible(row)).map((row) => row.id));
+  const changed = children.filter((child) => !current.has(child));
+  if (!rows.some((row) => row.id === id && eligible(row))) changed.unshift(id);
+  // Undo restores only the tasks this archive moved, leaving earlier archives in place.
+  if (action !== "restore") {
+    for (const child of current) if (!children.includes(child)) changed.push(child);
+  }
+  return changed;
 }

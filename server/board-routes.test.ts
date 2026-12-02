@@ -247,3 +247,74 @@ describe("Mission Control Coordinator", () => {
     expect((await handleBoardCoordinator({ request, socket, snapshot, run: async () => null })).status).toBe(404);
   });
 });
+
+describe("board family actions", () => {
+  const id = "main/256";
+  const children = ["main/261", "main/262", "main/263"];
+  const rows = [256, 261, 262, 263, 300].map((n) => ({
+    id: `main/${n}`, key: "MAIN", n, title: `Task ${n}`,
+    description: n >= 261 && n <= 263 ? "Parent: MAIN-256" : "",
+  }));
+  const send = (body: unknown, run: ReturnType<typeof board>["run"]) => handleBoardRequest(post(body), "/api/board/action", run);
+
+  it.each([
+    ["clear", [...children, id], "Removed"],
+    ["archive", [...children, id], "Archived"],
+    ["restore", [id, ...children], "Restored"],
+  ])("runs %s once per task in order", async (action, order, verb) => {
+    const fake = board(rows.map((row) => ({ ...row, archivedAt: action === "restore" ? 5 : undefined })));
+    const response = await send({ action, id, children }, fake.run);
+    expect(response?.status).toBe(200);
+    expect(await response?.json()).toEqual({ message: `${verb} MAIN-256 and its 3 child tasks: MAIN-261, MAIN-262, MAIN-263` });
+    expect(fake.calls).toEqual([["remote", "list"], ...order.map((taskId) => [action, taskId])]);
+  });
+
+  it.each([
+    ["unrelated", rows, ["main/261", "main/300"]],
+    ["new child", rows, ["main/261", "main/262"]],
+    ["removed child", rows.filter((row) => row.n !== 262), children],
+    ["reparented child", rows.map((row) => row.n === 262 ? { ...row, description: "Parent: MAIN-300" } : row), children],
+  ])("refuses a changed stack (%s) before running any command", async (_reason, current, requested) => {
+    const fake = board(current);
+    const response = await send({ action: "clear", id, children: requested }, fake.run);
+    expect(response?.status).toBe(409);
+    expect(await response?.json()).toMatchObject({ error: { code: "board_task_moved" } });
+    expect(fake.calls).toEqual([["remote", "list"]]);
+  });
+
+  it("archives active children and restores only those included in Undo", async () => {
+    const selected = children.slice(0, 2);
+    const fake = board(rows.map((row) => ({ ...row, archivedAt: row.n === 263 ? 5 : undefined })));
+    expect((await send({ action: "archive", id, children: selected }, fake.run))?.status).toBe(200);
+    expect(fake.calls).toEqual([["remote", "list"], ["archive", "main/261"], ["archive", "main/262"], ["archive", id]]);
+    const archived = board(rows.map((row) => ({ ...row, archivedAt: 5 })));
+    expect((await send({ action: "restore", id, children: selected }, archived.run))?.status).toBe(200);
+    expect(archived.calls).toEqual([["remote", "list"], ["restore", id], ["restore", "main/261"], ["restore", "main/262"]]);
+  });
+
+  it("stops at the first refusal and names what was already removed", async () => {
+    const fake = board(rows);
+    const response = await send({ action: "clear", id, children }, async (args) => {
+      const result = await fake.run(args);
+      return args[1] === "main/262" ? { code: 1, stderr: "worktree busy", stdout: "" } : result;
+    });
+    expect(response?.status).toBe(422);
+    expect(await response?.json()).toEqual({ error: {
+      code: "board_refused", message: "Removed MAIN-261 before the board refused MAIN-262: worktree busy",
+    } });
+    expect(fake.calls).toEqual([["remote", "list"], ["clear", "main/261"], ["clear", "main/262"]]);
+  });
+
+  it("validates family actions before calling the board", async () => {
+    const fake = board(rows);
+    for (const request of [
+      ...["stop", "approve", "archive-done", "split"].map((action) => ({ action, id, children })),
+      ...[[id], ["main/261", "main/261"], Array.from({ length: 21 }, (_, index) => `main/${index + 1}`)].map((children) => ({ action: "clear", id, children })),
+    ]) {
+      const response = await send(request, fake.run);
+      expect(response?.status).toBe(400);
+      expect(await response?.json()).toMatchObject({ error: { code: "invalid_board_action" } });
+    }
+    expect(fake.calls).toEqual([]);
+  });
+});
