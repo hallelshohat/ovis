@@ -530,7 +530,26 @@ export function Sidebar({ snapshot, online, selectedPaneId, actions, watching = 
   }, [watching, refreshBoard, linkedCheckouts]);
   useEffect(() => { if (menuWorkspaceId !== undefined && !watching) void refreshBoard(); }, [menuWorkspaceId, watching, refreshBoard]);
 
-  const stackKey = (task: BoardTask) => `${machineId}\n${task.id}`;
+  const stackKey = (task: BoardTask) => `stack:${machineId}\n${task.id}`;
+  const isStackFolded = (stack: NonNullable<StackedRow<WorkspaceInfo>["stack"]>): boolean => {
+    const key = stackKey(stack.task);
+    const folded = foldedStacks.has(key);
+    if (filtered === null) return folded;
+    return filterFolds.get(key) ?? (folded && !stack.children.some(({ workspace }) => workspace && filtered.revealedWorkspaces.has(workspace.workspace_id)));
+  };
+  const toggleStack = (stack: NonNullable<StackedRow<WorkspaceInfo>["stack"]>): void => {
+    const key = stackKey(stack.task);
+    if (filtered !== null) {
+      const folded = isStackFolded(stack);
+      setFilterFolds((current) => new Map(current).set(key, !folded));
+      return;
+    }
+    setFoldedStacks((current) => {
+      const next = new Set(current);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
+  };
   const stackId = (workspace: WorkspaceInfo) => `${rosterId}-stack-${encodeURIComponent(workspace.workspace_id)}`;
   const groups = [...visibleGroups.pinned, ...visibleParts.people, ...visibleParts.shown];
   const stackRows = new Map(groups.map((group) => {
@@ -541,7 +560,7 @@ export function Sidebar({ snapshot, online, selectedPaneId, actions, watching = 
   const drawnRows = groups.flatMap((group) => [
     group.workspace.workspace_id,
     ...(stackRows.get(group) ?? []).flatMap(({ workspace, stack }) => {
-      const members = stack && !foldedStacks.has(stackKey(stack.task)) ? stack.children : [];
+      const members = stack && !isStackFolded(stack) ? stack.children : [];
       return [workspace.workspace_id, ...members.flatMap((child) => child.workspace?.workspace_id ?? [])];
     }),
   ]).join("\n");
@@ -941,7 +960,7 @@ export function Sidebar({ snapshot, online, selectedPaneId, actions, watching = 
     const toggleFold = (): void => { if (repoFold) toggleWorktrees(repoKey, collapsed); else toggleAgents(workspace.workspace_id, agentsAway); };
     // a folded group's parent stands for its worktrees too, as herdr's collapsed parent does:
     // a checkout that waits or has finished must not hide behind the fold
-    const stackFolded = stack !== null && foldedStacks.has(stackKey(stack.task));
+    const stackFolded = stack !== null && isStackFolded(stack);
     const foldedChildren = stackFolded ? stack.children : [];
     const foldedWorkspaces = collapsed ? children : foldedChildren.flatMap((child) => child.workspace ?? []);
     const statusPanes = [...panes, ...foldedWorkspaces.flatMap((child) => roster.filter((candidate) => candidate.workspace_id === child.workspace_id))];
@@ -990,12 +1009,7 @@ export function Sidebar({ snapshot, online, selectedPaneId, actions, watching = 
           aria-label={t("Child tasks for {name}", { name: stack.task.name })}
           aria-expanded={!stackFolded}
           aria-controls={stackId(workspace)}
-          onClick={() => setFoldedStacks((current) => {
-            const next = new Set(current);
-            const key = stackKey(stack.task);
-            if (!next.delete(key)) next.add(key);
-            return next;
-          })}
+          onClick={() => toggleStack(stack)}
         >{stackFolded ? <ChevronRight aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}</button>}
         {!nested && (repoFold ? <button
           type="button"
@@ -1123,7 +1137,7 @@ export function Sidebar({ snapshot, online, selectedPaneId, actions, watching = 
       ><ul className="workspace-list">
         {rows.map(({ workspace: row, stack }) => <Fragment key={row.workspace_id}>
           {renderWorkspaceRow(row, [], true, dropMark?.id === row.workspace_id ? dropMark.side : undefined, stack)}
-          {stack && stack.children.length > 0 && <li className="task-stack-children" id={stackId(row)} hidden={foldedStacks.has(stackKey(stack.task))}>
+          {stack && stack.children.length > 0 && <li className="task-stack-children" id={stackId(row)} hidden={isStackFolded(stack)}>
             <ul className="workspace-list">{stack.children.map((child) => child.workspace
               ? renderWorkspaceRow(child.workspace, [], true, dropMark?.id === child.workspace.workspace_id ? dropMark.side : undefined, null, child)
               : renderQueuedChild(child))}</ul>

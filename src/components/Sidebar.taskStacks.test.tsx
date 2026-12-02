@@ -92,11 +92,13 @@ describe("task stacks in the sidebar", () => {
     const snapshot = roster(workspaces, blocked);
     const filter = sidebarFilter(query, [{ id: "local", name: "Host", snapshot }], { machineId: "local", paneId: "repo:p" }, (word) => word);
     await act(async () => {
-      renderer = create(<SettingsProvider><AppLayoutContext.Provider value={TUI}>
+      const view = <SettingsProvider><AppLayoutContext.Provider value={TUI}>
         <SidebarFilterProvider value={{ filter, reportBranches: () => {} }}>
           <Sidebar snapshot={snapshot} online selectedPaneId="repo:p" actions={actions} />
         </SidebarFilterProvider>
-      </AppLayoutContext.Provider></SettingsProvider>);
+      </AppLayoutContext.Provider></SettingsProvider>;
+      if (renderer) renderer.update(view);
+      else renderer = create(view);
     });
   }
 
@@ -125,6 +127,29 @@ describe("task stacks in the sidebar", () => {
   it("folds the stack", async () => {
     await draw();
     await act(async () => toggle().props.onClick());
+    expect(toggle().props["aria-expanded"]).toBe(false);
+    expect(stack().props.hidden).toBe(true);
+    expect(drawnWorkspaceRows("local")).toEqual(["repo", "ws300", "ws256"]);
+  });
+
+  it("reveals a matching child in a folded stack and restores the fold after search", async () => {
+    await draw();
+    await act(async () => toggle().props.onClick());
+    expect(drawnWorkspaceRows("local")).not.toContain("ws261");
+
+    await draw({ query: "ws2" });
+    expect(toggle().props["aria-expanded"]).toBe(true);
+    expect(stack().props.hidden).toBe(false);
+    expect(stack().findByProps({ "data-workspace": "ws261" })).toBe(row("ws261"));
+    expect(drawnWorkspaceRows("local")).toEqual(["repo", "ws256", "ws261"]);
+
+    await act(async () => toggle().props.onClick());
+    expect(stack().props.hidden).toBe(true);
+    expect(drawnWorkspaceRows("local")).toEqual(["repo", "ws256"]);
+    await act(async () => toggle().props.onClick());
+    expect(stack().props.hidden).toBe(false);
+
+    await draw();
     expect(toggle().props["aria-expanded"]).toBe(false);
     expect(stack().props.hidden).toBe(true);
     expect(drawnWorkspaceRows("local")).toEqual(["repo", "ws300", "ws256"]);
