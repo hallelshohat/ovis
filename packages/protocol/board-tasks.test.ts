@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { boardApproveKind, boardCommand, boardTaskOf, groupBoardTasks, isBoardTaskId, NOT_A_MERGE, parentRef, splitLayers, stackProgress, stackWorkspaces, type BoardTask } from "./board-tasks.ts";
+import { boardApproveKind, boardCommand, boardFamilyCommands, boardFamilyRequest, boardTaskChildren, boardTaskOf, groupBoardTasks, isBoardTaskId, NOT_A_MERGE, parentRef, splitLayers, stackProgress, stackWorkspaces, type BoardTask } from "./board-tasks.ts";
 
 /** the request inside `remote do <base64>` */
 const sent = (args: string[] | null) => { expect(args?.slice(0, 2)).toEqual(["remote", "do"]); return JSON.parse(atob(args![2]!)) as unknown; };
@@ -160,5 +160,34 @@ describe("stackWorkspaces", () => {
 
   it("has no next child when all have merged", () => {
     expect(stackProgress([first, second, third].map((task) => ({ ...task, merged: true })))).toEqual({ merged: 3, n: 3, next: null });
+  });
+});
+
+describe("board family actions", () => {
+  const id = "main/256";
+  const children = ["main/261", "main/262", "main/263"];
+
+  it("finds the same ordered children as the task groups", () => {
+    const parent = { id, parent: null };
+    const rows = [parent, ...[...children].reverse().map((id) => ({ id, parent: parent.id })), { id: "main/300", parent: null }];
+    expect(boardTaskChildren(parent, rows).map((row) => row.id)).toEqual(children);
+    expect(boardTaskChildren({ id: "main/261" }, rows)).toEqual([]);
+  });
+
+  it("parses a bounded list of distinct task ids for family actions", () => {
+    expect(boardFamilyRequest({ action: "clear", id, children })).toEqual({ action: "clear", id, children });
+    expect(boardFamilyRequest({ action: "stop", id, children })).toBeNull();
+    for (const invalid of [[], [id], [children[0], children[0]], ["--done"], Array.from({ length: 21 }, (_, index) => `main/${index + 1}`)]) {
+      expect(boardFamilyRequest({ action: "clear", id, children: invalid })).toBeNull();
+    }
+  });
+
+  it("clears children first and restores the parent first", () => {
+    expect(boardFamilyCommands({ action: "clear", id, children })).toEqual([
+      ["clear", "main/261"], ["clear", "main/262"], ["clear", "main/263"], ["clear", "main/256"],
+    ]);
+    expect(boardFamilyCommands({ action: "restore", id, children })).toEqual([
+      ["restore", "main/256"], ["restore", "main/261"], ["restore", "main/262"], ["restore", "main/263"],
+    ]);
   });
 });

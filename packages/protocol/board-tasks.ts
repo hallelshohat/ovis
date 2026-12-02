@@ -33,6 +33,9 @@ export interface BoardTask {
 }
 
 export type BoardTaskAction = "archive" | "restore" | "clear" | "stop" | "approve";
+export const FAMILY_ACTIONS = ["archive", "restore", "clear"] as const;
+export type BoardFamilyAction = typeof FAMILY_ACTIONS[number];
+export const MAX_FAMILY_CHILDREN = 20;
 
 /**
  * What an approve was offered for. The board decides from the task's step at the moment it acts what
@@ -56,10 +59,17 @@ const splitRequest = z.object({
   id: z.string().refine(isBoardTaskId),
   layers: z.array(splitLayer).min(2).max(10),
 });
+const familyRequest = z.strictObject({
+  action: z.enum(FAMILY_ACTIONS),
+  id: z.string().refine(isBoardTaskId),
+  children: z.array(z.string().refine(isBoardTaskId)).min(1).max(MAX_FAMILY_CHILDREN),
+}).refine(({ id, children }) => !children.includes(id) && new Set(children).size === children.length);
+export type BoardFamilyRequest = z.infer<typeof familyRequest>;
 
 export type BoardActionRequest =
   | z.infer<typeof splitRequest>
-  | { action: Exclude<BoardTaskAction, "approve">; id: string }
+  | { action: BoardFamilyAction; id: string; children?: string[] }
+  | { action: "stop"; id: string }
   /** refused unless the task still stands where the menu showed it, so a stale plan yes never merges */
   | { action: "approve"; id: string; expect: BoardApproveExpectation }
   /** every done task, or a repo's only */
@@ -84,6 +94,20 @@ export const isBoardRepoName = (repo: string): boolean => REPO_NAME.test(repo);
 export function splitLayers(request: unknown): SplitLayer[] | null {
   const parsed = splitRequest.safeParse(request);
   return parsed.success ? parsed.data.layers : null;
+}
+
+export function boardFamilyRequest(request: unknown): BoardFamilyRequest | null {
+  const parsed = familyRequest.safeParse(request);
+  return parsed.success ? parsed.data : null;
+}
+
+export function boardFamilyCommands({ action, id, children }: BoardFamilyRequest): [BoardFamilyAction, string][] {
+  const ids = action === "restore" ? [id, ...children] : [...children, id];
+  return ids.map((taskId) => [action, taskId]);
+}
+
+export function boardArchiveStopsAgent({ state, stage }: { state?: string | null; stage?: string | null }): boolean {
+  return state === "working" && stage !== "merging" && stage !== "progress";
 }
 
 const base64 = (text: string): string => btoa(String.fromCharCode(...new TextEncoder().encode(text)));
@@ -161,6 +185,10 @@ export function groupBoardTasks<T extends Pick<BoardTask, "id" | "parent">>(task
   return rows.map(({ task }) => ({
     task, children: (childrenById.get(task.id) ?? []).sort((a, b) => number(a.id) - number(b.id)),
   }));
+}
+
+export function boardTaskChildren<T extends Pick<BoardTask, "id" | "parent">>(task: Pick<BoardTask, "id">, tasks: readonly T[]): T[] {
+  return groupBoardTasks(tasks).find((row) => row.task.id === task.id)?.children ?? [];
 }
 
 export interface StackProgress { merged: number; n: number; next: BoardTask | null }

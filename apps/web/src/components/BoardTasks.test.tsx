@@ -39,8 +39,8 @@ const task = (n: number, fields: Partial<BoardTask> = {}): BoardTask => ({
   state: "idle", stage: "", kind: "", waitsFor: [], archived: false, merged: false, messages: [], ...fields,
 });
 
-async function open(tasks: BoardTask[], run: (request: BoardActionRequest) => Promise<void> = async () => {}) {
-  const board = { tasks, refresh: async () => {}, note: null, setNote() {}, act: run, run() {}, pending: () => undefined, pendingAll: new Map() };
+async function open(tasks: BoardTask[], run: (request: BoardActionRequest) => Promise<void> = async () => {}, background: (request: BoardActionRequest, undo?: BoardActionRequest) => void = () => {}) {
+  const board = { tasks, refresh: async () => {}, note: null, setNote() {}, act: run, run: background, pending: () => undefined, pendingAll: new Map() };
   await act(async () => { renderer = create(<SettingsProvider><BoardTasksDialog board={board} title="Board tasks" onClose={() => {}} /></SettingsProvider>); });
   return renderer!.root;
 }
@@ -93,4 +93,85 @@ it("validates two layers, keeps a refusal inline, and closes after success", asy
   await act(async () => { await submit(); });
   expect(root.findAllByType("form")).toHaveLength(0);
   expect(requests[0]).toEqual({ action: "split", id: "main/256", layers: [{ title: "Layer 1", scope: "Scope" }, { title: "Layer 2", scope: "Scope" }] });
+});
+
+const family = [
+  task(256),
+  task(261, { parent: "main/256", state: "working", stage: "build" }),
+  task(262, { parent: "main/256", pr: "https://github.com/o/r/pull/262", stage: "review" }),
+  task(263, { parent: "main/256", archived: true, merged: true, stage: "done" }),
+  task(300),
+];
+const dialog = (root: ReactTestInstance) => root.findByProps({ role: "alertdialog" });
+
+async function click(node: ReactTestInstance | undefined) {
+  await act(async () => node!.props.onClick());
+}
+
+it("lists the children and warnings and removes the full stack by default", async () => {
+  const requests: BoardActionRequest[] = [];
+  const root = await open(family, undefined, (request) => requests.push(request));
+  await click(button(root.findByProps({ "data-task": "main/256" }), "Remove task…"));
+  const words = shown(dialog(root));
+  for (const text of ["MAIN-261", "Task 261", "build", "MAIN-262", "MAIN-263", "archived",
+    "MAIN-261 is working; its agent will stop", "MAIN-262 has an open PR", "Remove parent and its 3 children"]) {
+    expect(words).toContain(text);
+  }
+  expect(words).not.toContain("MAIN-300");
+  expect(dialog(root).findAllByType("input").map((radio) => radio.props.checked)).toEqual([true, false]);
+  await click(button(dialog(root), "Remove 4 tasks"));
+  expect(requests).toEqual([{ action: "clear", id: "main/256", children: ["main/261", "main/262", "main/263"] }]);
+  expect(root.findAllByProps({ role: "alertdialog" })).toHaveLength(0);
+});
+
+it("can remove the parent only", async () => {
+  const requests: BoardActionRequest[] = [];
+  const root = await open(family, undefined, (request) => requests.push(request));
+  await click(button(root.findByProps({ "data-task": "main/256" }), "Remove task…"));
+  await act(async () => dialog(root).findAllByType("input")[1]!.props.onChange());
+  await click(button(dialog(root), "Remove"));
+  expect(requests).toEqual([{ action: "clear", id: "main/256" }]);
+});
+
+it("archives only live children and offers Undo for the same tasks", async () => {
+  const requests: (BoardActionRequest | undefined)[] = [];
+  const root = await open(family, undefined, (request, undo) => requests.push(request, undo));
+  await click(button(root.findByProps({ "data-task": "main/256" }), "Archive task…"));
+  const words = shown(dialog(root));
+  expect(words).toContain("MAIN-261");
+  expect(words).toContain("MAIN-262");
+  expect(words).not.toContain("MAIN-263");
+  expect(words).toContain("MAIN-261 is working; its agent will stop");
+  expect(words).toContain("Archive parent and its 2 children");
+  await click(button(dialog(root), "Archive 3 tasks"));
+  const scope = { id: "main/256", children: ["main/261", "main/262"] };
+  expect(requests).toEqual([{ action: "archive", ...scope }, { action: "restore", ...scope }]);
+  expect(root.findAllByProps({ role: "alertdialog" })).toHaveLength(0);
+});
+
+it("shows stop warnings only for the group archive choice", async () => {
+  const requests: (BoardActionRequest | undefined)[] = [];
+  const merging = task(261, { parent: "main/256", state: "working", stage: "merging" });
+  const parent = task(256, { state: "working", stage: "working" });
+  const working = task(262, { parent: parent.id, state: "working", stage: "working" });
+  const root = await open([parent, merging, working], undefined, (request, undo) => requests.push(request, undo));
+  await click(button(root.findByProps({ "data-task": "main/256" }), "Archive task…"));
+  const group = shown(dialog(root));
+  expect(group).toContain("MAIN-256 is working; its agent will stop");
+  expect(group).toContain("MAIN-262 is working; its agent will stop");
+  expect(group).not.toContain("MAIN-261 is working; its agent will stop");
+  await act(async () => dialog(root).findAllByType("input")[1]!.props.onChange());
+  expect(shown(dialog(root))).not.toContain("its agent will stop");
+  await click(button(dialog(root), "Archive"));
+  expect(requests).toEqual([{ action: "archive", id: "main/256" }, { action: "restore", id: "main/256" }]);
+});
+
+it("keeps one-click archive and plain remove for a task without children", async () => {
+  const requests: BoardActionRequest[] = [];
+  const root = await open(family, undefined, (request) => requests.push(request));
+  const loneTask = root.findByProps({ "data-task": "main/300" });
+  await click(button(loneTask, "Archive task"));
+  expect(requests).toEqual([{ action: "archive", id: "main/300" }]);
+  await click(button(loneTask, "Remove task…"));
+  expect(dialog(root).findAllByType("input")).toHaveLength(0);
 });
