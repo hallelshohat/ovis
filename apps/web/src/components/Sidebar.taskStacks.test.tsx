@@ -182,7 +182,7 @@ describe("task stacks in the sidebar", () => {
   it("rolls a blocked child up to the folded parent", async () => {
     await draw({ blocked: ["ws261"] });
     await act(async () => toggle().props.onClick());
-    expect(row("ws256").findByProps({ role: "status" }).props["data-status"]).toBe("blocked");
+    expect(row("ws256").findByProps({ className: "badge badge-blocked sidebar-status", role: "img" }).props["data-status"]).toBe("blocked");
   });
 
   it("preserves the original rows without the board", async () => {
