@@ -1,5 +1,5 @@
 .next-chat {
-  --next-chat-lane: 48rem;
+  --next-chat-lane: var(--chat-w, 48rem);
   --next-chat-inset: clamp(.75rem, 3vw, 1.75rem);
   --next-chat-ink: var(--text-strong);
   --next-chat-soft: color-mix(in srgb, var(--status-done) 13%, var(--bg-panel));
