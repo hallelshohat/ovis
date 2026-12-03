@@ -182,7 +182,6 @@ export const COMPOSER_JA: Record<string, string> = {
   "Choose an option": "選択肢を選ぶ",
   "This request cannot be shown in full. Press F4 in the terminal to read it.": "このリクエストは全文を表示できません。ターミナルで F4 を押して確認してください。",
   "Show all choices": "すべての選択肢を表示",
-  "Permission request": "権限のリクエスト",
   "Submit these answers?": "これらの回答を送信しますか?",
   "Submit your answers?": "回答を送信しますか?",
   "Submit answers": "回答を送信",
