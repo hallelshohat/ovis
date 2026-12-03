@@ -60,7 +60,7 @@ it("keeps cold Chat and health responsive while a large competing history warms,
   let recheckReads = -1;
   const resolver = spyOn(codex, "codexTranscriptPath").mockImplementation(async () => {
     if (recheckReads >= 0 && ++recheckReads === 2) { recheckReads = -1; return null; }
-    return await codexToolActivityConflict({ screen, segments: [{ path: peer, end: statSync(peer).size }] }) ? null : path;
+    return await codexToolActivityConflict({ screen, segments: [{ path: peer, end: statSync(peer).size }] }) ? null : { path, how: "inferred" };
   });
   let app: ReturnType<typeof createServer> | undefined;
   try {

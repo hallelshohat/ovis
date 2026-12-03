@@ -182,7 +182,6 @@ export const COMPOSER_KO: Record<string, string> = {
   "Choose an option": "선택지 고르기",
   "This request cannot be shown in full. Press F4 in the terminal to read it.": "이 요청을 카드에 전부 표시할 수 없습니다. 터미널에서 F4를 눌러 확인하세요.",
   "Show all choices": "모든 선택지 보기",
-  "Permission request": "권한 요청",
   "Submit these answers?": "이 답을 제출할까요?",
   "Submit your answers?": "답을 제출할까요?",
   "Submit answers": "답 제출",

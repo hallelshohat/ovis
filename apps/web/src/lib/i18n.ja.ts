@@ -60,6 +60,8 @@ const BASE: Record<string, string> = {
   "Waiting for input": "入力待ち",
   "Message {agent}…": "{agent} へのメッセージ…",
   "Edit": "編集",
+  "Move {name} up": "{name} を上へ移動",
+  "Move {name} down": "{name} を下へ移動",
   "View only": "表示のみ",
   "Not pasted: the file's path holds a line break, which the terminal would take as Enter.": "貼り付けていません: ファイルのパスに改行があり、ターミナルが Enter として受け取ります。",
   "Only the first {count} of {total} files were taken.": "{total} 個のファイルのうち先頭の {count} 個だけを受け取りました。",

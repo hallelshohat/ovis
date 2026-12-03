@@ -58,6 +58,8 @@ const BASE: Record<string, string> = {
   "Waiting for input": "입력을 기다리는 중",
   "Message {agent}…": "{agent}에게 메시지…",
   "Edit": "수정",
+  "Move {name} up": "{name} 위로 이동",
+  "Move {name} down": "{name} 아래로 이동",
   "View only": "보기 전용",
   "Not pasted: the file's path holds a line break, which the terminal would take as Enter.": "붙여넣지 않았습니다: 파일 경로에 줄바꿈이 있어 터미널이 Enter로 받아들입니다.",
   "Only the first {count} of {total} files were taken.": "파일 {total}개 중 앞의 {count}개만 가져왔습니다.",
