@@ -98,7 +98,7 @@ describe("the queue's turn gate (#4118)", () => {
     await d.sendNow("X");
     await d.settled();
     expect(d.typed).toEqual(["paste:X", "Enter"]);
-    expect(d.rows()).toEqual(["X uncertain", "Y queued"]);
+    expect(d.rows()).toEqual(["Y queued"]);
     await d.turnSeen();
     expect(d.typed).toEqual(["paste:X", "Enter", "paste:Y", "Enter"]);
   });
@@ -118,12 +118,12 @@ describe("the queue's turn gate (#4118)", () => {
     await d.queue("Z");
     await d.settled();
     expect(d.typed).toEqual(["paste:X", "Enter"]);
-    expect(d.rows()).toEqual(["X uncertain", "Y queued", "Z queued"]);
+    expect(d.rows()).toEqual(["Y queued", "Z queued"]);
     await d.turnSeen();
     expect(d.typed).toEqual(["paste:X", "Enter", "paste:Y", "Enter"]);
     await d.turnSeen();
     expect(d.typed).toEqual(["paste:X", "Enter", "paste:Y", "Enter", "paste:Z", "Enter"]);
-    expect(d.rows()).toEqual(["X uncertain"]);
+    expect(d.rows()).toEqual([]);
   });
 
   // B stays open (#4118): no herdr event carries its order against a snapshot, and every rule that takes an event as older
@@ -780,7 +780,7 @@ it("takes no tracker's remembered working from a reconcile that reads no status 
   expect(pending.next(PANE)).toBeNull();
 });
 
-it("keeps a Codex restart's wait when a second Send now steers through Codex's app server after the interruption's idle", async () => {
+it("keeps the queue behind one Codex turn when Send now uses the terminal and then the app server", async () => {
   let useServer = false;
   const d: ReturnType<typeof pane> = pane(["codex", "--remote", "unix:///tmp/codex.sock"], {
     pendingStartTimeoutMs: 0,
@@ -789,9 +789,6 @@ it("keeps a Codex restart's wait when a second Send now steers through Codex's a
         threadId: "th-1",
         send: async (_input: string, _clientId: string, checkPane: () => Promise<void>, writing: () => void) => {
           await checkPane();
-          // Between checkPane's working read and turn/steer, Escape's interruption reaches the queue as idle.
-          d.now.status = "idle";
-          d.delivery.pending.status("p", "idle");
           writing();
           d.typed.push("rpc:Y");
           return "accepted";
@@ -805,25 +802,20 @@ it("keeps a Codex restart's wait when a second Send now steers through Codex's a
   await d.queue("Z");
   d.on.keys = (keys) => {
     if (keys.includes("Enter")) d.now.screen = steeringPanel("X");
-    if (keys.includes("Escape")) d.now.screen = "";
   };
   await d.sendNow("X");
   await d.settled();
-  expect(d.typed).toEqual(["paste:X", "Enter", "Escape"]);
+  expect(d.typed).toEqual(["paste:X", "Enter"]);
   useServer = true;
   await d.sendNow("Y");
   await d.settled();
-  expect(d.typed).toEqual(["paste:X", "Enter", "Escape", "rpc:Y"]);
-  // With pendingStartTimeoutMs: 0, the joined window has already passed: a bare idle still cannot release Z before the restarted turn was seen at work.
-  d.event("idle");
-  await d.settled();
-  expect(d.typed).toEqual(["paste:X", "Enter", "Escape", "rpc:Y"]);
-  d.now.status = "working";
-  d.event("working");
+  expect(d.typed).toEqual(["paste:X", "Enter", "rpc:Y"]);
+  expect(d.rows()).toEqual(["Z queued"]);
+  d.now.screen = "";
   d.now.status = "idle";
   d.event("idle");
   await d.settled();
-  expect(d.typed).toEqual(["paste:X", "Enter", "Escape", "rpc:Y", "paste:Z", "Enter"]);
+  expect(d.typed).toEqual(["paste:X", "Enter", "rpc:Y", "paste:Z", "Enter"]);
 });
 
 it("treats an uncertain row as waiting so a queued submit is refused instead of typed at once", async () => {

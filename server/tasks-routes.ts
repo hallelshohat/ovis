@@ -27,7 +27,7 @@ export async function codexPaneRollout(paneId: string): Promise<string | null> {
   const pane = await paneGet(paneId);
   const cwd = pane.foreground_cwd ?? pane.cwd;
   if (resolveAgent(pane).agent !== "codex" || !cwd) return null;
-  return await codexTranscriptPath(paneId, cwd, await paneCodexHome(paneId));
+  return (await codexTranscriptPath(paneId, cwd, await paneCodexHome(paneId)))?.path ?? null;
 }
 
 /** GET /api/pane/background-output's read of a Codex pane's exec session. */

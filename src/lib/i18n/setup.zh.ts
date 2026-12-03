@@ -43,7 +43,6 @@ export const SETUP_ZH: Record<string, string> = {
   "Installed, but older than this herdr: run this to update it": "已安装，但比此 herdr 旧：运行此命令以更新",
   "Copy the command for {name}": "复制 {name} 的命令",
   "This PC's bridge does not offer agent integrations yet. It will after its next runtime update.": "这台 PC 的桥接服务暂不提供代理集成。下次运行时更新后即可使用。",
-  "Edit": "编辑",
   "Remove hub?": "移除中心？",
   "Its accounts disappear from this list. The hub itself is not changed.": "中心账号将从列表中消失，中心本身不变。",
   "No accounts yet.": "尚无账号。",
@@ -89,7 +88,5 @@ export const SETUP_ZH: Record<string, string> = {
   "Not saved: this PC did not answer. Try again.": "未保存：此 PC 没有响应。请重试。",
   "Expired": "已过期",
   "On: pi runs each shell command without asking, here and in its terminal. Applies from the next start.": "开启后,pi 会不经询问直接运行每条 shell 命令(此处和终端中均如此)。下次启动时生效。",
-  "Move {name} up": "将 {name} 上移",
-  "Move {name} down": "将 {name} 下移",
   "Sign in to {agent} to see its models": "登录 {agent} 后即可看到模型列表",
 };

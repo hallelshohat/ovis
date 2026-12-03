@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { paneStorageId } from "../../shared/machines.ts";
 import { canMerge, prLabel, type GhStatus, type PanePullRequests, type PrCheck, type PullRequest } from "../../shared/pull-requests.ts";
 import { mergePullRequest } from "../lib/api.ts";
-import { composerDrafts } from "../lib/composerDraft.ts";
+import { blockIntoComposer } from "../lib/chatQuote.ts";
 import { useT } from "../lib/i18n.ts";
 import { ExternalLink } from "../lib/externalLink.ts";
 import { nativeModalOver, useFocusTrap } from "../lib/useFocusTrap.ts";
@@ -58,9 +58,7 @@ export function checksSummary(runs: PrCheck[], t: ReturnType<typeof useT>): stri
 
 /** Puts a request in the pane's message box, after anything the person already wrote there, and gives the box the focus. */
 export function askToFix(machineId: string, paneId: string, pr: PullRequest): void {
-  const key = `ovis:composer-draft:${paneStorageId(machineId, paneId)}`;
-  const request = fixRequest(pr);
-  composerDrafts.set(key, (previous) => previous.trim() === "" ? request : `${previous.trimEnd()}\n\n${request}`);
+  blockIntoComposer(paneStorageId(machineId, paneId), fixRequest(pr));
   document.querySelector<HTMLTextAreaElement>(".pane-slot.is-active .composer-text, .composer-text")?.focus({ preventScroll: true });
 }
 

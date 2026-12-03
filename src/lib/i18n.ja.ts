@@ -58,6 +58,8 @@ const BASE: Record<string, string> = {
   "Message {agent}…": "{agent} へのメッセージ…",
   "Send": "送信",
   "Edit": "編集",
+  "Move {name} up": "{name} を上へ移動",
+  "Move {name} down": "{name} を下へ移動",
   "Open PC": "PC を開く",
   "View only": "表示のみ",
   "Not pasted: the file's path holds a line break, which the terminal would take as Enter.": "貼り付けていません: ファイルのパスに改行があり、ターミナルが Enter として受け取ります。",

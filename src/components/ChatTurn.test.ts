@@ -330,16 +330,16 @@ describe("an agent turn's folded work, drawn again", () => {
   it("folds native work after its answer and remembers a reader's choice across remounts", async () => {
     const command: ConversationPart = { kind: "tool", native: true, name: "exec_command", summary: "ls", input: '{"cmd":"ls"}', output: "", state: "ok" };
     await draw([command]);
-    expect(opened()).toEqual([true]);
+    expect(opened()).toEqual(["true"]);
     const settled = [command, answer("Done.")];
     await draw(settled);
-    expect(opened()).toEqual([false]);
+    expect(opened()).toEqual(["false"]);
     await toggle(0);
     await remount(settled);
-    expect(opened()).toEqual([true]);
+    expect(opened()).toEqual(["true"]);
     await toggle(0);
     await remount(settled);
-    expect(opened()).toEqual([false]);
+    expect(opened()).toEqual(["false"]);
   });
 
   it("keeps native notices visible when they arrive after the reader folded a live group", async () => {
@@ -351,14 +351,14 @@ describe("an agent turn's folded work, drawn again", () => {
       { kind: "notice", native: true, source: "error", text: "Retry limit reached" },
     ];
     await draw(parts);
-    expect(opened()).toEqual([false]);
-    const notices = () => renderer!.root.findAll((node) => node.type === "pre" && node.props.className === "chat-inline-state chat-native-notice").map((node) => node.props.children);
+    expect(opened()).toEqual(["false"]);
+    const notices = () => [...page.container.querySelectorAll("pre.chat-inline-state.chat-native-notice")].map((node) => node.textContent);
     expect(notices()).toEqual(["Connection interrupted; retrying", "Retry limit reached"]);
     await toggle(0);
     expect(notices()).toEqual(["Connection interrupted; retrying", "Retry limit reached"]);
     await toggle(0);
     await remount(parts);
-    expect(opened()).toEqual([false]);
+    expect(opened()).toEqual(["false"]);
     expect(notices()).toEqual(["Connection interrupted; retrying", "Retry limit reached"]);
   });
 

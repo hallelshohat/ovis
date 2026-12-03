@@ -4317,8 +4317,10 @@ async function screenCodexTranscriptPath({ paneId, cwd, home, panes, homeUnplace
     const found = await loadedToolConversation({ paneId, processes, home });
     // Tool evidence is never remembered; a picker resume can leave the previous thread loaded.
     boundRollouts.delete(paneId);
-    if (found !== null || resumedPath === null) return found;
-    return soleLoadedResume({ paneId, processes, screen: screen.text, home, resumedPath, newer: resumedNewer });
+    if (found !== null) return { path: found, how: "inferred" };
+    if (resumedPath === null) return null;
+    const resumedLoaded = await soleLoadedResume({ paneId, processes, screen: screen.text, home, resumedPath, newer: resumedNewer });
+    return resumedLoaded === null ? null : { path: resumedLoaded, how: "inferred" };
   }
   const unsure = [...new Set([...boundNewer, ...(resumedPath !== null ? resumedNewer : [])])];
   if (unsure.length > 0) {
@@ -4369,7 +4371,8 @@ async function screenCodexTranscriptPath({ paneId, cwd, home, panes, homeUnplace
     if (resumedPath === null) return null;
     if (resumedNewer.length > 0) {
       if (!local || screen === null || agent.nestedTerminal || agent.unlabelled) return null;
-      return soleLoadedResume({ paneId, processes, screen: screen.text, home, resumedPath, newer: resumedNewer });
+      const resumedLoaded = await soleLoadedResume({ paneId, processes, screen: screen.text, home, resumedPath, newer: resumedNewer });
+      return resumedLoaded === null ? null : { path: resumedLoaded, how: "inferred" };
     }
     // A verified launch ID is still useful before any answer is visible (including terminals
     // with tool output only). A visible answer that fits no candidate is not launch evidence.
@@ -4381,7 +4384,7 @@ async function screenCodexTranscriptPath({ paneId, cwd, home, panes, homeUnplace
       const view = footedView(screen.text.slice(Math.max(0, screen.text.lastIndexOf("OpenAI Codex (v"))));
       const rendered = completedReplyConversation({ view, store: { known, beside: [resumedPath], threads: loaded },
         resumed: resumedPath, owners: known, home, ignoreBackground: true });
-      if (rendered !== null && await stillAsWeighed({ paneId, processes, screen: screen.text, home, known, rendered: rendered.rendered })) return resumedPath;
+      if (rendered !== null && await stillAsWeighed({ paneId, processes, screen: screen.text, home, known, rendered: rendered.rendered })) return { path: resumedPath, how: "inferred" };
     }
   }
   if (agent.nestedTerminal || agent.unlabelled) return null;

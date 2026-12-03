@@ -87,29 +87,29 @@ it("shows the same file chip in prose, inline code, lists, and tables while leav
 
 [Web docs](https://example.test/src/auth.ts:42)`, { lookup: false, chipRoot: checkout });
 
-  const chips = renderer!.root.findAllByProps({ className: "next-chat-file-chip" });
-  const chipText = (className: string) => chips.map((chip) => chip.findAllByProps({ className }).map((part) => part.children.join("")));
+  const chips = [...page.container.querySelectorAll(".next-chat-file-chip")];
+  const chipText = (className: string) => chips.map((chip) => [...chip.getElementsByClassName(className)].map((part) => part.textContent));
   expect(chipText("next-chat-file-name")).toEqual([["auth.ts"], ["notes.md"], ["ReconnectNotice.tsx"], ["retry.ts"], ["release notes.md"]]);
   expect(chipText("next-chat-file-folder")).toEqual([["src"], ["docs"], ["apps/…/components"], ["src"], ["docs"]]);
   expect(chipText("next-chat-file-line")).toEqual([["42"], ["9"], ["118"], ["12"], ["5"]]);
   const targets = ["src/auth.ts:42", `${checkout}/docs/notes.md:9`, component, "src/retry.ts:12:2", report];
-  const buttons = chips.map((chip) => chip.findByProps({ className: "next-chat-file-open" }));
-  expect(buttons.map((button) => button.props.title)).toEqual(targets);
-  await act(async () => { for (const button of buttons) button.props.onClick(); });
+  const buttons = chips.map((chip) => chip.querySelector<HTMLButtonElement>(".next-chat-file-open")!);
+  expect(buttons.map((button) => button.title)).toEqual(targets);
+  await act(async () => { for (const button of buttons) button.click(); });
   expect(opened).toEqual(targets);
   expect(requests).toEqual([]);
-  expect(chips[0]!.findAllByProps({ "data-kind": "code" }).length).toBeGreaterThan(0);
-  expect(renderer!.root.findByType("table").findAllByProps({ className: "next-chat-file-chip" })).toHaveLength(1);
-  expect(renderer!.root.findAllByType("a").map((anchor) => anchor.props.href)).toEqual(["https://example.test/src/auth.ts:42"]);
+  expect(chips[0]!.querySelectorAll('[data-kind="code"]').length).toBeGreaterThan(0);
+  expect(page.container.querySelectorAll("table .next-chat-file-chip")).toHaveLength(1);
+  expect([...page.container.querySelectorAll("a")].map((anchor) => anchor.getAttribute("href"))).toEqual(["https://example.test/src/auth.ts:42"]);
 });
 
 it("keeps a directory link's label and target in a reply with file chips enabled", async () => {
   await draw("Open [dir](src/lib/).", { lookup: false, chipRoot: "/project" });
 
-  expect(renderer!.root.findAllByProps({ className: "next-chat-file-chip" })).toHaveLength(0);
-  const button = renderer!.root.findByProps({ className: "markdown-file" });
-  expect(button.findByType("span").children).toEqual(["dir"]);
-  await act(async () => { button.props.onClick(); });
+  expect(page.container.querySelectorAll(".next-chat-file-chip")).toHaveLength(0);
+  const button = page.one("button.markdown-file");
+  expect(button.querySelector("span")?.textContent).toBe("dir");
+  await act(async () => { button.click(); });
   expect(opened).toEqual(["src/lib/"]);
 });
 

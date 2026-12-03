@@ -43,7 +43,6 @@ export const SETUP_KO: Record<string, string> = {
   "Installed, but older than this herdr: run this to update it": "설치되어 있지만 이 herdr보다 오래되었습니다. 이 명령으로 업데이트하세요",
   "Copy the command for {name}": "{name} 명령 복사",
   "This PC's bridge does not offer agent integrations yet. It will after its next runtime update.": "이 PC의 브리지는 아직 에이전트 통합을 제공하지 않습니다. 다음 런타임 업데이트 후에 사용할 수 있습니다.",
-  "Edit": "수정",
   "Remove hub?": "허브를 제거할까요?",
   "Its accounts disappear from this list. The hub itself is not changed.": "허브 계정이 목록에서 사라져요. 허브 자체는 그대로예요.",
   "No accounts yet.": "아직 계정이 없어요.",
@@ -89,7 +88,5 @@ export const SETUP_KO: Record<string, string> = {
   "Not saved: this PC did not answer. Try again.": "저장하지 못했습니다: 이 PC가 답하지 않았습니다. 다시 시도하세요.",
   "Expired": "만료됨",
   "On: pi runs each shell command without asking, here and in its terminal. Applies from the next start.": "켜면 pi가 셸 명령을 묻지 않고 실행합니다(여기와 터미널 모두). 다음 시작부터 적용됩니다.",
-  "Move {name} up": "{name} 위로 이동",
-  "Move {name} down": "{name} 아래로 이동",
   "Sign in to {agent} to see its models": "{agent}에 로그인하면 모델 목록이 보여요",
 };

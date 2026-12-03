@@ -90,7 +90,7 @@ try {
       const ref = url.searchParams.get("ref") ?? "";
       served.push(ref);
       const image = ref.startsWith("codex-tool:") ? await codexToolImage(codexPath, ref, codexHome)
-        : ref.startsWith("codex-") ? await codexTranscriptImage([{ path: codexPath, end: Bun.file(codexPath).size }], ref, codexCwd)
+        : ref.startsWith("codex-") ? await codexTranscriptImage({ segments: [{ path: codexPath, end: Bun.file(codexPath).size }], ref, cwd: codexCwd, codexHome })
         : await ompTranscriptImage(ompPath, ref);
       return image ? new Response(image.bytes, { headers: { "content-type": image.mediaType } }) : new Response(JSON.stringify({ error: { code: "image_not_found" } }), { status: 404 });
     }

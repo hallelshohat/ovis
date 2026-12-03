@@ -46,7 +46,6 @@ import { handleAgentCatalogRequest } from "./agent-catalog-routes.ts";
 import { type AgentInstaller, INSTALL_PATH, SIGN_IN_PATH } from "./agent-catalog-install.ts";
 import { forgetPageMedia } from "./file-view.ts";
 import { textEditAllowed } from "./file-edit.ts";
-import { handleFileRequest } from "./file-routes.ts";
 import { handleMachineFileRequest } from "./herdr-core/machine-files.ts";
 import { paneContext } from "./pane-context.ts";
 import { BACKGROUND_AGENT_PATH, handleBackgroundAgentRequest } from "./background-agent.ts";
@@ -54,7 +53,6 @@ import { agentPrompt, herdrSocketPath, HerdrError, paneGet, ping } from "./herdr
 import { appBuild } from "./app-revision.ts";
 import { handleFileRequest, paneClaudeTempFolder } from "./file-routes.ts";
 import { BACKGROUND_OUTPUT_PATH, handleBackgroundOutputRequest } from "./background-output.ts";
-import { version } from "../package.json";
 import { RUNTIME_MOVE_PATH, RUNTIME_MOVE_ROUTE } from "./runtime-move.ts";
 import type { StopRefusal } from "./runtime-move-service.ts";
 import type { MoveService } from "./runtime-move-service.ts";

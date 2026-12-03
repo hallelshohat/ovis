@@ -189,7 +189,7 @@ describe("background job previews", () => {
     const pane: HerdrPane = { pane_id: "codex-preview", workspace_id: "w1", tab_id: "t1", terminal_id: "term1", agent: "codex", agent_status: "idle", cwd: tmpdir(), focused: false, revision: 0 };
     const get = spyOn(herdr, "paneGet").mockResolvedValue(pane);
     const home = spyOn(codex, "paneCodexHome").mockResolvedValue(tmpdir());
-    const locate = spyOn(codex, "codexTranscriptPath").mockResolvedValue(rollout.path);
+    const locate = spyOn(codex, "codexTranscriptPath").mockResolvedValue({ path: rollout.path, how: "inferred" });
     const trackers: TaskTrackers = {
       omo: { sessionOf: () => null },
       claudeAgents: { sessionOf: () => null, ensure: async () => {} },

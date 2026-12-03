@@ -43,7 +43,6 @@ export const SETUP_JA: Record<string, string> = {
   "Installed, but older than this herdr: run this to update it": "インストール済みですが、この herdr より古い版です。このコマンドで更新してください",
   "Copy the command for {name}": "{name} のコマンドをコピー",
   "This PC's bridge does not offer agent integrations yet. It will after its next runtime update.": "この PC のブリッジはまだエージェント連携に対応していません。次のランタイム更新後に利用できます。",
-  "Edit": "編集",
   "Remove hub?": "ハブを削除しますか？",
   "Its accounts disappear from this list. The hub itself is not changed.": "一覧からハブのアカウントが消えます。ハブ自体は変わりません。",
   "No accounts yet.": "まだアカウントがありません。",
@@ -89,7 +88,5 @@ export const SETUP_JA: Record<string, string> = {
   "Not saved: this PC did not answer. Try again.": "保存できませんでした: この PC が応答しませんでした。もう一度お試しください。",
   "Expired": "期限切れ",
   "On: pi runs each shell command without asking, here and in its terminal. Applies from the next start.": "オン: pi はシェルコマンドを確認せずに実行します(ここでも端末でも)。次の起動から適用されます。",
-  "Move {name} up": "{name} を上へ移動",
-  "Move {name} down": "{name} を下へ移動",
   "Sign in to {agent} to see its models": "{agent} にサインインするとモデル一覧が表示されます",
 };

@@ -859,7 +859,7 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
           if (row.withdrawn?.()) stopped = new HerdrError("pending_discarded", "This message was discarded before it went; nothing was sent");
           else if (Date.now() - arrivedAt > (options.submitDeadlineMs ?? SUBMIT_DEADLINE_MS)) stopped = new HerdrError("submit_timeout", "The pending message waited too long; nothing was sent");
           if (stopped !== undefined) return false;
-          committing(false, false, pending.mark(paneId));
+          committing(false);
           wrote = true;
           return true;
         }, clientId).catch((error: unknown) => {
@@ -907,9 +907,7 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
         if (target && !codexDisagrees(context.pane, target.threadId)) {
           const anchor = await prepareCodexReceipt(paneId, context.identity);
           const clientId = crypto.randomUUID(), at = Date.now();
-          let steerMark = mark;
           const reply = await target.send(text, clientId, async () => {
-            steerMark = pending.mark(paneId);
             const current = await pendingContext(owner, paneId, lease, identity, false, true);
             requireWorkingTurn(current);
             if (!current.working || current.collapsed || codexDisagrees(current.pane, target.threadId))
@@ -920,7 +918,7 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
             if (newerRest()) throw turnEnded();
             if (row.withdrawn?.() || Date.now() - arrivedAt > (options.submitDeadlineMs ?? SUBMIT_DEADLINE_MS))
               throw new HerdrError("submit_timeout", "The message expired before delivery");
-            committing(true, false, steerMark);
+            committing(true);
             wrote = true;
           });
           if (reply === "accepted") { noteSubmitted(paneId, text, command, at); return { ok: true }; }

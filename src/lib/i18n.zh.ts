@@ -60,6 +60,8 @@ const BASE: Record<string, string> = {
   "Message {agent}…": "给 {agent} 发消息…",
   "Send": "发送",
   "Edit": "编辑",
+  "Move {name} up": "将 {name} 上移",
+  "Move {name} down": "将 {name} 下移",
   "Open PC": "打开 PC",
   "View only": "仅查看",
   "Not pasted: the file's path holds a line break, which the terminal would take as Enter.": "未粘贴：文件路径中含有换行，终端会将其当作 Enter。",
