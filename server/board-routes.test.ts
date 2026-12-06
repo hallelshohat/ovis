@@ -283,6 +283,13 @@ describe("board family actions", () => {
         Object.assign(task, { state: "idle", stage: "stopped" });
         stopped = `Stopped ${taskId}.`;
       }
+      if (!request && action === "stop") {
+        Object.assign(task, { state: "idle", stage: "stopped" });
+        return reply?.(args) ?? ok(`Stopped ${taskId}.`);
+      }
+      if (!request && action !== "restore" && task["state"] === "working") {
+        return { code: 1, stdout: "", stderr: `${taskId} is in the middle of a workflow step. Stop it first.` };
+      }
       const answer = reply?.([action!, taskId!]) ?? ok("");
       if (answer.code === 0) {
         if (action === "clear") current.splice(index, 1);
@@ -477,19 +484,45 @@ describe("board family actions", () => {
     expect(child["archivedAt"]).toBeUndefined();
   });
 
-  it.each(["clear", "archive"])("refuses %s without a fallback on an older board", async (action) => {
-    const fake = familyBoard();
-    const response = await send({ action, id, children }, async (args) => {
-      if (guardedRequest(args)) {
-        fake.calls.push(args);
-        return guardedReply({ ok: false, msg: `Unknown action guarded-${action}` });
-      }
-      return fake.run(args);
+  const withoutGuards = (fake: ReturnType<typeof familyBoard>, action: string) => async (args: string[]) => {
+    if (!guardedRequest(args)) return fake.run(args);
+    fake.calls.push(args);
+    return guardedReply({ ok: false, msg: `Unknown action guarded-${action}` });
+  };
+
+  it.each([
+    ["clear", "Removed"],
+    ["archive", "Archived"],
+  ])("falls back to plain commands for %s on a board without guarded actions", async (action, verb) => {
+    const working = [id, "main/261"];
+    const fake = familyBoard({
+      tasks: rows.map((row) => working.includes(row.id) ? { ...row, state: "working", stage: "working" } : row),
+      // what the real board prints for a plain clear or archive
+      reply: ([command, taskId]) => command === action ? ok(`MAIN-${taskId?.split("/")[1]}: ${action === "clear" ? "removed" : "archived"}`) : undefined,
     });
+    const response = await send({ action, id, children }, withoutGuards(fake, action));
+    expect(response?.status).toBe(200);
+    expect(await response?.json()).toEqual({
+      message: [`${verb} MAIN-256 and its 3 child tasks: MAIN-261, MAIN-262, MAIN-263`, "Stopped main/261.", "Stopped main/256."].join("\n"),
+    });
+    expect(fake.calls).toEqual([...children, id].flatMap((taskId) => [
+      ["remote", "list"],
+      guardedCall([action, taskId], working.includes(taskId)),
+      ...(working.includes(taskId) ? [["stop", taskId]] : []),
+      [action, taskId],
+    ]));
+    if (action === "clear") expect(fake.current.map((row) => row["id"])).toEqual(["main/300"]);
+    else expect(fake.current.filter((row) => row["archivedAt"] === 5).map((row) => row["id"])).toEqual([id, ...children]);
+  });
+
+  it("stops at the first refusal on a board without guarded actions", async () => {
+    const fake = familyBoard({
+      reply: ([action, taskId]) => action === "clear" && taskId === "main/262" ? { code: 1, stdout: "", stderr: "worktree busy" } : undefined,
+    });
+    const response = await send({ action: "clear", id, children }, withoutGuards(fake, "clear"));
     expect(response?.status).toBe(422);
-    expect(await response?.json()).toMatchObject({ error: { message: expect.stringContaining("Update herdr-projects") } });
-    expect(fake.calls).toEqual(checkedCalls([[action, "main/261"]]));
-    expect(fake.current).toEqual(rows);
+    expect(await response?.json()).toMatchObject({ error: { message: "Removed MAIN-261 before the board refused MAIN-262: worktree busy" } });
+    expect(fake.calls).toEqual(["main/261", "main/262"].flatMap((taskId) => [["remote", "list"], guardedCall(["clear", taskId]), ["clear", taskId]]));
   });
 
   it("validates family actions before calling the board", async () => {
