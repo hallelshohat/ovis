@@ -1299,7 +1299,7 @@ function codexShownText(nodes: InlineNode[], labelOnlyFiles = false): string | n
       const target = node.type === "link" ? node.href : node.written ?? node.path;
       const displayed = target.startsWith("<") && target.endsWith(">") ? target.slice(1, -1) : target;
       if (label === displayed) return { type: "text", value: `${label} (${displayed})` };
-      if (node.type === "file") return labelOnlyFiles ? { type: "text", value: label } : { ...node, written: displayed };
+      if (node.type === "file") return labelOnlyFiles && label !== null ? { type: "text", value: label } : { ...node, written: displayed };
     }
     if (node.type === "strong" || node.type === "em" || node.type === "del") return { ...node, children: node.children.map(rendered) };
     return node;
