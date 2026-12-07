@@ -1225,6 +1225,9 @@ function codexScreenParts(screen: string): { prompt: boolean; tool?: true; text:
   return parts;
 }
 
+/** A markdown link target that is an absolute local path, which Codex shows as a file link. */
+const LOCAL_LINK_TARGET = /^<?(?:\/|[A-Za-z]:[\\/])/;
+
 /**
  * What of an answer to look for on screen: its last 160 letters and digits. Codex shows a
  * markdown link as its label and the target relative to the cwd ("label (docs/x.md)" for
@@ -1234,15 +1237,19 @@ function codexScreenParts(screen: string): { prompt: boolean; tool?: true; text:
  */
 function answerAnchor(text: string): Anchor | null {
   // a link shows as its label, then its target its own way: the label's opening "[" is markdown, not text
-  const pieces = cutAtLinkTargets(text).map((piece) => {
+  const cut = cutAtLinkTargets(text);
+  const pieces = cut.map((piece) => {
     const open = piece.target === "" ? -1 : piece.text.lastIndexOf("[");
     return open < 0 ? piece.text : piece.text.slice(0, open) + piece.text.slice(open + 1);
   });
   for (let index = pieces.length - 1; index >= 0; index--) {
     const anchor = normalizeDisplay(pieces[index]!).slice(-160);
     if (anchor.length >= 64 && new Set(anchor).size >= 12) {
-      // the whole answer, both ends: each piece exactly, a link's target in the parentheses Codex shows it in
-      const whole = new RegExp(`^${pieces.map((piece) => markedDisplay(piece).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\(.*\\)")}$`, "u");
+      // the whole answer, both ends: each piece exactly, a link's target in the parentheses Codex shows it in;
+      // Codex 0.174 shows a local file link by its label alone, so that target's parentheses may be missing
+      const escaped = pieces.map((piece) => markedDisplay(piece).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+      const joined = escaped.map((piece, at) => at === 0 ? piece : `${LOCAL_LINK_TARGET.test(cut[at - 1]!.target) ? "(?:\\(.*\\))?" : "\\(.*\\)"}${piece}`).join("");
+      const whole = new RegExp(`^${joined}$`, "u");
       return { anchor, words: wordsEnding(pieces[index]!, anchor.length), marked: markedEnding(pieces[index]!, anchor.length), whole };
     }
   }
@@ -1281,15 +1288,18 @@ function completedRowsMatch({ answer, screen, suffix = false }: { answer: string
   return suffix ? offsets.size > 0 : offsets.has(0);
 }
 
-/** Codex repeats a bare URL's destination even when its label is already that URL. */
-function codexShownText(nodes: InlineNode[]): string | null {
+/**
+ * Codex repeats a bare URL's destination even when its label is already that URL. With
+ * labelOnlyFiles, a local file link shows as its label alone, as Codex 0.174 draws it.
+ */
+function codexShownText(nodes: InlineNode[], labelOnlyFiles = false): string | null {
   const rendered = (node: InlineNode): InlineNode => {
     if (node.type === "link" || node.type === "file") {
       const label = shownText(node.children);
       const target = node.type === "link" ? node.href : node.written ?? node.path;
       const displayed = target.startsWith("<") && target.endsWith(">") ? target.slice(1, -1) : target;
       if (label === displayed) return { type: "text", value: `${label} (${displayed})` };
-      if (node.type === "file") return { ...node, written: displayed };
+      if (node.type === "file") return labelOnlyFiles && label !== null ? { type: "text", value: label } : { ...node, written: displayed };
     }
     if (node.type === "strong" || node.type === "em" || node.type === "del") return { ...node, children: node.children.map(rendered) };
     return node;
@@ -1300,26 +1310,33 @@ function codexShownText(nodes: InlineNode[]): string | null {
 /** Compare whole rendered paragraphs, tables and flat lists, preserving punctuation and order. */
 function completedAnswerMatches({ answer, screen, suffix = false, unorderedLists = false }: { answer: string; screen: string; suffix?: boolean; unorderedLists?: boolean }): boolean {
   if (completedRowsMatch({ answer, screen, suffix })) return true;
+  const blocks = parseMarkdown(answer);
+  if (renderedAnswerMatches({ blocks, screen, suffix, unorderedLists, labelOnlyFiles: false })) return true;
+  return cutAtLinkTargets(answer).some((piece) => LOCAL_LINK_TARGET.test(piece.target)) && renderedAnswerMatches({ blocks, screen, suffix, unorderedLists, labelOnlyFiles: true });
+}
+
+function renderedAnswerMatches({ blocks, screen, suffix, unorderedLists, labelOnlyFiles }: { blocks: ReturnType<typeof parseMarkdown>; screen: string; suffix: boolean; unorderedLists: boolean; labelOnlyFiles: boolean }): boolean {
+  const show = (nodes: InlineNode[]) => codexShownText(nodes, labelOnlyFiles);
   const words: string[] = [];
   let table = false;
-  for (const block of parseMarkdown(answer)) {
+  for (const block of blocks) {
     if (block.type === "paragraph") {
       for (const line of block.lines) {
-        const text = codexShownText(line);
+        const text = show(line);
         if (text === null) return false;
         words.push(text);
       }
     } else if (block.type === "table") {
       table = true;
       for (const row of [block.header, ...block.rows]) {
-        const cells = row.map(codexShownText);
+        const cells = row.map(show);
         if (cells.some((cell) => cell === null)) return false;
         words.push(cells.join(" "));
       }
     } else if (block.type === "list" && (block.ordered || unorderedLists)) {
       for (const [index, item] of block.items.entries()) {
         if (item.checked !== undefined || item.blocks?.length) return false;
-        const text = codexShownText(item.content);
+        const text = show(item.content);
         if (text === null) return false;
         const marker = block.ordered ? `${(block.start ?? 1) + index}.` : "•";
         words.push(`${marker} ${text}`);
@@ -2094,7 +2111,7 @@ function cutAtLinkTargets(text: string): { text: string; target: string }[] {
     let end = at + 2;
     // Codex renders absolute local paths with spaces as file links, shortening the target
     // relative to cwd. Those spaces are part of the path, not the end of its destination.
-    const local = /^<?(?:\/|[A-Za-z]:[\\/])/.test(text.slice(end, end + 4));
+    const local = LOCAL_LINK_TARGET.test(text.slice(end, end + 4));
     if (text[end] === "<") {
       while (end < text.length && text[end] !== ">" && !/[\r\n]/.test(text[end]!)) end++;
       if (text[end] !== ">") { search = end; continue; }

@@ -137,3 +137,39 @@ test("keeps changed, ambiguous, unfinished and unknown replies unbound", () => {
   expect(matchCodexTranscript(screen, [candidate("own"), unfinished])).toBeNull();
   expect(matchCodexTranscript(screen.replace("/stop to close", "/stop to proceed"), [candidate("own")])).toBeNull();
 });
+
+const board = "/Users/me/.board/tasks/272/closing-note.md";
+const planned = `Please approve the settlement fix below. The standing rules require approval before any code edits.\n\nNo code has changed for these findings. I recorded the plan in the [closing note](${board}) and notified the parent.`;
+const labelOnly = (text: string) => `› ${prompt}
+
+▸ Worked for 1m 55s • Dec 6 at 16:21
+
+• ${text.replaceAll("\n", "\n  ")}
+
+• You have 2 usage limit resets available. Run /usage to use one.
+
+› Ask Codex to do anything
+
+  GPT-6.2-Sol medium · ~/project
+  ← for agents · ? for shortcuts`;
+
+test("matches a reply whose local file link Codex 0.174 shows by its label only", () => {
+  const shown = planned.replace(`[closing note](${board})`, "closing note");
+  expect(matchCodexTranscript(labelOnly(shown), [candidate("own", planned)])).toBe("own");
+  // the older form still matches
+  expect(matchCodexTranscript(labelOnly(planned.replace(`[closing note](${board})`, `closing note (${board})`)), [candidate("own", planned)])).toBe("own");
+  // two answers that differ only in the hidden target cannot be told apart
+  expect(matchCodexTranscript(labelOnly(shown), [candidate("own", planned), candidate("other", planned.replace(board, "/elsewhere/note.md"))])).toBeNull();
+});
+
+test("matches a bold reply with a label-only file link through the rendered comparison", () => {
+  const report = "/Users/me/.board/reports/284/report.md";
+  const bold = `PR 13387 remains **draft** while the parent decides. The trace and all eight completed drawer rounds are in the [evidence report](${report}). Cold drawer p95 fell from 503 ms to 39 ms on the same twenty synthetic edges.`;
+  const shown = bold.replaceAll("**", "").replace(`[evidence report](${report})`, "evidence report");
+  expect(matchCodexTranscript(labelOnly(shown), [candidate("own", bold)])).toBe("own");
+});
+
+test("still requires a web link's address on screen", () => {
+  const web = planned.replace(board, "https://example.com/closing-note");
+  expect(matchCodexTranscript(labelOnly(web.replace("[closing note](https://example.com/closing-note)", "closing note")), [candidate("own", web)])).toBeNull();
+});
