@@ -1725,6 +1725,33 @@ describe("a resumed Codex chat beside unloaded newer sessions", () => {
     expect(await resolve()).toBe(path);
   });
 
+  heldIt("binds a resumed pane to its old rollout when the shared daemon also holds another pane's thread", async () => {
+    const child = await runningCodex(true);
+    foreground = [{ pid: child.pid, argv: ["codex", "resume", thread] }];
+    const note = join(root, "..", "board", "closing-note.md");
+    const linked = `Please approve the settlement fix below. The standing rules require approval before any code edits.\n\nNo code has changed for these findings. I recorded the plan in the [closing note](${note}) and notified the parent.`;
+    ownThread([said("user_message", "Fix the review findings."), said("agent_message", linked)]);
+    otherFolderThread();
+    // what the shared app-server daemon holds after a reboot resumed every pane
+    await loaded(thread, other);
+    screen = `› Fix the review findings.\n\n▸ Worked for 1m 55s • Dec 6 at 16:21\n\n• ${linked.replace(`[closing note](${note})`, "closing note").replaceAll("\n", "\n  ")}\n\n› Ask Codex to do anything\n  GPT-6.2-Sol medium · /project\n? for shortcuts`;
+    expect(await resolve()).toBe(path);
+    expect((await conversationModule.paneConversation(root, home)).source).toBe("codex-transcript");
+    // the other pane's answer on this screen is never shown as this pane's
+    screen = `• ${otherAnswer}\n\n› Ask Codex to do anything\n  GPT-6.2-Sol medium · /project\n? for shortcuts`;
+    expect(await resolve()).not.toBe(path);
+  });
+
+  heldIt("keeps a resumed pane pending when no rollout matches its id", async () => {
+    const child = await runningCodex(true);
+    foreground = [{ pid: child.pid, argv: ["codex", "resume", "01a0c7a1-56d9-7e20-9f08-0000000000ff"] }];
+    otherFolderThread();
+    await loaded(other);
+    screen = "• An answer this store never recorded, long enough to count as a real reply on the screen.\n\n› Ask Codex to do anything\n  GPT-6.2-Sol medium · /project\n? for shortcuts";
+    expect(await resolve()).toBeNull();
+    await expect(conversationModule.paneConversation(root, home)).rejects.toMatchObject({ name: "ConversationReadPending" });
+  });
+
   heldIt("verifies the board transcript with the live resume when only the composer remains", async () => {
     await resumedWithSuccessors();
     const earlier = otherFolderThread();
