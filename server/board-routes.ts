@@ -384,12 +384,15 @@ async function runFamilyCommands({ family, run }: { family: BoardFamilyRequest; 
     if (rows instanceof Response) return rows;
     const row = rows.find((row) => row.id === id);
     const parent = id === family.id ? null : family.id;
-    const answer = await runFamilyStep({ args, parent, stop: row !== undefined && needsStopForArchive(row), run });
+    // The guarded archive sends this stop flag; the guarded clear stops by itself and only the plain fallback reads it.
+    const stop = row !== undefined && (action === "clear" ? row.state === "working" : needsStopForArchive(row));
+    const answer = await runFamilyStep({ args, parent, stop, run });
     if (answer?.stopped) notices.push(answer.stopped);
     if (!answer?.ok && answer?.code === "board_task_moved") return moved(answer.msg);
     if (!answer?.ok) return refusal({ target: name(id), answer });
     completed.add(id);
-    if (action === "clear" && answer.msg && answer.msg !== `${id}: removed`) notices.push(answer.msg);
+    // the plain clear names the task by its key (MAIN-261: removed), the guarded one by its id
+    if (action === "clear" && answer.msg && ![id, name(id)].some((task) => answer.msg === `${task}: removed`)) notices.push(answer.msg);
   }
   const message = `${verb} ${name(family.id)} and its ${family.children.length} child tasks: ${family.children.map(name).join(", ")}`;
   return jsonResponse({ message: withNotices(message) } satisfies BoardActionResult);
@@ -410,9 +413,27 @@ async function runFamilyStep({ args, parent, stop, run }: {
   const result = familyStepReply.safeParse(parseBoardOutput(answer.stdout));
   if (!result.success) return { ok: false, msg: "The board returned no guarded action result." };
   if (!result.data.ok && result.data.msg === `Unknown action guarded-${action}`) {
-    return { ok: false, msg: "Update herdr-projects to act on a task with its children." };
+    return plainFamilyStep({ action, id, stop, run });
   }
   return result.data;
+}
+
+// The board has no guarded family actions (herdr-projects up to v1.2.26 / v3.2.33): the remote list
+// just before this step is the only check that the task is still in the family.
+async function plainFamilyStep({ action, id, stop, run }: {
+  action: "clear" | "archive"; id: string; stop: boolean; run: BoardRunner;
+}): Promise<FamilyStepReply | null> {
+  let stopped: string | undefined;
+  if (stop) {
+    const halted = await run(["stop", id]).catch(() => null);
+    if (halted === null) return null;
+    if (halted.code !== 0) return { ok: false, msg: boardWords(halted) };
+    stopped = boardOutput(halted) || undefined;
+  }
+  const answer = await run([action, id]).catch(() => null);
+  if (answer === null) return stopped ? { ok: false, msg: boardWords(null), stopped } : null;
+  if (answer.code !== 0) return { ok: false, msg: boardWords(answer), stopped };
+  return { ok: true, msg: boardOutput(answer), stopped };
 }
 
 function needsStopForArchive(row: LinkedRow): boolean {
