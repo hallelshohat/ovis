@@ -288,7 +288,6 @@ export const CHAT_KO: Record<string, string> = {
   "This message is no longer in the conversation.": "이 메시지는 더 이상 대화에 없습니다.",
   "Couldn't load the earlier messages.": "이전 메시지를 불러오지 못했습니다.",
   "Waiting for the PC…": "PC 응답 기다리는 중…",
-  "Copy command": "명령 복사",
   "Turn {n}": "턴 {n}",
   "{n} file changed": "파일 {n}개 변경됨",
   "{n} files changed": "파일 {n}개 변경됨",
@@ -328,4 +327,8 @@ export const CHAT_KO: Record<string, string> = {
   "This agent is unavailable on the current host.": "현재 호스트에서 이 에이전트를 열 수 없습니다.",
   "Delegated tasks": "맡긴 작업",
   "Opens the other pane": "상대 패널을 엽니다",
+  "Copy command": "명령 복사",
+  "Command copied": "명령 복사됨",
+  "Background": "백그라운드",
+  "Timeout {time}": "제한 시간 {time}",
 };
