@@ -1,7 +1,9 @@
 package sh.ovis.app;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -23,16 +25,17 @@ import org.junit.rules.Timeout;
 
 public class PCStoreTest {
     private static final String OVIS = "{\"ok\":true,\"auth\":{\"required\":true,\"authenticated\":false},\"bridge_protocol\":1}";
+    /** The store build's hosted origin, whatever this build's BuildConfig.APP_ORIGIN is. */
+    private static final String STORE = "https://app.ovis.sh";
 
-    /** A probe that never gives up hangs here instead of passing. */
     @Rule
     public final Timeout timeout = Timeout.seconds(20);
 
     private final List<ServerSocket> servers = new ArrayList<>();
 
     private final List<String> requestLines = Collections.synchronizedList(new ArrayList<>());
+    private final List<String> cookieHeaders = Collections.synchronizedList(new ArrayList<>());
 
-    /** A server on 127.0.0.1 answering every request with `status`, `location` and `body`. */
     private String serve(int status, String location, String body) throws IOException {
         return serve(status, location, body.getBytes(StandardCharsets.UTF_8));
     }
@@ -46,7 +49,6 @@ public class PCStoreTest {
         });
     }
 
-    /** A server that answers 200 and then sends its headers, or its body, one byte at a time, never finishing. */
     private String serveSlowly(boolean headers) throws IOException {
         return listen((line, out) -> {
             String head = headers ? "HTTP/1.1 200 Test\r\nX-Slow: " : "HTTP/1.1 200 Test\r\nContent-Length: 1000000\r\nConnection: close\r\n\r\n";
@@ -76,7 +78,11 @@ public class PCStoreTest {
                     BufferedReader request = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
                     String first = request.readLine();
                     requestLines.add(first);
-                    for (String line = request.readLine(); line != null && !line.isEmpty(); line = request.readLine()) { }
+                    String cookies = "";
+                    for (String line = request.readLine(); line != null && !line.isEmpty(); line = request.readLine()) {
+                        if (line.regionMatches(true, 0, "Cookie:", 0, 7)) cookies = line.substring(7).trim();
+                    }
+                    cookieHeaders.add(cookies);
                     OutputStream out = socket.getOutputStream();
                     answer.write(first, out);
                     out.flush();
@@ -90,7 +96,6 @@ public class PCStoreTest {
         return "http://127.0.0.1:" + server.getLocalPort();
     }
 
-    /** An address whose /api/health redirects `redirects` times in a row before it reaches `end`. */
     private String redirecting(int redirects, String end) throws IOException {
         String next = end;
         for (int i = 0; i < redirects; i++) next = serve(302, next + "/api/health?scope=bridge", "");
@@ -101,7 +106,6 @@ public class PCStoreTest {
         return PCStore.ovisOrigin(target, PCStore.PROBE_BUDGET_MS, new ArrayList<>());
     }
 
-    /** A server answering a GET of /api/health with `health` (200, or 404 when null) and any other path with `page`. */
     private String servePaths(String health, String page) throws IOException {
         return listen((line, out) -> {
             boolean asksHealth = line != null && line.startsWith("GET /api/health");
@@ -113,7 +117,7 @@ public class PCStoreTest {
     }
 
     private static PCStore.Check check(String url) {
-        return PCStore.check(url, null, PCStore.ANSWER_SECONDS * 1000L);
+        return PCStore.check(url, request -> null, PCStore.ANSWER_SECONDS * 1000L);
     }
 
     @After
@@ -124,12 +128,9 @@ public class PCStoreTest {
     @Test
     public void anOvisServerOfAnyVersionOrTheHostedAppIsOvis() throws IOException {
         assertEquals("ovis", check(serve(200, null, OVIS) + "/?pair=123456").kind);
-        // before bridge_protocol (0.1): ok, herdr and auth
         assertEquals("ovis", check(serve(200, null, "{\"ok\":true,\"herdr\":{\"version\":\"0.4\"},\"auth\":{\"required\":false,\"authenticated\":true}}") + "/").kind);
-        // app.ovis.sh answers every path with its page
         String shell = "<!doctype html><html><head><meta name=\"ovis-shell\" content=\"relay\" /></head></html>";
         assertEquals("ovis", check(serve(200, null, shell) + "/").kind);
-        // a copy behind Caddy answers /api/health with 404 and its scope with the page
         requestLines.clear();
         String copy = servePaths(null, shell);
         assertEquals("ovis", check(copy + "/s/0123456789abcdef0123456789abcdef/#offer=abc").kind);
@@ -139,14 +140,11 @@ public class PCStoreTest {
     @Test
     public void anotherWebServerIsNotOvisAndItsPageIsAskedWithoutThePairingCode() throws IOException {
         requestLines.clear();
-        PCStore.Check page = check(servePaths("<!doctype html><title>Router</title>", "<!doctype html><title>Router</title>") + "/?pair=123456");
+        PCStore.Check page = check(servePaths(null, "<!doctype html><title>Router</title>") + "/?pair=123456");
         assertEquals("not-ovis", page.kind);
-        assertNull(page.detail);
+        assertEquals("HTTP 404", page.detail);
         assertEquals(java.util.Arrays.asList("GET /api/health?scope=bridge HTTP/1.1", "GET / HTTP/1.1"), requestLines);
-        PCStore.Check missing = check(servePaths(null, "<!doctype html><title>Dev server</title>") + "/");
-        assertEquals("not-ovis", missing.kind);
-        assertEquals("HTTP 404", missing.detail);
-        assertEquals("not-ovis", check(serve(200, null, "{\"ok\":true}") + "/").kind);
+        assertEquals("unsure", check(serve(200, null, "{\"ok\":true}") + "/").kind);
     }
 
     @Test
@@ -158,7 +156,6 @@ public class PCStoreTest {
             assertEquals("HTTP " + status, found.detail);
             assertTrue(found.opens());
         }
-        // no /api/health and no page either: the WebView shows that HTTP error itself
         assertEquals("unsure", check(servePaths(null, null) + "/").kind);
     }
 
@@ -167,7 +164,6 @@ public class PCStoreTest {
         long later = System.nanoTime() + 60_000_000_000L;
         // Android's HttpURLConnection, for a closed port: no errno in the message, no cause
         assertEquals("refused", PCStore.failureKind(new java.net.ConnectException("Failed to connect to /192.168.0.10:7317"), later));
-        // a PC that is off on the same network
         IOException off = new java.net.ConnectException("Failed to connect to /192.168.0.11:7317");
         off.initCause(new java.net.NoRouteToHostException("connect failed: EHOSTUNREACH (No route to host)"));
         assertEquals("no-answer", PCStore.failureKind(off, later));
@@ -196,13 +192,35 @@ public class PCStoreTest {
     }
 
     @Test
+    public void aProxyServingItsLoginPageWithStatus200IsLeftToTheWebView() throws IOException {
+        String login = "<!doctype html><title>Sign in</title><form><input type=\"password\"></form>";
+        PCStore.Check signIn = check(servePaths(login, login) + "/");
+        assertEquals("unsure", signIn.kind);
+        assertTrue(signIn.opens());
+        assertTrue(signIn.unverified);
+    }
+
+    @Test
+    public void eachProbeSendsOnlyCookiesForItsOwnPath() throws IOException {
+        String pc = servePaths(null, "<meta name=\"ovis-shell\">");
+        String page = pc + "/pc/console";
+        PCStore.Check result = PCStore.check(page, request -> {
+            if (request.equals(pc + "/api/health?scope=bridge")) return "health_session=health";
+            if (request.equals(page)) return "page_session=page";
+            return null;
+        }, PCStore.PROBE_BUDGET_MS);
+        assertEquals("ovis", result.kind);
+        assertEquals(java.util.Arrays.asList("health_session=health", "page_session=page"), cookieHeaders);
+    }
+
+    @Test
     public void saysWhyNoAnswerCame() throws IOException {
         ServerSocket closed = new ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"));
         int port = closed.getLocalPort();
         closed.close();
         assertEquals("refused", check("http://127.0.0.1:" + port + "/").kind);
         assertEquals("unknown-host", check("http://no-such-pc.invalid:7317/").kind);
-        PCStore.Check slow = PCStore.check(serveSlowly(true) + "/", null, 300);
+        PCStore.Check slow = PCStore.check(serveSlowly(true) + "/", request -> null, 300);
         assertEquals("timeout", slow.kind);
         assertFalse(slow.opens());
     }
@@ -262,27 +280,22 @@ public class PCStoreTest {
         assertEquals(escaped, probe(escaped + "/"));
         // nested deeper than the stack would take, inside the size limit
         assertNull(probe(serve(200, null, "[".repeat(60000)) + "/"));
-        // malformed UTF-8, a byte 0xFF inside a string
         byte[] start = "{\"ok\":true,\"auth\":{},\"bridge_protocol\":1,\"x\":\"".getBytes(StandardCharsets.UTF_8);
         byte[] malformed = java.util.Arrays.copyOf(start, start.length + 3);
         malformed[start.length] = (byte) 0xFF;
         malformed[start.length + 1] = '"';
         malformed[start.length + 2] = '}';
         assertNull(probe(serve(200, null, malformed) + "/"));
-        // whitespace around the value is JSON
         String ovis = serve(200, null, " \n" + OVIS + "\r\n");
         assertEquals(ovis, probe(ovis + "/"));
     }
 
     @Test
     public void theWayToOvisNeverGoesOverPublicHttpOrFromHttpsToHttp() {
-        // https to http, on the redirect itself or on a later hop of the probe
         assertEquals("http://pc.example.com", PCStore.insecureHop("https://pc.example.com", Collections.singletonList("http://pc.example.com")));
         assertEquals("http://100.64.0.2", PCStore.insecureHop("https://pc.tail1234.ts.net", Collections.singletonList("http://100.64.0.2")));
         assertEquals("http://public.example.com", PCStore.insecureHop("http://100.64.0.1", java.util.Arrays.asList("https://candidate.example.com", "http://public.example.com")));
-        // a public http address, which the connect screen warns before
         assertEquals("http://203.0.113.5:7421", PCStore.insecureHop("http://100.64.0.1", Collections.singletonList("http://203.0.113.5:7421")));
-        // a tailnet or home address, or https all the way
         assertNull(PCStore.insecureHop("http://100.64.0.1", Collections.singletonList("http://pc.tail1234.ts.net:7421")));
         assertNull(PCStore.insecureHop("http://192.168.1.5", Collections.singletonList("http://mypc.local:7421")));
         assertNull(PCStore.insecureHop("http://10.0.2.2:7491", Collections.singletonList("http://localhost:7492")));
@@ -293,14 +306,12 @@ public class PCStoreTest {
     @Test
     public void aSignInInFrontOfThePcIsRefusedOnlyOverInsecureHttp() {
         List<String> probed = Collections.singletonList("https://team.cloudflareaccess.com");
-        // a sign-in in front of the PC (no Ovis at the end): judged by where the redirect itself leads
         assertNull(PCStore.refusedHop("https://ovis.example.com", "https://team.cloudflareaccess.com/cdn-cgi/access/login", null, probed));
         assertNull(PCStore.refusedHop("http://100.64.0.1", "http://auth.tail1234.ts.net/sign_in", null, Collections.emptyList()));
         assertEquals("http://team.example.com", PCStore.refusedHop("https://ovis.example.com", "http://team.example.com/login", null, Collections.emptyList()));
         assertEquals("http://auth.example.com", PCStore.refusedHop("http://100.64.0.1", "http://auth.example.com/sign_in", null, Collections.emptyList()));
         // an address with no origin Java can read (an underscore in the host) is refused, not a crash
         assertEquals("https://auth_server.corp.example/login", PCStore.refusedHop("https://ovis.example.com", "https://auth_server.corp.example/login", null, Collections.emptyList()));
-        // an Ovis server: judged by the whole way the probe went
         assertNull(PCStore.refusedHop("http://100.64.0.1", "https://pc.example.com/", "https://pc.example.com", Collections.singletonList("https://pc.example.com")));
         assertEquals("http://pc.example.com", PCStore.refusedHop("https://a.example.com", "https://b.example.com/", "http://pc.example.com", java.util.Arrays.asList("https://b.example.com", "http://pc.example.com")));
     }
@@ -343,7 +354,6 @@ public class PCStoreTest {
         String offer = scope + "#offer=eyJ2IjoxfQ";
         assertEquals(scope, PCStore.scopeKey(scope, offer));
         assertEquals(scope, PCStore.scopeKey(scope, scope));
-        // another origin, a scope without its slash or with more than a path, or a page outside the scope
         assertNull(PCStore.scopeKey(scope, "https://evil.example/s/0123456789abcdef0123456789abcdef/#offer=x"));
         assertNull(PCStore.scopeKey("https://app.ovis.sh/s/0123456789abcdef0123456789abcdef", offer));
         assertNull(PCStore.scopeKey(scope + "?x=1", offer));
@@ -354,7 +364,6 @@ public class PCStoreTest {
         assertTrue(PCStore.belongs("https://app.ovis.sh/s/0123456789abcdef0123456789abcdef", scope));
         assertFalse(PCStore.belongs("https://app.ovis.sh/s/fedcba9876543210fedcba9876543210/", scope));
         assertFalse(PCStore.belongs("https://app.ovis.sh/", scope));
-        // a PC saved by its origin before relay PCs: any page of that origin, as before
         assertTrue(PCStore.belongs("https://pc.tail1234.ts.net/settings?x=1", "https://pc.tail1234.ts.net"));
         assertFalse(PCStore.belongs("https://pc.tail1234.ts.net:8443/", "https://pc.tail1234.ts.net"));
         assertEquals("https://pc.tail1234.ts.net", PCStore.origin("https://pc.tail1234.ts.net"));
@@ -382,15 +391,12 @@ public class PCStoreTest {
             assertNull(escape, PCStore.scopeKey(scope, escape));
             assertFalse(escape, PCStore.belongs(escape, scope));
         }
-        // the scope's own segments: another PC whose id starts with this one's, and the scope without its slash
         assertFalse(PCStore.belongs("https://app.ovis.sh/s/0123456789abcdef0123456789abcdef0/", scope));
         assertNull(PCStore.scopeKey("https://app.ovis.sh/s/0123456789abcdef0123456789abcdef", scope + "#offer=x"));
         assertNull(PCStore.scopeKey("https://app.ovis.sh/s/0123456789abcdef0123456789abcdef/../" + other, scope));
-        // pages deeper in the scope, and a name with dots that is not a dot segment
         assertEquals(scope, PCStore.scopeKey(scope, scope + "~render?x=1#offer=eyJ2IjoxfQ"));
         assertTrue(PCStore.belongs(scope + "deep/er/page.v2..html", scope));
         assertTrue(PCStore.belongs(scope + "caf%C3%A9/", scope));
-        // a PC saved by its origin is unchanged
         assertTrue(PCStore.belongs("https://pc.tail1234.ts.net/a/../b", "https://pc.tail1234.ts.net"));
     }
 
@@ -408,6 +414,12 @@ public class PCStoreTest {
         String scope = "https://app.ovis.sh/s/0123456789abcdef0123456789abcdef/";
         assertEquals("/s/0123456789abcdef0123456789abcdef/#offer=eyJ2IjoxfQ", PCStore.startPath(scope + "#offer=eyJ2IjoxfQ", scope));
         assertEquals("/s/0123456789abcdef0123456789abcdef/", PCStore.startPath(null, scope));
+        // a link with the default port written out keeps its offer: the app saved its PC under the scope without the port
+        String explicit = "https://app.ovis.sh:443/s/0123456789abcdef0123456789abcdef/#offer=eyJ2IjoxfQ";
+        assertEquals(scope, PCStore.appScope(explicit, STORE));
+        assertEquals("/s/0123456789abcdef0123456789abcdef/#offer=eyJ2IjoxfQ", PCStore.startPath(explicit, PCStore.appScope(explicit, STORE)));
+        assertEquals("/s/0123456789abcdef0123456789abcdef/#offer=eyJ2IjoxfQ", PCStore.startPath("https://APP.ovis.sh/s/0123456789abcdef0123456789abcdef/#offer=eyJ2IjoxfQ", scope));
+        assertEquals("/s/0123456789abcdef0123456789abcdef/", PCStore.startPath("https://app.ovis.sh:8443/s/0123456789abcdef0123456789abcdef/#offer=eyJ2IjoxfQ", scope));
         assertEquals("/", PCStore.startPath(null, "https://pc.tail1234.ts.net"));
         assertEquals("/?pair=123456", PCStore.startPath("https://pc.tail1234.ts.net/?pair=123456", "https://pc.tail1234.ts.net"));
         assertEquals("/", PCStore.startPath("https://other.example/?pair=123456", "https://pc.tail1234.ts.net"));
@@ -430,11 +442,11 @@ public class PCStoreTest {
             scope + "#read=%2Fhome%2Fa.md&machine=local",
             scope + "?pane=w1%3Ap1",
         }) {
-            assertEquals(link, PCStore.appLink("android.intent.action.VIEW", link));
-            assertEquals(link, scope, PCStore.appScope(link));
+            assertEquals(link, PCStore.appLink("android.intent.action.VIEW", link, STORE));
+            assertEquals(link, scope, PCStore.appScope(link, STORE));
         }
-        assertNull(PCStore.appLink("android.intent.action.MAIN", offer));
-        assertNull(PCStore.appLink("android.intent.action.VIEW", null));
+        assertNull(PCStore.appLink("android.intent.action.MAIN", offer, STORE));
+        assertNull(PCStore.appLink("android.intent.action.VIEW", null, STORE));
         for (String other : new String[] {
             "http://app.ovis.sh/s/0123456789abcdef0123456789abcdef/",
             "https://app.ovis.sh:8443/s/0123456789abcdef0123456789abcdef/",
@@ -445,7 +457,105 @@ public class PCStoreTest {
             "https://app.ovis.sh/s/0123456789abcdef0123456789abcdef/sw.js",
             "ovis://account/callback?code=1",
             "https://app.ovis.sh/s/ bad",
-        }) assertNull(other, PCStore.appLink("android.intent.action.VIEW", other));
+        }) assertNull(other, PCStore.appLink("android.intent.action.VIEW", other, STORE));
+    }
+
+    @Test
+    public void opensATappedAlertOnItsPaneInThePcThatSentIt() {
+        String scope = "https://app.ovis.sh/s/0123456789abcdef0123456789abcdef/";
+        String id = "0123456789abcdef0123456789abcdef";
+        String home = "http://desktop.lan:7317";
+        java.util.List<String> saved = java.util.Arrays.asList(home, scope, "https://laptop.example.ts.net");
+        assertArrayEquals(new String[] { home, home + "/?machine=local&ws=w1&pane=w1%3Ap1&view=chat" },
+            PCStore.alertLink(saved, home, id, null, "w1", "w1:p1", STORE));
+        assertArrayEquals(new String[] { home, home + "/?machine=build%20box&pane=w2%3Ap3&view=chat" },
+            PCStore.alertLink(saved, home, null, "build box", null, "w2:p3", STORE));
+        assertArrayEquals(new String[] { scope, scope + "#machine=local&ws=w1&pane=w1%3Ap1&view=chat" },
+            PCStore.alertLink(saved, "https://app.ovis.sh", id, "local", "w1", "w1:p1", STORE));
+        assertArrayEquals(new String[] { scope, scope + "#machine=local&pane=w1%3Ap1&view=chat" },
+            PCStore.alertLink(saved, null, id, null, null, "w1:p1", STORE));
+        assertEquals("https://laptop.example.ts.net", PCStore.alertLink(saved, "https://laptop.example.ts.net", id, null, null, "w1:p1", STORE)[0]);
+        assertNull(PCStore.alertLink(saved, home, id, null, null, null, STORE));
+        assertNull(PCStore.alertLink(saved, home, id, null, null, "", STORE));
+        assertNull(PCStore.alertLink(saved, "http://forgotten.lan:7317", null, null, null, "w1:p1", STORE));
+        assertNull(PCStore.alertLink(saved, null, "fedcba9876543210fedcba9876543210", null, null, "w1:p1", STORE));
+        assertNull(PCStore.alertLink(saved, null, "../evil", null, null, "w1:p1", STORE));
+        assertNull(PCStore.alertLink(saved, null, null, null, null, "w1:p1", STORE));
+        // a relay ID never moves an alert from a saved address to the hosted shell
+        assertNull(PCStore.alertLink(java.util.Collections.singletonList(scope), "http://forgotten.lan:7317", id, null, null, "w1:p1", STORE));
+        java.util.List<String> withList = java.util.Arrays.asList(home, scope, "https://app.ovis.sh");
+        assertArrayEquals(new String[] { scope, scope + "#machine=local&pane=w1%3Ap1&view=chat" },
+            PCStore.alertLink(withList, "https://app.ovis.sh", id, null, null, "w1:p1", STORE));
+    }
+
+    @Test
+    public void handsATappedAlertToTheOpenPageOfItsPcAndOpensAnyOtherPc() throws Exception {
+        String scope = "https://app.ovis.sh/s/0123456789abcdef0123456789abcdef/";
+        String id = "0123456789abcdef0123456789abcdef";
+        String home = "http://desktop.lan:7317";
+        String laptop = "https://laptop.example.ts.net";
+        java.util.List<String> saved = java.util.Arrays.asList(home, scope, laptop, "https://app.ovis.sh");
+        PCStore.AlertTap same = PCStore.alertTap(saved, home, home + "/?machine=local&pane=w1%3Ap0", home, id, null, "w1", "w1:p1", STORE);
+        assertNull(same.address);
+        org.json.JSONObject selection = new org.json.JSONObject(same.selection);
+        assertEquals("select-pane", selection.getString("type"));
+        assertEquals("w1:p1", selection.getString("pane_id"));
+        assertEquals("local", selection.getString("machine_id"));
+        assertEquals("chat", selection.getString("view"));
+        assertEquals("w1", selection.getString("workspace_id"));
+        // a relay PC's page at its scope too; the values reach the page as they came, whatever they hold
+        String odd = "p\"); alert(1); //\u2028</script>";
+        PCStore.AlertTap relay = PCStore.alertTap(saved, scope, scope + "#machine=local", "https://app.ovis.sh", id, "build box", null, odd, STORE);
+        assertNull(relay.address);
+        org.json.JSONObject relaySelection = new org.json.JSONObject(relay.selection);
+        assertEquals(odd, relaySelection.getString("pane_id"));
+        assertEquals("build box", relaySelection.getString("machine_id"));
+        assertFalse(relaySelection.has("workspace_id"));
+        PCStore.AlertTap other = PCStore.alertTap(saved, laptop, laptop + "/", home, id, null, "w1", "w1:p1", STORE);
+        assertNull(other.selection);
+        assertEquals(home, other.pc);
+        assertEquals(home + "/?machine=local&ws=w1&pane=w1%3Ap1&view=chat", other.address);
+        for (String shown : new String[] { null, "https://sso.example.com/login", scope }) {
+            PCStore.AlertTap opened = PCStore.alertTap(saved, home, shown, home, id, null, null, "w1:p1", STORE);
+            assertNull(shown, opened.selection);
+            assertEquals(home + "/?machine=local&pane=w1%3Ap1&view=chat", opened.address);
+        }
+        assertNull(PCStore.alertTap(saved, home, home + "/", "http://forgotten.lan:7317", null, null, null, "w1:p1", STORE));
+        assertNull(PCStore.alertTap(saved, home, home + "/", home, id, null, null, null, STORE));
+    }
+
+    @Test
+    public void handsATappedAlertOnlyToAnAppPageAndOpensItsAddressOverAReaderOrAFile() {
+        String scope = "https://app.ovis.sh/s/0123456789abcdef0123456789abcdef/";
+        String id = "0123456789abcdef0123456789abcdef";
+        String home = "http://desktop.lan:7317";
+        java.util.List<String> saved = java.util.Arrays.asList(home, scope);
+        String homeAddress = home + "/?machine=local&pane=w1%3Ap1&view=chat";
+        String scopeAddress = scope + "#machine=local&pane=w1%3Ap1&view=chat";
+        for (String shown : new String[] {
+            home, home + "/", home + "/index.html", home + "/?machine=local&pane=w1%3Ap0", home + "/?read=", home + "/?read=+%20%C2%A0",
+            home + "/#read=notes.md",
+        }) {
+            PCStore.AlertTap tap = PCStore.alertTap(saved, home, shown, home, null, null, null, "w1:p1", STORE);
+            assertNotNull(shown, tap.selection);
+            assertNull(shown, tap.address);
+        }
+        for (String shown : new String[] { scope, scope + "#machine=local&pane=w1%3Ap0", scope + "?machine=local#read=notes.md" }) {
+            assertNotNull(shown, PCStore.alertTap(saved, scope, shown, "https://app.ovis.sh", id, null, null, "w1:p1", STORE).selection);
+        }
+        for (String shown : new String[] {
+            home + "/?read=notes.md", home + "/?machine=local&read=docs%2Fa.md", home + "/?%72ead=notes.md",
+            home + "/api/file?path=a.html", home + "/ws", home + "/social-preview.png", home + "/notes.md",
+        }) {
+            PCStore.AlertTap tap = PCStore.alertTap(saved, home, shown, home, null, null, null, "w1:p1", STORE);
+            assertNull(shown, tap.selection);
+            assertEquals(shown, homeAddress, tap.address);
+        }
+        for (String shown : new String[] { scope + "#read=notes.md", scope + "#machine=local&read=a.md", scope + "?read=notes.md" }) {
+            PCStore.AlertTap tap = PCStore.alertTap(saved, scope, shown, "https://app.ovis.sh", id, null, null, "w1:p1", STORE);
+            assertNull(shown, tap.selection);
+            assertEquals(shown, scopeAddress, tap.address);
+        }
     }
 
     @Test
@@ -453,6 +563,9 @@ public class PCStoreTest {
         String scope = "https://app.ovis.sh/s/0123456789abcdef0123456789abcdef/";
         assertTrue(PCStore.pairingLink(scope));
         assertTrue(PCStore.pairingLink(scope + "#offer=eyJ2IjoxfQ"));
+        assertTrue(PCStore.pairingLink(scope + "#sign-in=github"));
+        assertFalse(PCStore.pairingLink(scope + "#sign-in=github&read=a.md"));
+        assertFalse(PCStore.pairingLink(scope + "#sign-in="));
         assertFalse(PCStore.pairingLink(scope + "#read=%2Fhome%2Fa.md&machine=local"));
         assertFalse(PCStore.pairingLink(scope + "#machine=local&pane=w1%3Ap1"));
         assertFalse(PCStore.pairingLink(scope + "?pane=w1%3Ap1"));
@@ -460,25 +573,93 @@ public class PCStoreTest {
     }
 
     @Test
-    public void backIsThePagesOnlyOverAnotherPageOfTheSamePlace() {
-        String pc = "https://pc.tail1234.ts.net";
-        // a sheet's or a pane's entry over a page of the PC
-        assertTrue(PCStore.pageTakesBack(pc + "/?pane=w1%3Ap2", pc + "/?pane=w1%3Ap1", pc));
-        // the PC's first page: nothing behind it, or the sign-in that led to it
-        assertFalse(PCStore.pageTakesBack(pc + "/", null, pc));
-        assertFalse(PCStore.pageTakesBack(pc + "/", "https://login.example.com/authorize", pc));
-        // a sign-in in front of the PC, and the app's error page over a PC that did not answer
-        assertFalse(PCStore.pageTakesBack("https://login.example.com/step2", "https://login.example.com/authorize", pc));
-        assertFalse(PCStore.pageTakesBack("https://localhost/error.html", pc + "/", pc));
-        // another port on the PC's host is another place
-        assertFalse(PCStore.pageTakesBack(pc + "/", "https://pc.tail1234.ts.net:8443/", pc));
-        // a relay PC, within its scope only
-        String scope = "https://app.ovis.sh/s/0123456789abcdef0123456789abcdef/";
-        assertTrue(PCStore.pageTakesBack(scope + "?pane=a", scope, scope));
-        assertFalse(PCStore.pageTakesBack(scope, "https://app.ovis.sh/", scope));
-        // before a PC is chosen, the app's own pages: the demo over the connect screen
-        assertTrue(PCStore.pageTakesBack("https://localhost/demo/index.html", "https://localhost/", "https://localhost"));
-        assertFalse(PCStore.pageTakesBack("https://localhost/", null, "https://localhost"));
+    public void opensAPairingLinkInPlaceOnlyOverTheHostedShell() {
+        assertTrue(PCStore.showsHostedShell("https://app.ovis.sh", STORE));
+        assertTrue(PCStore.showsHostedShell("https://app.ovis.sh/s/0123456789abcdef0123456789abcdef/", STORE));
+        assertFalse(PCStore.showsHostedShell(null, STORE));
+        assertFalse(PCStore.showsHostedShell("http://desktop.lan:7317", STORE));
+        assertFalse(PCStore.showsHostedShell("https://app.ovis.sh.evil.example", STORE));
+        assertFalse(PCStore.showsHostedShell("http://app.ovis.sh", STORE));
+        assertTrue(PCStore.showsHostedShell("https://app.ovis.sh:443", STORE));
+        assertTrue(PCStore.showsHostedShell("https://APP.ovis.sh:443/s/0123456789abcdef0123456789abcdef/", STORE));
+        assertFalse(PCStore.showsHostedShell("https://app.ovis.sh:8443", STORE));
+        assertFalse(PCStore.showsHostedShell("http://app.ovis.sh:443", STORE));
+    }
+
+    @Test
+    public void aBuildForAnotherHostedOriginTakesThatOriginAndNotTheStoreOnes() {
+        String preview = "https://relay-0510.ovis-app.pages.dev";
+        String id = "0123456789abcdef0123456789abcdef";
+        String scope = preview + "/s/" + id + "/";
+        assertTrue(PCStore.showsHostedShell(preview, preview));
+        assertTrue(PCStore.showsHostedShell(scope, preview));
+        assertFalse(PCStore.showsHostedShell(STORE, preview));
+        assertFalse(PCStore.showsHostedShell("http://relay-0510.ovis-app.pages.dev", preview));
+        assertEquals(scope, PCStore.appScope(scope + "#offer=eyJ2IjoxfQ", preview));
+        assertEquals(scope, PCStore.appScope("https://relay-0510.ovis-app.pages.dev:443/s/" + id, preview));
+        assertEquals(scope + "#offer=eyJ2IjoxfQ", PCStore.appLink("android.intent.action.VIEW", scope + "#offer=eyJ2IjoxfQ", preview));
+        assertNull(PCStore.appLink("android.intent.action.VIEW", STORE + "/s/" + id + "/#offer=eyJ2IjoxfQ", preview));
+        assertNull(PCStore.appScope(preview + "/s/not-a-pc", preview));
+        String home = "http://desktop.lan:7317";
+        java.util.List<String> saved = java.util.Arrays.asList(home, scope, preview);
+        assertArrayEquals(new String[] { scope, scope + "#machine=local&pane=w1%3Ap1&view=chat" },
+            PCStore.alertLink(saved, preview, id, null, null, "w1:p1", preview));
+        assertArrayEquals(new String[] { home, home + "/?machine=local&pane=w1%3Ap1&view=chat" },
+            PCStore.alertLink(java.util.Arrays.asList(home, STORE), home, id, null, null, "w1:p1", preview));
+        assertNull(PCStore.alertLink(java.util.Arrays.asList(STORE + "/s/" + id + "/"), null, id, null, null, "w1:p1", preview));
+        assertNull(PCStore.alertTap(java.util.Arrays.asList(STORE + "/s/" + id + "/"), null, null, STORE, id, null, null, "w1:p1", preview));
+        // a hosted origin on a port of its own: that port, and no other
+        String local = "https://shell.example.ts.net:8443";
+        assertEquals(local + "/s/" + id + "/", PCStore.appScope(local + "/s/" + id + "/", local));
+        assertNull(PCStore.appScope("https://shell.example.ts.net/s/" + id + "/", local));
+        assertTrue(PCStore.showsHostedShell(local + "/", local));
+        assertFalse(PCStore.showsHostedShell("https://shell.example.ts.net", local));
+    }
+
+    @Test
+    public void theBuildsHostedOriginIsTheOneBuildWebWroteElseTheStoreOne() throws IOException {
+        // app/scripts/hosted-origin.ts writes it from OVIS_APP_URL; the JVM tests run in app/android/app
+        java.io.File written = new java.io.File("hosted-origin.properties");
+        java.util.Properties build = new java.util.Properties();
+        if (written.isFile()) {
+            try (java.io.FileInputStream in = new java.io.FileInputStream(written)) {
+                build.load(in);
+            }
+        }
+        assertEquals(build.getProperty("appOrigin", STORE), BuildConfig.APP_ORIGIN);
+    }
+
+    @Test
+    public void aPageThatFinishesLoadingKeepsTheStartOfAnotherPcThatCameMeanwhile() {
+        String a = "https://app.ovis.sh/s/0123456789abcdef0123456789abcdef/";
+        String b = "https://app.ovis.sh/s/fedcba9876543210fedcba9876543210/";
+        String before = PCStore.pendingStart;
+        try {
+            PCStore.pendingStart = b + "#offer=eyJ2IjoxfQ";
+            PCStore.startLoaded(a);
+            assertEquals(b + "#offer=eyJ2IjoxfQ", PCStore.pendingStart);
+            PCStore.startLoaded(b);
+            assertNull(PCStore.pendingStart);
+            PCStore.pendingStart = a + "#offer=eyJ2IjoxfQ";
+            PCStore.startLoaded(a);
+            assertNull(PCStore.pendingStart);
+        } finally {
+            PCStore.pendingStart = before;
+        }
+    }
+
+    @Test
+    public void theCoverTakesWhatIsLeftOfACheckJustDoneButNotADeadlineLeftFromLongAgo() {
+        long full = PCStore.ANSWER_SECONDS * 1000L, now = 1_000_000L;
+        assertEquals(full, PCStore.answerDelay(0, now));
+        assertEquals(12_000L, PCStore.answerDelay(now + 12_000L, now));
+        // a check that took nearly all of its time, or ran out a moment ago, still leaves the page its floor
+        assertEquals(PCStore.PAGE_FLOOR_MS, PCStore.answerDelay(now + 1_000L, now));
+        assertEquals(PCStore.PAGE_FLOOR_MS, PCStore.answerDelay(now - 2_000L, now));
+        assertEquals(PCStore.PAGE_FLOOR_MS, PCStore.answerDelay(now - full, now));
+        // a check that ended while the app was away, its opening never shown: a later opening gets the whole time
+        assertEquals(full, PCStore.answerDelay(now - full - 1, now));
+        assertEquals(full, PCStore.answerDelay(now - 10 * 60_000L, now));
     }
 
     @Test

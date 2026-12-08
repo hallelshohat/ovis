@@ -23,14 +23,14 @@ export interface HcRelease {
   targets: Partial<Record<string, { url: string; sha256: string }>>;
 }
 
-const file = (name: string) => `https://releases.herdr.dev/core/0.1.17/herdr-core-${name}.tar.gz`;
+const file = (name: string) => `https://releases.herdr.dev/core/0.1.23/herdr-core-${name}.tar.gz`;
 export const HC_RELEASE: HcRelease = {
-  version: "0.1.17",
+  version: "0.1.23",
   targets: {
-    "linux-x64": { url: file("linux-x86_64"), sha256: "82ec44043f6894bfdb716b979b87cda43fd7fa46b0104e7b7bd93e64d1a9b877" },
-    "linux-arm64": { url: file("linux-aarch64"), sha256: "3a37a454ec63494cf4306db26481fe9db96673d888723701d24f8a992ae8ab8c" },
-    "darwin-x64": { url: file("macos-x86_64"), sha256: "e2dc3211edb1f1c77d0e73dd76c1426636d71050f34a5303916a56d363d7062b" },
-    "darwin-arm64": { url: file("macos-aarch64"), sha256: "cedbd4d4d9ba1385588198dd4d3c67d2654478f33add5b6445d4d0eb9da5fcf3" },
+    "linux-x64": { url: file("linux-x86_64"), sha256: "c2779a183d8dae5183e08a3492b7fcb24e95d5da26386428365a884a9c02066d" },
+    "linux-arm64": { url: file("linux-aarch64"), sha256: "7ea2d4a3ed1d5b8b93331f72666aabf6e219dc73c1791a84ab4ff4a6ef93483d" },
+    "darwin-x64": { url: file("macos-x86_64"), sha256: "e0fb56a1ed6209bfff082ad78344e2b5847fbe3122db55df355d5bbb4c2a8e33" },
+    "darwin-arm64": { url: file("macos-aarch64"), sha256: "42627cb9328d181b80aaa82f64e4f404fd7df12f9f8c723269d7208d5ea76d09" },
   },
 };
 
@@ -47,18 +47,15 @@ export interface InstallHcOptions {
   fetch?: typeof fetch;
 }
 
-/** The release archive for this PC, or null where herdr-core has no build Ovis offers. */
 export function hcInstallTarget(release: HcRelease = HC_RELEASE, platform: NodeJS.Platform = process.platform, arch: string = process.arch) {
   return release.targets[`${platform}-${arch}`] ?? null;
 }
 
 export interface InstalledHc {
   path: string;
-  /** takes out what this install put in ~/.local/bin, and only that: a file there that is no longer the one installed stays */
   undo: () => void;
 }
 
-/** Installs herdr-core into `<home>/.local/bin/herdr-core`; throws, leaving the folder as it was, on any failure. */
 export async function installHc(options: InstallHcOptions): Promise<InstalledHc> {
   const release = options.release ?? HC_RELEASE;
   const env = options.env ?? process.env;
@@ -104,7 +101,7 @@ export async function installHc(options: InstallHcOptions): Promise<InstalledHc>
       linkSync(staged, dest);
       mark = identity(dest);
     } finally {
-      try { unlinkSync(staged); } catch { /* not written */ }
+      try { unlinkSync(staged); } catch {}
     }
   } finally {
     rmSync(work, { recursive: true, force: true });
@@ -113,13 +110,13 @@ export async function installHc(options: InstallHcOptions): Promise<InstalledHc>
   let linked = false;
   const hc = join(bin, "hc");
   if (!present(hc) && Bun.which("hc", { PATH: env["PATH"] ?? "" }) === null) {
-    try { symlinkSync("herdr-core", hc); linked = true; } catch { /* herdr-core is found by its own name */ }
+    try { symlinkSync("herdr-core", hc); linked = true; } catch {}
   }
   return {
     path: dest,
     undo: () => {
-      try { if (identity(dest) === mark) unlinkSync(dest); } catch { /* gone already */ }
-      try { if (linked && readlinkSync(hc) === "herdr-core") unlinkSync(hc); } catch { /* gone already */ }
+      try { if (identity(dest) === mark) unlinkSync(dest); } catch {}
+      try { if (linked && readlinkSync(hc) === "herdr-core") unlinkSync(hc); } catch {}
     },
   };
 }

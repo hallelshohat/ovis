@@ -1,34 +1,24 @@
 import { afterEach, beforeEach, describe, expect, it, jest, setSystemTime, spyOn } from "bun:test";
-import { createElement } from "react";
-import { act, create, type ReactTestRenderer } from "react-test-renderer";
-import type { UsageReport } from "../../shared/protocol.ts";
-import { useUsage } from "./usage.ts";
+import { act, createElement } from "react";
+import type { UsageRecorded, UsageReport } from "../../shared/protocol.ts";
+import { openPage, type Page } from "./page.fixture.ts";
+import { isSignIn, setUsagePc, type ShownUsage, useUsage } from "./usage.ts";
 
-// The real hook over a fetch the test answers, on fake clocks: advancing the timers moves both of the device's clocks
-// and brings the hook's next ask; setting the system time moves the wall clock alone, as a correction does.
 const START = Date.parse("2026-09-29T12:00:00Z");
 const MINUTE = 60_000;
-/** The PC's clock when the page opens: 40 minutes ahead of this device's. */
 const PC = START + 40 * MINUTE;
 
 describe("the report the usage hook hands on", () => {
-  const descriptors = new Map<string, PropertyDescriptor | undefined>();
-  let renderer: ReactTestRenderer | null;
+  let page: Page;
   let hook: ReturnType<typeof useUsage> | null;
-  /** what the PC does with an ask: answer, fail, or nothing at all */
   let pc: () => Promise<Response>;
   let asks: number;
   let answered: Set<() => void>;
   let openedAt: number;
 
   beforeEach(() => {
-    for (const key of ["window", "document", "IS_REACT_ACT_ENVIRONMENT"]) descriptors.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
-    const page = new EventTarget();
-    const listening = { addEventListener: page.addEventListener.bind(page), removeEventListener: page.removeEventListener.bind(page) };
-    Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { configurable: true, value: true });
-    Object.defineProperty(globalThis, "window", { configurable: true, value: listening });
-    Object.defineProperty(globalThis, "document", { configurable: true, value: { visibilityState: "visible", ...listening } });
-    renderer = null;
+    page = openPage();
+    Object.defineProperty(page.window.document, "visibilityState", { configurable: true, value: "visible" });
     hook = null;
     asks = 0;
     answered = new Set();
@@ -44,20 +34,13 @@ describe("the report the usage hook hands on", () => {
   });
 
   afterEach(async () => {
-    await act(async () => { renderer?.unmount(); });
     jest.useRealTimers();
     setSystemTime();
+    await page.close();
     jest.restoreAllMocks();
-    for (const [key, descriptor] of descriptors) {
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else Reflect.deleteProperty(globalThis, key);
-    }
-    descriptors.clear();
   });
 
-  /** The PC's own clock, which no correction of the device's touches. */
   const pcNow = (): number => PC + Math.round(performance.now() - openedAt);
-  /** The PC answering with its time and one account another tool recorded, last read at `readAt` on the PC's clock. */
   const says = (readAt: number) => async (): Promise<Response> => Response.json({
     server_time: new Date(pcNow()).toISOString(),
     providers: [{ id: "claude", key: "claude:recorded", account: "me@example.com", plan: null, windows: [], problem: null, checked_at: new Date(readAt).toISOString(), recorded: { by: "omp", stale: false, signed_in: false } }],
@@ -65,7 +48,6 @@ describe("the report the usage hook hands on", () => {
   const silent = (): Promise<Response> => new Promise(() => {});
   const stale = (): boolean | undefined => hook?.report?.providers[0]?.recorded?.stale;
 
-  /** the PC's next answer or failure to an ask; a test that waits for one never given ends at the runner's own limit */
   function heard(): Promise<void> {
     return new Promise((resolve) => {
       const done = () => { answered.delete(done); resolve(); };
@@ -75,24 +57,20 @@ describe("the report the usage hook hands on", () => {
   async function open(): Promise<void> {
     function Probe() { hook = useUsage(true); return null; }
     const first = heard();
-    // the hook asks from an effect, which runs as this step ends: the answer is waited for in the next
-    await act(async () => { renderer = create(createElement(Probe)); });
+    await page.render(createElement(Probe));
     await act(async () => { await first; });
   }
-  /** a minute on both of the device's clocks, which brings the hook's next ask */
   async function minute(wait: "heard" | "unheard"): Promise<void> {
     const next = wait === "heard" ? heard() : null;
     await act(async () => { jest.advanceTimersByTime(MINUTE); await next; });
   }
 
   it("ages the report in hand as it asks again, before any answer: a PC that never answers leaves no record current", async () => {
-    // a record the PC sees read again and again: 13 minutes old at each of its answers
     pc = () => says(pcNow() - 13 * MINUTE)();
     await open();
     await minute("heard");
     await minute("heard");
     expect([asks, stale()]).toEqual([3, false]);
-    // from its last answer on, the PC is silent: the count starts there, and not where the page opened
     pc = silent;
     await minute("unheard");
     await minute("unheard");
@@ -109,7 +87,6 @@ describe("the report the usage hook hands on", () => {
     expect(stale()).toBe(false);
     await minute("heard");
     expect(stale()).toBe(true);
-    // the PC is back, and saw the record read again a minute ago
     pc = says(PC + 2 * MINUTE);
     await minute("heard");
     expect(stale()).toBe(false);
@@ -130,11 +107,9 @@ describe("the report the usage hook hands on", () => {
     pc = says(PC - 13 * MINUTE);
     await open();
     pc = silent;
-    // twenty minutes asleep on a device whose running clock stands still meanwhile, and the page asks on waking
     setSystemTime(new Date(Date.now() + 20 * MINUTE));
     await minute("unheard");
     expect([asks, stale()]).toEqual([2, true]);
-    // then the device's clock is put right, 25 minutes back: what went by is not taken back
     setSystemTime(new Date(Date.now() - 25 * MINUTE));
     await minute("unheard");
     expect([asks, stale()]).toEqual([3, true]);
@@ -154,7 +129,6 @@ describe("the report the usage hook hands on", () => {
   it("takes a record as the PC has just called it, though the device's clock was set back while the ask was in flight", async () => {
     pc = says(PC - 2 * MINUTE);
     await open();
-    // the next ask is answered, and before the answer arrives the device's clock is put right, an hour back
     pc = async () => {
       setSystemTime(new Date(Date.now() - 60 * MINUTE));
       return says(PC - 2 * MINUTE)();
@@ -172,5 +146,68 @@ describe("the report the usage hook hands on", () => {
     await minute("heard");
     expect(asks).toBe(3);
     expect(hook?.report).toBe(first);
+  });
+});
+
+describe("an account signed in on two PCs", () => {
+  let page: Page;
+  let hook: ReturnType<typeof useUsage> | null;
+  let answer: { percent: number; readAt: number; serverTime: number; recorded?: UsageRecorded };
+  let answered: Set<() => void>;
+
+  beforeEach(() => {
+    page = openPage();
+    Object.defineProperty(page.window.document, "visibilityState", { configurable: true, value: "visible" });
+    page.window.localStorage.clear();
+    hook = null;
+    answered = new Set();
+    spyOn(globalThis, "fetch").mockImplementation(Object.assign(async () => { try { return Response.json({
+      server_time: new Date(answer.serverTime).toISOString(),
+      providers: [{ id: "claude", key: "claude:acct-1", account: "me@example.com", plan: "max", problem: null, checked_at: new Date(answer.readAt).toISOString(), ...(answer.recorded ? { recorded: answer.recorded } : {}),
+        windows: [{ kind: "session", scope: null, used_percent: answer.percent, resets_at: null, starts_at: null }] }],
+    } satisfies UsageReport); } finally { for (const listener of [...answered]) listener(); } }, { preconnect: globalThis.fetch.preconnect }));
+  });
+
+  afterEach(async () => {
+    setUsagePc(null);
+    await page.close();
+    jest.restoreAllMocks();
+  });
+
+  let opened = 0;
+  // one page, one storage: the device's, as the relay shell moves it from one PC to the next
+  async function openOn(pc: { id: string; name: string }): Promise<void> {
+    setUsagePc(pc);
+    function Probe() { hook = useUsage(true); return null; }
+    const heard = new Promise<void>((resolve) => { const done = () => { answered.delete(done); resolve(); }; answered.add(done); });
+    await page.render(createElement(Probe, { key: ++opened }));
+    await act(async () => { await heard; });
+  }
+  const shown = () => { const usage = hook?.report?.providers[0] as ShownUsage | undefined; return [usage?.windows[0]?.used_percent, usage?.readOn?.pc]; };
+
+  it("shows the newer reading another PC made, named by that PC, and its own once it is newer", async () => {
+    const now = Date.now();
+    // the second PC's clock runs an hour ahead: only the readings' ages count
+    answer = { percent: 40, readAt: now - 1 * MINUTE, serverTime: now };
+    await openOn({ id: "pc-a", name: "Desk" });
+    expect(shown()).toEqual([40, undefined]);
+    answer = { percent: 10, readAt: now + 60 * MINUTE - 20 * MINUTE, serverTime: now + 60 * MINUTE };
+    await openOn({ id: "pc-b", name: "Laptop" });
+    expect(shown()).toEqual([40, "Desk"]);
+    // named by when it was read on this device's clock, not the second PC's
+    expect(Math.abs(((hook?.report?.providers[0] as ShownUsage | undefined)?.readOn?.at ?? 0) - (now - 1 * MINUTE))).toBeLessThan(1000);
+    answer = { percent: 55, readAt: now + 60 * MINUTE, serverTime: now + 60 * MINUTE };
+    await openOn({ id: "pc-b", name: "Laptop" });
+    expect(shown()).toEqual([55, undefined]);
+  });
+
+  it("keeps this PC's sign-in its own when the newer reading is another PC's record of the account", async () => {
+    const now = Date.now();
+    answer = { percent: 70, readAt: now - 1 * MINUTE, serverTime: now, recorded: { by: "omp", stale: false, signed_in: false } };
+    await openOn({ id: "pc-a", name: "Desk" });
+    answer = { percent: 10, readAt: now - 20 * MINUTE, serverTime: now };
+    await openOn({ id: "pc-b", name: "Laptop" });
+    const usage = hook?.report?.providers[0];
+    expect([usage?.windows[0]?.used_percent, usage?.recorded?.by, usage && isSignIn(usage)]).toEqual([70, "omp", true]);
   });
 });

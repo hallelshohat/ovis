@@ -1,6 +1,15 @@
 import { stripVTControlCharacters } from "node:util";
 
+interface AgySteeringIO {
+  text: string;
+  read: () => Promise<{ agent: string | null; working: boolean; screen: string }>;
+  press: (fresh: () => boolean) => Promise<void>;
+  now?: () => number;
+  wait?: (ms: number) => Promise<void>;
+}
+
 const STEERING_HINT = "Messages to be submitted after next tool call (press esc to interrupt and send immediately)";
+const MAX_FOOTER_ROWS = 4;
 const compact = (text: string) => text.replace(/\s/g, "");
 function lastLine<T>(lines: T[], matches: (line: T) => boolean): number {
   for (let index = lines.length - 1; index >= 0; index--) if (matches(lines[index]!)) return index;
@@ -24,10 +33,11 @@ function workingLine(line: string): boolean {
 
 /** Only the bottom composer with a Codex footer identifies a live input panel. */
 export function codexComposer(screen: string): { rows: { indent: number; text: string }[]; composer: number; empty: boolean; status: number; footer: string[] } | null {
-  const rows = stripVTControlCharacters(screen).split(/\r?\n/).map((raw) => {
+  const drawn = stripVTControlCharacters(screen).split(/\r?\n/).map((raw) => {
     const line = raw.replace(/^│/, "").replace(/\s*│\s*$/, "").trimEnd();
     return { indent: line.length - line.trimStart().length, text: line.trim() };
-  }).filter((row) => row.text);
+  });
+  const rows = drawn.filter((row) => row.text);
   // A resize can reflow the tail of a previously drawn status; join only an exact known suffix.
   for (let index = 0; index + 1 < rows.length; index++) {
     const row = rows[index]!;
@@ -42,8 +52,14 @@ export function codexComposer(screen: string): { rows: { indent: number; text: s
   if (composer < 0) return null;
   let footerStart = lines.length;
   while (footerStart > composer + 1 && FOOTER.test(lines[footerStart - 1]!)) footerStart--;
+  // A reflowed thread title continues the footer's first row, after the blank separating it from input.
+  const wrappedStart = rows.findIndex((row, index) => index > composer && FOOTER.test(row.text) && drawn[drawn.indexOf(row) - 1]?.text === "");
+  const wrapped = wrappedStart < 0 ? [] : rows.slice(wrappedStart);
+  if (wrapped.length > 0 && wrapped.length <= MAX_FOOTER_ROWS && wrapped.every((row, index) => FOOTER.test(row.text)
+    || (index > 0 && row.indent > column && row.indent === wrapped[0]!.indent && drawn[drawn.indexOf(row) - 1]?.text
+      && wrapped.slice(1, index).every((previous) => !FOOTER.test(previous.text))))) footerStart = wrappedStart;
   const footer = lines.slice(footerStart);
-  if (footer.length === 0 || footer.length > 4 || footer.some((line) => !FOOTER.test(line))) return null;
+  if (footer.length === 0 || footer.length > MAX_FOOTER_ROWS) return null;
   if (rows.slice(composer + 1, footerStart).some((row) => row.indent <= column)) return null;
   const empty = footerStart === composer + 1 && /^[›»](?:\s+Ask Codex to do anything)?$/.test(lines[composer]!);
   let status = lastLine(lines.slice(0, composer), workingLine);
@@ -58,12 +74,14 @@ export function codexComposer(screen: string): { rows: { indent: number; text: s
  * entry over indented rows and cuts a long one with a "…" row, so the entry is compared without
  * whitespace, and as the start of `text` when it was cut.
  */
-export function codexSteeringPending(screen: string, text: string): boolean {
+export function codexSteeringPending(screen: string, text: string, beforeEnter = false): boolean {
   const live = codexComposer(screen);
-  if (!live?.empty) return false;
+  if (!live || (!beforeEnter && !live.empty)) return false;
   const { rows, composer, status } = live;
   if (status < 0) return false;
-  const panel = rows.slice(status + 1, composer);
+  const start = rows.findIndex((row, index) => index > status && index < composer && row.indent === rows[status]!.indent && /^[•◦]/.test(row.text));
+  if (start < 0) return false;
+  const panel = rows.slice(start, composer);
   const isEntry = (row: { text: string }) => /^↳\s*\S/.test(row.text);
   const first = panel.findIndex(isEntry);
   if (first < 1) return false;
@@ -80,4 +98,36 @@ export function codexSteeringPending(screen: string, text: string): boolean {
   const sent = compact(text);
   if (!sent || !shown) return false;
   return cut ? sent.startsWith(shown) : shown === sent;
+}
+
+/**
+ * agy queues what Enter commits during a turn as `▸ <text> (alt+m to send immediately)` right above
+ * its input box, one row per message cut with "..." on a narrow pane, the hint on the last one only.
+ */
+export function agySteeringPending(screen: string, text: string): boolean {
+  const lines = stripVTControlCharacters(screen).split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const composer = lastLine(lines, (line) => /^>(?:\s|$)/.test(line));
+  // the box empty between its rules: alt+m is agy's "send with the opposite Queued Messages setting", which sends a draft too
+  const empty = lines[composer] === ">" && /^─+$/.test(lines[composer + 1] ?? "");
+  const entry = /^▸\s*(.*?)\s*\(alt\+m to send immediately\)$/.exec(lines[composer - 2] ?? "");
+  if (composer < 2 || !empty || !/^─+$/.test(lines[composer - 1]!) || !entry) return false;
+  const shown = compact(entry[1]!), sent = compact(text);
+  const cut = /(?:\.\.\.|…)$/.exec(shown);
+  // a row cut to its dots alone could be any message
+  return !!sent && (shown === sent || (cut !== null && cut.index > 0 && sent.startsWith(shown.slice(0, cut.index))));
+}
+
+/** Send the matching message from agy's queue while its composer is empty. */
+export async function sendAgyQueuedNow({ text, read, press, now = Date.now, wait = Bun.sleep }: AgySteeringIO): Promise<void> {
+  const deadline = now() + 1500;
+  while (now() < deadline) {
+    const current = await read();
+    if (current.agent !== "agy") throw new Error("Immediate delivery was not confirmed. Check the terminal before sending again.");
+    if (now() >= deadline || !current.working) return;
+    if (agySteeringPending(current.screen, text)) {
+      await press(() => now() < deadline);
+      return;
+    }
+    await wait(Math.min(50, deadline - now()));
+  }
 }

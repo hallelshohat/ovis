@@ -1,8 +1,7 @@
-/**
- * The headers and policies the hosted shell's build (scripts/shell-build.ts) and the PC's own
- * server (server/static.ts, server/file-view.ts) both send, so the frontend build reads nothing
- * from server/. The two server files re-export what they used to define.
- */
+import { RENDER_PATH } from "./render-host.ts";
+
+export const DEFAULT_ACCOUNT_SERVICE = "https://account.ovis.sh";
+export const accountServiceOff = (value: string): boolean => value.trim().toLowerCase() === "off";
 
 /** The hosted shell's Pages `_headers` (scripts/shell-build.ts) caches by the same rules. */
 export const IMMUTABLE_CACHE = "public, max-age=31536000, immutable";
@@ -10,8 +9,9 @@ export const REVALIDATE = "no-cache";
 
 /**
  * The app's own Content-Security-Policy, sent with the shell and every static file. The file
- * viewer's own answers (`/api/fs/*`, a PDF in a frame, images in an <img>) do not pass through
- * here: `fileResponse` (file-view.ts) sends them its own, stricter `sandbox; default-src 'none'`.
+ * viewer's own answers (`/api/fs/*`) do not pass through here: `fileResponse` (file-view.ts) sends
+ * them its own, stricter `sandbox; default-src 'none'`, except a PDF, which gets no policy at all
+ * (the browser's PDF viewer refuses a sandboxed document).
  * Every directive is here for a reason, and none of them is a guess:
  *
  * - `default-src 'self'`: the fallback for anything not named below. Nothing is fetched
@@ -23,9 +23,8 @@ export const REVALIDATE = "no-cache";
  *   app evaluates a string, and there is no inline handler attribute. This is the
  *   directive that matters: KaTeX output and the agent marks are the two places that put
  *   third-party HTML into the page. `'wasm-unsafe-eval'` lets the page compile WebAssembly
- *   and nothing else (no eval, no string to script): the terminal's sixel decoder
- *   (@xterm/addon-image, Settings -> Pictures in the terminal) and libghostty-vt (which draws
- *   every terminal) are modules bundled in the app.
+ *   and nothing else (no eval, no string to script). The bundled libghostty-vt module
+ *   draws the terminal and its inline images.
  * - `style-src 'self' 'unsafe-inline'`: inline style attributes are how measured layout
  *   reaches the DOM (AgentPicker, RowMenu, Droplet, UsageMeters), and KaTeX writes one on
  *   every expression it cannot render. It is also load-bearing for the terminal itself:
@@ -85,7 +84,7 @@ export const CSP_DIRECTIVES = [
  */
 const SHELL_SOURCES: Record<string, string> = {
   // the account service the shell signs in to (docs/account.md); a self-hosted one is not added yet
-  "connect-src": "'self' wss: https://account.ovis.sh",
+  "connect-src": `'self' wss: ${DEFAULT_ACCOUNT_SERVICE}`,
   "media-src": "'self' blob:",
   "frame-src": "'self' blob:",
 };
@@ -104,15 +103,12 @@ export function shellContentSecurityPolicy(connect: readonly string[] = []): str
   }).join("; ");
 }
 
-/** The account service when OVIS_ACCOUNT_SERVICE_URL is unset; `OVIS_ACCOUNT_SERVICE_URL=off` names none. */
-export const DEFAULT_ACCOUNT_SERVICE = "https://account.ovis.sh";
-
 /**
  * The account service the PC's own pages sign in to: OVIS_ACCOUNT_SERVICE_URL's origin when it is
  * https, account.ovis.sh when it is unset, and none when it is `off` or not https.
  */
 export function accountServiceOrigin(value = process.env["OVIS_ACCOUNT_SERVICE_URL"] ?? DEFAULT_ACCOUNT_SERVICE): string | null {
-  if (!value) return null;
+  if (!value || accountServiceOff(value)) return null;
   try {
     const url = new URL(value);
     return url.protocol === "https:" && /^[a-z0-9.-]+(?::[0-9]+)?$/i.test(url.host) ? url.origin : null;
@@ -123,9 +119,7 @@ export function accountServiceOrigin(value = process.env["OVIS_ACCOUNT_SERVICE_U
  * An HTML page drawn as a page (the report or chart an agent wrote): its own script runs, but in
  * a sandbox without `allow-same-origin`, so it has no origin, no cookie and no storage of this
  * app's, and with no `connect-src` it cannot fetch, open a socket or beacon anything, here or
- * anywhere. It may load pictures, styles, fonts and scripts from https (a page made with a chart
- * library from a CDN draws as it does in any browser), but nothing from this server: an image
- * that loads or fails would tell it which of this PC's files exist. Only this app may frame it.
+ * anywhere. Only this app may frame it.
  * What it takes from its own folder (a screenshot beside the report, its stylesheet and script)
  * is put into the page before it is sent (`pageWithLocalFiles`), so it still asks for nothing.
  * The one exception is a video or sound too large to put into it, which plays from
@@ -150,3 +144,34 @@ export const pagePolicy = (mediaSource: string | null): string => [
   "form-action 'none'",
   "frame-ancestors 'self'",
 ].join("; ");
+
+/**
+ * The two policies a dist-shell's `_headers` gives (scripts/shell-build.ts shellHeaders): `page` on every path,
+ * `render` alone on a PC's render host, the first detached there. Read from the copy served, so the Android app
+ * (app/scripts/bundled-shell.ts) and the regional copy (relay/shell-mirror.ts) send what Pages sends for that very
+ * copy; anything else in that place throws.
+ */
+export function shellPoliciesOf(headers: string): { page: string; render: string } {
+  const blocks = new Map<string, string[]>();
+  let path: string | null = null;
+  for (const line of headers.split("\n")) {
+    if (line.trim() === "" || line.startsWith("#")) { path = null; continue; }
+    if (!/^\s/.test(line)) { path = line.trim(); blocks.set(path, []); continue; }
+    if (path !== null) blocks.get(path)!.push(line.trim());
+  }
+  const policy = (lines: string[] | undefined) => lines?.filter((line) => line.startsWith("Content-Security-Policy:")).map((line) => line.slice("Content-Security-Policy:".length).trim()) ?? [];
+  const page = policy(blocks.get("/*"));
+  const render = policy(blocks.get(RENDER_PATH));
+  if (page.length !== 1 || !page[0]) throw new Error("the dist-shell's _headers gives no one Content-Security-Policy for /*");
+  if (render.length !== 1 || !render[0] || !blocks.get(RENDER_PATH)?.includes("! Content-Security-Policy")) {
+    throw new Error(`the dist-shell's _headers gives ${RENDER_PATH} no policy of its own`);
+  }
+  return { page: page[0], render: render[0] };
+}
+
+/**
+ * Where the regional copy keeps those two policies, beside the files it serves: relay/shell-mirror.ts writes them
+ * from the copy's `_headers`, and its Caddy site (scripts/shell-build.ts shellCaddyfile) reads them on every answer,
+ * so a policy changes there with the copy, as it does on Pages.
+ */
+export const SHELL_POLICY_FILES = { page: ".policy-page", render: ".policy-render" } as const;

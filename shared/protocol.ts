@@ -1,6 +1,8 @@
 import type { ChatClientFrame, ChatInputGuard, ChatStreamEvent } from "./chat.ts";
 import type { HerdrKeys } from "./herdr-keys.ts";
+import type { ACCOUNT_OPENS_ALL_CAPABILITY, BlockReceipt, DeviceNotice, NoticeAnswer, NoticeReplay, NoticeSeen, SignInMethod } from "./account-devices-api.ts";
 import type { MachineEvent } from "./machines.ts";
+import type { BrowserInput } from "./browser-input.ts";
 /**
  * Ovis's own HTTP/WebSocket contract, shared by the Bun server and the React client.
  *
@@ -34,7 +36,33 @@ export type {
   WorkspaceInfo,
 } from "./herdr-api.generated.ts";
 
-import type { AgentStatus, PaneInfo, SessionSnapshot as HerdrSnapshot, TabInfo, WorkspaceInfo } from "./herdr-api.generated.ts";
+/** POST /api/account/move, from the PC's own window. Prepare persists intent before the window lists the PC. */
+export interface AccountMoveRequest {
+  readonly into: string;
+  readonly stage?: "prepare" | "cancel";
+  readonly provider?: SignInMethod;
+  /** an automatic move names the account it saw gone: it moves the PC out of that account alone */
+  readonly from?: string;
+}
+export type AccountMoveAnswer =
+  | { readonly state: "prepare"; readonly pc: { readonly server_id: string; readonly public_key: string; readonly relay: string; readonly name?: string } }
+  | { readonly state: "moved" | "sign_in"; readonly account: string }
+  | AccountMoveAborted
+  | { readonly state: "pending" };
+
+export interface AccountMoveAborted {
+  readonly state: "aborted";
+  readonly account: string;
+  readonly reason: "cancelled" | "relay_limit" | "list_account" | "listing_changed" | "binding_changed";
+}
+
+/** GET /api/account/move, from the PC's own window. */
+export interface AccountMoveStatus {
+  readonly into: string | null;
+  readonly aborted?: AccountMoveAborted;
+}
+
+import type { AgentStatus, PaneInfo, SessionSnapshot as HerdrSnapshot, TabInfo, WorkspaceInfo, WorkspaceWorktreeInfo } from "./herdr-api.generated.ts";
 
 /** GET /api/herdr-ui: the herdr client preferences of the PC serving the web UI, never the rest of its config. */
 export interface HerdrUiConfig {
@@ -43,9 +71,17 @@ export interface HerdrUiConfig {
   keys?: HerdrKeys;
 }
 
-/** Friendly aliases used across the UI. */
-export type HerdrWorkspace = WorkspaceInfo;
+/**
+ * A workspace's checkout as herdr reports it. herdr-core adds `git_id`, the identity of the checkout's
+ * git folder this row was drawn with: Delete worktree checkout… sends it back, so a checkout added
+ * again at the same path since is refused rather than deleted. Absent on herdr and older servers.
+ */
+export type HerdrWorkspaceWorktree = WorkspaceWorktreeInfo & { git_id?: string };
+export type HerdrWorkspace = Omit<WorkspaceInfo, "worktree"> & { worktree?: HerdrWorkspaceWorktree | null };
 export type HerdrTab = TabInfo;
+/** What a request filled of the model's context, in tokens; `window` is null when nothing says it. */
+export type PaneContext = { used: number; window: number | null };
+
 /**
  * `background_tasks`: an OmO pane's `task` children, a Claude Code or OpenCode pane's subagents and background commands, a Codex pane's background terminals, or an agy or grok pane's background tasks, still running, counted by the server; absent when none.
  * `background_wait`: the pane is at rest while work its turn started still runs, and the turn goes on when it ends (server/background-wait.ts); absent when not.
@@ -61,12 +97,21 @@ export type HerdrTab = TabInfo;
  * agent waits for (`permission`, `question`, `auth`), its message in its own words (never
  * translated), and how far it is, 0 to 100.
  */
-/** What a request filled of the model's context, in tokens; `window` is null when nothing says it. */
-export type PaneContext = { used: number; window: number | null };
+/** Display hint only: a confirmed terminal send has not yet received an hc report. */
+export interface SidebarWorkHint { fap_working?: true }
+/** The core's own status and the source machine's epoch time when it last changed. */
+export interface CoreStatusTime { state: AgentStatus; status_ms: number }
 
-export type HerdrPane = PaneInfo & {
+export type HerdrPane = PaneInfo & SidebarWorkHint & {
+  core_status_time?: CoreStatusTime;
+  /** Latest verified Copilot UI activity sample, for badges only. */
+  copilot_processing?: boolean;
   background_tasks?: number; background_wait?: true; plan?: PlanSummary; context?: PaneContext;
   parent_pane_id?: string;
+  /** Stop on this pane cancels a keeper session rather than interrupting a TUI. */
+  acp_child?: true;
+  /** A person stopped this ACP child: the agent that started it gets no new turn until a person hands it back (POST /api/pane/turn/release with these). */
+  acp_hold?: AcpHold;
   own_tab?: true;
   agent_kind?: string;
   agent_message?: string;
@@ -79,10 +124,21 @@ export type HerdrPane = PaneInfo & {
   grid?: { cols: number; rows: number };
   /** This bridge's counter of transitions into displayed DONE, scoped by finish_epoch. */
   finish_id?: number;
+  /**
+   * When the hub server last saw this agent's state change, in its own clock (ms since the epoch,
+   * server/agent-changes.ts). One clock for every PC, so rows of different PCs compare; absent until
+   * a change is seen, and from older servers.
+   */
+  changed_at?: number;
 };
+/** This PC's core confirmed that programs stop at the last logout. */
+export interface LogoutWarning { linger_user: string | null }
+
 /** Missing finish fields on an older bridge mean no finish can be acknowledged here. */
-export type SessionSnapshot = Omit<HerdrSnapshot, "panes"> & {
+export type SessionSnapshot = Omit<HerdrSnapshot, "panes" | "workspaces"> & {
   panes: HerdrPane[];
+  workspaces: HerdrWorkspace[];
+  logout_warning?: LogoutWarning;
   /** Random per bridge start and observed herdr socket/marker replacement, independently per PC. */
   finish_epoch?: string;
   /**
@@ -103,7 +159,7 @@ export type SessionSnapshot = Omit<HerdrSnapshot, "panes"> & {
 };
 export type { WorkspaceMoved } from "./workspace-lifecycle.ts";
 
-export type { DevicePairedEvent, DeviceRemovedEvent, PairingIntent, RelayPairingRequest, RelayPairingsEvent, RemotePairingRequest, RemotePairingsEvent, Machine, MachineEvent, MachineRoster, PaneTarget, SetupJob, SetupRequest, SetupAction, BridgeIdentity, BridgeHealth } from "./machines.ts";
+export type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, PairingIntent, RelayPairingRequest, RelayPairingsEvent, RemotePairingRequest, RemotePairingsEvent, PendingKey, PendingRedemptionsEvent, Machine, MachineEvent, MachineRoster, PaneTarget, SetupJob, SetupRequest, SetupAction, BridgeIdentity, BridgeHealth } from "./machines.ts";
 
 /** Machine API (same token gate; mutations require X-Herdr-Machine: 1 + same origin)
  * GET /api/health?scope=bridge -> BridgeHealth, never waits for herdr (a driving owner is told herdr_runtime too)
@@ -144,7 +200,9 @@ export type { DevicePairedEvent, DeviceRemovedEvent, PairingIntent, RelayPairing
  *                                          security?: SecuritySummary (authenticated only, no-store),
  *                                          herdr_core?: HerdrCoreFacts (shared/machines.ts; authenticated only, absent until
  *                                          the server's first look for hc has ended), herdr_runtime?: HerdrRuntimeFacts (a driving owner
- *                                          only: which runtime this server serves and what Settings may switch it to) } (boot_id: this server
+ *                                          only: which runtime this server serves and what Settings may switch it to),
+ *                                          account_devices?: { unlinked: { id, label }[], own_word: { id, label }[] } (a driving
+ *                                          owner only: docs/account.md, "How a device joined") } (boot_id: this server
  *                                          lifetime's id, the supervisor's when managed; older servers sent null unmanaged)
  *  GET    /api/session                   -> { snapshot: SessionSnapshot }
  *  POST   /api/runtime                   -> 202 { accepted: true }; body { runtime: "herdr" | "herdr-core" | "alt-runtime" }, X-Herdr-Update: 1,
@@ -155,6 +213,14 @@ export type { DevicePairedEvent, DeviceRemovedEvent, PairingIntent, RelayPairing
  *         [keys] prefix bindings, for local and remote panes alike), no-store
  *  GET    /api/access                    -> RemoteAccess (how a phone can reach this server: what
  *         Tailscale on this PC already serves, or the command to run), no-store
+ *  POST   /api/access/tailscale/serve    -> RemoteAccess once Tailscale serves this server (runs `tailscale serve --bg
+ *         --https=<first free allowed port> http://127.0.0.1:<port>` unless it serves it already), no-store; this PC's own
+ *         window only (403 local_required before anything runs), x-herdr-machine: 1. 409 tailscale_owner_unknown (this
+ *         PC's Tailscale login is not known: nothing runs) / tailscale_missing /
+ *         tailscale_not_running / tailscale_no_port / tailscale_serve_refused (operator: true on Linux when the refusal
+ *         is for want of operator rights); the CLI's words go to the server log only
+ *  POST   /api/access/tailscale/open     -> 204 once the Tailscale app is opened on this PC (macOS, Windows); this PC's own
+ *         window only (403 local_required), x-herdr-machine: 1. 409 tailscale_app_unavailable (Linux, or no app)
  *  GET    /api/portal                    -> PortalStatus (an optional public HTTPS address through
  *         Portal, server/portal.ts), no-store
  *  POST   /api/portal/start              -> 202 { accepted: true }; body { relay, auth? } (PortalAuth: who may
@@ -176,19 +242,30 @@ export type { DevicePairedEvent, DeviceRemovedEvent, PairingIntent, RelayPairing
  *  POST   /api/relay/start               -> RelayStatus; closes an ungated tokenless device gate first
  *  POST   /api/relay/stop                -> RelayStatus; closes sessions with shutdown and WS 1001
  *  POST   /api/relay/offer               -> { url, expires_at }; an offer carrying the active one-time pairing code
- *         (the one Devices shows, else a new one); with x-ovis-no-account-only: 1, a code of its own made only
- *         while the PC is in no account (409 in_account otherwise), ended when the PC joins one; 409 relay_off
- *         while off, relay_offline in error
- *  POST   /api/relay/link                -> { url }; a pairing link without a code, for pairing by comparing
+ *         (the one Devices shows, else a new one, which replaces the code of the header that follows: no other
+ *         offer carries that one); with x-ovis-no-account-only: 1, a code of its own made only
+ *         while the PC is in no account (409 in_account otherwise) and an account is named for it (409
+ *         no_account_named otherwise: RelayStatus.account_named), ended when the PC joins one; a device that
+ *         pairs with that code through the relay waits to link (docs/account.md, "Who may admit a device"):
+ *         403 link_required for all but its account status and its link, gone after 30 s; 409 relay_off
+ *         while off, relay_offline in error. With x-ovis-expect-account: <account id> (on POST /api/relay/code
+ *         too), such a code made for that account, whose waiting devices are taken into it alone, answered
+ *         with AccountPairing beside the fields above; the offer carries the code pending for the same account,
+ *         else one of its own; 400 invalid_account, 409 in_account (docs/account.md, "A code made for an account").
+ *         Either kind of code is made only with an account service (409 account_service_off), its offer carries
+ *         `admission: 1`, and a link while it lives needs the account's admission (docs/account.md, "The account's word")
+ *  POST   /api/relay/offer/keep          -> AccountPairingState; JSON { id }: such a code read by its pairing.id;
+ *         400 invalid_body without one
+ *  POST   /api/relay/link                -> { url, window_id }; a pairing link without a code, for pairing by comparing
  *         digits (docs/relay.md); 409 relay_off while off
- *  POST   /api/relay/link/close          -> { ok: true }; ends that link's pairing window and declines the
- *         comparisons this PC was shown under it; from this PC only (403 local_required through the relay)
+ *  POST   /api/relay/link/close          -> { ok: true }; ends the current window and declines its comparisons.
+ *         With `x-ovis-window: <window_id>`, a stale close does nothing. From this PC only (403 through the relay).
  *         500 internal_error when the saved window could not be cleared (closed until a restart)
  *  POST   /api/relay/pairing             -> { ok: true }; JSON { id, decision: "approve" | "decline" } for a phone
  *         waiting with the same digits (`relay-pairings` on /api/machines/events); 400 invalid_relay_pairing,
  *         404 relay_pairing_gone once it left, was decided or ran out of time
  *  POST   /api/relay/direct              -> RelayStatus; JSON { on: boolean }: direct connections on this PC's
- *         networks while the relay is on (on unless turned off; off ends every direct session); 400 invalid_relay_direct, 409 direct_unavailable on a server without them
+ *         networks while the relay is on (off unless turned on; off ends every direct session); 400 invalid_relay_direct, 409 direct_unavailable on a server without them
  *  POST   /api/relay/reset-identity      -> RelayStatus; revokes relay devices and reconnects if enabled
  *         Relay mutations require drive role, same origin and X-Herdr-Update: 1, and a direct connection
  *         (403 local_required over the relay); a Portal visitor gets 403 owner_only (see Access).
@@ -219,7 +296,7 @@ export type { DevicePairedEvent, DeviceRemovedEvent, PairingIntent, RelayPairing
  *         requires the current NOTICE_VERSION. X-Herdr-Update: 1 and same-origin.
  *         404 from a server that sends no telemetry.
  *  GET    /api/agents                    -> { agents: AgentKind[] } (herdr's agent manifests: the
- *         kinds `agent.start` accepts, plus omo, gjc and dsh-tui when they are on this server's PATH,
+ *         kinds `agent.start` accepts, plus omo, gjc, dsh-tui and cmd when they are on this server's PATH,
  *         each with `installed`: whether its command is on this server's PATH; for the
  *         new-session dialog)
  *  GET    /api/agent-catalog             -> AgentCatalogResponse (shared/agent-catalog.ts: every agent
@@ -227,8 +304,10 @@ export type { DevicePairedEvent, DeviceRemovedEvent, PairingIntent, RelayPairing
  *         installed here, at which version, read from its version flag's stdout when the flag exits
  *         0 (5 s limit, longer where the entry sets detect.version_timeout_ms; kept until the
  *         executable file changes; a flag that fails, version_error "failed", or hangs, "timeout", is
- *         asked again after a minute, and such an agent does not run: agentRuns). Read only,
- *         no-store; a watch device may read it. A remote PC
+ *         asked again after a minute, and such an agent does not run: agentRuns). Installed
+ *         Antigravity may report state.auth_mode "gemini-api-key" from its settings. Read only,
+ *         no-store; a watch device may read it. `providers` (below) controls `sign_in.provider`,
+ *         which is null for providers the client does not know. A remote PC
  *         from before the endpoint answers 404 through /api/machines/<id>/agent-catalog)
  *  POST   /api/agent-catalog/install { agent, alternative? } -> { pane_id, workspace_id, command,
  *         shell } (opens a tab and types that agent's official command for this PC's platform into its
@@ -319,7 +398,8 @@ export type { DevicePairedEvent, DeviceRemovedEvent, PairingIntent, RelayPairing
  *         readable store answers no matches, one that loses it after a page was read 409 history_changed.)
  *  GET    /api/pane/summary?pane_id=&pane_id=... -> PaneSummaries (each pane's last words for a
  *         list row, read pane after pane within PANE_SUMMARY_DEADLINE_MS: a pane not read by then
- *         is left out, one with nothing said or no readable conversation is null. 400
+ *         is left out, one not reached is also listed in skipped, and one with nothing said
+ *         or no readable conversation is null. 400
  *         missing_pane_id, 400 too_many_panes past PANE_SUMMARY_MAX_IDS distinct ids)
  *  GET    /api/pane/pull-requests?pane_id=&fresh=0|1 -> PanePullRequests (shared/pull-requests.ts:
  *         the PR links the chat's transcript wrote and the PRs of every branch it ran on, read
@@ -349,10 +429,12 @@ export type { DevicePairedEvent, DeviceRemovedEvent, PairingIntent, RelayPairing
  *         on that side, prefix+shift+hjkl, or an explicit pane; exactly one destination is required;
  *         changed false names no_neighbor, same_pane, cross_tab or not_found)
  *  POST   /api/pane/move   { pane_id, target_pane_id, side: left|right|up|down } -> PaneMoved { ok: true, changed, reason }
- *         (pane.move: the pane goes to that side of another pane of its own tab, its terminal and ID kept;
- *         herdr 0.9.5 moves none within a tab, so it passes through a tab of its own, and a swap puts
+ *         (pane.move: the pane goes to that side of another pane, its terminal kept: of its own tab, its ID
+ *         kept, or of another tab, which it joins in one herdr move (herdr gives a pane from another
+ *         workspace a new ID, and closes a tab or workspace it leaves empty); herdr 0.9.5 moves none
+ *         within a tab, so it passes through a tab of its own, and a swap puts
  *         it left of or above the target; herdr's focus stays where it was; changed false names
- *         same_pane or cross_tab, an unknown pane answers pane_not_found; a pane herdr will not
+ *         same_pane, or cross_tab from a bridge that moves no pane between tabs, an unknown pane answers pane_not_found; a pane herdr will not
  *         bring back beside its target goes back into its tab, beside the target or another pane,
  *         and the error says so, or says it waits in a tab of its own; changed true with a reason:
  *         the swap was refused or failed, so the pane stays right of or below its target)
@@ -386,6 +468,18 @@ export type { DevicePairedEvent, DeviceRemovedEvent, PairingIntent, RelayPairing
  *  GET    /api/pane/btw?pane_id=        -> OmpBtwHistory (the side conversations an OMP pane's session
  *         saved with /btw, newest first, under hard caps; `more` when a cap left some out; empty for any
  *         other pane or one without any)
+ *  POST   /api/pane/side-question { pane_id, question, thread? } -> SideQuestionAnswer (a side question, the chat's
+ *         `/btw`: asked of a copy of the pane's conversation (Claude Code, Codex, OmO), or through agy's own /btw; the
+ *         conversation itself is not changed. `thread`: a follow-up in the side conversation an answer named.
+ *         422 side_question_unsupported for an agent with no such way, 409 side_question_busy while too many are
+ *         asked at once, 410 side_question_gone for a thread thrown away)
+ *  POST   /api/pane/side-question/close { thread } -> { ok: true } (the card closed: its copy is thrown away)
+ *  GET    /api/pane/model?pane_id=      -> PaneModelState (shared/pane-model.ts: the models and reasoning efforts
+ *         the pane's agent offers and runs, read from it as data: an ACP child, a Codex on Ovis's own server, an
+ *         OmO terminal; 404 no_model_control for any other pane)
+ *  POST   /api/pane/model { pane_id, model } | { pane_id, effort } -> PaneModelChanged (one of the choices the
+ *         GET listed, else 400 invalid_model_choice; what the agent reports after it; 409 model_change_failed when
+ *         the agent refused it or did not answer)
  *  GET    /api/pane/plan?pane_id=       -> PanePlan (the plan the pane's Claude Code, Codex or OmO session
  *         keeps: its task list or checklist, read from the transcript; null when it keeps none)
  *  GET    /api/pane/files?pane_id=&q=&limit=  -> { files: string[] } (paths relative to the pane
@@ -463,7 +557,7 @@ export type { DevicePairedEvent, DeviceRemovedEvent, PairingIntent, RelayPairing
  *         -> { ok: true } | 409 prompt_changed (the screen no longer shows that prompt)
  *  POST   /api/workspace/create { cwd?, label?, agent?: { kind, name?, args? }, env? }
  *         -> WorkspaceCreated (workspace.create, then agent.start in the root pane when `agent` is given;
- *         omo, gjc and dsh-tui, which herdr cannot start, are typed into the root pane's shell)
+ *         omo, gjc, dsh-tui and cmd, which herdr cannot start, are typed into the root pane's shell)
  *  POST   /api/tab/create { workspace_id, cwd?, label?, agent?: { kind, name?, args? }, first_message?, first_message_connection?, env? }
  *         -> TabCreated (tab.create in that workspace, then the same agent launch in the tab's root
  *         pane; without cwd herdr uses the workspace's folder, without label the tab's number)
@@ -500,17 +594,21 @@ export type { DevicePairedEvent, DeviceRemovedEvent, PairingIntent, RelayPairing
  *  GET    /api/worktree/remote?workspace_id= -> WorktreeRemote (the repo's `origin` as a web page, for a pull request link)
  *  POST   /api/worktree/open   { workspace_id, path | branch, label? } -> WorktreeOpened
  *         (worktree.open: an existing checkout as a workspace; already_open names the one it has)
- *  POST   /api/worktree/remove { workspace_id, force? } -> WorktreeRemoved (worktree.remove: deletes the
- *         checkout and closes its workspace, keeps the branch; a dirty checkout is refused without force:
- *         dirty_worktree_requires_force)
+ *  POST   /api/worktree/remove { workspace_id, force?, expected_checkout?, expected_git_id? } -> WorktreeRemoved
+ *         (worktree.remove: deletes the checkout and closes its workspace, keeps the branch; a dirty checkout is
+ *         refused without force: dirty_worktree_requires_force; a herdr-core server refuses a checkout other
+ *         than the confirmed path and git identity: worktree_target_changed; 400 invalid_expected_checkout,
+ *         invalid_expected_git_id when they are not an absolute path and a non-empty string)
  *  POST   /api/auth        { token }     -> 204 + Set-Cookie ovis_token (401 invalid_token on mismatch)
  *  DELETE /api/auth                      -> 204, clears the token and the device cookies
- *  GET    /api/devices                   -> { devices: PairedDevice[] } (the paired devices; `current` marks the caller's,
+ *  GET    /api/devices                   -> { devices: PairedDevice[] } (the paired devices, then the account-joined ones
+ *         that may sign in here, marked `through_account`; `current` marks the caller's,
  *         `connection` how one with an encrypted session up reaches the PC; `?check=1` measures their round trips first, within 3 s)
  *  POST   /api/devices/pair/start        -> PairingCode: a six-digit code good for ten minutes, replacing any pending one
  *         (X-Herdr-Machine: 1 + same origin, from a client with full access)
  *  POST   /api/devices/pair { code, label? } -> 204 + Set-Cookie ovis_device (public, like /api/auth;
- *         401 invalid_code when the code is wrong, spent after five tries, or expired). With
+ *         401 invalid_code when the code is wrong, spent after five tries, or expired, and for the code of an
+ *         offer asked for with x-ovis-no-account-only, which is redeemed through the relay only). With
  *         `Accept: application/json` (a script, never the browser app): 200 DevicePairToken + the same
  *         Set-Cookie; the script then sends `Authorization: Device <token>` in place of the cookie,
  *         under the same role, last-seen and revocation
@@ -530,6 +628,9 @@ export type { DevicePairedEvent, DeviceRemovedEvent, PairingIntent, RelayPairing
  *         and one whose keys do not match, so nothing is enumerated; 403 status_unavailable to the open LAN, which
  *         signs in as no device and so owns no record (asked before any subscription is looked at)
  *  GET    /api/usage[?refresh=1]         -> UsageReport (plan limits of the AI subscriptions signed in on this PC)
+ *  GET    /api/usage/login              -> usage provider discovery
+ *         `providers` is a comma-separated list of usage provider IDs the client knows. These routes
+ *         only report IDs in that list that the server knows. Absent means the set from before Devin.
  *  DELETE /api/usage/accounts { account } -> 204 (removed from Ovis, CLI sign-in untouched) | 404 account_not_found
  *  POST   /api/usage/accounts { account } -> 204 (a removed account listed again)
  *  Errors: non-2xx with { error: { code, message } }
@@ -556,11 +657,11 @@ export interface ApiError {
 
 export type { PaneFindMatch, PaneFindRequest, PaneFindResponse } from "./find.ts";
 
-export type { UsageProviderId, UsageWindow, UsageResets, UsageCredits, UsageProblem, UsageRecorder, UsageRecorded, ProviderUsage, UsageReport, MissingCommand, StatuslineState } from "./usage.ts";
+export type { UsageProviderId, UsageWindow, UsageResets, UsageCredits, UsageProblem, UsageFailure, UsageRecorder, UsageRecorded, ProviderUsage, UsageReport, MissingCommand, StatuslineState } from "./usage.ts";
 
 export type { CLIProxyStatus, CLIProxyProvider, CLIProxyLogin, CLIProxyLoginStatus } from "./cliproxy.ts";
 
-export type { AccessVia, AccessRefusal, DeviceRole, HealthAuth, LanExposure, DirectExposure, BindScope, ObservedIngress, SecuritySummary, PairedDevice, DeviceConnection, DeviceRoute, PairingCode, PortalLogin, TailscaleAccess } from "./access.ts";
+export type { AccessVia, AccessRefusal, DeviceRole, HealthAuth, LanExposure, DirectExposure, BindScope, ObservedIngress, SecuritySummary, PairedDevice, DeviceConnection, DeviceRoute, PairingCode, AccountPairing, AccountPairingEnd, AccountPairingLink, AccountPairingState, AccountPairingTurnedAway, PortalLogin, TailscaleAccess } from "./access.ts";
 /** Older servers and the Tailscale-only builder omit relay state. */
 export type RemoteAccess = import("./access.ts").RemoteAccess & { readonly relay?: RelayStatus };
 
@@ -611,6 +712,17 @@ export type { PortalAuth, PortalAuthMethod, PortalInvite, PortalSignIn, PortalSt
 export type RelayErrorCode = "start_failed" | "identity_unreadable" | "relay_unreachable" | "server_key_refused"
   | "pass_required" | "pass_not_listed" | "pass_limit" | "pass_unavailable" | "pass_refused" | "pass_unsupported";
 
+/**
+ * A firewall on this PC that keeps phones off the direct carrier's port (server/relay/firewall.ts): `blocked` when its
+ * own rules say so, `maybe` when it is on and its rules cannot be read or do not settle it. `command` opens the port:
+ * the person runs it on this PC (in an administrator PowerShell on Windows).
+ */
+export interface DirectFirewall {
+  readonly state: "blocked" | "maybe";
+  readonly port: number;
+  readonly command: string;
+}
+
 /** GET /api/relay; relay and app are configured secure origins, never pairing credentials. */
 export interface RelayStatus {
   readonly phase: "off" | "connecting" | "online" | "error";
@@ -622,10 +734,22 @@ export interface RelayStatus {
   /** why, as a fixed code, whenever `error` says something (null otherwise); absent from an older server */
   readonly error_code?: RelayErrorCode | null;
   /**
-   * Direct connections on this PC's networks (docs/relay.md): whether they are on, and the carriers
-   * listened on now (none while the relay is off). Absent from a server without them.
+   * Whether an account was named for this PC (`POST /api/account/relay-account`: its signed-in owner added it on
+   * its own page, or ran `ovis add`). The relay tab's QR code is made only once one is (`POST /api/relay/offer`
+   * with `x-ovis-no-account-only`). Absent from an older server.
    */
-  readonly direct?: { readonly on: boolean; readonly carriers: readonly string[] };
+  readonly account_named?: boolean;
+  /** This PC's relay ID (null before it has one), to this PC's own window and CLI only; absent elsewhere and from an older server. */
+  readonly server_id?: string | null;
+  /** The account named for this PC (`account_named`), to its own window and CLI only, as `server_id`. */
+  readonly relay_account?: string | null;
+  /**
+   * Direct connections on this PC's networks (docs/relay.md): whether they are on, and the carriers
+   * listened on now (none while the relay is off). Absent from a server without them. `firewall` while this PC's
+   * firewall keeps phones off the port listened on, as far as the PC can tell, until a phone on its home network
+   * has come in directly; absent from an older server.
+   */
+  readonly direct?: { readonly on: boolean; readonly carriers: readonly string[]; readonly firewall?: DirectFirewall };
   /**
    * This PC's relay pass, on Ovis's own relays only (docs/relay.md, "Relay pass"): `state` is where
    * getting one stands (server/relay/pass.ts), `relay` what the relay last said of it (null before it
@@ -724,20 +848,25 @@ export type ConversationPart =
     exit_code?: number;
     /** Elapsed milliseconds when the transcript records both ends of this step. */
     duration_ms?: number;
+    /** Epoch ms the call started, from the transcript; sent only while the call is pending. */
+    started_at_ms?: number;
     /** Hermes could not load a tool-call list whose arguments exceeded its page limit. */
     arguments_omitted?: true;
+    /** File changes reported by ACP, separate from the call arguments and text output. */
+    edits?: { path: string; before: string; after: string }[];
     skill?: SkillActivity;
     /** set when `output` was cut: an opaque ref for GET /api/pane/conversation/tool-output, and the whole output's length */
     output_ref?: string; output_size?: number;
     /** images the call returned (pi reads a picture into the result); same fetch as a user image */
     images?: { media_type: string; ref: string }[];
-    /** the agent's own id for the call (Claude `tool_use.id`, Codex `call_id`, gjc `toolCall.id`); absent from other agents and older servers */
+    /** the agent's own id for the call, when available (Claude `tool_use.id`, Codex `call_id`, gjc `toolCall.id`, OpenCode `id`) */
     call_id?: string;
     /**
      * What the transcript itself records of the call's outcome, never guessed from its output text.
      * Claude: `pending` until its tool_result, then `ok`, or `error` when the result is flagged so.
      * Codex: `pending` until its output record, then absent (it records no failure flag: done, outcome
-     * unknown). Absent for other agents and older servers.
+     * unknown). OpenCode: `pending` while waiting or running, then `ok` or `error` as it records the call.
+     * Absent for other agents and older servers.
      */
     state?: "pending" | "ok" | "error";
     /**
@@ -808,6 +937,12 @@ export interface ConversationMetadata {
    * `openai-codex`): set by a model change and by each answer, absent when none is named.
    */
   provider?: string;
+  /**
+   * Claude Code's permission mode (`default`, `acceptEdits`, `plan`, `auto`, `bypassPermissions`, `dontAsk`), as its
+   * transcript last recorded it or, for a Claude Ovis started, its hooks last told: absent when neither said it. For a
+   * Codex Ovis started, `plan` while its own server says the thread is in Plan mode, else absent.
+   */
+  permission_mode?: string;
 }
 
 export type { BackgroundTaskKind, OmoTask, OmoRunNode, OmoRun, OmoActivity, PaneBackgroundAgentDetail, PaneBackgroundOutput } from "./tasks.ts";
@@ -847,7 +982,35 @@ export interface OmpBtwHistory {
   more: boolean;
 }
 
+/** POST /api/pane/side-question */
+export interface SideQuestionRequest {
+  pane_id: string;
+  question: string;
+  /** a follow-up in the side conversation an earlier answer named */
+  thread?: string;
+}
+
+/**
+ * The answer to a side question. `via`: `fork`, a copy of the conversation asked and thrown away; `agent`, the agent's
+ * own side question (agy's /btw); `summary`, a new conversation given a short summary of this one (agy when its
+ * terminal cannot take /btw now).
+ */
+export interface SideQuestionAnswer {
+  answer: string;
+  via: "fork" | "agent" | "summary";
+  /**
+   * the side conversation kept for follow-ups until the card closes, 30 minutes pass without a question, the server
+   * keeps more than eight (the one asked longest ago goes, its card open or not: its next follow-up is answered 410), or
+   * the server starts again; null where none is kept, the copy thrown away as soon as it answered. A client from before
+   * this field reads none.
+   */
+  thread?: string | null;
+}
+
 /** How far a pane's plan has got, for the sidebar: `current` names the step in progress. */
+/** The keeper's hold a person's Stop set on an ACP child, as the release route takes it back. */
+export interface AcpHold { child_id: string; generation: number }
+
 export interface PlanSummary {
   done: number;
   total: number;
@@ -869,13 +1032,14 @@ export interface ConversationResponse {
    * fallback and from older bridges. A 200 and a 304 also carry it as the `x-server-time` header.
    */
   server_time?: string;
-  source: "dsh-transcript" | "kiro-transcript" | "copilot-transcript" | "grok-transcript" | "agy-transcript" | "muse-transcript" | "letta-transcript" | "kimi-transcript" | "claude-transcript" | "omp-transcript" | "omo-transcript" | "gjc-transcript" | "pi-transcript" | "cmd-transcript" | "codex-transcript" | "devin-transcript" | "opencode-transcript" | "hermes-transcript" | "scrollback";
+  source: "acp" | "dsh-transcript" | "kiro-transcript" | "copilot-transcript" | "grok-transcript" | "agy-transcript" | "muse-transcript" | "letta-transcript" | "kimi-transcript" | "claude-transcript" | "omp-transcript" | "omo-transcript" | "gjc-transcript" | "pi-transcript" | "cmd-transcript" | "codex-transcript" | "devin-transcript" | "opencode-transcript" | "hermes-transcript" | "scrollback";
   turns: ConversationTurn[];
   metadata?: ConversationMetadata;
   /**
-   * `metadata` was read off the agent's own screen: a conversation not begun, or a Codex that has
-   * reported no session (whose scrollback answer carries `metadata` only so). No file records it
-   * and the pane's output can change it, so the chat re-reads on terminal output.
+   * `metadata` was read off the agent's own screen: a conversation not begun, a Codex that has
+   * reported no session (whose scrollback answer carries `metadata` only so), or an Antigravity
+   * conversation, whose ledger never records the model. No file records it and the pane's output
+   * can change it, so the chat re-reads on terminal output.
    */
   screen?: true;
   /**
@@ -971,6 +1135,8 @@ export interface SlashCommand {
   forms?: CommandForm[];
   /** `terminal`: only works in the terminal; `agent-hidden`: the agent's own menu hides it, it still sends when typed */
   visibility?: "offered" | "terminal" | "agent-hidden";
+  /** Omit this ordinary live control from Chat suggestions without changing how typed commands run. */
+  readonly chatPaletteHidden?: true;
   /** where this row came from, and whether it was checked against the running agent version */
   provenance?: {
     /** how the row was found: `scan` read from disk, `static` shipped with the bridge, `native` asked of the agent */
@@ -1170,8 +1336,12 @@ export interface InteractivePromptAnswer {
 }
 
 export interface InteractivePromptOption {
+  /** Release a blocking hook instead of selecting an answer (also on a multiple-choice card). */
+  action?: "terminal";
   label: string;
   description: string | null;
+  /** true when the agent explicitly marked this option as its recommended pick. */
+  recommended?: true;
 }
 
 /** POST /api/pane/prompt/answer body. One answer or navigation action; native OpenCode multiselect may combine option_indices and custom_text. */
@@ -1197,7 +1367,7 @@ export interface PromptAnswer {
  *    | watch {pane_id, cols, rows} | unwatch {pane_id} | conversation-watch {pane_id, enabled, detached?}
  *    | prompt-watch {pane_id, enabled} | insert {id, pane_id, text}
  *  Server -> client frames: snapshot | pty-data | pty-exit | pane-geometry | role-ack
- *    | pane-status | pane-exited | session-changed | conversation-changed | prompt-changed | secret-result
+ *    | pane-status | pane-exited | terminals-lost | session-changed | conversation-changed | prompt-changed | secret-result
  *    | insert-result | input-result | watch-data | watch-end | error
  *
  *  attach {flow_control:"ack"} opts into per-subscription output credit.
@@ -1210,6 +1380,11 @@ export interface PromptAnswer {
  *  shared pty - the observer instead receives `pane-geometry` and adopts the pty's grid, so
  *  a phone watching a pane can never change the size the operator's PC sees. The client
  *  re-sends its role before the attach replay on reconnect.
+ *  On a supported Windows mirror, `attach {windows_fit:true}` opts into native fitting.
+ *  Only an interact attach without keep_size may claim control. A held slot is never taken
+ *  without `take-over`. `pane-geometry {windows_fit:true, fixed:false}` confirms a controller
+ *  stream frame; every other viewer adopts the fixed grid. Resize alone never takes a slot.
+ *  After release-size, a fresh attach is required to drive again. No HTTP resize RPC is used.
  *  secret requires the "secret-input" feature, an interact attachment, a matching fresh
  *  prompt and an idle input queue. Its result contains only ok/code, never the value.
  *  watch requires the "watch" feature: a read-only view of the pane drawn for the client's grid
@@ -1229,7 +1404,11 @@ export type ClientRole = "interact" | "observe";
 
 /** A pending message's outcome. `resumed`: replayed after a reconnect, only to the device and browser
  * (`receipt_resume_id`) that sent it, for its exact id; it settles a saved copy and never sends input. */
-export interface PendingRemoval { id: string; outcome: "sent" | "discarded" | "consumed" | "dismissed"; resumed?: true }
+export interface PendingRemoval {
+  id: string; outcome: "sent" | "discarded" | "consumed" | "dismissed"; resumed?: true;
+  /** a message sent from the queue: the FAP turn it became and its receipt, as a message typed at once gets in `submit-result` */
+  turn_id?: string; receipt?: Record<string, unknown>;
+}
 
 /** A follow-up accepted by this bridge, scoped to the connection that submitted it. */
 export interface PendingMessage {
@@ -1252,21 +1431,26 @@ export interface PendingMessage {
 export type ClientMessage =
   | ChatClientFrame
   /** Subscribe to this connection server's authorized machine document; requires machine-events. */
-  | { type: "machine-events"; enabled: boolean }
+  | { type: "machine-events"; enabled: boolean; compact_agents?: boolean }
   /** keep_size: the grid is covered (the chat lens), so the attach leaves the shared pty's size as it is */
-  | { type: "attach"; pane_id: string; cols: number; rows: number; flow_control?: "ack"; keep_size?: boolean; /** Opaque browser UUID for device-bound Pi presentation receipts only; never input authority. */ receipt_resume_id?: string }
+  | { type: "attach"; pane_id: string; cols: number; rows: number; flow_control?: "ack"; keep_size?: boolean; /** Understands an explicit fixed:false geometry grant on a Windows mirror. Never grants authority by itself. */ windows_fit?: boolean; /** Opaque browser UUID for device-bound Pi presentation receipts only; never input authority. */ receipt_resume_id?: string }
   | { type: "detach"; pane_id: string }
   /** Native invalidations require "conversation-watch" and an attachment; observers may subscribe.
    * Detaching clears interest, so reconnect/reattach must enable it again. REST remains authoritative.
    * `detached: true` (feature "conversation-watch-detached"): an interest that needs no attachment, for a client that
    * shows the chat and no terminal. It survives attaching and detaching the pane and ends with a `detached: true`
    * disable or the connection; at most 32 per connection (`too_many_conversation_watches`). */
-  | { type: "conversation-watch"; pane_id: string; enabled: boolean; detached?: boolean }
+  | { type: "conversation-watch"; pane_id: string; enabled: boolean; detached?: boolean; visible_cards?: true }
   /** feature "prompt-watch": a `prompt-changed` whenever the prompt on the pane's screen opens, closes or becomes
    * another one, without attaching the pane. Ends with a disable, the connection, or an error `prompt_watch_ended`
    * (the pane closed, or its screen could not be read 10 times in a row); at most 32 per connection
    * (`too_many_prompt_watches`). GET /api/pane/prompt stays authoritative. */
   | { type: "prompt-watch"; pane_id: string; enabled: boolean }
+  /**
+   * FAP's events on this connection (servers listing "fap-events"): every session's facts, never text, as the agent tool's
+   * stream gives them (docs/harness-contract.md). `after` is the last `{epoch, seq}` seen, for what was missed since.
+   */
+  | { type: "fap-events"; enabled: boolean; after?: { epoch: string; seq: number } }
   /** a pane another web bridge holds (`attach_held`): take herdr's attach slot from it, here, now */
   | { type: "take-over"; pane_id: string }
   /** `stop`: the composer's Stop (text a lone ESC). The bridge sends it in the pane's turn, after typing
@@ -1319,8 +1503,12 @@ export type ClientMessage =
    * `agent_only` (feature "agent-only"): the message is for an agent alone (a chat message carrying comments on
    * a reply, #511, whose `> quote` lines a shell would read as redirects). The server refuses it with
    * agent_not_ready, typing nothing, when no agent is in front of the pane as it would type it; a queued or held
-   * one keeps the rule until it is typed. Not with `typed`; anything but true is invalid_delivery. */
-  | { type: "submit"; id: number; pane_id: string; chat_guard?: ChatInputGuard; text: string; payload: string; typed?: boolean; delivery?: "immediate" | "queue" | "hold"; clear_draft?: string; send_anyway?: true; resend_id?: string; resend_generation?: number; agent_only?: true }
+   * one keeps the rule until it is typed. Not with `typed`; anything but true is invalid_delivery.
+   * `command_key`: UUID of a draft send, kept across manual retries until edited or acknowledged.
+   * The WebSocket upgrade's optional `receipt_resume_id` identifies the browser even before attach.
+   * A recent acceptance for this pane, device and browser answers `replayed`; an uncertain result
+   * repeats its refusal. Neither writes again. A replayed pending item is a copy, not a lease. */
+  | { type: "submit"; id: number; pane_id: string; chat_guard?: ChatInputGuard; text: string; payload: string; typed?: boolean; delivery?: "immediate" | "queue" | "hold"; clear_draft?: string; send_anyway?: true; resend_id?: string; resend_generation?: number; agent_only?: true; command_key?: string }
   /** `withdrawal_only`: Edit's discard may withdraw only queued/held input; uncertain text stays
    * with its owner and returns pending_uncertain, rather than being dismissed. Older servers ignore
    * this optional field and retain their existing discard behaviour, without this protection.
@@ -1362,7 +1550,19 @@ export type ClientMessage =
    * client sends it when the page comes back, the network changes or nothing arrived for a while,
    * and drops a socket that stays silent: a half-open one still reads OPEN in the browser. A remote
    * PC's socket relays it unchanged, so the remote server's snapshot decides whether it is sent. */
-  | { type: "ping"; id: number };
+  | { type: "ping"; id: number }
+  /** feature "browser-control": take an agent's tab of the browser this PC runs for its agents from its agent, or give
+   * it back; its agent's commands wait meanwhile. A tab not given back goes back after a minute without input, or when
+   * this connection ends. Every connection hears a `browser-control` when its holder changes; refused with an error
+   * `browser_busy` (someone else holds it), `browser_tab_gone`, or `browser_refused` (a connection that may not type,
+   * or one the open LAN or Portal let in) */
+  | { type: "browser-control"; tab: string; action: "take" | "give" }
+  /** feature "browser-control": the holder's input in the tab (shared/browser-input.ts); `browser_not_held` without the tab */
+  | { type: "browser-input"; tab: string; input: BrowserInput }
+  /** device table T57 (feature "account-opens-all/1"): this row has seen the notices up to `seq`; it decides nothing */
+  | NoticeSeen
+  /** device table T51, T53 (feature "account-opens-all/1"): "It's me", or "Not me" with its signed blocks, for one notice */
+  | NoticeAnswer;
 
 /** Local-only diagnostic metadata. This contract never contains a message, URL or credential. */
 export type ClientConnectionEventKind = "connect" | "open" | "connect_timeout" | "close" | "socket_error"
@@ -1399,6 +1599,10 @@ export interface ClientConnectionTrace {
  * `terminal-history` (herdr-core, which has no viewport to scroll): each attach clears the client's scrollback and replays
  * the pane's last TERMINAL_HISTORY_LINES lines, so the client keeps the scrollback and scrolls it itself. Without it herdr
  * owns the scrollback and the client keeps none.
+ * `terminal-modes` (herdr-core, whose attach stream carries the program's modes, application cursor keys included): the
+ * client's own terminal knows how the program reads a plain arrow, so the browser types it as xterm encodes it (`input`),
+ * in order with the keys typed around it. Without it the attach never says (herdr), and a plain arrow is a named key
+ * (`keys`) herdr encodes for the program.
  * `conversation-search`: GET /api/pane/conversation/search answers; without it the browser offers no conversation search.
  * `conversation-watch-detached` and `prompt-watch`: a client may follow a pane's conversation and prompt without
  * attaching it (the `conversation-watch` and `prompt-watch` frames).
@@ -1407,8 +1611,56 @@ export interface ClientConnectionTrace {
  * sign-in, sudo in any language, passwd, mysql, gpg, openssl too). A bridge answers `invalid_secret` at a prompt
  * outside what it lists, so the browser types that secret as direct input instead (`input`, never kept), while
  * its own screen still shows the prompt.
+ * `account-opens-all/1` (ACCOUNT_OPENS_ALL_CAPABILITY): listed only while OVIS_ACCOUNT_OPENS_ALL is on at the PC (device
+ * table P10, P15, T57). Only then may the server send `device-notice` and `device-notice-replay`, and only then does a
+ * client send `notice-seen` and `notice-answer`.
  */
-export type ServerFeature = "chat-stream" | "submit" | "pending-input" | "pending-hold" | "pending-auto-steer" | "secret-input" | "input-ready" | "take-over" | "watch" | "conversation-watch" | "ping" | "terminal-insert" | "agent-only" | "machine-events" | "terminal-history" | "input-receipt" | "conversation-search" | "conversation-watch-detached" | "prompt-watch" | "secret-prompts-2" | "secret-prompts-3";
+export type ServerFeature = typeof ACCOUNT_OPENS_ALL_CAPABILITY | "chat-stream" | "submit" | "pending-input" | "pending-hold" | "pending-auto-steer" | "secret-input" | "input-ready" | "take-over" | "watch" | "conversation-watch" | "ping" | "terminal-insert" | "agent-only" | "machine-events" | "terminal-history" | "terminal-modes" | "input-receipt" | "conversation-search" | "conversation-watch-detached" | "prompt-watch" | "secret-prompts-2" | "secret-prompts-3" | "fap-events"
+  | ServerBrowserFeature
+  /** a person may take an agent's tab of that browser: `browser-control` and `browser-input` */
+  | "browser-control";
+
+/**
+ * `server-browser`: the PC runs a browser of its own for its agents (server/browser-host/host.ts): Settings offers it as
+ * the desktop app's built-in one. `server-browser-download`: it would, but has no Chrome or Edge, so Settings offers
+ * its owner Chrome for Testing to download (POST /api/browser/chrome, server/browser-host/download.ts); once that is
+ * in, the PC lists `server-browser` instead in a new `features` frame.
+ */
+export type ServerBrowserFeature = "server-browser" | "server-browser-download";
+
+/** how the download of Chrome for Testing goes (GET and POST /api/browser/chrome): idle again once it is in, or failed with why */
+export type ChromeDownloadState =
+  | { state: "idle" }
+  | { state: "downloading"; received: number; total: number }
+  | { state: "installing" }
+  | { state: "failed"; error: string };
+
+/** what a browser call did (`ovis_browser_<call>`), a tab call by its action (`tab_new`, `tab_select`, `tab_close`) */
+export type BrowserStepCall = "open" | "back" | "snapshot" | "click" | "hover" | "type" | "press" | "select" | "wait" | "screenshot" | "evaluate" | "tab_new" | "tab_select" | "tab_close";
+
+/**
+ * One browser call an agent made that worked (server/agent-tools/browser-calls.ts), as the right panel tells it in a
+ * line: `target`, the element's name in the agent's last outline of the page (a click's, a hover's, a field typed in or
+ * chosen in) or a named key pressed (never a character, never the text typed); `title`, the page's title where it acted
+ * (a page's own words, an address in it without its query); `address`, the page's address without its query and
+ * fragment; `tab`, the browser's id of the tab it acted on (the target id the PC's own browser lists its tabs by), null
+ * for a tab it closed. `at`: ms since the epoch.
+ */
+export interface BrowserStep {
+  at: number;
+  call: BrowserStepCall;
+  target: string | null;
+  title: string;
+  address: string;
+  tab: string | null;
+}
+
+/** GET /api/browser/steps: each pane's latest browser steps, newest first, its pane's newest first; `agent` null for a shell's calls */
+export interface BrowserPaneSteps {
+  pane: string;
+  agent: string | null;
+  steps: BrowserStep[];
+}
 
 export type ServerMessage =
   | { type: "chat-event"; event: ChatStreamEvent }
@@ -1439,7 +1691,7 @@ export type ServerMessage =
   /** sent to a client joining an attachment whose stream ended after it was ready, before the replay: the replay is the screen from before, so only output after the next `input-ready` shows the pane as it is. Presentation only; input readiness is unchanged */
   | { type: "output-recovering"; pane_id: string }
   /** the shared pty's grid changed: observe clients adopt it, interact clients drive it. `fixed`: the grid is the pane's own in herdr (a mirrored pane), so every client adopts it and none resizes */
-  | { type: "pane-geometry"; pane_id: string; cols: number; rows: number; fixed?: boolean }
+  | { type: "pane-geometry"; pane_id: string; cols: number; rows: number; fixed?: boolean; /** A fit-aware viewer can ask for control with a fresh interact attach after it released size. */ windows_fit?: true }
   | { type: "role-ack"; mode: ClientRole }
   /** ok after Enter delivery, or bridge acceptance (`pending`); never an agent execution acknowledgement.
    * `draft`: on an immediate send's input_draft, the one-row draft in Claude's input box that a send
@@ -1456,7 +1708,9 @@ export type ServerMessage =
    * `sending_at`: on an ok for a message this request typed (an immediate send, or one with
    * `typed_now`), the PC's clock (ISO 8601) before it typed anything, as a queued row's `sending_at`:
    * the message's turn is written after it on that clock. An older server never sends it. */
-  | { type: "submit-result"; id: number; pane_id: string; ok: boolean; pending?: PendingMessage; typed_now?: true; sending_at?: string; code?: string; message?: string; draft?: string; box?: string }
+  | { type: "submit-result"; id: number; pane_id: string; ok: boolean; pending?: PendingMessage; replayed?: true; typed_now?: true; sending_at?: string; code?: string; message?: string; draft?: string; box?: string;
+    /** a message typed now into an agent's terminal: its FAP turn and receipt (docs/harness-contract.md), absent elsewhere */
+    turn_id?: string; receipt?: Record<string, unknown> }
   | { type: "pending-result"; id: number; pane_id: string; pending_id: string; ok: boolean; code?: string; message?: string }
   /** ok once herdr accepted the inserted bytes (`pane.send_text` answered), never that the program
    * took or ran them; a refusal names why and nothing was typed, except `insert_failed`, whose bytes
@@ -1477,14 +1731,23 @@ export type ServerMessage =
   /** this PC's clock (ms) as it sent a frame with held IDs: their ends are reckoned on the page's clock from it */ server_time?: number }
   | { type: "secret-result"; id: number; pane_id: string; ok: boolean; code?: string }
   /** agent-status push for ANY pane, attached or not (server-side status collector) */
-  | { type: "pane-status"; pane_id: string; agent_status: AgentStatus; finish_id?: number; finish_epoch?: string; /** a pane's running background tasks, when the frame is about them: it changes no status */ background_tasks?: number; /** every frame says it: absent, the pane does not wait on its turn's background work */ background_wait?: true; /** a pane's plan, when the frame is about it (null: it keeps none now); it changes no status */ plan?: PlanSummary | null; /** a pane's context, when the frame is about it (null: none reported now); it changes no status */ context?: PaneContext | null }
+  | { type: "pane-status"; pane_id: string; agent_status: AgentStatus; finish_id?: number; finish_epoch?: string; /** a pane's running background tasks, when the frame is about them: it changes no status */ background_tasks?: number; /** every frame says it: absent, the pane does not wait on its turn's background work */ background_wait?: true; /** a pane's plan, when the frame is about it (null: it keeps none now); it changes no status */ plan?: PlanSummary | null; /** a pane's context, when the frame is about it (null: none reported now); it changes no status */ context?: PaneContext | null; /** the hub's time of this status change (HerdrPane.changed_at), when the frame changes the status */ changed_at?: number }
+    & SidebarWorkHint & { core_status_time?: CoreStatusTime }
   /** Native transcript invalidation for an interested attached pane; signature is opaque, not a REST ETag. Refetch the existing conversation endpoint. */
   | { type: "conversation-changed"; pane_id: string; signature: string }
   /** the prompt on a watched pane's screen (`prompt-watch`) opened, closed or became another one: read GET /api/pane/prompt
    * again. The first comes with the watch's first read. `signature` is opaque, the same for the same prompt text */
   | { type: "prompt-changed"; pane_id: string; signature: string }
+  /** one line of the FAP events stream (`missed`, `event`, `heartbeat`, or a refusal), as its fap/1 envelope */
+  | { type: "fap"; line: Record<string, unknown> }
   /** a pane's process exited (pushed even when nobody is attached to it) */
   | { type: "pane-exited"; pane_id: string }
+  /**
+   * herdr-core's holder died and took every terminal's program with it (most often the OS ran out of memory and
+   * killed it): one notice for the PC instead of a `pane-exited` per pane. Kept terminals come back as shells in
+   * place. Older bridges never send it; older clients ignore it.
+   */
+  | { type: "terminals-lost" }
   /** session structure changed (pane created/closed): refetch /api/session */
   | { type: "session-changed" }
   /**
@@ -1504,6 +1767,23 @@ export type ServerMessage =
   | { type: "watch-end"; pane_id: string }
   /** the answer to a `ping`, with its id; only this frame, for a ping in flight, ends the client's liveness probe */
   | { type: "pong"; id: number }
+  /** device table P15, T57 (feature "account-opens-all/1"): one new journal entry, sent only by the server and only with the flag on */
+  | { type: "device-notice"; notice: DeviceNotice }
+  /** device table T57 (feature "account-opens-all/1"): the unseen notices. Sent right after the `features` frame and before
+   * any other frame (the snapshot included), never first, so the client already knows account-opens-all/1 when it arrives */
+  | { type: "device-notice-replay"; replay: NoticeReplay }
+  /**
+   * account-opens-all/1: the answer to a `notice-answer` "Not me", one receipt per block it carried, in its order
+   * (device table T51, T60). Only `applied` and `already_applied` are done
+   */
+  | { type: "notice-answer-result"; id: string; receipts: readonly BlockReceipt[] }
+  /** feature "browser-control": who holds an agent's tab of this PC's own browser now, sent to every connection when it changes */
+  | { type: "browser-control"; tab: string; holder: "you" | "other" | null }
+  /** feature "browser-control": the tab's selected text, the answer to the holder's `copy` */
+  | { type: "browser-copied"; tab: string; text: string }
+  /** feature "browser-control": the tab's page opened a file chooser while this connection held it. The device picks
+   * files and sends them under `ticket` (server/browser-host/routes.ts), at most 200 MB in all */
+  | { type: "browser-file-chooser"; tab: string; ticket: string; multiple: boolean }
   /** `pane_id` names the pane an error is about, when it is about one (`attach_held`) */
   | { type: "error"; code: string; message: string; pane_id?: string };
 
@@ -1512,3 +1792,5 @@ export type { SessionHistoryAgent, SessionResumeSource, SessionHistoryRow, Sessi
 /** herdr's default socket, under XDG_CONFIG_HOME when set, as herdr itself resolves it. */
 export const HERDR_SOCKET_PATH = `${process.env["XDG_CONFIG_HOME"] || `${process.env["HOME"] ?? ""}/.config`}/herdr/herdr.sock`;
 export const DEFAULT_PORT = 7317;
+
+export type { BoardCoordinator, MissionControlSnapshot, MissionControlTask } from "./mission-control.ts";

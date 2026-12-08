@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
-import type { DevicePairedEvent, DeviceRemovedEvent, Machine, MachineEvent, RelayPairingRequest, RemotePairingRequest } from "../../shared/machines.ts";
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
+import { pcHeld } from "./relay/newPcHere.ts";
+import type { DevicePairedEvent, DeviceRemovedEvent, Machine, MachineEvent, PendingKey, RelayPairingRequest, RemotePairingRequest } from "../../shared/machines.ts";
+import type { ServerMessage } from "../../shared/protocol.ts";
 import { ApiError, authenticate, fetchMachines, observePaneSessions, paneSessionEvents, paneSessionsMoving, verifySourceBoot } from "./api.ts";
 import { passingFolder, recentDirectories } from "./recent-directories.ts";
 import { keepMachineEvents } from "./machineEventStream.ts";
@@ -7,7 +9,8 @@ import { MachineSessionRegistry } from "./machineSession.ts";
 import { receiveSeen } from "./seenFinishes.ts";
 import { withPairedNotice } from "./pairedNotices.ts";
 import { takeAuthTokenFromUrl } from "./authLink.ts";
-import { applyPaneStatus } from "./snapshot.ts";
+import { machineWithPaneStatus } from "./snapshot.ts";
+import { currentOtherPcs, otherPcServer, pageRoster, useOtherPcRows, withOtherPcs } from "./relay/otherPcs.ts";
 import { setAgentRowTokens } from "./agentRowTokens.ts";
 import { stateWatch } from "./agentStateWatch.ts";
 import { SnapshotRequests } from "./snapshotRequests.ts";
@@ -22,37 +25,63 @@ import { pruneWaitingSends } from "./sentWaiting.ts";
 import { paneLifetimes } from "./paneLifetime.ts";
 import { displayPaneTitle } from "../components/Sidebar.tsx";
 import { useHeaderConnection, type HeaderConnection } from "./headerConnection.ts";
+import { CarrierDownError } from "./transport.ts";
 import type { usePreferencesSync } from "./preferencesSync.ts";
 import type { useAlertSignals } from "./useAlertSignals.ts";
 
 const POLL_MS = 5000;
+/** A roster read that failed only because the relay carrier is reconnecting stays quiet this long before the card. */
+export const CARRIER_GRACE_MS = 10_000;
 const STREAM_BACKSTOP_MS = 30_000;
 type RosterStreamUpdate = "opened" | "lost" | "closed" | Machine[];
 
-/** The stream that feeds the roster: open now, and opened before since the page loaded (a first opening is no reconnect). */
 export interface RosterLink { open: boolean; before: boolean }
 
-/** The roster stream after an update; the same object when only a roster came, so nothing draws again for it. */
 export function rosterLinkAfter(link: RosterLink, update: RosterStreamUpdate): RosterLink {
   if (Array.isArray(update)) return link;
   if (update === "opened") return link.open ? link : { open: true, before: true };
   return link.open ? { open: false, before: link.before } : link;
 }
 
-/**
- * Polls and the event stream hand over fresh objects every few seconds even when nothing
- * changed; storing them re-rendered the whole app (the chat transcript included) each time.
- */
+const sortedKeys = (_key: string, value: unknown): unknown => value !== null && typeof value === "object" && !Array.isArray(value)
+  ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, (value as Record<string, unknown>)[key]]))
+  : value;
+
 export function sameData(a: unknown, b: unknown): boolean {
-  return a === b || JSON.stringify(a) === JSON.stringify(b);
+  if (a === b) return true;
+  // Sorting every object's keys costs about ten times as much, and runs for any two
+  // encodings of the same length: equal data in another key order (a row restored from a compact one beside
+  // a full read), and a change that keeps the length (working to blocked, idle to done, a counter's digits).
+  const plain = JSON.stringify(a);
+  const other = JSON.stringify(b);
+  return plain === other || (plain?.length === other?.length && JSON.stringify(a, sortedKeys) === JSON.stringify(b, sortedKeys));
 }
-/** trailing debounce for push-triggered refetches: bursts of events become one fetch */
+type PaneStatus = Extract<ServerMessage, { type: "pane-status" }>;
+
+const RECOVERY_DROPS = 2;
+const RECOVERY_HELD = 64;
+interface Recovering { entered: number; dropped: number; held: { told: number; message: PaneStatus }[] }
+
 const REFETCH_DEBOUNCE_MS = 500;
 
-export function useRosterState() {
+export function useRosterState(desktopDrive = false) {
   const [machineSessions] = useState(() => new MachineSessionRegistry());
   useEffect(() => () => machineSessions.closeAll(), [machineSessions]);
-  const [machines, setMachines] = useState<Machine[]>([]);
+  const [roster, setMachines] = useState<Machine[]>([]);
+  const others = useOtherPcRows();
+  // Keep the wire roster intact. Every view in the own desktop window sees these PCs as driving.
+  const machines = useMemo<Machine[]>(() => {
+    const own: Machine[] = desktopDrive && roster.some((pc) => pc.own_window_drives === true && pc.view_only === true)
+      ? roster.map((pc) => {
+        if (pc.own_window_drives !== true || pc.view_only !== true) return pc;
+        const { view_only, ...driving } = pc;
+        return driving;
+      }) : roster;
+    if (others.length === 0) return own;
+    // a PC the page's PC only lets this device watch is listed once, as the tree this device opens itself
+    const trees = new Set(others.map((pc) => pc.server_id));
+    return [...own.filter((pc) => !(pc.view_only === true && trees.has(pc.relay?.server_id ?? pc.server_id ?? ""))), ...others];
+  }, [desktopDrive, roster, others]);
   const [machineRosterLoaded, setMachineRosterLoaded] = useState(false);
   return { machineSessions, machines, setMachines, machineRosterLoaded, setMachineRosterLoaded };
 }
@@ -66,11 +95,9 @@ export function useCloseSessionsWhenLocked(machineSessions: Pick<MachineSessionR
 }
 
 export function useRecentFolderMemory({ machines }: { machines: Machine[] }) {
-  // New workspace's recent folders also know where a PC's panes are: kept behind the folders started in
   useEffect(() => {
     for (const machine of machines) {
       if (machine.state !== "connected" || !machine.snapshot) continue;
-      // a worktree's checkout or a temporary folder is no project to start a workspace in
       const linked = machine.snapshot.workspaces.filter((workspace) => workspace.worktree?.is_linked_worktree);
       const inLinked = new Set(linked.map((workspace) => workspace.workspace_id));
       const worktrees = linked.map((workspace) => workspace.worktree!.checkout_path);
@@ -88,7 +115,10 @@ export function useMachinesRef({ machines }: { machines: Machine[] }) {
 
 export function useRosterError() {
   const [error, setError] = useState<string | null>(null);
-  return { error, setError };
+  // when the roster last failed on a relay carrier that stayed down CARRIER_GRACE_MS (epoch ms): told beside the PC's
+  // own row, not as the list's error, since the PC never saw those reads
+  const [carrierLost, setCarrierLost] = useState<number | null>(null);
+  return { error, setError, carrierLost, setCarrierLost };
 }
 
 export function useRefetchTimer() {
@@ -98,14 +128,14 @@ export function useRefetchTimer() {
 
 const localConnectedIn = (machines: readonly Machine[]): boolean => machines.some((machine) => machine.id === "local" && machine.state === "connected");
 
-export function useRosterLoader({ locked, healthFailing, rosterIn, setMachines, setMachineRosterLoaded, setError, setLocked, loadHealth, lockedRef, refetchTimer }: {
+export function useRosterLoader({ locked, healthFailing, rosterIn, setMachines, setMachineRosterLoaded, setError, setCarrierLost, setLocked, loadHealth, lockedRef, refetchTimer }: {
   locked: boolean | null;
-  /** this PC's last health read failed: health is watched every five seconds until one answers */
   healthFailing: boolean;
   rosterIn: () => void;
   setMachines: Dispatch<SetStateAction<Machine[]>>;
   setMachineRosterLoaded: Dispatch<SetStateAction<boolean>>;
   setError: Dispatch<SetStateAction<string | null>>;
+  setCarrierLost: Dispatch<SetStateAction<number | null>>;
   setLocked: Dispatch<SetStateAction<boolean | null>>;
   loadHealth: () => Promise<void>;
   lockedRef: RefObject<boolean | null>;
@@ -114,14 +144,23 @@ export function useRosterLoader({ locked, healthFailing, rosterIn, setMachines, 
   const snapshotRequests = useRef(new SnapshotRequests());
   const stream = useRef({ open: false, localConnected: false });
   const polling = useRef<((readNow: boolean) => void) | null>(null);
-  // What the stream that feeds the roster has to say, which the inbox mode's list says (components/InboxList.tsx):
-  // its rows come from it, whether or not a pane is mounted under the list
   const [link, setLink] = useState<RosterLink>({ open: false, before: false });
+  // reads failed on a reconnecting carrier: the header says Reconnecting, and the PC's row waits CARRIER_GRACE_MS from
+  // the first of them (`timer` null once the row says it); the carrier's return reads again at once
+  const carrierDown = useRef<{ timer: number | null } | null>(null);
+  const carrierBack = useCallback(() => {
+    if (carrierDown.current?.timer != null) window.clearTimeout(carrierDown.current.timer);
+    carrierDown.current = null;
+    setCarrierLost(null);
+    // a state setter, like setError in read: it never changes, and the reads that depend on this must not either
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const rosterConnection: HeaderConnection = useHeaderConnection({ scope: "roster", reportedBy: "roster", connected: link.open, connectedBefore: link.before, outputStopped: false });
   const onRosterStream = useCallback((update: RosterStreamUpdate) => {
     setLink((previous) => rosterLinkAfter(previous, update));
-    // the agents' state times go by what the page was told, and when (lib/agentStateWatch.ts)
-    if (Array.isArray(update)) stateWatch.pushed();
+    // a roster pushed over the carrier proves it is back, though no read has got through: on a busy PC the PC's own
+    // news overtakes every read (SnapshotRequests), and the lost carrier would be told on long after its return
+    if (Array.isArray(update)) { stateWatch.pushed(); carrierBack(); }
     else stateWatch.subscription(update);
     const previous = stream.current.open && stream.current.localConnected;
     if (Array.isArray(update)) stream.current.localConnected = localConnectedIn(update);
@@ -130,12 +169,10 @@ export function useRosterLoader({ locked, healthFailing, rosterIn, setMachines, 
     else if (update === "opened") stream.current = { open: true, localConnected: false };
     else stream.current = { open: false, localConnected: false };
     const slow = stream.current.open && stream.current.localConnected;
-    // Repeated pushed rosters must not postpone the backstop. Leaving the slow backstop (a lost
-    // local PC or stream) reads at once, then watches health as quickly as a tab without push; a
-    // stream that never saw a connected local PC was polling every five seconds already.
-    if (previous !== slow) polling.current?.(!slow && lockedRef.current !== true);
-  }, []);
-  // a failed health read is not something the stream tells: until one answers, the cadence is a tab's without push
+    const reread = update === "opened" && carrierDown.current !== null;
+    // Repeated pushed rosters must not postpone the backstop.
+    if (previous !== slow || reread) polling.current?.((!slow || reread) && lockedRef.current !== true);
+  }, [carrierBack]);
   const healthFailingRef = useRef(healthFailing);
   useEffect(() => {
     if (healthFailingRef.current === healthFailing) return;
@@ -147,47 +184,74 @@ export function useRosterLoader({ locked, healthFailing, rosterIn, setMachines, 
     stream.current = { open: false, localConnected: false };
     polling.current?.(true);
   }, [locked]);
-  // every PC's dragged workspace order, held until a roster read after its moves comes
-  // (lib/workspaceOrder.ts): App's, so a Sidebar remount or PC switch cannot lose it. A roster load
-  // once the moves settle may bring that roster sooner; it proves nothing by itself.
   const loadRef = useRef<() => Promise<void>>(async () => {});
   const [reorderCoordinator] = useState(() => new ReorderCoordinator({ verify: verifySourceBoot, onSettled: () => void loadRef.current() }));
-  const load = useCallback(async () => {
+  const recovery = useRef({ machines: new Map<string, Recovering>(), told: new Map<string, number>() });
+  const read = useCallback(async (full: boolean) => {
     const started = reorderCoordinator.loadStarted();
     const asked = stateWatch.asked();
-    // the PC events this read starts after: a roster read later names its panes' sessions as they are now
     const readAfter = paneSessionEvents();
+    const toldBefore = new Map(recovery.current.told);
     try {
-      await snapshotRequests.current.read(fetchMachines, (next) => {
-        // a PC whose herdr was replaced leaves its panes' drafts and lenses before they are drawn
+      await snapshotRequests.current.read(() => fetchMachines(undefined, full).then(pageRoster), (next) => {
         paneLifetimes.observe(next, displayPaneTitle);
         pruneWaitingSends(next);
-        // a pane's conversation answers stand for the session it was on: the chats read this roster's
         observePaneSessions(next, readAfter);
-        // a read showing this PC away ends the slow backstop as a pushed roster would: a stream can
-        // stay open and say nothing. Only a pushed roster starts it.
         if (stream.current.localConnected && !localConnectedIn(next)) {
           stream.current.localConnected = false;
           polling.current?.(false);
         }
-        reorderCoordinator.roster(next, { kind: "load", started });
+        reorderCoordinator.roster(withOtherPcs(next), { kind: "load", started });
+        for (const machine of next) recovery.current.machines.delete(machine.id);
         setMachines((previous) => sameData(previous, next) ? previous : next);
         rosterIn();
         stateWatch.read(asked);
         setMachineRosterLoaded(true);
+        carrierBack();
         setError(null); setLocked(false);
-      });
+      }, full ? (next) => {
+        // A PC whose own messages keep overtaking its reads would never recover: after RECOVERY_DROPS such
+        // reads, the next one begun in this recovery is applied anyway, with the pane statuses that came while
+        // it was out on top
+        const { machines: waiting, told } = recovery.current;
+        const recovered = next.flatMap((machine) => {
+          const recovering = waiting.get(machine.id);
+          if (!recovering) return [];
+          const before = toldBefore.get(machine.id) ?? 0;
+          if ((told.get(machine.id) ?? 0) !== before && (recovering.dropped < RECOVERY_DROPS || before < recovering.entered)) {
+            recovering.dropped++;
+            return [];
+          }
+          waiting.delete(machine.id);
+          return [recovering.held.filter((held) => held.told > before).reduce((shown, held) => machineWithPaneStatus(shown, held.message), machine)];
+        });
+        if (recovered.length === 0) return;
+        paneLifetimes.observe(recovered, displayPaneTitle);
+        pruneWaitingSends(recovered);
+        observePaneSessions(recovered, readAfter);
+        setMachines((previous) => previous.map((machine) => recovered.find((read) => read.id === machine.id) ?? machine));
+      } : undefined);
     }
     catch (err) {
       if (err instanceof ApiError && err.status === 401) { setLocked(true); return; }
+      // an account-joined device on a PC from before it answered this read: the roster comes over the socket alone
+      if (err instanceof ApiError && err.status === 403 && err.code === "local_only") { carrierBack(); setError(null); return; }
+      if (err instanceof CarrierDownError) {
+        if (carrierDown.current?.timer === null) setCarrierLost(Date.now());
+        carrierDown.current ??= { timer: window.setTimeout(() => {
+          if (carrierDown.current) carrierDown.current.timer = null;
+          setCarrierLost(Date.now());
+        }, CARRIER_GRACE_MS) };
+        return;
+      }
       setError(err instanceof Error ? err.message : String(err));
     }
-  }, [rosterIn, reorderCoordinator]);
+  }, [rosterIn, reorderCoordinator, carrierBack]);
+  const load = useCallback(() => read(false), [read]);
   loadRef.current = load;
 
   useEffect(() => {
     const tick = (): void => {
-      // a hidden tab (or a phone app in the background) polls nothing; it catches up on return
       if (document.visibilityState === "hidden") return;
       void loadHealth();
       // a locked tab only watches health, so a token entered in another tab still unlocks it
@@ -223,27 +287,33 @@ export function useRosterLoader({ locked, healthFailing, rosterIn, setMachines, 
     };
   }, [load, loadHealth]);
 
-  // push-triggered refetches are debounced so an event burst becomes one fetch
-  const scheduleRefetch = useCallback(() => {
+  const refetchWanted = useRef({ full: false, plain: false });
+  const scheduleRefetch = useCallback((full = false) => {
+    refetchWanted.current[full ? "full" : "plain"] = true;
     if (refetchTimer.current !== null) return;
     refetchTimer.current = window.setTimeout(() => {
       refetchTimer.current = null;
-      if (lockedRef.current !== true) void load();
+      const wanted = refetchWanted.current;
+      refetchWanted.current = { full: false, plain: false };
+      const fullRead = wanted.full && recovery.current.machines.size > 0;
+      if (lockedRef.current !== true && (fullRead || wanted.plain)) void read(fullRead);
     }, REFETCH_DEBOUNCE_MS);
-  }, [load]);
+  }, [read]);
 
   useEffect(() => () => {
     if (refetchTimer.current !== null) window.clearTimeout(refetchTimer.current);
-  }, []);
-  return { snapshotRequests, reorderCoordinator, load, scheduleRefetch, onRosterStream, rosterConnection };
+    carrierBack();
+  }, [carrierBack]);
+  return { snapshotRequests, recovery, reorderCoordinator, load, scheduleRefetch, onRosterStream, rosterConnection };
 }
 
-export function useRosterEvents({ onPaneMoved, machineSessions, locked, onRosterStream, receivePreferencesRef, snapshotRequests, onRoster, reorderCoordinator, setMachines, rosterIn, setMachineRosterLoaded, machinesRef, onPaneStatus, onPaneExited, followFocusRef, selectionRef, splitShownRef, splitRef, pendingLink, selectionHint, setSelectedPaneId, setNotificationViewTarget, setTerminalPeek, setAutoSelected, scheduleRefetch, preferencesResubscribedRef, preferencesDisconnectedRef, preferencesClosedRef, dropIn, chime, setPairedNotices, setRelayPairings, setRemotePairings, setRemovedNotices, getTakeNotificationTargetRef }: {
+export function useRosterEvents({ onPaneMoved, machineSessions, locked, onRosterStream, receivePreferencesRef, snapshotRequests, recovery, onRoster, reorderCoordinator, setMachines, rosterIn, setMachineRosterLoaded, machinesRef, onPaneStatus, onPaneExited, onTerminalsLost, followFocusRef, selectionRef, splitShownRef, splitRef, pendingLink, selectionHint, setSelectedPaneId, setNotificationViewTarget, setTerminalPeek, setAutoSelected, scheduleRefetch, preferencesResubscribedRef, preferencesDisconnectedRef, preferencesClosedRef, dropIn, chime, setPairedNotices, setRelayPairings, setRemotePairings, setRemovedNotices, setPendingKeys, getTakeNotificationTargetRef }: {
   machineSessions: MachineSessionRegistry;
   locked: boolean | null;
   onRosterStream: (update: RosterStreamUpdate) => void;
   receivePreferencesRef: RefObject<ReturnType<typeof usePreferencesSync>["receive"]>;
   snapshotRequests: RefObject<SnapshotRequests>;
+  recovery: RefObject<{ machines: Map<string, Recovering>; told: Map<string, number> }>;
   onRoster: ReturnType<typeof useAlertSignals>["onRoster"];
   reorderCoordinator: ReorderCoordinator;
   setMachines: Dispatch<SetStateAction<Machine[]>>;
@@ -252,6 +322,7 @@ export function useRosterEvents({ onPaneMoved, machineSessions, locked, onRoster
   machinesRef: RefObject<Machine[]>;
   onPaneStatus: ReturnType<typeof useAlertSignals>["onPaneStatus"];
   onPaneExited: ReturnType<typeof useAlertSignals>["onPaneExited"];
+  onTerminalsLost: ReturnType<typeof useAlertSignals>["onTerminalsLost"];
   /** herdr moved a pane of a PC under a new ID (the server's pane-moved, #1503) */
   onPaneMoved: (machineId: string, from: string, to: string) => void;
   followFocusRef: RefObject<boolean>;
@@ -264,18 +335,17 @@ export function useRosterEvents({ onPaneMoved, machineSessions, locked, onRoster
   setNotificationViewTarget: Dispatch<SetStateAction<NotificationTarget | null>>;
   setTerminalPeek: Dispatch<SetStateAction<TerminalPeek | null>>;
   setAutoSelected: Dispatch<SetStateAction<boolean>>;
-  scheduleRefetch: () => void;
+  scheduleRefetch: (full?: boolean) => void;
   preferencesResubscribedRef: RefObject<ReturnType<typeof usePreferencesSync>["resubscribed"]>;
   preferencesDisconnectedRef: RefObject<ReturnType<typeof usePreferencesSync>["disconnected"]>;
   preferencesClosedRef: RefObject<ReturnType<typeof usePreferencesSync>["closed"]>;
   dropIn: ReturnType<typeof useAlertSignals>["dropIn"];
   chime: ReturnType<typeof useAlertSignals>["chime"];
   setPairedNotices: Dispatch<SetStateAction<readonly DevicePairedEvent[]>>;
-  /** relay pairings waiting for this PC's owner (components/RelayPairingPrompt.tsx) */
+  /** the devices waiting for this PC's screen (S2-34), as the PC lists them after each change */
+  setPendingKeys: (pending: readonly PendingKey[]) => void;
   setRelayPairings: Dispatch<SetStateAction<readonly RelayPairingRequest[]>>;
-  /** devices asking to join the account through this PC (components/AccountApprovals.tsx) */
   setRemotePairings: Dispatch<SetStateAction<readonly RemotePairingRequest[]>>;
-  /** devices removed from this PC (components/DevicePairedNotice.tsx, DeviceRemovedNotice) */
   setRemovedNotices: Dispatch<SetStateAction<readonly DeviceRemovedEvent[]>>;
   getTakeNotificationTargetRef: () => RefObject<(target: NotificationTarget) => void>;
 }) {
@@ -283,32 +353,52 @@ export function useRosterEvents({ onPaneMoved, machineSessions, locked, onRoster
   // The local socket watches every PC, even when no terminal is selected; older servers use SSE.
   useEffect(() => {
     if (locked !== false) return;
-    const onMessage = (payload: MachineEvent) => {
+    const onMessage = (event: MachineEvent, kept: ReadonlySet<string>) => {
+      // the hosted app's other PCs are told by their own sessions alone (relay/otherPcs.ts), never by this PC
+      if (event.type === "machine-message" && otherPcServer(event.machine_id) !== null) return;
+      const payload: MachineEvent = event.type === "machines" ? { ...event, machines: pageRoster(event.machines) } : event;
       stateWatch.heard();
-      const takeNotificationTargetRef = getTakeNotificationTargetRef();
       if (payload.type === "preferences") { receivePreferencesRef.current(payload.preferences); return; }
       if (payload.type === "herdr-sidebar") { setAgentRowTokens(payload.agents); return; }
       if (payload.type === "seen") { receiveSeen(payload.finishes); return; }
-      // a device paired with this server: told once per enrollment, kept until read, the oldest giving way
       if (payload.type === "device-paired") { setPairedNotices((list) => withPairedNotice(list, payload)); return; }
+      // another window of this PC saw it
+      if (payload.type === "device-paired-seen") { setPairedNotices((list) => list.filter((item) => item.event_id !== payload.event_id)); return; }
       if (payload.type === "relay-pairings") { setRelayPairings(payload.pairings); return; }
       if (payload.type === "remote-pairings") { setRemotePairings(payload.pairings); return; }
-      // a device removed from this PC: told once per removal, kept until read, the oldest giving way
       if (payload.type === "device-removed") { setRemovedNotices((list) => withPairedNotice(list, payload)); return; }
-      // A poll started before this event can carry an older roster or pane status.
-      snapshotRequests.current.invalidate();
+      if (payload.type === "pending-redemptions") { setPendingKeys(payload.pending); return; }
+      const fresh = payload.type === "machines" ? payload.machines.filter((machine) => !kept.has(machine.id)) : [];
+      const vouches = payload.type !== "machines" || kept.size === 0 || fresh.length > 0;
+      if (vouches) snapshotRequests.current.invalidate();
+      const tell = (machineId: string) => { const { told } = recovery.current; told.set(machineId, (told.get(machineId) ?? 0) + 1); };
       if (payload.type === "machines") {
-        onRosterStream(payload.machines);
+        for (const machine of fresh) { tell(machine.id); recovery.current.machines.delete(machine.id); }
+        if (vouches) onRosterStream(payload.machines);
         paneLifetimes.observe(payload.machines, displayPaneTitle);
         pruneWaitingSends(payload.machines);
-        observePaneSessions(payload.machines);
-        onRoster(payload.machines);
-        reorderCoordinator.roster(payload.machines, { kind: "event" });
+        observePaneSessions(fresh);
+        onRoster(withOtherPcs(payload.machines));
+        reorderCoordinator.roster(withOtherPcs(payload.machines), { kind: "event" });
         setMachines((previous) => sameData(previous, payload.machines) ? previous : payload.machines);
         rosterIn();
         setMachineRosterLoaded(true);
         return;
       }
+      tell(payload.machine_id);
+      const recovering = recovery.current.machines.get(payload.machine_id);
+      if (recovering) {
+        if (payload.message.type === "pane-status") {
+          recovering.held.push({ told: recovery.current.told.get(payload.machine_id)!, message: payload.message });
+          if (recovering.held.length > RECOVERY_HELD) recovering.held.shift();
+        }
+        scheduleRefetch(true);
+      }
+      machineMessage(payload);
+    };
+    // a PC's own message, from this PC's socket or (the hosted app's other PCs, relay/otherPcs.ts) from that PC's session
+    const machineMessage = (payload: Extract<MachineEvent, { type: "machine-message" }>) => {
+      const takeNotificationTargetRef = getTakeNotificationTargetRef();
       const machine = machinesRef.current.find((m) => m.id === payload.machine_id);
       if (!machine) return;
       const message = payload.message;
@@ -317,11 +407,10 @@ export function useRosterEvents({ onPaneMoved, machineSessions, locked, onRoster
         setMachines((list) => {
           let changed = false;
           const next = list.map((m) => {
-            if (m.id !== machine.id || !m.snapshot) return m;
-            const snapshot = applyPaneStatus(m.snapshot, message.pane_id, message.agent_status, message.background_tasks, message.background_wait === true, message.plan, message.finish_id, message.finish_epoch, message.context);
-            if (snapshot === m.snapshot) return m;
-            changed = true;
-            return { ...m, snapshot };
+            if (m.id !== machine.id) return m;
+            const shown = machineWithPaneStatus(m, message);
+            if (shown !== m) changed = true;
+            return shown;
           });
           return changed ? next : list;
         });
@@ -330,10 +419,9 @@ export function useRosterEvents({ onPaneMoved, machineSessions, locked, onRoster
         if (machine.id === "local") window.dispatchEvent(new Event("herdr-usage-changed"));
         onPaneExited(machine, message, takeNotificationTargetRef);
       }
-      // herdr's own window moved to another pane: this device follows it when asked to. As an
-      // automatic pick it raises no keyboard and adds no Back entry; a pane too new for the roster
-      // is confirmed with its PC first, as a pane made here is (the selection effect below)
-      if (message.type === "pane-focused" && followsHerdrFocus({
+      if (message.type === "terminals-lost") onTerminalsLost(machine);
+      // C3 pin 1 (#16): herdr's focus selects nothing of a PC new in the account here
+      if (message.type === "pane-focused" && !(machine.id === "local" && pcHeld()) && followsHerdrFocus({
         enabled: followFocusRef.current, machineId: machine.id, paneId: message.pane_id, selection: selectionRef.current,
         splitOthers: splitShownRef.current ? otherTargets(splitRef.current) : [], linkPending: pendingLink.current !== null,
         busy: deviceInUse(selectionRef.current), ownMove: movingHerdrFocusOn(machine.id),
@@ -346,13 +434,22 @@ export function useRosterEvents({ onPaneMoved, machineSessions, locked, onRoster
       // told before the structure change of the move: the pane's state and view go to the new ID first
       if (message.type === "pane-moved") onPaneMoved(machine.id, message.from, message.to);
       if (message.type === "session-changed" || message.type === "pane-exited") {
-        // until the roster after it comes, the panes' sessions are not known: no press read of the old one is taken
         paneSessionsMoving(machine.id);
-        scheduleRefetch();
+        // another PC's row is that PC's own roster, pushed over its session: this PC's read would not change it
+        if (otherPcServer(machine.id) === null) scheduleRefetch();
       }
     };
+    const others = currentOtherPcs();
+    const stopOthers = others?.onMachineMessage(machineMessage);
+    // another PC's pushed roster: the same bookkeeping as this PC's own, read after every message it sent before it
+    const stopPushes = others?.onPush((row) => {
+      const readAfter = paneSessionEvents();
+      paneLifetimes.observe([row], displayPaneTitle);
+      pruneWaitingSends([row]);
+      observePaneSessions([row], readAfter);
+      reorderCoordinator.roster(withOtherPcs(pageRoster(machinesRef.current)), { kind: "event" });
+    });
     const stop = keepMachineEvents(machineSessions.get("local").socket, {
-      // opened or reopened: a shared-settings save paused by failures gets a new round
       opened: () => { onRosterStream("opened"); preferencesResubscribedRef.current(); },
       // lost (the browser reconnects by itself): a shared-settings save waits for that instead of retrying
       lost: () => { onRosterStream("lost"); preferencesDisconnectedRef.current(); },
@@ -361,7 +458,13 @@ export function useRosterEvents({ onPaneMoved, machineSessions, locked, onRoster
       // the next poll locks the app, which ends this effect and its wait)
       closed: () => { onRosterStream("closed"); preferencesClosedRef.current(); },
       message: onMessage,
+      previous: (machineId) => machinesRef.current.find((machine) => machine.id === machineId),
+      unreadable: (machineIds) => {
+        const { machines: waiting, told } = recovery.current;
+        for (const id of machineIds) if (!waiting.has(id)) waiting.set(id, { entered: told.get(id) ?? 0, dropped: 0, held: [] });
+        scheduleRefetch(true);
+      },
     });
-    return () => { stop(); onRosterStream("closed"); };
+    return () => { stop(); stopOthers?.(); stopPushes?.(); onRosterStream("closed"); };
   }, [machineSessions, locked, scheduleRefetch, dropIn, chime, reorderCoordinator, onRosterStream]);
 }

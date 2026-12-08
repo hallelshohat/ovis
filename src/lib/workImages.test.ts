@@ -27,15 +27,15 @@ describe("workImages", () => {
 });
 
 describe("cachedImageRef", () => {
-  // one ref of each kind server/pane-routes.ts serves, in the shapes their stores make
   const claude = "6f1c2a9e-4b7d-4e2a-9c1f-0a2b3c4d5e6f:3:1";
   const codex = `codex-${"ab".repeat(32)}`;
   const opencode = "opencode:msg_01HZY8K2:0";
   const codexTool = "codex-tool:call_image:0";
 
-  it("keeps Claude's, pi's, Grok's and Copilot's pictures, which are served immutable", () => {
+  it("keeps Claude's, pi's, Grok's, Copilot's and Antigravity's pictures, which are served immutable", () => {
     expect(cachedImageRef(`grok-image:${"cd".repeat(32)}`)).toBe(true);
     expect(cachedImageRef(`copilot:${"cd".repeat(32)}`)).toBe(true);
+    expect(cachedImageRef("agy-media:4:0:0123456789abcdef")).toBe(true);
     expect(cachedImageRef(claude)).toBe(true);
     expect(cachedImageRef("6f1c2a9e-4b7d-4e2a-9c1f-0a2b3c4d5e6f:2")).toBe(true);
     expect(cachedImageRef("pi:call_7:0")).toBe(true);
@@ -47,6 +47,7 @@ describe("cachedImageRef", () => {
     expect(cachedImageRef(codexTool)).toBe(false);
     expect(cachedImageRef(opencode)).toBe(false);
     expect(cachedImageRef("grok:turn-3:0")).toBe(false);
+    expect(cachedImageRef("agy-media:4:0:short")).toBe(false);
     expect(cachedImageRef("")).toBe(false);
   });
 
@@ -73,7 +74,6 @@ describe("previewPlace", () => {
 
   it("takes the roomier side and stays in a viewport too short for either", () => {
     const short = { width: 1000, height: 300 };
-    // 140px above, 120px below: above wins, cut to the top edge rather than off it
     expect(previewPlace(thumb(156), size, short)).toEqual({ left: 360, top: 8 });
     expect(previewPlace(thumb(110), size, short).top).toBe(92);
   });

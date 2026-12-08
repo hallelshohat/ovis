@@ -1,5 +1,8 @@
 import { z } from "zod";
 
+// The browser policy blocks the eval probe used by JIT validation.
+z.config({ jitless: true });
+
 const image = z.object({ media_type: z.string(), ref: z.string() });
 const skill = z.object({
   name: z.string(), evidence: z.enum(["invocation", "instructions"]),
@@ -11,6 +14,7 @@ const part = z.discriminatedUnion("kind", [
     completed: z.literal(true).optional(), duration_ms: z.number().nonnegative().optional() }),
   z.object({ kind: z.literal("tool"), name: z.string(), summary: z.string(), input: z.string(), output: z.string(),
     error: z.boolean().optional(), state: z.enum(["pending", "ok", "error"]).optional(), exit_code: z.number().optional(), duration_ms: z.number().nonnegative().optional(),
+    started_at_ms: z.number().nonnegative().optional(),
     output_ref: z.string().optional(), output_size: z.number().optional(), images: z.array(image).optional(), call_id: z.string().optional(),
     native: z.literal(true).optional(), native_wrapper: z.literal(true).optional() }),
   image.extend({ kind: z.literal("image") }),
@@ -42,7 +46,7 @@ const page = z.object({
     "omo-transcript", "gjc-transcript", "pi-transcript", "cmd-transcript", "codex-transcript",
     "devin-transcript", "opencode-transcript", "hermes-transcript", "scrollback",
   ]),
-  turns: z.array(turn), cursor: z.string().nullish(), history_id: z.string(),
+  turns: z.array(turn), cursor: z.string().nullish(), history_id: z.string(), fallback: z.literal(true).optional(),
 });
 
 const header = z.object({

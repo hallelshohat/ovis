@@ -4,15 +4,24 @@ import type { AgentStatus, HerdrPane, SessionSnapshot } from "../shared/protocol
 import type { CompletionTracker } from "./completion.ts";
 import { herdrSocketPath } from "./herdr/client.ts";
 import { isNamedPipe, pipeIdentity } from "./herdr-core/pipe.ts";
+import { coreIdentity } from "./herdr-core/runtime.ts";
 
 /**
  * The same socket identity evidence as CompletionTracker; include creation time against inode
  * reuse. Windows replaces the pid:start marker's contents, not necessarily its file identity.
  * An unreadable file is not proof of a restart. herdr-core's adapter on Windows is a named pipe with
  * no file behind it, and reading one connects to the adapter and waits for an answer it never
- * sends, blocking the server: pipeIdentity stands instead.
+ * sends, blocking the server: pipeIdentity stands instead. Under herdr-core it is the core's (coreIdentity), not that
+ * of the adapter each server start makes anew.
  */
-export function finishHerdrIdentity(path = herdrSocketPath(), platform = process.platform): string | null {
+export function finishHerdrIdentity(path?: string, platform = process.platform): string | null {
+  const core = path === undefined ? coreIdentity() : null;
+  if (core === null) return socketIdentity(path ?? herdrSocketPath(), platform);
+  const file = socketIdentity(core.socket, platform);
+  return file === null ? null : `${file}:${core.pid}`;
+}
+
+function socketIdentity(path: string, platform: NodeJS.Platform): string | null {
   try {
     if (platform === "win32" && isNamedPipe(path)) return pipeIdentity(path);
     if (platform === "win32") return readFileSync(path, "utf8").trim() || null;
@@ -30,19 +39,16 @@ export function herdrLifetime(identity: string): string {
   return createHash("sha256").update(`herdr-lifetime:${identity}`).digest("hex").slice(0, 32);
 }
 
-/** Only final client-visible statuses enter here, never raw herdr statuses or activity counters. */
 export class Finishes {
   private generation = crypto.randomUUID();
   private identity: string | null;
   private readonly panes = new Map<string, { status: AgentStatus; id: number }>();
-  /** moved panes' old IDs, with the new ID, until the new one is heard of itself (moved) */
   private readonly movedTo = new Map<string, string>();
 
   constructor(private readonly herdr: () => string | null = finishHerdrIdentity) {
     this.identity = herdr();
   }
 
-  /** herdr's identity read now; null proves nothing */
   herdrIdentity(): string | null { return this.herdr(); }
 
   get epoch(): string {
@@ -63,10 +69,7 @@ export class Finishes {
   }
 
   private observe(paneId: string, status: AgentStatus): number {
-    // the new ID speaks for itself now
     for (const [from, to] of this.movedTo) if (to === paneId) this.movedTo.delete(from);
-    // a status the old ID still reports after its move (a late event) is the moved pane's: work begun there ends a
-    // finish under the new ID, so its next one is counted as new
     const moved = this.movedTo.get(paneId);
     const target = moved === undefined ? undefined : this.panes.get(moved);
     if (moved !== undefined && target !== undefined && status !== "done") this.panes.set(moved, { ...target, status });
@@ -79,8 +82,6 @@ export class Finishes {
   snapshot(snapshot: SessionSnapshot, completions: CompletionTracker): SessionSnapshot {
     const finish_epoch = this.epoch;
     const live = new Set(snapshot.panes.map((pane) => pane.pane_id));
-    // readSnapshot retains observations newer than its read, including panes absent from an
-    // older roster. Only an absence reconciled by that tracker is an authoritative ending.
     for (const paneId of this.panes.keys()) {
       if (!live.has(paneId) && completions.current(paneId) === undefined) this.ended(paneId);
     }
@@ -89,7 +90,6 @@ export class Finishes {
     })) };
   }
 
-  /** The collector's authoritative recovery observations, before any pending refresh can finish. */
   resync(completions: CompletionTracker, panes: readonly HerdrPane[], newer: ReadonlySet<string>): void {
     completions.resync(panes, newer);
     for (const pane of panes) if (!newer.has(pane.pane_id)) {
@@ -99,14 +99,13 @@ export class Finishes {
 
   /**
    * herdr moved the pane under a new ID: its finishes go on counting there, so a finish a browser read
-   * under the old ID keeps its number and stays read (#1503). The old ID keeps its count, as an ended pane's.
+   * under the old ID keeps its number and stays read (#1503).
    */
   moved(from: string, to: string): (id: number) => number {
     const before = this.panes.get(from);
     if (!before || from === to) return (id) => id;
     const after = this.panes.get(to);
     this.ended(from);
-    // a pane moved again: what still spoke for it under an earlier ID speaks for the newest one
     for (const [earlier, next] of this.movedTo) if (next === from) this.movedTo.set(earlier, to);
     this.movedTo.set(from, to);
     if (after === undefined || after.id < before.id) {

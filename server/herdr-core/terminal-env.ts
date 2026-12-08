@@ -1,7 +1,10 @@
-import { readFileSync, statSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
+import { basename, delimiter, isAbsolute, join } from "node:path";
 import { loginEnvProbe, loginShell } from "../shell-agent.ts";
-import { SERVER_ENV, type HcConnection } from "./connection.ts";
+import type { HcConnection } from "./connection.ts";
+import { SERVER_ENV } from "./hc-connect.ts";
+import { TERMINAL_COLOUR } from "./layout-ops.ts";
 
 type Env = Record<string, string>;
 type SourceEnv = Record<string, string | undefined>;
@@ -16,8 +19,7 @@ type SourceEnv = Record<string, string | undefined>;
 const SESSION_ENV = /^(?:HOME|USER|LOGNAME|SHELL|PATH|LANG|LC_[A-Z_]+|TZ|TMPDIR|XDG_RUNTIME_DIR|DBUS_SESSION_BUS_ADDRESS|SSH_AUTH_SOCK|DISPLAY|WAYLAND_DISPLAY|XAUTHORITY|ZDOTDIR|XDG_CONFIG_HOME)$/;
 
 /**
- * The shell's own bookkeeping, and what places a process in a terminal or core: never the user's setting. BUN_BE_BUN
- * is the compiled server's own: it sets it to run the probe as Bun (server/shell-agent.ts), the probe prints it back
+ * BUN_BE_BUN is the compiled server's own: it sets it to run the probe as Bun (server/shell-agent.ts), the probe prints it back
  * with the rest, and a pane that had it would run every Bun-compiled program (an agent's CLI, this server) as bare Bun.
  */
 const NOT_SETTINGS = /^(?:PWD|OLDPWD|SHLVL|_|TERM|COLORTERM|BUN_BE_BUN|HC_.*|HERDR_.*)$/;
@@ -25,23 +27,17 @@ const NOT_SETTINGS = /^(?:PWD|OLDPWD|SHLVL|_|TERM|COLORTERM|BUN_BE_BUN|HC_.*|HER
 /**
  * What names the probe's own session, process or tty rather than a setting: a profile that runs
  * `eval $(ssh-agent)` names an agent of the probe's (holding no key), `GPG_TTY` reads "not a tty".
- * Each pane keeps the core's own, as before.
  */
 const SESSION_BOUND = /^(?:SSH_AUTH_SOCK|SSH_AGENT_PID|SSH_TTY|SSH_CONNECTION|SSH_CLIENT|GPG_TTY|GPG_AGENT_INFO|TTY|DBUS_SESSION_BUS_ADDRESS|DISPLAY|WAYLAND_DISPLAY|XAUTHORITY|XDG_RUNTIME_DIR|XDG_SESSION_.*|XDG_VTNR|TMUX|TMUX_PANE|STY|WINDOWID)$/;
 
-/** Where hc finds its core: a connect that starts one keeps this server's, whatever the profile says. */
 const CORE_PLACE = /^(?:HOME|HC_.*|XDG_.*)$/;
 
-/** Ovis's terminal view draws 24-bit colour. */
-const COLOUR: Env = { TERM: "xterm-256color", COLORTERM: "truecolor" };
+/** Ovis's terminal view draws 24-bit colour (the screen gives its terminals the same). */
+const COLOUR: Env = TERMINAL_COLOUR;
 
 /**
- * The user's login environment for the terminals Ovis starts on herdr-core, given over whatever
- * the core's own is (hc hands every terminal the environment of the process that started the
- * core, herdr-core#86): what the login shell set, without this server's own variables, in colour.
- * A value the login shell left as it was given is left out: a pane keeps the core's own there.
- * With no login environment, only the colour; on Windows nothing (no login shell, and a console
- * takes no TERM). `forCore` then fits it to the core the terminals run on.
+ * hc hands every terminal the environment of the process that started the core (herdr-core#86).
+ * Windows has no login shell, and a console takes no TERM.
  */
 export async function loginTerminalEnv(options: TerminalEnvOptions = {}): Promise<Env> {
   return (await readTerminalEnv(options)).env;
@@ -49,7 +45,6 @@ export async function loginTerminalEnv(options: TerminalEnvOptions = {}): Promis
 
 type TerminalEnvOptions = { env?: SourceEnv; shell?: string | null; timeoutMs?: number };
 
-/** loginTerminalEnv, and whether the login shell answered (a miss is worth asking again) */
 async function readTerminalEnv(options: TerminalEnvOptions): Promise<{ env: Env; answered: boolean }> {
   const source = options.env ?? process.env;
   const shell = options.shell === undefined ? loginShell(source) : options.shell;
@@ -62,25 +57,63 @@ async function readTerminalEnv(options: TerminalEnvOptions): Promise<{ env: Env;
     console.warn(`[herdr-core] terminals start without the login shell's environment: ${login.reason}`);
     return { env: { ...COLOUR }, answered: false };
   }
-  // a value the login shell gave back as it was given (a service's bare PATH, say) is this server's, not the
-  // user's: a pane keeps the core's own there, as before
   const kept = Object.entries(login.value).filter(([name, value]) => base[name] !== value && !NOT_SETTINGS.test(name) && !SESSION_BOUND.test(name) && !SERVER_ENV.test(name));
   return { env: { ...Object.fromEntries(kept), ...COLOUR }, answered: true };
 }
 
 function homeFolder(home: string | undefined): string {
-  try { if (home && statSync(home).isDirectory()) return home; } catch { /* gone */ }
+  try { if (home && statSync(home).isDirectory()) return home; } catch {}
   return homedir();
 }
 
 /**
- * The login environment fitted to a core whose own environment is `core`:
- * - NO_COLOR set empty, which turns colour back on, only where the core has a NO_COLOR the login
- *   does not set (hc cannot drop one). An empty one where there is none would turn colour off in
- *   libraries that only ask whether the name is there (consola, colorette, kleur).
- * - PATH: the login's first, then the core's folders it does not name, so a folder only the core
- *   has (an installer's, a running core's tools) stays.
+ * NO_COLOR set empty, which turns colour back on, only where the core has a NO_COLOR the login
+ * does not set (hc cannot drop one). An empty one where there is none would turn colour off in
+ * libraries that only ask whether the name is there (consola, colorette, kleur).
  */
+/**
+ * The `ovis` command that reaches this server, for an agent typed in one of its terminals (`ovis browser`, `ovis agent
+ * call`), without it being added to the user's own PATH or profile (applied to forCore's merge). OVIS_CLI names it in
+ * full: a shell profile that sets PATH afresh drops a folder given on it (seen on macOS and Linux), and the agent hints
+ * run `"${OVIS_CLI:-ovis}"`. The desktop app's own (OVIS_TERMINAL_COMMAND_DIR, app/electron/src/terminalCommand.ts) goes
+ * first on the PATH: another `ovis` there (install.sh's) runs another server, which knows none of these terminals.
+ * install.sh's (~/.local/bin/ovis, its mark on its second line; any server on a PC with one names it, as `ovis` on the
+ * PATH did) goes last, where the PATH lacks its folder, so the user's other programs there do not then come before the
+ * ones they had. `base`: what names the command, and the PATH a terminal whose login set none gets. OVIS_CLI stays
+ * one of the server's own variables (SERVER_ENV): one this server inherited never reaches a core it starts.
+ */
+export function withTerminalCommand(terminal: Env, base: SourceEnv): Env {
+  const command = terminalCommand(base);
+  if (command === null) return terminal;
+  const given = terminal["PATH"] ?? base["PATH"] ?? "";
+  // an empty entry is the current folder to a POSIX shell: kept
+  const folders = given === "" ? [] : given.split(delimiter);
+  const path = command.first ? [command.folder, ...folders.filter((folder) => folder !== command.folder)]
+    : folders.includes(command.folder) ? folders : [...folders, command.folder];
+  return { ...terminal, PATH: path.join(delimiter), OVIS_CLI: join(command.folder, command.name) };
+}
+
+/** install.sh's launcher's second line (LAUNCHER_MARK) */
+const INSTALLER_MARK = "# ovis launcher, written by install.sh";
+
+function terminalCommand(base: SourceEnv): { folder: string; name: string; first: boolean } | null {
+  const app = base["OVIS_TERMINAL_COMMAND_DIR"];
+  if (app && isAbsolute(app)) return { folder: app, name: process.platform === "win32" ? "ovis.cmd" : "ovis", first: true };
+  const home = base["HOME"];
+  if (!home || process.platform === "win32") return null;
+  const folder = join(home, ".local", "bin");
+  const file = join(folder, "ovis");
+  // only the head of a regular file: a FIFO there would block the read, and a big program of the user's is no launcher
+  let fd: number | undefined;
+  try {
+    if (!statSync(file).isFile()) return null;
+    fd = openSync(file, "r");
+    const head = Buffer.alloc(256);
+    const read = readSync(fd, head, 0, head.length, 0);
+    return head.subarray(0, read).toString("utf8").split("\n")[1] === INSTALLER_MARK ? { folder, name: "ovis", first: false } : null;
+  } catch { return null; } finally { if (fd !== undefined) closeSync(fd); }
+}
+
 export function forCore(terminal: Env, core: SourceEnv): Env {
   const env = { ...terminal };
   if (!("NO_COLOR" in terminal) && core["NO_COLOR"] !== undefined) env["NO_COLOR"] = "";
@@ -97,11 +130,13 @@ export function forCore(terminal: Env, core: SourceEnv): Env {
  * starts their shells (live-verified, hc 0.1.17: on macOS the core itself is a launchd job with
  * launchd's environment, its holder has the starter's), else of the core on Linux, where it has
  * the starter's too. A macOS core with no terminal yet has no holder, and its own process has
- * launchd's: there the core is asked to run `env` (coreExecEnv). Null where none of that answers
- * (the caller then goes by the environment that starts the core).
+ * launchd's: there the core is asked to run `env` (coreExecEnv).
  */
-export async function coreEnvironment(hc: Pick<HcConnection, "call">, read: (pid: number) => Promise<Env | null> = processEnv, platform: NodeJS.Platform = process.platform): Promise<Env | null> {
+export async function coreEnvironment(hc: Pick<HcConnection, "call" | "hello">, read: (pid: number) => Promise<Env | null> = processEnv, platform: NodeJS.Platform = process.platform): Promise<Env | null> {
   try {
+    // a core that takes an environment on a restart keeps its holder, whose own environment is then not the one its
+    // terminals get (live-verified, hc 0.1.23): the core is asked
+    if (platform !== "win32" && (await hc.hello()).features.includes(RESTART_ENVIRONMENT)) return await coreExecEnv(hc);
     const status = await hc.call("server.status", {});
     // only the current holder: one an update left draining has the old core's starter's environment
     const pid = status.holder?.pid ?? status.holders.find((holder) => holder.current)?.pid ?? (platform === "darwin" ? null : status.pid);
@@ -163,12 +198,100 @@ export function envAfterCommand(command: string, withEnv: string): Env | null {
 }
 
 /**
- * What every shell started on the core `hc` reaches gets: the login environment `terminal` fitted
- * to the environment that core hands its terminals, asked afresh each time (a core restarted since
- * may hand another), or, where that cannot be read, to `starter`'s (the environment that starts the core).
+ * What a running core should be restarted with (`server.restart`'s `environment`), where it hands every terminal a
+ * NO_COLOR the login does not set; its PATH then gets the login's folders first, as forCore gives Ovis's panes. A PATH
+ * alone restarts nothing: the login's can differ at every read (fnm's per-shell folders), and forCore covers Ovis's own
+ * panes. The rest of the core's environment stays. null: nothing to fix.
  */
-export function terminalEnvFor(hc: Pick<HcConnection, "call">, terminal: Env | Promise<Env>, starter: SourceEnv, core: (hc: Pick<HcConnection, "call">) => Promise<Env | null> = coreEnvironment): () => Promise<Env> {
-  return async () => forCore(await terminal, await core(hc) ?? starter);
+export function coreEnvFix(core: Env, login: Env): Env | null {
+  if (!("NO_COLOR" in core) || "NO_COLOR" in login) return null;
+  const fixed = { ...core };
+  delete fixed["NO_COLOR"];
+  const path = forCore(login, core)["PATH"];
+  if (path !== undefined) fixed["PATH"] = path;
+  // hc takes no environment without PATH; what names a place or a session (HC_*, PWD) is the next launcher's
+  for (const name of Object.keys(fixed)) if (NOT_SETTINGS.test(name)) delete fixed[name];
+  return fixed["PATH"] ? fixed : null;
+}
+
+/**
+ * Restarts a core that runs with an environment coreEnvFix finds wrong, where hc takes one on a restart (hc 0.1.20
+ * `restart_environment`): its programs keep running, and terminals it starts itself (one `keep` brings back, one the
+ * Herdr app opens) get the login's PATH and colour too. True when it was restarted.
+ */
+export async function fixCoreEnvironment(hc: Pick<HcConnection, "call" | "hello">, login: Env, read: (hc: Pick<HcConnection, "call" | "hello">) => Promise<Env | null> = coreEnvironment): Promise<boolean> {
+  if (!(await hc.hello()).features.includes(RESTART_ENVIRONMENT)) return false;
+  const core = await read(hc);
+  const environment = core === null ? null : coreEnvFix(core, login);
+  if (environment === null) return false;
+  await hc.call("server.restart", { environment });
+  return true;
+}
+
+/** hello's feature for `server.restart` taking an `environment` (hc 0.1.20) */
+const RESTART_ENVIRONMENT = "restart_environment";
+
+/**
+ * The environment of each terminal Ovis opens. `shellHooks`: the folder where zsh and bash get the `ovis` command's
+ * folder back (withShellHook), written (writeShellHooks) as the first terminal opens, never before: a server that is
+ * refused writes nothing in its state folder.
+ */
+export function terminalEnvFor(hc: Pick<HcConnection, "call" | "hello">, terminal: Env | Promise<Env>, starter: SourceEnv, core: (hc: Pick<HcConnection, "call" | "hello">) => Promise<Env | null> = coreEnvironment, shellHooks?: string): () => Promise<Env> {
+  let written: string | undefined;
+  return async () => {
+    const running = await core(hc) ?? starter;
+    // a terminal whose login set no PATH keeps the core's, which hc hands it
+    const env = withTerminalCommand(forCore(await terminal, running), { ...starter, PATH: running["PATH"] ?? starter["PATH"] });
+    if (shellHooks === undefined || env["OVIS_CLI"] === undefined) return env;
+    written ??= writeShellHooks(shellHooks);
+    return withShellHook(env, { ...starter, ...running }, written);
+  };
+}
+
+/**
+ * A shell's own startup files run after Ovis hands a terminal its environment, and one that sets PATH afresh drops the
+ * `ovis` command's folder. zsh and bash get it back before their first prompt, at the end of PATH where it is missing,
+ * with no file of the person's edited, as terminals' shell integration does (Ghostty, VS Code): zsh starts in
+ * ZDOTDIR=`zshDir`, whose .zshenv (ZSH_HOOK) gives the shell the person's own ZDOTDIR back (OVIS_ZDOTDIR, none where
+ * they had none) and sources their .zshenv; bash runs BASH_HOOK as PROMPT_COMMAND, before one they had. `pane`: the
+ * environment hc starts the terminal's shell in, under `terminal`. Neither hook on Windows, nor for another shell.
+ */
+export function withShellHook(terminal: Env, pane: SourceEnv, zshDir: string): Env {
+  if (!terminal["OVIS_CLI"] || process.platform === "win32") return terminal;
+  const shell = basename(terminal["SHELL"] ?? pane["SHELL"] ?? loginShell(pane) ?? "");
+  if (shell === "zsh") {
+    const own = terminal["ZDOTDIR"] ?? pane["ZDOTDIR"];
+    return { ...terminal, ZDOTDIR: zshDir, ...(own === undefined ? {} : { OVIS_ZDOTDIR: own }) };
+  }
+  if (shell === "bash") return { ...terminal, PROMPT_COMMAND: terminal["PROMPT_COMMAND"] ? `${BASH_HOOK}; ${terminal["PROMPT_COMMAND"]}` : BASH_HOOK };
+  return terminal;
+}
+
+/** keeps the last command's status for the person's own prompt code after it (`$?`) */
+const BASH_HOOK = '__ovis_status=$?; case ":$PATH:" in *":${OVIS_CLI%/*}:"*) ;; *) [ -n "$OVIS_CLI" ] && PATH="$PATH:${OVIS_CLI%/*}" ;; esac; (exit $__ovis_status)';
+
+const ZSH_HOOK = [
+  "# Written by Ovis (server/herdr-core/terminal-env.ts withShellHook): zsh in a terminal Ovis opens reads this first,",
+  "# then the person's own startup files as always; before the first prompt the ovis command's folder is put back on PATH.",
+  'if [[ -n "${OVIS_ZDOTDIR+x}" ]]; then ZDOTDIR=$OVIS_ZDOTDIR; unset OVIS_ZDOTDIR; else unset ZDOTDIR; fi',
+  '[[ -r "${ZDOTDIR:-$HOME}/.zshenv" ]] && builtin source "${ZDOTDIR:-$HOME}/.zshenv"',
+  "if [[ -o interactive ]]; then",
+  "  _ovis_cli_path() {",
+  "    precmd_functions=(${precmd_functions:#_ovis_cli_path})",
+  '    [[ -n "$OVIS_CLI" && ":$PATH:" != *":${OVIS_CLI:h}:"* ]] && PATH="$PATH:${OVIS_CLI:h}"',
+  "    unfunction _ovis_cli_path",
+  "  }",
+  "  typeset -ga precmd_functions",
+  "  precmd_functions+=(_ovis_cli_path)",
+  "fi",
+  "",
+].join("\n");
+
+/** Writes ZSH_HOOK as `dir`'s .zshenv, for withShellHook, and gives `dir`. */
+export function writeShellHooks(dir: string): string {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  writeFileSync(join(dir, ".zshenv"), ZSH_HOOK, { mode: 0o600 });
+  return dir;
 }
 
 const read = new Map<string, Env>();
@@ -176,15 +299,22 @@ const read = new Map<string, Env>();
 /**
  * loginTerminalEnv for `env` (this process's), kept per user and shell once it was read, for the
  * server's life, as a core keeps its own: a token the profile changes reaches new panes after a
- * restart. One that failed is asked again next time.
+ * restart.
  */
 export async function userTerminalEnv(env: SourceEnv = process.env): Promise<Env> {
-  const key = `${env["HOME"] ?? ""}\0${env["SHELL"] ?? ""}`;
+  const key = loginKey(env);
   const kept = read.get(key);
   if (kept) return kept;
   const found = await readTerminalEnv({ env });
   if (found.answered) read.set(key, found.env);
   return found.env;
+}
+
+const loginKey = (env: SourceEnv): string => `${env["HOME"] ?? ""}\0${env["SHELL"] ?? ""}`;
+
+/** What userTerminalEnv read for `env` where the login shell answered; null where it did not, or was not run. */
+export function answeredTerminalEnv(env: SourceEnv = process.env): Env | null {
+  return read.get(loginKey(env)) ?? null;
 }
 
 /**
@@ -193,5 +323,5 @@ export async function userTerminalEnv(env: SourceEnv = process.env): Promise<Env
  * and XDG_* are base's alone, also where base has none.
  */
 export function coreStartEnv(base: SourceEnv, terminal: Env): SourceEnv {
-  return { ...base, ...Object.fromEntries(Object.entries(forCore(terminal, base)).filter(([name]) => !CORE_PLACE.test(name))) };
+  return { ...base, ...Object.fromEntries(Object.entries(withTerminalCommand(forCore(terminal, base), base)).filter(([name]) => !CORE_PLACE.test(name))) };
 }

@@ -13,6 +13,11 @@ export function toolSummary(name: string, input: Record<string, unknown>): strin
     const titles = items.map((item) => label(item["task_summary"]) ?? label(item["description"])).filter((title) => title !== null);
     if (titles.length > 0) return titles.join(" · ").slice(0, 120);
   }
+  // pi-subagents' `subagent` call: the few words it names the run by, else its task
+  if (name === "subagent") {
+    const said = label(input["label"]) ?? label(input["task"]);
+    if (said !== null) return said.slice(0, 120);
+  }
   const asked = askedQuestions(name, input);
   if (asked !== null) return asked.map((question) => question.question).join(" · ").slice(0, 120);
   // what the agent itself said the call is for: OmO's eval `summary`, the `description` Claude

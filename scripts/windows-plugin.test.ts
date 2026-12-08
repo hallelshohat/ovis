@@ -75,7 +75,6 @@ it.skipIf(process.platform !== "win32")("runs the Windows launcher with executab
             continue;
           }
           expect(code, `${installation} ${command}: ${out}${err}`).toBe(command === "status" ? 7 : 0);
-          // start takes no flags: the launcher starts the server with the command alone
           expect(JSON.parse(readFileSync(result, "utf8"))).toEqual([command, ...rest]);
         } finally {
           clearTimeout(timeout);
@@ -193,12 +192,10 @@ it.skipIf(process.platform !== "win32")("starts after its launcher exits, stops 
   mkdirSync(config);
   writeFileSync(join(config, ".env"), `HOST=127.0.0.1\nPORT=${port}\n`);
   const env: Record<string, string | undefined> = { ...process.env, HOME: undefined, USERPROFILE: scratch, APPDATA: join(scratch, "appdata"),
-    // A running Herdr without Bun on PATH: the manifest's real Windows launcher must find it.
     Path: ["taskkill", "powershell", "git"].map(tool => dirname(Bun.which(tool)!)).join(";"),
     HERDR_SOCKET: socket, HERDR_SOCKET_PATH: socket, HERDR_PLUGIN_ROOT: undefined,
     HERDR_PLUGIN_STATE_DIR: state, HERDR_PLUGIN_CONFIG_DIR: config, OVIS_STATE_DIR: join(scratch, "app-state"),
     OVIS_AUTO_UPDATE: "0", OVIS_TOKEN: "", HOST: "127.0.0.1", PORT: String(port),
-    // this checkout's own server: the developer path of scripts/plugin-launch.ts, not a release binary
     OVIS_FROM_SOURCE: "1" };
   delete env["PATH"];
   const run = async (command: string, expectedCode = 0) => {
@@ -211,10 +208,8 @@ it.skipIf(process.platform !== "win32")("starts after its launcher exits, stops 
   };
   try {
     await run("start");
-    // start's process has exited, but the managed server and its children must still answer.
     const health = await (await fetch(`http://127.0.0.1:${port}/api/health`)).json() as { herdr: { terminal_mirror: boolean } };
     expect(health.herdr.terminal_mirror).toBe(true);
-    // The "not built yet" notice is a 200 too: the page itself must come back.
     expect(await (await fetch(`http://127.0.0.1:${port}/`)).text()).toContain('<div id="root"');
     const history = await (await fetch(`http://127.0.0.1:${port}/api/pane/conversation?pane_id=history`)).json() as { source: string; turns: unknown[] };
     expect(history.source).toBe("omp-transcript");
@@ -229,7 +224,7 @@ it.skipIf(process.platform !== "win32")("starts after its launcher exits, stops 
     const owned = new Set([pid, ...descendantProcesses(rows, pid).map(member => member.pid)]);
     const birth = new Map(rows.map(row => [row.pid, row.started]));
     expect(owned.size).toBeGreaterThanOrEqual(3);
-    for (let attempt = 0; attempt < 3; attempt++) await run("start"); // fast successful exits keep their exit code
+    for (let attempt = 0; attempt < 3; attempt++) await run("start");
     expect(Number(readFileSync(join(state, "server.pid"), "utf8"))).toBe(pid);
     const record = statSync(join(state, "server.pid"));
     const owner = readFileSync(join(state, "server.owner"), "utf8");
@@ -280,9 +275,11 @@ it.skipIf(process.platform !== "win32")("starts after its launcher exits, stops 
       expect((await fetch(`http://127.0.0.1:${port}/api/health`)).ok).toBe(true);
       expect(() => process.kill(unrelated.pid, 0)).not.toThrow();
       await run("stop");
-      // Simulate PID reuse after taskkill: the real CLI must leave this live fixture alone.
+      // Simulate PID reuse after the process table was read: the table names the server, but the live process that holds
+      // the number now started at another time. The real CLI checks that on the process's handle, ends nothing and fails
+      // keeping the record: the table's time and the handle's can also differ by the DST hour for the server itself (#4006).
       const preload = join(scratch, "stop-boundaries.ts");
-      for (const missingIdentity of [false, true]) {
+      {
         writeFileSync(join(state, "server.pid"), String(unrelated.pid));
         writeFileSync(preload, `
           Bun.spawnSync = ({ cmd }) => {
@@ -290,23 +287,22 @@ it.skipIf(process.platform !== "win32")("starts after its launcher exits, stops 
             console.log("simulated tree termination");
             return { exitCode: 0, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), pid: 0 };
           };
-          let reads = 0;
           Bun.spawn = (command) => {
             if (command[0] !== "powershell") throw new Error("unexpected probe");
-            const first = reads++ === 0;
             const row = { ProcessId: ${unrelated.pid}, ParentProcessId: 0, ExecutablePath: process.execPath,
-              CommandLine: '"' + process.execPath + '" "' + ${JSON.stringify(join(root, "server", "managed.ts"))} + '"',
-              ...(first ? { Started: 1 } : ${missingIdentity} ? {} : { Started: 2 }) };
+              CommandLine: '"' + process.execPath + '" "' + ${JSON.stringify(join(root, "server", "managed.ts"))} + '"', Started: 1 };
             return { exited: Promise.resolve(0), stdout: new Blob([JSON.stringify([row])]) };
           };
         `);
         const stop = Bun.spawn([process.execPath, "--preload", preload, join(root, "scripts", "plugin.ts"), "stop"],
           { cwd: root, windowsHide: true, env, stdout: "pipe", stderr: "pipe" });
         const [out, err, code] = await Promise.all([new Response(stop.stdout).text(), new Response(stop.stderr).text(), stop.exited]);
-        expect(out).toContain("simulated tree termination");
-        expect(code, out + err).toBe(missingIdentity ? 1 : 0);
+        expect(out, "regression (fails on main): taskkill was sent to a number another process holds now").not.toContain("simulated tree termination");
+        expect(code, out + err).toBe(1);
+        expect(err).toContain("could not stop Ovis: pid");
+        expect(out, "a mismatch on the handle is never reported as a reused pid").not.toContain("belongs to another process");
         expect(() => process.kill(unrelated.pid, 0)).not.toThrow();
-        expect(existsSync(join(state, "server.pid"))).toBe(missingIdentity);
+        expect(existsSync(join(state, "server.pid")), "the record is kept").toBe(true);
       }
     } finally {
       unrelated.kill(); await unrelated.exited;

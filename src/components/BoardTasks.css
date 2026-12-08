@@ -9,7 +9,7 @@
   overflow-wrap: anywhere;
 }
 .board-note.is-failed { color: var(--status-blocked); }
-.board-note-text { flex: 1; min-width: 0; }
+.board-note-text { flex: 1; min-width: 0; white-space: pre-wrap; }
 .board-note-action { flex: none; }
 .board-note-dismiss {
   flex: none;
@@ -63,6 +63,42 @@
   font-size: var(--fs-xs);
   font-style: italic;
 }
-.workspace-group.is-board-pending > .workspace-header { opacity: 0.5; pointer-events: none; }
+.workspace.is-board-pending > .workspace-header { opacity: 0.5; pointer-events: none; }
 /* under the row, aligned with its name as the pull request line is */
 .workspace-board-pending { margin: 0 var(--space-2) var(--space-1) calc(var(--side-box) * 2); }
+
+.board-task-toggle { align-self: center; }
+.board-task-meta, .board-task-pr { margin: 0; font-size: var(--fs-xs); }
+.board-task-meta { color: var(--text-dim); overflow-wrap: anywhere; }
+.board-family { display: grid; gap: var(--space-2); margin: var(--space-3) 0; padding: 0; list-style: none; font-size: var(--fs-sm); }
+.board-family-warning { margin: var(--space-1) 0 0; color: var(--status-blocked); font-size: var(--fs-xs); overflow-wrap: anywhere; }
+.board-task-pr { justify-self: start; color: var(--accent); }
+.board-task-children {
+  display: grid;
+  gap: var(--space-1);
+  margin: var(--space-1) 0 0;
+  padding: 0;
+  padding-inline-start: var(--space-2);
+  list-style: none;
+  border-inline-start: var(--hairline) solid var(--border);
+}
+.board-task-messages { margin-top: var(--space-2); font-size: var(--fs-xs); }
+.board-task-messages summary { color: var(--text-dim); cursor: pointer; }
+.board-task-messages ol { display: grid; gap: var(--space-2); margin: var(--space-2) 0 0; padding: 0; list-style: none; }
+.board-task-messages time { color: var(--text-dim); }
+.board-task-messages p { margin: 0; overflow-wrap: anywhere; }
+
+.board-split-modal { width: min(100%, var(--dialog-w-form)); }
+.board-split-modal .modal-body { display: grid; gap: var(--space-3); }
+.board-split-layer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--radius-md);
+}
+.board-split-layer .field { grid-column: 1; margin: 0; }
+.board-split-layer textarea { resize: vertical; }
+.board-split-remove { grid-column: 2; grid-row: 1; }
+.board-split-add { justify-self: start; }

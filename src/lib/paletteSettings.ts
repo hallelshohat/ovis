@@ -1,12 +1,7 @@
 import type { Translate } from "./i18n.ts";
 
-export type SettingsPageId = "appearance" | "chat" | "terminal" | "alerts" | "agents" | "shortcuts" | "devices" | "experimental" | "about";
+export type SettingsPageId = "appearance" | "chat" | "terminal" | "alerts" | "agents" | "agent-calls" | "memory" | "shortcuts" | "permissions" | "models" | "usage" | "browser" | "runtime" | "environments" | "experimental" | "about";
 
-/**
- * What the palette shows for one Settings page, or for one group on it: its name and the words a
- * user may look for it by. A group's entry names the group (`section`, its `data-section`) as well
- * as the page it is on, and opens on the group.
- */
 export interface SettingsPageEntry {
   id: SettingsPageId;
   section?: string;
@@ -15,14 +10,9 @@ export interface SettingsPageEntry {
 }
 
 /**
- * The Settings pages as the palette lists them. The aliases are one translated phrase per page, so
- * a user finds a page by the words of their own language ("theme", "font", "sound"); every phrase is
- * a literal key, which keeps it in the translation files. The font rows of every page are in Appearance's
- * Typography group, found by their own labels.
- *
  * After the pages come the groups a setting is looked for by but whose page's words do not say it,
  * as Zed's settings search lands on the setting: each is found by its heading and the labels of the
- * settings it holds, a touch screen's and a desktop's alike. Within a rank a page comes before its groups.
+ * settings it holds, a touch screen's and a desktop's alike.
  */
 export function settingsPageEntries(t: Translate): SettingsPageEntry[] {
   return [
@@ -30,28 +20,34 @@ export function settingsPageEntries(t: Translate): SettingsPageEntry[] {
     { id: "chat", label: t("Chat"), aliases: `${t("chat message width composer enter send thinking code")} ${t("Expand thinking")} ${t("Collapse work")}` },
     { id: "terminal", label: t("Terminal"), aliases: t("terminal key bar keyboard clipboard") },
     { id: "alerts", label: t("Alerts"), aliases: t("notifications sound push bell needs input finished") },
-    { id: "agents", label: t("Agents"), aliases: [t("agents hooks claude codex install"), t("plan limits quota meters"), t("Subscription usage"), t("Agent integrations"), t("Permission mode"), t("Sandbox and approvals")].join(" ") },
+    { id: "agents", label: t("Agents"), aliases: [t("agents hooks claude codex install"), t("Agent integrations")].join(" ") },
+    { id: "agent-calls", label: t("Agent calls"), aliases: "ACP" },
+    { id: "memory", label: t("Memory|notes"), aliases: t("notes remember agents confirm") },
     { id: "shortcuts", label: t("Shortcuts"), aliases: t("keyboard keys bindings hotkeys") },
-    { id: "devices", label: t("Devices and PCs"), aliases: t("phone install keep screen on app") },
-    { id: "experimental", label: t("Experimental"), aliases: `${t("Start a replaced server again")} ${t("Named agent groups")} ${t("Lock pinned agents")} ${t("Codex panes: let Codex select and scroll")} ${t("OMP: side conversations chip")}` },
+    { id: "permissions", label: t("Permissions"), aliases: [t("Permission mode"), t("Sandbox and approvals"), t("Ask before shell commands"), t("Skip confirmations for every agent")].join(" ") },
+    { id: "models", label: t("Models"), aliases: [t("Model"), t("Effort")].join(" ") },
+    { id: "usage", label: t("Usage"), aliases: [t("Plan limits"), t("Subscription usage"), t("plan limits quota meters")].join(" ") },
+    { id: "browser", label: t("Browser"), aliases: [t("Web links"), t("Built-in browser"), t("Blocked sites"), t("Browser tool")].join(" ") },
+    { id: "runtime", label: t("Runtime"), aliases: [t("Terminal runtime"), t("In use")].join(" ") },
+    { id: "environments", label: t("PCs & devices"), aliases: [t("Connect devices"), t("Other PCs"), t("Add PC"), t("Show in sidebar"), t("phone install keep screen on app")].join(" ") },
+    { id: "experimental", label: t("Experimental"), aliases: `${t("Start a replaced server again")} ${t("Named agent groups")} ${t("Lock pinned agents")} ${t("Codex panes: let Codex select and scroll")} ${t("OMP: side conversations chip")} ${t("Memory|notes")}` },
     { id: "about", label: t("About"), aliases: t("version update release herdr") },
     { id: "chat", section: "voice", label: t("Voice input"), aliases: t("dictation microphone speech openai") },
     { id: "chat", section: "voice-more", label: t("Dictation language"), aliases: "" },
-    { id: "devices", section: "devices", label: t("Connected to this PC"), aliases: t("machines computers ssh bridge plugins phone pair relay QR code Remote PCs") },
+    { id: "environments", section: "devices", label: t("Connected to this PC"), aliases: t("machines computers ssh bridge plugins phone pair relay QR code Remote PCs") },
     { id: "agents", section: "guide", label: t("Setup guide"), aliases: t("onboarding first run getting started welcome") },
     { id: "appearance", section: "typography", label: t("Typography"), aliases: [t("Interface font size"), t("Interface font"), t("Terminal font"), t("Terminal font size"), t("Chat font"), t("Chat font size")].join(" ") },
     { id: "appearance", section: "typography-more", label: `${t("Typography")} · ${t("More settings")}`, aliases: "" },
     { id: "chat", section: "composer", label: t("Composer"), aliases: [t("Enter sends"), t("Return inserts a new line"), t("Composer buttons"), t("Paste and send button"), t("Artifacts chip"), t("Suggestion chip")].join(" ") },
     { id: "chat", section: "composer-more", label: `${t("Composer")} · ${t("More settings")}`, aliases: t("Steer active turns automatically") },
     { id: "chat", section: "quick-replies", label: t("Quick replies"), aliases: t("Show above the message box") },
-    { id: "devices", section: "sidebar-pcs", label: t("Show in sidebar"), aliases: t("hide PCs on this device") },
+    { id: "environments", section: "sidebar-pcs", label: t("Show in sidebar"), aliases: t("hide PCs on this device") },
     { id: "chat", section: "openai-key", label: t("OpenAI API key"), aliases: "" },
-    { id: "agents", section: "plan-limits", label: t("Plan limits"), aliases: [t("Show plan limits"), t("Meters show"), t("Limit shown")].join(" ") },
-    { id: "agents", section: "other-accounts", label: t("Other accounts"), aliases: [t("Add account"), t("Hub")].join(" ") },
+    { id: "usage", section: "plan-limits", label: t("Plan limits"), aliases: [t("Show plan limits"), t("Meters show"), t("Limit shown")].join(" ") },
+    { id: "usage", section: "other-accounts", label: t("Other accounts"), aliases: [t("Add account"), t("Hub")].join(" ") },
   ];
 }
 
-/** Other words for the palette's actions, by action id: a name the user may remember instead of the label. */
 export function actionAliases(t: Translate): Readonly<Record<string, string>> {
   return {
     new: t("create workspace session start"),
@@ -91,8 +87,7 @@ function normalize(text: string): string {
 /**
  * Rows a query finds, best first. A title that holds every word of the query is a strong match
  * (the whole title, then its start, then anywhere in it); a row found only through its aliases is a
- * weak match and comes after every strong one, as T3 Code sorts a secondary hit last. Within a rank
- * the rows keep the order they came in. An empty query keeps every row as it is.
+ * weak match and comes after every strong one, as T3 Code sorts a secondary hit last.
  */
 export function rankByTitle<T>(query: string, rows: readonly SearchableRow<T>[]): T[] {
   const needle = normalize(query);
@@ -111,7 +106,6 @@ export function rankByTitle<T>(query: string, rows: readonly SearchableRow<T>[])
   return found.sort((a, b) => b.rank - a.rank || a.index - b.index).map((entry) => entry.item);
 }
 
-/** A page the palette asks Settings to open, and the group on it to land on, when it names one. */
 export interface SettingsPageRequest {
   page: SettingsPageId;
   section?: string;

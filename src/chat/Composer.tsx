@@ -10,13 +10,15 @@ import { normalizeComposerImageFile } from "../lib/composerImageMime.ts";
 import { useT } from "../lib/i18n.ts";
 import { userFailure } from "../lib/userError.ts";
 import type { SubmitResult } from "../lib/ws.ts";
+import { ChatImageGallery } from "./ChatImage.tsx";
+import { chatPromptImages } from "./imageSources.ts";
 import type { ChatRow } from "./store.ts";
 
 type Pending = {
   id: string; binding?: string; text: string; from: number; state: "sending" | "sent" | "held" | "failed" | "uncertain";
   reason?: string; held?: { id: string; generation: number };
 };
-type Attachment = { id: number; file: File; saved?: { target: string; path: string } };
+type Attachment = { id: number; file: File; normalized: Promise<File>; saved?: { target: string; path: string } };
 type Draft = {
   text: string; pending: Pending[]; consumed: number[];
   attachments: readonly Attachment[]; uploading: boolean; attachmentError?: string;
@@ -104,7 +106,7 @@ export function Composer({ scope, guard, machineId, paneId, agent, working, canS
     try {
       for (const attachment of attachments) {
         if (activeTarget.current !== token) break;
-        const path = await saveAttachment(attachment);
+        const path = await saveAttachment({ attachment, token });
         if (path === null) return null;
         mentions.push(imageMention(path));
       }
@@ -122,10 +124,13 @@ export function Composer({ scope, guard, machineId, paneId, agent, working, canS
     }
   }
 
-  async function saveAttachment(attachment: Attachment): Promise<string | null> {
+  async function saveAttachment({ attachment, token }: { attachment: Attachment; token: object }): Promise<string | null> {
     if (attachment.saved?.target === target) return attachment.saved.path;
     try {
-      const path = await uploadPaneImage(paneId, attachment.file, machineId);
+      const normalized = await attachment.normalized;
+      if (activeTarget.current !== token) return null;
+      const file = normalized.type === "image/jpeg" ? attachment.file : normalized;
+      const path = await uploadPaneImage(paneId, file, machineId);
       update((current) => ({
         ...current,
         attachments: current.attachments.map((item) => item.id === attachment.id ? { ...item, saved: { target, path } } : item),
@@ -146,7 +151,7 @@ export function Composer({ scope, guard, machineId, paneId, agent, working, canS
     for (const file of files.slice(0, available)) {
       try {
         assertAttachable(file);
-        added.push({ id: ++nextAttachmentId, file: normalizeComposerImageFile(file) });
+        added.push({ id: ++nextAttachmentId, file, normalized: normalizeComposerImageFile(file) });
       } catch (cause) {
         error ??= attachmentError({ error: cause, file, t });
       }
@@ -215,7 +220,7 @@ export function Composer({ scope, guard, machineId, paneId, agent, working, canS
 
   return <footer className="next-chat-footer">
     {pendingRows.filter((message) => !echoed.has(message.id)).map((message) => <div key={message.id} className="next-chat-pending">
-      <div className="next-chat-bubble">{message.text}</div>
+      <PendingBubble machineId={machineId} paneId={paneId} text={message.text} />
       <small role="status">{message.reason ?? statusText({ state: message.state, t })}</small>
       {message.state === "held" && message.held && <div className="next-chat-pending-actions">
         <button type="button" disabled={!canSend || !guard || busy} onClick={() => {
@@ -241,7 +246,7 @@ export function Composer({ scope, guard, machineId, paneId, agent, working, canS
         stageFiles(Array.from(event.dataTransfer.files));
       }}>
       {draft.attachments.length > 0 && <div className="next-chat-attachments" role="group" aria-label={t("Attached files")}>
-        {draft.attachments.map(({ id, file }) => <AttachmentChip key={id} file={file}
+        {draft.attachments.map(({ id, file, normalized }) => <AttachmentChip key={id} file={file} normalized={normalized}
           disabled={readOnly || draft.uploading} remove={() => removeAttachment(id)} />)}
       </div>}
       {draft.attachmentError && <p className="next-chat-attachment-note" role="alert">{draft.attachmentError}</p>}
@@ -286,6 +291,11 @@ export function Composer({ scope, guard, machineId, paneId, agent, working, canS
   </footer>;
 }
 
+function PendingBubble({ machineId, paneId, text }: { machineId: string; paneId: string; text: string }) {
+  const prompt = chatPromptImages({ resource: { machineId, paneId }, text });
+  return <div className="next-chat-bubble">{prompt.images.length > 0 ? prompt.text.trim() : prompt.text}<ChatImageGallery images={prompt.images} /></div>;
+}
+
 function clipboardFiles(clipboard: DataTransfer): File[] {
   if (clipboard.files.length > 0) return Array.from(clipboard.files);
   return Array.from(clipboard.items).filter((item) => item.kind === "file")
@@ -300,15 +310,22 @@ function attachmentError({ error, file, t }: { error: unknown; file: File; t: Re
     : t("{name} could not be attached", { name: file.name });
 }
 
-function AttachmentChip({ file, disabled, remove }: { file: File; disabled: boolean; remove: () => void }) {
+function AttachmentChip({ file, normalized, disabled, remove }: { file: File; normalized: Promise<File>; disabled: boolean; remove: () => void }) {
   const t = useT();
   const [preview, setPreview] = useState("");
   useEffect(() => {
-    if (!file.type.startsWith("image/")) return;
-    const url = URL.createObjectURL(file);
-    setPreview(url);
-    return () => URL.revokeObjectURL(url);
-  }, [file]);
+    let url: string | null = null;
+    let mounted = true;
+    void normalized.then((image) => {
+      if (!mounted || !image.type.startsWith("image/")) return;
+      url = URL.createObjectURL(image);
+      setPreview(url);
+    }, () => { setPreview(""); });
+    return () => {
+      mounted = false;
+      if (url !== null) URL.revokeObjectURL(url);
+    };
+  }, [normalized]);
 
   return <div className="next-chat-attachment">
     {preview ? <img src={preview} alt={file.name} onError={() => setPreview("")} /> :

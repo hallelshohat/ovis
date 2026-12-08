@@ -16,10 +16,6 @@ export interface InstallGjcIntegrationResult {
   path: string;
 }
 
-/**
- * Bundles one integrations/ entry into a standalone file, as the agent loads it. Beside a compiled server
- * (scripts/server-artifact.ts) there are no sources: the integration was built with it, as integrations/<name>.js.
- */
 export async function buildIntegration(name: string, target: "bun" | "node"): Promise<string> {
   const built = join(import.meta.dir, "..", "integrations", `${name}.js`);
   if (existsSync(built)) return readFileSync(built, "utf8");
@@ -33,6 +29,8 @@ export async function buildIntegration(name: string, target: "bun" | "node"): Pr
       splitting: false,
       outdir: staging,
       naming: "herdr-web-ui.js",
+      // the agent host's own package: pi maps it when it loads the extension, nothing installs it
+      external: ["@earendil-works/pi-ai"],
     });
     if (!result.success) {
       const diagnostics = result.logs.map((entry) => entry.message).join("\n");
@@ -81,7 +79,7 @@ function replaceAtomically(path: string, content: string, banner: string): void 
       linkSync(temporary, path);
     }
   } finally {
-    try { rmSync(temporary, { force: true }); } catch { /* best-effort removal of our temporary file */ }
+    try { rmSync(temporary, { force: true }); } catch {}
   }
 }
 

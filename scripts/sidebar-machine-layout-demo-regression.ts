@@ -1,16 +1,13 @@
-/**
- * Purpose: verify the Manage PC row menu (a popover on a desktop, a sheet on a phone), its items, Rename… in the
- * header and Remove PC… in the confirm dialog at narrow and wide widths, in a real browser.
- * Tags: sidebar, machines, responsive, accessibility, browser, regression.
- * Usage: bun scripts/sidebar-machine-layout-demo-regression.ts [--geometry-only]
- */
+/** Usage: bun scripts/sidebar-machine-layout-demo-regression.ts [--geometry-only] */
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium, type Locator, type Page } from "playwright-core";
 import { chromePath } from "./chrome-path.ts";
+import { openPcMenu, pcMenuItems } from "./pc-menu.ts";
 import { prepareMachineControlsDemo } from "./sidebar-machine-controls-fixture.ts";
+import { serveDemo } from "./demo-server.ts";
 
 const app = mkdtempSync(join(tmpdir(), "herdr-sidebar-machine-layout-"));
 const evidenceDir = process.env.UI_EVIDENCE_DIR;
@@ -50,7 +47,6 @@ const scenarios: Scenario[] = [
   { name: "en-landscape-844x390-dark", language: "en", theme: "dark", density: "comfortable", viewport: { width: 844, height: 390 }, touch: true, desktopSidebar: true },
 ];
 
-// a PC's group by its name; while its name is a field, by the field
 const machineGroup = (page: Page, name: string): Locator => page.locator(".machine-group").filter({ has: page.locator(".machine-name", { hasText: name }) });
 const renamingGroup = (page: Page): Locator => page.locator(".machine-group").filter({ has: page.locator(".machine-rename-input") });
 const surface = (page: Page): Locator => page.locator(".row-menu, .row-sheet");
@@ -64,7 +60,6 @@ const getHook = (page: Page, expression: string) => page.evaluate((key) => {
   }
   return value;
 }, expression);
-// another tab's view of the fixture PC: waits until it is gone (null), or holds every given field
 const observedPc = (page: Page, observer: number, want: { name?: string; enabled?: boolean } | null) => page.waitForFunction(([index, fields]) => {
   const hooks = (window as unknown as { machineControlsFixture: { observerRoster(index: number): Array<{ id: string; name: string; enabled: boolean }> | null } }).machineControlsFixture;
   const roster = hooks.observerRoster(index as number);
@@ -80,34 +75,44 @@ async function press(locator: Locator, scenario: Scenario): Promise<void> {
   else await locator.click();
 }
 
-/** Opens the PC's Manage PC menu from its sliders button and checks the button says so. */
+const menuOpen = (group: Locator): Promise<boolean> => group.locator(".machine-header").evaluate((header) => header.classList.contains("is-menu-open"));
+
+// the PC's menu has no button: it opens on its header (a right click, or a held press under a finger), and the title,
+// which folds the PC, is where the focus goes back to
 async function openMenu(page: Page, group: Locator, scenario: Scenario): Promise<Locator> {
-  if (!scenario.touch) await group.locator(".machine-header").hover();
-  const manage = group.locator(".machine-manage");
-  // the button names the surface it opens: a sheet (a dialog) up to 640px, a popover menu above that (lib/sheets.ts)
-  assert.equal(await manage.getAttribute("aria-haspopup"), scenario.viewport.width <= 640 ? "dialog" : "menu", `${scenario.name} the manage button says what it opens`);
-  assert.equal(await manage.getAttribute("aria-expanded"), "false", `${scenario.name} the manage button is closed before the press`);
-  await press(manage, scenario);
+  const title = group.locator("button.machine-title");
+  // a press on the title folds the PC: the title claims no popup, and the button a screen reader reads says what the menu opens as
+  assert.equal(await title.getAttribute("aria-haspopup"), null, `${scenario.name} the PC's title, which folds it, claims no popup`);
+  assert.equal(await group.locator(".machine-menu-reader").getAttribute("aria-haspopup"), scenario.viewport.width <= 640 ? "dialog" : "menu", `${scenario.name} the PC's menu button for a screen reader says what its menu opens as`);
+  assert.equal(await menuOpen(group), false, `${scenario.name} the header shows no open menu before the press`);
+  const folded = await title.getAttribute("aria-expanded");
+  await openPcMenu(group.locator(".machine-header"), scenario.touch ? "hold" : "right-click");
   await surface(page).waitFor({ state: "visible" });
-  // a phone's sheet slides up from under the screen: measured once it is in place
   await surface(page).evaluate(async (menu) => { await Promise.all(menu.getAnimations({ subtree: true }).map((animation) => animation.finished)); });
-  assert.equal(await manage.getAttribute("aria-expanded"), "true", `${scenario.name} the manage button says its menu is open`);
-  return manage;
+  assert.equal(await menuOpen(group), true, `${scenario.name} the header shows its menu is open`);
+  assert.equal(await title.getAttribute("aria-expanded"), folded, `${scenario.name} opening the menu neither folds nor opens the PC`);
+  assert.equal((await pcMenuItems(surface(page)))[0], "new", `${scenario.name} the menu starts with New workspace`);
+  return title;
 }
 
-async function closeWithEscape(page: Page, manage: Locator, scenario: Scenario): Promise<void> {
+async function focusComesBack(page: Page, title: Locator, message: string): Promise<void> {
+  const handle = await title.elementHandle();
+  await page.waitForFunction((element) => document.activeElement === element, handle, { timeout: 2_000 })
+    .catch(async () => assert.fail(`${message}: the focus is on ${await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 80) ?? "nothing")}`));
+}
+
+async function closeWithEscape(page: Page, title: Locator, scenario: Scenario): Promise<void> {
   await page.keyboard.press("Escape");
   await surface(page).waitFor({ state: "detached" });
-  assert.equal(await manage.evaluate((button) => document.activeElement === button), true, `${scenario.name} Escape gives the focus back to the manage button`);
-  assert.equal(await manage.getAttribute("aria-expanded"), "false", `${scenario.name} the manage button says its menu is closed`);
+  await focusComesBack(page, title, `${scenario.name} Escape gives the focus back to the PC's title`);
+  assert.equal(await title.evaluate((button) => button.closest(".machine-header")!.classList.contains("is-menu-open")), false, `${scenario.name} the header shows its menu is closed`);
 }
 
 async function itemLabels(page: Page): Promise<string[]> {
   return (await items(page).allInnerTexts()).map((text) => text.trim());
 }
 
-/** The open menu fits the screen, says which PC it is for, and keeps every label whole; a sheet's items are touch-sized. */
-async function menuGeometry(page: Page, manage: Locator, scenario: Scenario): Promise<void> {
+async function menuGeometry(page: Page, title: Locator, scenario: Scenario): Promise<void> {
   const metrics = await page.evaluate(() => {
     const menu = document.querySelector(".row-menu, .row-sheet")!;
     const rect = (element: Element) => { const box = element.getBoundingClientRect(); return { left: box.left, right: box.right, top: box.top, bottom: box.bottom, width: box.width, height: box.height }; };
@@ -128,8 +133,10 @@ async function menuGeometry(page: Page, manage: Locator, scenario: Scenario): Pr
   assert.ok(box.left >= -1 && box.right <= viewport.width + 1 && box.top >= -1 && box.bottom <= viewport.height + 1, `${scenario.name} the menu fits the screen: ${JSON.stringify({ box, viewport })}`);
   assert.ok(viewport.scrollWidth <= viewport.width + 1, `${scenario.name} the page does not scroll sideways: ${JSON.stringify(viewport)}`);
   if (!metrics.sheet) {
-    const button = await manage.boundingBox();
-    assert.ok(button && (box.top >= button.y + button.height - 1 || box.bottom <= button.y + 1), `${scenario.name} the popover opens under or over its button: ${JSON.stringify({ box, button })}`);
+    // opened at the press on the header: it starts (or, flipped, ends) inside the header's row
+    const header = await title.evaluate((button) => { const box = button.closest(".machine-header")!.getBoundingClientRect(); return { top: box.top, bottom: box.bottom }; });
+    const within = (y: number) => y >= header.top - 1 && y <= header.bottom + 1;
+    assert.ok(within(box.top) || within(box.bottom), `${scenario.name} the popover opens at the press on its PC's header: ${JSON.stringify({ box, header })}`);
   }
   assert.ok(metrics.head.length >= 2, `${scenario.name} the menu's head names the PC and its state: ${JSON.stringify(metrics.head)}`);
   for (const line of metrics.head) {
@@ -143,13 +150,53 @@ async function menuGeometry(page: Page, manage: Locator, scenario: Scenario): Pr
   }
 }
 
+const OFF_ERROR = "ssh: connect to host a-long-fixture-hostname.tail1234.ts.net port 22: Connection refused";
+
+// a PC it keeps failing to reach: that it cannot be reached, with why, whole and beside or under Check again, which asks once
+async function offRow(page: Page, group: Locator, scenario: Scenario): Promise<void> {
+  const setRemote = (patch: Record<string, unknown>) => page.evaluate((fields) => (window as unknown as { machineControlsFixture: { setRemote(patch: unknown): void } }).machineControlsFixture.setRemote(fields), patch);
+  await setRemote({ state: "reconnecting", error: OFF_ERROR });
+  // an unreachable PC waits under the folded "1 PC off" row at the end of the list: open it first
+  const offFold = page.locator(".machine-offline-toggle");
+  await offFold.waitFor({ state: "visible" });
+  if (await offFold.getAttribute("aria-expanded") === "false") await offFold.click();
+  const row = group.locator(".machine-off");
+  await row.waitFor({ state: "visible" });
+  const button = row.locator(".machine-recheck");
+  const fit = await row.evaluate((element) => {
+    const box = (node: Element | null) => { const rect = node!.getBoundingClientRect(); return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom }; };
+    const detail = element.querySelector<HTMLElement>(".machine-state-detail")!;
+    const list = document.querySelector<HTMLElement>(".machine-list")!;
+    return { row: box(element), words: box(element.querySelector(".machine-state")), button: box(element.querySelector(".machine-recheck")), sidebar: box(document.querySelector(".sidebar")), whole: detail.clientHeight > 0 && detail.scrollHeight <= detail.clientHeight + 1 && detail.getBoundingClientRect().right <= element.getBoundingClientRect().right + 1, list: { clientWidth: list.clientWidth, scrollWidth: list.scrollWidth } };
+  });
+  const apart = fit.button.left >= fit.words.right - 1 || fit.button.top >= fit.words.bottom - 1;
+  assert.ok(apart, `${scenario.name} Check again lies beside or under the words, not over them: ${JSON.stringify(fit)}`);
+  assert.ok(fit.button.left >= fit.sidebar.left - 1 && fit.button.right <= fit.sidebar.right + 1 && fit.words.right <= fit.sidebar.right + 1, `${scenario.name} the off row fits the sidebar: ${JSON.stringify(fit)}`);
+  assert.ok(fit.list.scrollWidth <= fit.list.clientWidth + 1, `${scenario.name} the off row does not widen the PC list: ${JSON.stringify(fit)}`);
+  assert.ok(fit.whole, `${scenario.name} why the PC is off is shown whole: ${JSON.stringify(fit)}`);
+  // a 240 px sidebar has no room beside the words: Check again goes under them
+  if (scenario.desktopSidebar && (scenario.sidebarWidth ?? 240) === 240) assert.ok(fit.button.top >= fit.words.bottom - 1, `${scenario.name} Check again wraps under the words in a narrow sidebar: ${JSON.stringify(fit)}`);
+  if (scenario.screenshots && evidenceDir) await page.screenshot({ path: join(evidenceDir, `sidebar-machine-layout-${scenario.name}-off.png`) });
+  const reads = await getHook(page, "calls.sessionReads") as number;
+  await press(button, scenario);
+  await page.waitForFunction((count) => (window as unknown as { machineControlsFixture: { calls: { sessionReads: number } } }).machineControlsFixture.calls.sessionReads === count, reads + 1);
+  assert.equal(await button.getAttribute("aria-disabled"), "true", `${scenario.name} Check again is held after a press`);
+  // Playwright waits for an aria-disabled button to be enabled, which would press it after the hold: the click is sent now
+  await button.dispatchEvent("click");
+  assert.equal(await getHook(page, "calls.sessionReads"), reads + 1, `${scenario.name} a second press while held asks nothing`);
+  await button.focus();
+  await setRemote({ state: "connected", error: null });
+  await row.waitFor({ state: "detached" });
+  assert.equal(await group.locator(".machine-title").evaluate((title) => document.activeElement === title), true, `${scenario.name} the PC answering hands the focus from Check again to the PC's name`);
+  await setRemote({ state: "disconnected", error: null });
+}
+
 async function capture(page: Page, scenario: Scenario, state: "menu" | "renaming"): Promise<void> {
   if (!evidenceDir || !scenario.screenshots) return;
   await page.screenshot({ path: join(evidenceDir, `sidebar-machine-layout-${scenario.name}-${state}.png`) });
 }
 
-/** Rename… swaps the name for a field in the header: a 100-character name stays inside the sidebar, and Escape keeps the old name. */
-async function renameGeometry(page: Page, manage: Locator, scenario: Scenario): Promise<void> {
+async function renameGeometry(page: Page, title: Locator, scenario: Scenario): Promise<void> {
   const before = (await getHook(page, "calls.mutations") as unknown[]).length;
   await press(item(page, RENAME_LABEL[scenario.language]!), scenario);
   await surface(page).waitFor({ state: "detached" });
@@ -168,14 +215,12 @@ async function renameGeometry(page: Page, manage: Locator, scenario: Scenario): 
   assert.ok(fit.list.scrollWidth <= fit.list.clientWidth + 1, `${scenario.name} a 100-character name does not widen the PC list: ${JSON.stringify(fit)}`);
   assert.ok(fit.field.left >= fit.sidebar.left - 1 && fit.field.right <= fit.sidebar.right + 1, `${scenario.name} the name's field fits the sidebar: ${JSON.stringify(fit)}`);
   await capture(page, scenario, "renaming");
-  // a press in the field places the caret: the name's own fold (a press on the name) stays out of it
   await press(input, scenario);
   assert.equal(await renamingGroup(page).evaluate((group) => group.classList.contains("is-folded")), false, `${scenario.name} a press in the name's field does not fold the PC`);
   assert.equal(await input.evaluate((element) => document.activeElement === element), true, `${scenario.name} the field keeps the focus after a press in it`);
   await page.keyboard.press("Escape");
   await input.waitFor({ state: "detached" });
-  // the field keeps its own Escape: a phone's drawer stays out (lib/useSidebarLayout.ts)
-  assert.equal(await manage.evaluate((button) => document.activeElement === button), true, `${scenario.name} Escape in the field gives the focus back to the manage button`);
+  await focusComesBack(page, title, `${scenario.name} Escape in the field gives the focus back to the PC's title`);
   if (!scenario.desktopSidebar) assert.equal(await page.locator(".sidebar.is-open").isVisible(), true, `${scenario.name} Escape in the field leaves the drawer out`);
   assert.equal((await getHook(page, "calls.mutations") as unknown[]).length, before, `${scenario.name} Escape sends no rename`);
   await machineGroup(page, REMOTE_NAME).waitFor({ state: "attached" });
@@ -207,9 +252,9 @@ async function withScenario(browser: Awaited<ReturnType<typeof chromium.launch>>
     await remoteGroup.waitFor({ state: "attached" });
 
     if (geometryOnly) {
-      const manage = await openMenu(page, remoteGroup, scenario);
-      await menuGeometry(page, manage, scenario);
-      await renameGeometry(page, manage, scenario);
+      const title = await openMenu(page, remoteGroup, scenario);
+      await menuGeometry(page, title, scenario);
+      await renameGeometry(page, title, scenario);
       console.log(`PASS ${scenario.name} geometry-only baseline`);
       assert.deepEqual(errors, [], `${scenario.name} has no uncaught browser errors`);
       return;
@@ -217,38 +262,41 @@ async function withScenario(browser: Awaited<ReturnType<typeof chromium.launch>>
 
     const host = machineGroup(page, "workstation");
     await host.waitFor({ state: "attached" });
-    assert.equal(await host.locator(".machine-manage").count(), 0, `${scenario.name} local host has no Manage button`);
+    assert.deepEqual(await host.locator(".machine-header").locator(":is(button, [role='button'], [tabindex]):not(.visually-hidden)").evaluateAll((controls) => controls.map((control) => control.classList[0])), ["machine-title", "machine-new"], `${scenario.name} local host's header has no control but its title and its New workspace +`);
     assert.ok((await host.locator(".machine-kind").textContent() ?? "").trim().length > 0, `${scenario.name} local host has a localized kind label`);
+    const hostTitle = await openMenu(page, host, scenario);
+    assert.deepEqual(await pcMenuItems(surface(page)), ["new"], `${scenario.name} local host's menu holds New workspace alone`);
+    await closeWithEscape(page, hostTitle, scenario);
 
     // a PC herdr manages keeps herdr's limits: its setup, its bridge update and its place here, and the hint says where the rest is
     const managed = machineGroup(page, MANAGED_NAME);
     const managedManage = await openMenu(page, managed, scenario);
     assert.ok((await surface(page).locator(".machine-menu-note").textContent() ?? "").trim().length > 0, `${scenario.name} herdr-managed restriction is explained in the active locale`);
-    assert.equal(await items(page).count(), 3, `${scenario.name} herdr-managed PC offers setup, the bridge update and Hide: ${JSON.stringify(await itemLabels(page))}`);
+    assert.deepEqual(await pcMenuItems(surface(page)), ["new", "setup", "update", "hide"], `${scenario.name} herdr-managed PC offers New workspace, setup, the bridge update and Hide: ${JSON.stringify(await itemLabels(page))}`);
     assert.equal(await item(page, RENAME_LABEL[scenario.language]!).count(), 0, `${scenario.name} herdr-managed PC has no Rename…`);
     assert.equal(await item(page, REMOVE_LABEL[scenario.language]!).count(), 0, `${scenario.name} herdr-managed PC has no Remove PC…`);
     await closeWithEscape(page, managedManage, scenario);
 
-    const manage = await openMenu(page, remoteGroup, scenario);
+    const title = await openMenu(page, remoteGroup, scenario);
     const labels = await itemLabels(page);
-    assert.equal(labels.length, 6, `${scenario.name} an added PC offers six actions: ${JSON.stringify(labels)}`);
-    assert.equal(labels[0], RENAME_LABEL[scenario.language], `${scenario.name} Rename… comes first`);
+    assert.deepEqual(await pcMenuItems(surface(page)), ["new", "rename", "toggle", "setup", "update", "hide", "remove"], `${scenario.name} an added PC offers New workspace and six actions: ${JSON.stringify(labels)}`);
+    assert.equal(labels[1], RENAME_LABEL[scenario.language], `${scenario.name} Rename… comes first after New workspace`);
     assert.equal(labels.at(-1), REMOVE_LABEL[scenario.language], `${scenario.name} Remove PC… comes last`);
     assert.equal(await surface(page).locator(".is-danger").count(), 1, `${scenario.name} only Remove PC… is a danger item`);
     assert.equal((await surface(page).locator(".machine-menu-name").textContent())?.trim(), REMOTE_NAME, `${scenario.name} the menu's head names the PC`);
-    await menuGeometry(page, manage, scenario);
+    await menuGeometry(page, title, scenario);
     await capture(page, scenario, "menu");
-    await renameGeometry(page, manage, scenario);
-    // Remove PC…'s confirm keeps its own Escape: a phone's drawer stays out under it (lib/useSidebarLayout.ts)
+    await renameGeometry(page, title, scenario);
+    await offRow(page, remoteGroup, scenario);
     if (!scenario.desktopSidebar) {
-      const removeManage = await openMenu(page, remoteGroup, scenario);
+      const removeTitle = await openMenu(page, remoteGroup, scenario);
       await press(item(page, REMOVE_LABEL[scenario.language]!), scenario);
       const dialog = page.locator(".confirm-dialog");
       await dialog.waitFor();
       await page.keyboard.press("Escape");
       await dialog.waitFor({ state: "detached" });
       assert.equal(await page.locator(".sidebar.is-open").isVisible(), true, `${scenario.name} Escape on Remove PC's confirm leaves the drawer out`);
-      assert.equal(await removeManage.evaluate((button) => document.activeElement === button), true, `${scenario.name} Escape on Remove PC's confirm gives the focus back to the manage button`);
+      await focusComesBack(page, removeTitle, `${scenario.name} Escape on Remove PC's confirm gives the focus back to the PC's title`);
       assert.equal(await getHook(page, "calls.deleteAttempts"), 0, `${scenario.name} Escape on Remove PC's confirm sends no DELETE`);
     }
 
@@ -256,16 +304,15 @@ async function withScenario(browser: Awaited<ReturnType<typeof chromium.launch>>
       const observer = await page.evaluate(() => (window as unknown as { machineControlsFixture: { observe(): number } }).machineControlsFixture.observe());
       await observedPc(page, observer, {});
 
-      // Disconnect and Connect run at once and close the menu
       await openMenu(page, remoteGroup, scenario);
       await item(page, "Disconnect").click();
       await surface(page).waitFor({ state: "detached" });
       await observedPc(page, observer, { enabled: false });
       await openMenu(page, remoteGroup, scenario);
-      assert.deepEqual(await itemLabels(page), ["Rename…", "Connect", "Reconnect / setup", "Update bridge…", "Hide on this device", "Remove PC…"], "a disabled PC offers Connect in Disconnect's place");
+      assert.deepEqual(await itemLabels(page), ["New workspace", "Rename…", "Connect", "Reconnect / setup", "Update bridge…", "Hide on this device", "Remove PC…"], "a disabled PC offers Connect in Disconnect's place");
+      assert.equal(await item(page, "New workspace").getAttribute("aria-disabled"), "true", "a disabled PC's New workspace is off");
       assert.equal(await item(page, "Reconnect / setup").getAttribute("aria-disabled"), "true", "setup waits while the PC is disabled");
 
-      // Rename…: Enter saves, and the focus is back on the manage button
       await item(page, "Rename…").click();
       const renamed = "Renamed fixture PC";
       const input = renamingGroup(page).locator(".machine-rename-input");
@@ -274,8 +321,7 @@ async function withScenario(browser: Awaited<ReturnType<typeof chromium.launch>>
       const renamedGroup = machineGroup(page, renamed);
       await renamedGroup.waitFor();
       await observedPc(page, observer, { name: renamed });
-      assert.equal(await renamedGroup.locator(".machine-manage").evaluate((button) => document.activeElement === button), true, "Enter gives the focus back to the manage button");
-      // a click away keeps the old name
+      await focusComesBack(page, renamedGroup.locator("button.machine-title"), "Enter gives the focus back to the PC's title");
       const sent = (await getHook(page, "calls.mutations") as unknown[]).length;
       await openMenu(page, renamedGroup, scenario);
       await item(page, "Rename…").click();
@@ -288,8 +334,7 @@ async function withScenario(browser: Awaited<ReturnType<typeof chromium.launch>>
       await item(page, "Connect").click();
       await observedPc(page, observer, { enabled: true });
 
-      // Remove PC… asks in the dialog a workspace's Close asks in; Escape answers no
-      const renamedManage = await openMenu(page, renamedGroup, scenario);
+      const renamedTitle = await openMenu(page, renamedGroup, scenario);
       await item(page, "Remove PC…").click();
       const dialog = page.locator(".confirm-dialog");
       await dialog.waitFor();
@@ -298,7 +343,7 @@ async function withScenario(browser: Awaited<ReturnType<typeof chromium.launch>>
       assert.equal(await dialog.getByRole("button", { name: "Cancel", exact: true }).evaluate((button) => document.activeElement === button), true, "Cancel takes the focus, so Enter answers no");
       await page.keyboard.press("Escape");
       await dialog.waitFor({ state: "detached" });
-      assert.equal(await renamedManage.evaluate((button) => document.activeElement === button), true, "a no gives the focus back to the manage button");
+      await focusComesBack(page, renamedTitle, "a no gives the focus back to the PC's title");
       assert.equal(await getHook(page, "calls.deleteAttempts"), 0, "asking sends no DELETE");
 
       await openMenu(page, renamedGroup, scenario);
@@ -327,8 +372,6 @@ async function withScenario(browser: Awaited<ReturnType<typeof chromium.launch>>
       assert.equal(await getHook(page, "calls.deleteCount"), 1, "only the successful DELETE counts");
       await observedPc(page, observer, null);
 
-      // Hide on this device is Settings' Show in sidebar turned off: the PC leaves, and the focus goes to the list's
-      // first row rather than falling to the page (the list has no head to take it)
       await openMenu(page, managed, scenario);
       await item(page, "Hide on this device").click();
       await managed.waitFor({ state: "detached" });
@@ -351,15 +394,7 @@ let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
 try {
   if (evidenceDir) mkdirSync(evidenceDir, { recursive: true });
   await prepareMachineControlsDemo(app);
-  server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) {
-    let file: string;
-    try { file = decodeURIComponent(new URL(request.url).pathname.slice(1)); }
-    catch { return new Response("bad path", { status: 400 }); }
-    if (!file || file.endsWith("/")) file += "index.html";
-    if (file.split("/").includes("..") || file.includes("\\")) return new Response("bad path", { status: 400 });
-    const body = Bun.file(join(app, file));
-    return await body.exists() ? new Response(body) : new Response("not found", { status: 404 });
-  } });
+  server = serveDemo(app, { prefix: "/" });
   browser = await chromium.launch({ executablePath: chromePath(), headless: true, args: ["--no-sandbox"] });
   const url = `http://127.0.0.1:${server.port}/`;
   for (const scenario of geometryOnly ? [scenarios[0]!] : scenarios) await withScenario(browser, url, scenario, scenario.name === "en-desktop-240-dark");

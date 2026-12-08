@@ -4,7 +4,6 @@
  * fallback card's own question. Each is an English key of the client's dictionaries, with its
  * values in `{placeholders}`: InteractivePrompt.own_text names the key and the values, and the
  * client shows the card in the user's language. Text read off the screen is never one of them.
- * src/lib/i18n.test.ts reads this list as a label map of the composer's part.
  */
 const CARD_TEXT = [
   "Question",
@@ -21,6 +20,8 @@ const CARD_TEXT = [
   "Claude Code removed {count} invisible characters",
   "Command approval",
   "Choose an option",
+  "This request cannot be shown in full. Press F4 in the terminal to read it.",
+  "Show all choices",
   "Permission request",
   "Waiting for your answer",
   "Waiting for input",
@@ -49,6 +50,7 @@ const CARD_TEXT = [
   "{question}. {count} more models are listed in the terminal.",
   "{question}. More models are listed in the terminal.",
   "{question}. More levels are listed in the terminal.",
+  "{question}. More options are listed in the terminal.",
   "{answered}/{total} answered",
   "Comment: {comment}",
   "{notice}\nComment: {comment}",
@@ -72,6 +74,28 @@ const CARD_TEXT = [
   "Question {n}",
   "Approve",
   "Deny",
+  "Allow once",
+  "Answer in terminal",
+  "Always allow",
+  "Run a shell command",
+  "Edit {file}",
+  "Fetch {url}",
+  "Access a folder outside the project",
+  "Folder access",
+  "Trust this folder?",
+  "Trust this folder",
+  "Cancel (exit)",
+  "Use the tool {tool}",
+  "Allows every {action} request in this project from now on",
+  "Allows these in this project from now on: {patterns}",
+  "Start an agent on another PC",
+  "Start {harness} on {pc}?",
+  "Always allow this agent on {pc}",
+  "Asked by: {caller}\nPC: {pc} ({reach})\nAgent: {harness}\nFolder: {folder}\nTask: {task}\n\nAllowing opens one session there; what the agent sends it later needs no card.",
+  "its own Ovis runs it",
+  "no Ovis there: the terminal only",
+  "the PC's home folder",
+  "(none)",
 ] as const;
 
 export type CardTextKey = (typeof CARD_TEXT)[number];

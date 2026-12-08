@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it } from "bun:test";
 import { act, createElement, Profiler, type ReactNode } from "react";
-import { create, type ReactTestRenderer } from "react-test-renderer";
+import { openPage, type Page } from "../lib/page.fixture.ts";
 
 import { OpenFileContext } from "../lib/filePaths.ts";
 import { FileNameLookupContext, useFileNameLookup } from "../lib/fileNameLookup.ts";
@@ -10,13 +10,12 @@ import { nativeTransport, setTransport } from "../lib/transport.ts";
 import { FileChipRootContext } from "./FilePathLink.tsx";
 import { Markdown } from "./Markdown.tsx";
 
-let renderer: ReactTestRenderer | undefined;
+let page: Page;
 let requests: Array<{ url: URL; finish: (body: unknown, status?: number) => void }>;
 let opened: string[];
-const descriptors = new Map<string, PropertyDescriptor | undefined>();
+const fetchDescriptor = Object.getOwnPropertyDescriptor(globalThis, "fetch");
 let panes = 0;
 
-/** the lookup the chat provides (ChatView), on the pane's PC */
 function ChatNames({ paneId, children }: { paneId: string; children: ReactNode }) {
   return createElement(FileNameLookupContext.Provider, { value: useFileNameLookup(paneId, "/project", 1), children });
 }
@@ -27,23 +26,16 @@ async function draw(text: string, { lookup = true, pane = `w1:p${++panes}`, chip
     createElement(OpenFileContext.Provider, { value: (path: string) => { opened.push(path); }, children:
       lookup ? createElement(ChatNames, { paneId: pane, children: markdown }) : markdown }),
   }) });
-  await act(async () => { if (renderer) renderer.update(tree); else renderer = create(tree); });
+  await page.render(tree);
 }
-const links = () => renderer!.root.findAll((node) => node.type === "button" && String(node.props.className).startsWith("markdown-file")).map((node) => node.props.title as string);
-const plainCode = () => renderer!.root.findAllByType("code").filter((node) => node.parent?.type !== "button").map((node) => node.children.join(""));
+const links = () => [...page.container.querySelectorAll<HTMLButtonElement>('button[class^="markdown-file"]')].map((node) => node.title);
+const plainCode = () => [...page.container.querySelectorAll("code")].filter((node) => node.parentElement?.tagName !== "BUTTON").map((node) => node.textContent);
 async function answer(index: number, body: unknown, status = 200) {
   await act(async () => { requests[index]!.finish(body, status); });
 }
 
 beforeEach(() => {
-  for (const key of ["window", "document", "getComputedStyle", "fetch", "IS_REACT_ACT_ENVIRONMENT"]) descriptors.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
-  descriptors.set("languages", Object.getOwnPropertyDescriptor(navigator, "languages"));
-  const listeners = { addEventListener() {}, removeEventListener() {} };
-  Object.defineProperty(globalThis, "window", { configurable: true, value: { ...listeners, matchMedia: () => ({ matches: false, ...listeners }) } });
-  Object.defineProperty(globalThis, "document", { configurable: true, value: { ...listeners, querySelector: () => null, documentElement: { dataset: {}, style: { setProperty() {}, removeProperty() {} } } } });
-  Object.defineProperty(globalThis, "getComputedStyle", { configurable: true, value: () => ({ getPropertyValue: () => "" }) });
-  Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { configurable: true, value: true });
-  Object.defineProperty(navigator, "languages", { configurable: true, value: ["en"] });
+  page = openPage();
   requests = [];
   opened = [];
   Object.defineProperty(globalThis, "fetch", { configurable: true, value: (target: string) => new Promise<Response>((resolve) => {
@@ -51,40 +43,31 @@ beforeEach(() => {
   }) });
 });
 afterEach(async () => {
-  if (renderer) await act(async () => { renderer!.unmount(); });
+  await page.close();
   setTransport(nativeTransport);
-  renderer = undefined;
-  for (const [key, descriptor] of descriptors) {
-    const target = key === "languages" ? navigator : globalThis;
-    if (descriptor) Object.defineProperty(target, key, descriptor);
-    else Reflect.deleteProperty(target, key);
-  }
-  descriptors.clear();
+  if (fetchDescriptor) Object.defineProperty(globalThis, "fetch", fetchDescriptor);
+  else Reflect.deleteProperty(globalThis, "fetch");
 });
 
 it("draws a bare name the pane's PC has nothing of as code, and keeps the link for one it has (#2748)", async () => {
   await draw("The unit is `user-1000.slice`, see `README.md` and `src/app.ts`.", { pane: "w1:p1" });
-  // a path with a folder is not asked; the bare names are, from the pane's folder
   expect(requests.map(({ url }) => [url.pathname, url.searchParams.get("path"), url.searchParams.get("pane_id")])).toEqual([
     ["/api/fs/stat", "user-1000.slice", "w1:p1"],
     ["/api/fs/stat", "README.md", "w1:p1"],
   ]);
-  // until the PC answers, every name is the link it was
   expect(links()).toEqual(["Open user-1000.slice", "Open README.md", "Open src/app.ts"]);
 
-  // no file: the viewer would list a folder of that name next, so that is asked too
   await answer(0, { error: { code: "not_found", message: "no readable file at that path" } }, 404);
   expect(requests[2]!.url.pathname).toBe("/api/workspace/directories");
   expect(requests[2]!.url.searchParams.get("path")).toBe("user-1000.slice");
   expect(links()).toContain("Open user-1000.slice");
   await answer(2, { error: { code: "not_a_directory", message: "not a folder" } }, 400);
-  // several files of that name: the viewer lists them, so it stays a link
   await answer(1, { error: { code: "ambiguous_path", message: "several files have that name", candidates: ["/project/a/README.md", "/project/b/README.md"] } }, 409);
 
   expect(links()).toEqual(["Open README.md", "Open src/app.ts"]);
   expect(plainCode()).toEqual(["user-1000.slice"]);
-  const readme = renderer!.root.find((node) => node.type === "button" && node.props.title === "Open README.md");
-  await act(async () => { readme.props.onClick(); });
+  const readme = page.one('button[title="Open README.md"]');
+  await act(async () => { readme.click(); });
   expect(opened).toEqual(["README.md"]);
 });
 
@@ -104,29 +87,29 @@ it("shows the same file chip in prose, inline code, lists, and tables while leav
 
 [Web docs](https://example.test/src/auth.ts:42)`, { lookup: false, chipRoot: checkout });
 
-  const chips = renderer!.root.findAllByProps({ className: "next-chat-file-chip" });
-  const chipText = (className: string) => chips.map((chip) => chip.findAllByProps({ className }).map((part) => part.children.join("")));
+  const chips = [...page.container.querySelectorAll(".next-chat-file-chip")];
+  const chipText = (className: string) => chips.map((chip) => [...chip.getElementsByClassName(className)].map((part) => part.textContent));
   expect(chipText("next-chat-file-name")).toEqual([["auth.ts"], ["notes.md"], ["ReconnectNotice.tsx"], ["retry.ts"], ["release notes.md"]]);
   expect(chipText("next-chat-file-folder")).toEqual([["src"], ["docs"], ["apps/…/components"], ["src"], ["docs"]]);
   expect(chipText("next-chat-file-line")).toEqual([["42"], ["9"], ["118"], ["12"], ["5"]]);
   const targets = ["src/auth.ts:42", `${checkout}/docs/notes.md:9`, component, "src/retry.ts:12:2", report];
-  const buttons = chips.map((chip) => chip.findByProps({ className: "next-chat-file-open" }));
-  expect(buttons.map((button) => button.props.title)).toEqual(targets);
-  await act(async () => { for (const button of buttons) button.props.onClick(); });
+  const buttons = chips.map((chip) => chip.querySelector<HTMLButtonElement>(".next-chat-file-open")!);
+  expect(buttons.map((button) => button.title)).toEqual(targets);
+  await act(async () => { for (const button of buttons) button.click(); });
   expect(opened).toEqual(targets);
   expect(requests).toEqual([]);
-  expect(chips[0]!.findAllByProps({ "data-kind": "code" }).length).toBeGreaterThan(0);
-  expect(renderer!.root.findByType("table").findAllByProps({ className: "next-chat-file-chip" })).toHaveLength(1);
-  expect(renderer!.root.findAllByType("a").map((anchor) => anchor.props.href)).toEqual(["https://example.test/src/auth.ts:42"]);
+  expect(chips[0]!.querySelectorAll('[data-kind="code"]').length).toBeGreaterThan(0);
+  expect(page.container.querySelectorAll("table .next-chat-file-chip")).toHaveLength(1);
+  expect([...page.container.querySelectorAll("a")].map((anchor) => anchor.getAttribute("href"))).toEqual(["https://example.test/src/auth.ts:42"]);
 });
 
 it("keeps a directory link's label and target in a reply with file chips enabled", async () => {
   await draw("Open [dir](src/lib/).", { lookup: false, chipRoot: "/project" });
 
-  expect(renderer!.root.findAllByProps({ className: "next-chat-file-chip" })).toHaveLength(0);
-  const button = renderer!.root.findByProps({ className: "markdown-file" });
-  expect(button.findByType("span").children).toEqual(["dir"]);
-  await act(async () => { button.props.onClick(); });
+  expect(page.container.querySelectorAll(".next-chat-file-chip")).toHaveLength(0);
+  const button = page.one("button.markdown-file");
+  expect(button.querySelector("span")?.textContent).toBe("dir");
+  await act(async () => { button.click(); });
   expect(opened).toEqual(["src/lib/"]);
 });
 
@@ -135,14 +118,13 @@ it("draws a name known to be nothing as code at once, without asking again", asy
   await answer(0, { error: { code: "not_found", message: "no" } }, 404);
   await answer(1, { error: { code: "not_a_directory", message: "no" } }, 400);
   expect(plainCode()).toEqual(["foo.service"]);
-  await act(async () => { renderer!.update(createElement("div")); });
-  // a row scrolled back into view: drawn as code from its first frame
+  await page.render(createElement("div"));
   const frames: string[][] = [];
   const row = createElement(Profiler, { id: "row", onRender: () => { frames.push(plainCode()); }, children: createElement(Markdown, { children: "`foo.service`" }) });
   const tree = createElement(SettingsProvider, { children: createElement(MachineContext.Provider, { value: "local", children:
     createElement(OpenFileContext.Provider, { value: () => {}, children: createElement(ChatNames, { paneId: "w1:p2", children: row }) }),
   }) });
-  await act(async () => { renderer!.update(tree); });
+  await page.render(tree);
   expect(frames.length).toBeGreaterThan(0);
   expect(frames.every((frame) => frame.length === 1 && frame[0] === "foo.service")).toBe(true);
   expect(requests).toHaveLength(2);

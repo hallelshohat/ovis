@@ -1,10 +1,41 @@
 import { describe, expect, it } from "bun:test";
-import { codexSteeringPending } from "./codex-steering.ts";
+import { readFileSync } from "node:fs";
+import { agySteeringPending, codexComposer, codexSteeringPending, sendAgyQueuedNow } from "./codex-steering.ts";
 
 const hint = "Messages to be submitted after next tool call (press esc to interrupt and send immediately)";
 const frame = (header = hint, composer = "› Ask Codex to do anything") => `› earlier input\n• Working (2s • esc to interrupt)\n• ${header}\n  ↳ send this now\n${composer}\n  gpt-6.1 default · /workspace\n`;
+const recorded169 = readFileSync(new URL("./fixtures/codex-chat-parity/0.169.0-steering-wrapped-footer.txt", import.meta.url), "utf8");
+const recordedMessage = "CONFIRM_BACKGROUND: acknowledge this marker and keep waiting.";
 
 describe("Codex's live steering buffer", () => {
+  it("recognizes the recorded empty composer when the model footer wraps its thread title", () => {
+    expect(codexComposer(recorded169)?.empty).toBe(true);
+    expect(codexSteeringPending(recorded169, recordedMessage)).toBe(true);
+  });
+
+  it("ignores background command and tip rows before the native steering header", () => {
+    const screen = frame().replace(`• ${hint}`, `  └ sleep 180\n  └ Tip: Use /rename to rename your threads.\n\n• ${hint}`);
+    expect(codexSteeringPending(screen, "send this now")).toBe(true);
+    expect(codexSteeringPending(screen.replace(`\n• ${hint}`, `\n    • ${hint}`), "send this now")).toBe(false);
+  });
+
+  it("recognizes a recorded narrow pane's wrapped hint, truncated multiline input and four-row footer", () => {
+    const screen = readFileSync(new URL("./fixtures/codex-chat-parity/0.169.0-steering-narrow.txt", import.meta.url), "utf8");
+    const text = "CONFIRM_NARROW: acknowledge both lines and continue waiting for the original command.\nThis second line includes enough words to wrap across a narrow terminal, with exact punctuation: [a] (b) and c.";
+    expect(codexComposer(screen)?.empty).toBe(true);
+    expect(codexSteeringPending(screen, text)).toBe(true);
+    expect(codexSteeringPending(screen, "a different message")).toBe(false);
+  });
+
+  it("never treats a draft or a new screen as a wrapped footer", () => {
+    for (const draft of ["› unsent draft", "›\n  unsent second line", "›\n  gpt-6.1 high · a draft\n  still a draft"]) {
+      expect(codexSteeringPending(recorded169.replace("› Ask Codex to do anything", draft), recordedMessage)).toBe(false);
+    }
+    expect(codexSteeringPending(`${recorded169}\n  Select Model and Effort\n  enter select · esc back\n`, recordedMessage)).toBe(false);
+    expect(codexSteeringPending(recorded169.replace("\n  input test", "\n\n  Select Model and Effort"), recordedMessage)).toBe(false);
+    expect(codexSteeringPending(recorded169.replace("› Ask Codex to do anything\n\n", "›\n  an unsent draft\n\n"), recordedMessage)).toBe(false);
+    expect(codexSteeringPending(recorded169.replace("  input test", "  too many\n  footer\n  continuation\n  rows"), recordedMessage)).toBe(false);
+  });
   it("recognizes the native pending-steering panel beside an empty composer", () => {
     expect(codexSteeringPending(frame(), "send this now")).toBe(true);
     expect(codexSteeringPending(frame(hint, "›"), "send this now")).toBe(true);
@@ -77,5 +108,44 @@ describe("Codex's live steering buffer", () => {
     expect(codexSteeringPending(live(entries!), text!)).toBe(false);
     // and without the shortcuts hint, as Codex 0.161 drew it
     expect(codexSteeringPending(live(entries!).replace(/\n.*for shortcuts.*\n$/, "\n"), text!)).toBe(false);
+  });
+});
+
+// agy 1.x as drawn on a 52-column pane: a queued message is cut to one row, the hint on the last one only
+const BAR = "─".repeat(52);
+const agy = (queued: string[]) => `● Running (sleep 15; echo two) (ctrl+o to expand)\n⣷  Running command...\n${queued.join("\n")}\n${BAR}\n>\n${BAR}\n  Press up to edit queued messages\n`;
+const agyWorking = { agent: "agy", working: true, screen: agy(["▸ send this now (alt+m to send immediately)"]) };
+
+describe("agy's queued messages", () => {
+  it("recognizes the message just queued, whole or cut, as the last row above the input box", () => {
+    expect(agySteeringPending(agyWorking.screen, "send this now")).toBe(true);
+    expect(agySteeringPending(agy(["▸ Now run `sleep 40; echo five` as one tool call,...", "▸ LONGSTEER this is a... (alt+m to send immediately)"]),
+      "LONGSTEER this is a deliberately long queued message")).toBe(true);
+    // a message that is an ellipsis itself, shown whole
+    expect(agySteeringPending(agy(["▸ ... (alt+m to send immediately)"]), "...")).toBe(true);
+  });
+
+  for (const [name, screen] of [
+    ["another message", agy(["▸ something else (alt+m to send immediately)"])],
+    ["an earlier message under this one", agy(["▸ send this now", "▸ something else (alt+m to send immediately)"])],
+    ["a hint quoted in the transcript", `▸ send this now (alt+m to send immediately)\nmore output\n${BAR}\n>\n${BAR}\n`],
+    ["no queue", agy(["▸ Thought for 8s, 146 tokens"])],
+    // cut to nothing on a narrow pane: it could be any message, an earlier one too
+    ["a row cut to its dots alone", agy(["▸ ... (alt+m to send immediately)"])],
+    ["a row cut to its ellipsis alone", agy(["▸ … (alt+m to send immediately)"])],
+    // alt+m is agy's "send with the opposite Queued Messages setting": it would send a draft in the box at once too
+    ["a draft in the input box", agy(["▸ send this now (alt+m to send immediately)"]).replace("\n>\n", "\n> half a thought\n")],
+    ["a draft over two rows", agy(["▸ send this now (alt+m to send immediately)"]).replace("\n>\n", "\n> half\n  a thought\n")],
+    ["a picker's row in place of the input box", agy(["▸ send this now (alt+m to send immediately)"]).replace("\n>\n", "\n> Yes, I trust this folder\n")],
+  ] as const) it(`ignores ${name}`, () => expect(agySteeringPending(screen, "send this now")).toBe(false));
+
+  it("sends a matching queued message once while agy is working", async () => {
+    const writes: boolean[] = [];
+    await sendAgyQueuedNow({
+      text: "send this now",
+      read: async () => agyWorking,
+      press: async (fresh) => { writes.push(fresh()); },
+    });
+    expect(writes).toEqual([true]);
   });
 });

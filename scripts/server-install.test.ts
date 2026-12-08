@@ -1,14 +1,14 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { createHash, createPrivateKey, sign } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DIST_ARCHIVE, generateKeyPair, MANIFEST, releaseFile, PTY_ASSETS, ptyFile, SERVER_PLATFORMS, signManifest, writeManifest } from "./server-manifest.ts";
 import { download, installServer, NoBinaryRelease, releasesBase, verifiedInstall } from "./server-install.ts";
+import { release, SOURCES as sources } from "./server-release.test-helpers.ts";
 
 /**
- * scripts/server-install.ts, which scripts/plugin-launch.ts runs: a release folder signed with a key made for the test,
- * reached as a file:// address, installed into a folder of the test's own. The key reaches the installer only as the
+ * The key reaches the installer only as the
  * option a test passes; the launcher passes none, so it checks the committed key.
  */
 const dirs: string[] = [];
@@ -21,28 +21,8 @@ const scratch = (): string => {
   return dir;
 };
 const sha256 = (path: string) => createHash("sha256").update(readFileSync(path)).digest("hex");
-const sources = { server: "a".repeat(40), shared: "b".repeat(40) };
 const PLATFORM = "linux-x64";
 
-/** `<base>/v<version>/`: five stand-in binaries, the client archive, the manifest and its signature */
-function release(base: string, version: string, privateKeyPem: string, client: Record<string, string> = { "index.html": "<!doctype html>" }, host?: string): string {
-  const dir = join(base, `v${version}`);
-  mkdirSync(dir, { recursive: true });
-  for (const platform of SERVER_PLATFORMS) writeFileSync(join(dir, releaseFile(platform)), `#!/bin/sh\necho ovis-server ${version} ${platform}\n`);
-  for (const build of PTY_ASSETS) writeFileSync(join(dir, ptyFile(build)), host ?? `pty host ${build}\n`);
-  const tree = join(base, `client-${version}`);
-  mkdirSync(tree, { recursive: true });
-  for (const [name, text] of Object.entries(client)) writeFileSync(join(tree, name), text);
-  const tar = Bun.spawnSync(["tar", "-czf", join(dir, DIST_ARCHIVE), "-C", tree, "."]);
-  expect(tar.exitCode).toBe(0);
-  rmSync(tree, { recursive: true });
-  writeManifest(dir, { version, sources });
-  signManifest(dir, privateKeyPem);
-  return dir;
-}
-
-/** `<base>/v<version>/` as main's release step (todo 5) writes it: ovis-server.json holds only version, sources and
- * assets, signed by `privateKeyPem`; `edit` changes the manifest before it is signed */
 function oldShape(base: string, version: string, privateKeyPem: string, edit: (manifest: Record<string, unknown>) => void = () => {}): string {
   const dir = join(base, `v${version}`);
   mkdirSync(dir, { recursive: true });
@@ -70,7 +50,6 @@ function fixture(version = "1.2.3") {
   return { root, releases, home, key, dir, install, binary: join(home, "bin", "ovis-server") };
 }
 
-/** every file under the install, with its SHA-256: what must not change when an install is refused */
 function snapshot(home: string): Record<string, string> {
   if (!existsSync(home)) return {};
   const files: Record<string, string> = {};
@@ -111,11 +90,33 @@ describe.skipIf(process.platform === "win32")("installing the server from a rele
     const newer = release(releases, "1.2.4", key.privateKeyPem);
     expect((await install({ version: "1.2.4" })).installed).toBe(true);
     expect(sha256(binary)).toBe(sha256(join(newer, releaseFile(PLATFORM))));
-    // the release bin named before stays, for a server still running from it, until the next install
     expect(readdirSync(join(home, "releases")).filter((name) => !name.startsWith(".")).sort().map((name) => name.split("-")[0])).toEqual(["1.2.3", "1.2.4"]);
     release(releases, "1.2.5", key.privateKeyPem);
     expect((await install({ version: "1.2.5" })).installed).toBe(true);
     expect(readdirSync(join(home, "releases")).filter((name) => !name.startsWith(".")).sort().map((name) => name.split("-")[0])).toEqual(["1.2.4", "1.2.5"]);
+  });
+
+  it("stages an in-app update beside bin without swapping it, keeping the release that runs and bin's", async () => {
+    const { install, releases, key, home, binary } = fixture();
+    await install();
+    const before = readlinkSync(join(home, "bin"));
+    const stage = (version: string, keep: string[]) =>
+      installServer({ home, version, platform: PLATFORM, releases: `file://${releases}`, publicKey: key.publicKey, repairKeeper: false, stage: { keep } });
+    release(releases, "1.2.4", key.privateKeyPem);
+    const staged = await stage("1.2.4", []);
+    expect(staged.installed).toBe(true);
+    expect(readlinkSync(join(home, "bin"))).toBe(before);
+    expect(sha256(join(staged.release, "ovis-server"))).toBe(sha256(join(releases, "v1.2.4", releaseFile(PLATFORM))));
+    expect(readFileSync(join(binary, "..", "ovis-server.json"), "utf8")).toContain('"version": "1.2.3"');
+    // the launcher pointed bin at 1.2.4 (it runs), and the next update keeps both it and 1.2.3, bin's after a rollback
+    const running = staged.release.split("/").at(-1)!;
+    release(releases, "1.2.5", key.privateKeyPem);
+    const next = await stage("1.2.5", [running]);
+    expect(readdirSync(join(home, "releases")).filter((name) => !name.startsWith(".")).sort().map((name) => name.split("-")[0])).toEqual(["1.2.3", "1.2.4", "1.2.5"]);
+    // bin naming that version already (an installer run since): nothing is downloaded, and bin's release is named
+    rmSync(join(releases, "v1.2.3"), { recursive: true });
+    expect(await stage("1.2.3", [])).toMatchObject({ installed: false, release: realpathSync(join(home, "bin")) });
+    expect(next.release).not.toBe(staged.release);
   });
 
   const binaryOf = (dir: string) => join(dir, releaseFile(PLATFORM));
@@ -147,7 +148,6 @@ describe.skipIf(process.platform === "win32")("installing the server from a rele
     const outside = join(root, "evil");
     mkdirSync(join(outside, "inner"), { recursive: true });
     writeFileSync(join(outside, "escaped"), "x");
-    // a member named ../escaped, as an archive crafted to write outside the folder holds it
     expect(Bun.spawnSync(["tar", "-czPf", join(dir, DIST_ARCHIVE), "-C", join(outside, "inner"), "../escaped"]).exitCode).toBe(0);
     writeManifest(dir, { version: "1.2.3", sources });
     signManifest(dir, key.privateKeyPem);
@@ -170,7 +170,6 @@ describe.skipIf(process.platform === "win32")("installing the server from a rele
     mkdirSync(join(home, "releases", ".stage-interrupted"));
     writeFileSync(join(home, "releases", ".stage-interrupted", "ovis-server"), "half");
     expect(sha256(binary)).toBe(before);
-    // nothing to do takes no lock, so it removes nothing; the next install, holding the lock, does
     expect((await install()).installed).toBe(false);
     release(releases, "1.2.4", key.privateKeyPem);
     expect((await install({ version: "1.2.4" })).installed).toBe(true);
@@ -224,12 +223,20 @@ describe.skipIf(process.platform === "win32")("installing the server from a rele
 
   it("takes the binary only for the sources it was built from: another checkout's trees, or uncommitted changes, are no binary release", async () => {
     const { releases, home, key } = fixture();
-    const install = (sources: { server: string; shared: string } | { error: string }) =>
-      installServer({ home, version: "1.2.3", platform: PLATFORM, releases: `file://${releases}`, publicKey: key.publicKey, sources });
+    const install = (sources: { server: string; shared: string } | { error: string }, at = `file://${releases}`, fetchFile?: typeof fetch) =>
+      installServer({ home, version: "1.2.3", platform: PLATFORM, releases: at, publicKey: key.publicKey, sources, fetchFile });
     await expect(install({ server: "c".repeat(40), shared: "b".repeat(40) })).rejects.toBeInstanceOf(NoBinaryRelease);
-    await expect(install({ error: "server/ or shared/ has changes that are not committed" })).rejects.toThrow("not the ones v1.2.3 was built from");
+    const asked: string[] = [];
+    const offline = (async (url: string | URL | Request) => { asked.push(String(url)); throw new TypeError("fetch failed"); }) as typeof fetch;
+    const untied = await install({ error: "git is not on PATH, so the binaries cannot be tied to their sources" }, "https://releases.invalid", offline).catch((error: unknown) => error);
+    expect(untied).toBeInstanceOf(NoBinaryRelease);
+    expect(String(untied)).toContain("git is not on PATH");
+    await expect(install({ error: "server/ or shared/ has changes that are not committed" })).rejects.toBeInstanceOf(NoBinaryRelease);
+    expect(asked).toEqual([]);
     expect(existsSync(join(home, "bin"))).toBe(false);
     expect((await install({ server: "a".repeat(40), shared: "b".repeat(40) })).installed).toBe(true);
+    expect(await install({ error: "git is not on PATH, so the binaries cannot be tied to their sources" }, "https://releases.invalid", offline)).toMatchObject({ installed: false });
+    expect(asked).toEqual([]);
   });
 
   it("takes only the PTY host the signed manifest names: a tampered ovis-pty-sidecar.json is not read, a replaced host never runs", async () => {
@@ -259,7 +266,6 @@ describe.skipIf(process.platform === "win32")("installing the server from a rele
     await install();
     expect(verifiedInstall(home, "1.2.3", PLATFORM, key.publicKey)).toBe(binary);
     expect(existsSync(join(home, ".verified.json"))).toBe(true);
-    // the same length, other bytes, and a newer mtime: the remembered match no longer holds
     const bytes = readFileSync(binary);
     bytes[bytes.length - 2] ^= 1;
     writeFileSync(binary, bytes);
@@ -270,7 +276,6 @@ describe.skipIf(process.platform === "win32")("installing the server from a rele
   it("hashes the binary again after a rename puts other bytes of the same size and mtime in its place", async () => {
     const { install, home, key, binary } = fixture();
     await install();
-    // a whole-millisecond mtime the replacement can carry exactly, found whole and remembered with it
     const mtime = new Date(1_700_000_000_000), atime = mtime;
     utimesSync(binary, atime, mtime);
     expect(verifiedInstall(home, "1.2.3", PLATFORM, key.publicKey)).toBe(binary);
@@ -318,11 +323,9 @@ describe.skipIf(process.platform === "win32")("installing the server from a rele
     const secondWaits = new Promise<void>((resolve) => { waited = resolve; });
     const install = (version: string, hold: boolean) => installServer({
       home, version, platform: PLATFORM, releases: `file://${releases}`, publicKey: key.publicKey, onLockWait: hold ? undefined : waited,
-      // in the window (both files checked, nothing moved yet); the first waits, at most 2 s, for the second to arrive
       inWindow: async () => {
         events.push(`${version} in`);
         if (!hold) secondIn = true;
-        // the first goes on once the second waits for the lock, or (only without a lock) reaches this window itself
         if (hold) await Promise.race([secondWaits, new Promise<void>((resolve) => { const check = setInterval(() => { if (secondIn) { clearInterval(check); resolve(); } }, 10); })]);
         events.push(`${version} out`);
       },
@@ -370,4 +373,17 @@ describe("downloading a release file", () => {
       plain.stop(true);
     }
   });
+});
+
+it("keeps the caller's deadline through a redirect", async () => {
+  const controller = new AbortController();
+  const fetchFile = (async (url: string | URL | Request, init?: RequestInit) => {
+    if (String(url).endsWith("/one")) {
+      controller.abort(new Error("keeper deadline"));
+      return new Response(null, { status: 302, headers: { location: "/two" } });
+    }
+    init?.signal?.throwIfAborted();
+    return new Response("too late");
+  }) as typeof fetch;
+  await expect(download("https://example.invalid/one", 32, "keeper", fetchFile, controller.signal)).rejects.toThrow("keeper deadline");
 });

@@ -11,7 +11,6 @@ const SCOPE = `${ORIGIN}/s/${SERVER_ID}/`;
 
 type Store = Map<string, Response>;
 
-/** sw.js run against in-memory caches and a network that answers `pages` and `files`. */
 function worker(options: { shell: boolean; build: string; caches?: Record<string, Record<string, string>>; network: Record<string, string>; keptAt?: Date; offline?: boolean; brokenCaches?: boolean }) {
   const stores = new Map<string, Store>();
   const key = (request: Request | string) => new URL(typeof request === "string" ? request : request.url, ORIGIN).href;
@@ -63,16 +62,16 @@ function worker(options: { shell: boolean; build: string; caches?: Record<string
   const code = stampServiceWorker(source, options.build, undefined, options.shell);
   new Function("self", "caches", "fetch", code)(self, cacheStorage, fetch);
 
-  /** Navigates to the PC's scope: what the page got, once the worker finished what it keeps. */
-  async function navigate(): Promise<string> {
+  async function navigate(at = SCOPE): Promise<string> {
     let responded: Promise<Response> | undefined;
     const pending: Promise<unknown>[] = [];
     listeners.get("fetch")!({
-      request: new Request(SCOPE, { mode: "navigate" as RequestMode }),
+      request: new Request(at, { mode: "navigate" as RequestMode }),
       respondWith: (promise: Promise<Response>) => { responded = promise; },
       waitUntil: (promise: Promise<unknown>) => { pending.push(promise); },
     });
-    const body = await (await responded!).text();
+    if (responded === undefined) return "(left to the network)";
+    const body = await (await responded).text();
     while (pending.length) await pending.shift();
     return body;
   }
@@ -81,14 +80,21 @@ function worker(options: { shell: boolean; build: string; caches?: Record<string
 
 const OLD_SHELL = '<script type="module" src="/assets/index-old.js"></script>';
 const NEW_SHELL = '<script type="module" src="/assets/index-new.js"></script>';
-const KEPT = { "ovis-v4-sheep-0000000000aa": { "/": OLD_SHELL, "/assets/index-old.js": "old" } };
+const KEPT = { "ovis-v5-mono-0000000000aa": { "/": OLD_SHELL, "/assets/index-old.js": "old" } };
 const NETWORK = { [new URL(SCOPE).pathname]: NEW_SHELL, "/assets/index-new.js": "new" };
 
 describe("service worker navigations", () => {
+  it("leaves a sign-in's return to the network and keeps nothing of it", async () => {
+    const sw = worker({ shell: false, build: "0000000000aa", network: { "/callback": NEW_SHELL, "/assets/index-new.js": "new" } });
+    expect(await sw.navigate(`${ORIGIN}/callback?code=secret-code&state=s`)).toBe("(left to the network)");
+    for (const store of sw.stores.values()) expect([...store.keys()].join(" ")).not.toContain("callback");
+    expect(sw.stores.size === 0 || [...sw.stores.values()].every((store) => !store.has(`${ORIGIN}/`))).toBe(true);
+  });
+
   it("opens the hosted shell from the shell it kept, and keeps the network's for the next open", async () => {
     const sw = worker({
       shell: true, build: "0000000000aa",
-      caches: { "ovis-v4-sheep-0000000000aa": { "/": OLD_SHELL, "/assets/index-old.js": "old" } },
+      caches: { "ovis-v5-mono-0000000000aa": { "/": OLD_SHELL, "/assets/index-old.js": "old" } },
       network: { [new URL(SCOPE).pathname]: NEW_SHELL, "/assets/index-new.js": "new" },
     });
     expect(await sw.navigate()).toBe(OLD_SHELL);
@@ -128,7 +134,7 @@ describe("service worker navigations", () => {
   it("still asks the network first on a PC's own server", async () => {
     const sw = worker({
       shell: false, build: "0000000000aa",
-      caches: { "ovis-v4-sheep-0000000000aa": { "/": OLD_SHELL, "/assets/index-old.js": "old" } },
+      caches: { "ovis-v5-mono-0000000000aa": { "/": OLD_SHELL, "/assets/index-old.js": "old" } },
       network: { [new URL(SCOPE).pathname]: NEW_SHELL, "/assets/index-new.js": "new" },
     });
     expect(await sw.navigate()).toBe(NEW_SHELL);
@@ -137,19 +143,19 @@ describe("service worker navigations", () => {
   it("asks the network when the hosted shell kept no shell yet", async () => {
     const sw = worker({ shell: true, build: "0000000000aa", network: { [new URL(SCOPE).pathname]: NEW_SHELL, "/assets/index-new.js": "new" } });
     expect(await sw.navigate()).toBe(NEW_SHELL);
-    expect(sw.stores.get("ovis-v4-sheep-0000000000aa")?.has(`${ORIGIN}/`)).toBe(true);
+    expect(sw.stores.get("ovis-v5-mono-0000000000aa")?.has(`${ORIGIN}/`)).toBe(true);
   });
 
   it("keeps the older build's cache while a page runs the shell it holds, and retires it on the next open", async () => {
     const sw = worker({
       shell: true, build: "0000000000bb",
-      caches: { "ovis-v4-sheep-0000000000aa": { "/": OLD_SHELL, "/assets/index-old.js": "old", "/assets/katex-old.js": "lazy" } },
+      caches: { "ovis-v5-mono-0000000000aa": { "/": OLD_SHELL, "/assets/index-old.js": "old", "/assets/katex-old.js": "lazy" } },
       network: { [new URL(SCOPE).pathname]: NEW_SHELL, "/assets/index-new.js": "new" },
     });
     expect(await sw.navigate()).toBe(OLD_SHELL);
     // the page still runs the old shell, and may ask for a chunk of its build later
-    expect(sw.stores.get("ovis-v4-sheep-0000000000aa")?.has(`${ORIGIN}/assets/katex-old.js`)).toBe(true);
+    expect(sw.stores.get("ovis-v5-mono-0000000000aa")?.has(`${ORIGIN}/assets/katex-old.js`)).toBe(true);
     expect(await sw.navigate()).toBe(NEW_SHELL);
-    expect(sw.stores.has("ovis-v4-sheep-0000000000aa")).toBe(false);
+    expect(sw.stores.has("ovis-v5-mono-0000000000aa")).toBe(false);
   });
 });

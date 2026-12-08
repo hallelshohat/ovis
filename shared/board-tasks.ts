@@ -4,10 +4,20 @@
  * the herdr workspace on the task's own checkout, which is how a sidebar row finds its task.
  */
 
-/** One task as `herdr-projects list --json` and `details --json` print it; only the fields the sidebar reads. */
+import { z } from "zod";
+
+export interface BoardMessage { from: string; to: string; at: number; text: string }
+
+/** One task from the board's machine list. */
 export interface BoardTask {
   /** `<repo>/<n>`, as the board names it in its JSON */
   id: string;
+  name: string;
+  parent: string | null;
+  waitsFor: string[];
+  merged: boolean;
+  archived: boolean;
+  messages: BoardMessage[];
   /** idle, working, blocked, done or error */
   state: string;
   /** the board's step: `approval` waits for a merge, `plan` for a yes to the plan, `asks` for an answer */
@@ -23,6 +33,9 @@ export interface BoardTask {
 }
 
 export type BoardTaskAction = "archive" | "restore" | "clear" | "stop" | "approve";
+export const FAMILY_ACTIONS = ["archive", "restore", "clear"] as const;
+export type BoardFamilyAction = typeof FAMILY_ACTIONS[number];
+export const MAX_FAMILY_CHILDREN = 20;
 
 /**
  * What an approve was offered for. The board decides from the task's step at the moment it acts what
@@ -36,8 +49,27 @@ export interface BoardApproveExpectation { stage: string; kind: string; seen: [s
 /** the `seen` of an approve that is not a merge: no pull request or commit is ever this */
 export const NOT_A_MERGE = "ovis:not-a-merge";
 
+const splitLayer = z.object({
+  title: z.string().trim().min(1).max(60),
+  scope: z.string().trim().min(1).max(4000),
+});
+export type SplitLayer = z.infer<typeof splitLayer>;
+const splitRequest = z.object({
+  action: z.literal("split"),
+  id: z.string().refine(isBoardTaskId),
+  layers: z.array(splitLayer).min(2).max(10),
+});
+const familyRequest = z.strictObject({
+  action: z.enum(FAMILY_ACTIONS),
+  id: z.string().refine(isBoardTaskId),
+  children: z.array(z.string().refine(isBoardTaskId)).min(1).max(MAX_FAMILY_CHILDREN),
+}).refine(({ id, children }) => !children.includes(id) && new Set(children).size === children.length);
+export type BoardFamilyRequest = z.infer<typeof familyRequest>;
+
 export type BoardActionRequest =
-  | { action: Exclude<BoardTaskAction, "approve">; id: string }
+  | z.infer<typeof splitRequest>
+  | { action: BoardFamilyAction; id: string; children?: string[] }
+  | { action: "stop"; id: string }
   /** refused unless the task still stands where the menu showed it, so a stale plan yes never merges */
   | { action: "approve"; id: string; expect: BoardApproveExpectation }
   /** every done task, or a repo's only */
@@ -58,6 +90,25 @@ export function isBoardTaskId(id: string): boolean {
 }
 
 export const isBoardRepoName = (repo: string): boolean => REPO_NAME.test(repo);
+
+export function splitLayers(request: unknown): SplitLayer[] | null {
+  const parsed = splitRequest.safeParse(request);
+  return parsed.success ? parsed.data.layers : null;
+}
+
+export function boardFamilyRequest(request: unknown): BoardFamilyRequest | null {
+  const parsed = familyRequest.safeParse(request);
+  return parsed.success ? parsed.data : null;
+}
+
+export function boardFamilyCommands({ action, id, children }: BoardFamilyRequest): [BoardFamilyAction, string][] {
+  const ids = action === "restore" ? [id, ...children] : [...children, id];
+  return ids.map((taskId) => [action, taskId]);
+}
+
+export function boardArchiveStopsAgent({ state, stage }: { state?: string | null; stage?: string | null }): boolean {
+  return state === "working" && stage !== "merging" && stage !== "progress";
+}
 
 const base64 = (text: string): string => btoa(String.fromCharCode(...new TextEncoder().encode(text)));
 
@@ -109,4 +160,76 @@ export function boardTaskOf<T extends Pick<BoardTask, "worktree">>(workspace: { 
   const owners = tasks.filter((task) => task.worktree !== null && trimSlash(task.worktree) === checkout);
   // two tasks on one checkout (one archived and its space reused) is no answer: act on neither
   return owners.length === 1 ? owners[0]! : null;
+}
+
+export function parentRef(description: string): string | null {
+  const firstLine = description.split(/\r?\n/, 1)[0] ?? "";
+  return /^Parent:\s*([A-Za-z][A-Za-z0-9]{1,4}-\d+|[A-Za-z0-9][\w.-]*\/\d+)\b/.exec(firstLine)?.[1] ?? null;
+}
+
+export function groupBoardTasks<T extends Pick<BoardTask, "id" | "parent">>(tasks: readonly T[]): { task: T; children: T[] }[] {
+  const byId = new Map(tasks.map((task) => [task.id, task]));
+  const childrenById = new Map<string, T[]>();
+  const rows: { task: T; children: T[] }[] = [];
+  for (const task of tasks) {
+    const parent = task.parent ? byId.get(task.parent) : undefined;
+    if (parent && parent.id !== task.id && !byId.has(parent.parent ?? "")) {
+      const children = childrenById.get(parent.id) ?? [];
+      children.push(task);
+      childrenById.set(parent.id, children);
+    } else {
+      rows.push({ task, children: [] });
+    }
+  }
+  const number = (id: string) => Number(id.slice(id.lastIndexOf("/") + 1));
+  return rows.map(({ task }) => ({
+    task, children: (childrenById.get(task.id) ?? []).sort((a, b) => number(a.id) - number(b.id)),
+  }));
+}
+
+export function boardTaskChildren<T extends Pick<BoardTask, "id" | "parent">>(task: Pick<BoardTask, "id">, tasks: readonly T[]): T[] {
+  return groupBoardTasks(tasks).find((row) => row.task.id === task.id)?.children ?? [];
+}
+
+export interface StackProgress { merged: number; n: number; next: BoardTask | null }
+
+export function stackProgress(children: readonly BoardTask[]): StackProgress {
+  return {
+    merged: children.filter((child) => child.merged).length,
+    n: children.length,
+    next: children.find((child) => !child.merged) ?? null,
+  };
+}
+
+export interface StackChild<W> { task: BoardTask; workspace: W | null; layer: string }
+
+export interface StackedRow<W> {
+  workspace: W;
+  stack: { task: BoardTask; children: StackChild<W>[]; progress: StackProgress } | null;
+}
+
+type Checkout = Parameters<typeof boardTaskOf>[0];
+
+export function stackWorkspaces<W extends Checkout>(siblings: readonly W[], tasks: readonly BoardTask[], workspaces: readonly Checkout[] = siblings): StackedRow<W>[] {
+  if (!siblings.length || !tasks.length) return siblings.map((workspace) => ({ workspace, stack: null }));
+  const liveTasks = tasks.filter((task) => !task.archived);
+  const rows = siblings.map((workspace) => ({ workspace, task: boardTaskOf(workspace, liveTasks) }));
+  const spacesByTask = new Map(rows.flatMap(({ workspace, task }) => task ? [[task.id, workspace] as const] : []));
+  const nestedSpaces = new Set<W>();
+  const stacksByTask = new Map<string, NonNullable<StackedRow<W>["stack"]>>();
+  const openCheckouts = new Set(workspaces.flatMap(({ worktree }) => worktree?.is_linked_worktree ? [trimSlash(worktree.checkout_path)] : []));
+
+  for (const { task, children } of groupBoardTasks(tasks)) {
+    if (!spacesByTask.has(task.id) || !children.length) continue;
+    const stackChildren = children.flatMap((child, index) => {
+      const workspace = spacesByTask.get(child.id) ?? null;
+      if (!workspace && !child.archived && child.worktree && openCheckouts.has(trimSlash(child.worktree))) return [];
+      if (workspace) nestedSpaces.add(workspace);
+      return [{ task: child, workspace, layer: `${index + 1}/${children.length}` }];
+    });
+    stacksByTask.set(task.id, { task, children: stackChildren, progress: stackProgress(children) });
+  }
+  return rows.filter(({ workspace }) => !nestedSpaces.has(workspace)).map(({ workspace, task }) => ({
+    workspace, stack: task ? stacksByTask.get(task.id) ?? null : null,
+  }));
 }

@@ -6,7 +6,6 @@ import { approvalScope, optionName, polledPrompt, promptWords, screenWordsToShow
 
 const inLanguage = (language: Language) => (key: string, vars?: Record<string, string | number>) => translate(language, key, vars);
 
-/** Claude Code's /goal card as the bridge hands it over: its title and Close are the bridge's, the goal and its status Claude's */
 const goal: InteractivePrompt = {
   id: "g", agent: "claude", kind: "menu", title: "Goal active", question: "the file hello.txt exists", body: "running 25s · 0 tokens",
   options: [{ label: "Close", description: null }], multi_select: false, custom_option_index: null,
@@ -31,6 +30,31 @@ describe("a polled prompt card (#2220 review)", () => {
     expect(fallen).toMatchObject({ question: plain.question, options: plain.options });
   });
 
+  it("takes the body that goes with the words of the same card: gjc's whole question takes the rows its screen read put in the body", () => {
+    const screen = { ...plain, agent: "gjc", question: "Which one?", body: "First paragraph.\n- item" };
+    const rebound = { ...screen, question: "First paragraph.\n\n- item\n\nWhich one?", body: null, text_format: "markdown" as const };
+    expect(polledPrompt(screen, rebound)).toMatchObject({ question: rebound.question, body: null, text_format: "markdown" });
+    const fallen = polledPrompt(rebound, screen)!;
+    expect(fallen).toMatchObject({ question: "Which one?", body: "First paragraph.\n- item" });
+    expect(fallen.text_format).toBeUndefined();
+  });
+
+  it("uses the explicit recommended flag on Markdown options and keeps literal (Recommended) text untouched", () => {
+    const card = {
+      ...markdown,
+      agent: "gjc",
+      options: [
+        { label: "Keep `local` socket", description: null, recommended: true as const },
+        { label: "Literal (Recommended)", description: null },
+      ],
+    };
+    expect(optionName(card, card.options[0]!)).toEqual({ text: "Keep `local` socket", recommended: true, words: "Keep local socket" });
+    expect(optionName(card, card.options[1]!)).toEqual({ text: "Literal (Recommended)", recommended: false, words: "Literal (Recommended)" });
+    expect(optionName(card, "[x](recommended)")).toMatchObject({ recommended: false, words: "x" });
+    const ompCard = { ...markdown, agent: "omp", options: [{ label: "Use local socket (Recommended)", description: null }] };
+    expect(optionName(ompCard, ompCard.options[0]!)).toEqual({ text: "Use local socket (Recommended)", recommended: false, words: "Use local socket (Recommended)" });
+  });
+
   it("takes the words read off the screen over the same card as they change (#2088)", () => {
     const worded = polledPrompt(plain, { ...plain, screen_words: "There are two ways to fix it." })!;
     expect(worded.screen_words).toBe("There are two ways to fix it.");
@@ -43,6 +67,12 @@ describe("a polled prompt card (#2220 review)", () => {
     const moved = polledPrompt(first, { ...plain, option_preview: { option_index: 1, text: "row 1", hidden_lines: 31 } })!;
     expect(moved.option_preview).toEqual({ option_index: 1, text: "row 1", hidden_lines: 31 });
     expect(polledPrompt(moved, plain)!.option_preview).toBeUndefined();
+  });
+
+  it("moves the highlighted row with the agent's cursor over the same card", () => {
+    const moved = polledPrompt({ ...plain, default_option_index: 0 }, { ...plain, default_option_index: 1 })!;
+    expect(moved.default_option_index).toBe(1);
+    expect(polledPrompt(moved, plain)!.default_option_index).toBeUndefined();
   });
 
   it("keeps the same object for a card that did not change, and gives another card as it is", () => {
@@ -84,7 +114,6 @@ describe("a prompt card's words", () => {
   it("caps a translated body as the bridge caps the English one", () => {
     const long: InteractivePrompt = { ...goal, body: "x".repeat(12_000), own_text: { body: { key: "Comment: {comment}", vars: { comment: "x".repeat(20_000) } } } };
     expect(promptWords(long, inLanguage("ko")).body).toHaveLength(12_000);
-    // the cap lands between the two halves of an emoji: the emoji goes whole, never half of it
     const prefix = translate("ko", "Comment: {comment}", { comment: "" }).length;
     const split: InteractivePrompt = { ...long, own_text: { body: { key: "Comment: {comment}", vars: { comment: `${"x".repeat(11_999 - prefix)}\u{1F600}` } } } };
     const body = promptWords(split, inLanguage("ko")).body!;
@@ -135,7 +164,6 @@ describe("Claude's words read off the screen over its question (#2088)", () => {
   });
 
   it("shows them while the same question asked in an earlier, interrupted turn still waits there", () => {
-    // the call left waiting by an interrupt; the new turn has nothing in the session file yet
     expect(screenWordsToShow(asked, [asking, call("pending"), asking])).toBe("There are two ways to fix it.");
   });
 
@@ -171,6 +199,13 @@ describe("what an approval option grants, read off its own words (G-071)", () =>
     expect(scopes(approval("claude", "Yes", "Yes, allow all edits this session [shift+tab]", "No, and tell Claude what to do differently (esc)"))).toEqual(["once", "always", "deny"]);
     expect(scopes(approval("claude", "Yes", "Yes, don't ask again for `printf` commands in this project", "No"))).toEqual(["once", "always", "deny"]);
     expect(scopes(approval("pi", "Allow once", "Always allow", "Block"))).toEqual(["once", "always", "deny"]);
+    expect(scopes(approval(
+      "agy",
+      "Yes, run command",
+      "Yes, and always allow in this conversation for commands that start with 'touch'",
+      "Yes, and always allow for commands that start with 'touch' (Persist to settings.json)",
+      "No, cancel",
+    ))).toEqual(["once", "always", "always", "deny"]);
   });
 
   it("states no scope a label does not: a lone Yes, other wording, another kind of card", () => {
@@ -178,5 +213,15 @@ describe("what an approval option grants, read off its own words (G-071)", () =>
     expect(scopes(approval("gemini", "Yes, allow once", "Yes, allow always", "Modify with external editor", "No, suggest changes (esc)"))).toEqual(["once", "always", null, "deny"]);
     expect(scopes(approval("codex", "Yes, and run it in the sandbox", "Yes, and don't ask again", "Abort"))).toEqual([null, "always", null]);
     expect(scopes({ ...approval("claude", "Yes", "Yes, allow all edits this session", "No"), kind: "question" })).toEqual([null, null, null]);
+    // Kiro 2.32 and 3.6.2 options: Always deny must deny (not allow always), and Approve-for-me must not read as allow-once
+    expect(scopes(approval("kiro", "Allow", "Always allow", "Deny", "Always deny"))).toEqual(["once", "always", "deny", "deny"]);
+    expect(scopes(approval(
+      "kiro",
+      "Allow once",
+      "Deny once",
+      "Create allow rule to approve future similar actions",
+      "Create deny rule to block future similar actions",
+      "Allow once and enable Approve for me",
+    ))).toEqual(["once", "deny", null, null, null]);
   });
 });

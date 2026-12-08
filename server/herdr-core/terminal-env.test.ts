@@ -1,12 +1,113 @@
 import { afterAll, expect, it } from "bun:test";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { coreEnvironment, coreStartEnv, envAfterCommand, forCore, loginTerminalEnv, terminalEnvFor, userTerminalEnv } from "./terminal-env.ts";
+import { delimiter, join } from "node:path";
+import { coreEnvFix, coreEnvironment, coreStartEnv, envAfterCommand, fixCoreEnvironment, forCore, loginTerminalEnv, terminalEnvFor, userTerminalEnv, withShellHook, withTerminalCommand, writeShellHooks } from "./terminal-env.ts";
+
+it("puts the desktop app's ovis command first on its terminals' PATH, once, and names it in full in OVIS_CLI", () => {
+  const list = (...folders: string[]) => folders.join(delimiter);
+  const folder = join("/", "Application Support", "Ovis", "cli");
+  const OVIS_CLI = join(folder, process.platform === "win32" ? "ovis.cmd" : "ovis");
+  const base = { PATH: list("/usr/bin", "/bin"), OVIS_TERMINAL_COMMAND_DIR: folder };
+  expect(withTerminalCommand({ PATH: list("/home/me/bin", "/usr/bin") }, base)).toEqual({ PATH: list(folder, "/home/me/bin", "/usr/bin"), OVIS_CLI });
+  expect(withTerminalCommand({}, base)).toEqual({ PATH: list(folder, "/usr/bin", "/bin"), OVIS_CLI });
+  expect(withTerminalCommand({ PATH: list("/usr/bin", folder) }, base)).toEqual({ PATH: list(folder, "/usr/bin"), OVIS_CLI });
+  if (delimiter === ":") expect(coreStartEnv({ PATH: "/home/me/bin:/usr/bin", OVIS_TERMINAL_COMMAND_DIR: folder }, { PATH: "/usr/bin" })["PATH"]).toBe(`${folder}:/usr/bin:/home/me/bin`);
+  // an empty entry (the current folder) stays where it was
+  if (delimiter === ":") expect(withTerminalCommand({ PATH: ":/usr/bin" }, base)["PATH"]).toBe(`${folder}::/usr/bin`);
+  expect(withTerminalCommand({ TERM: "x" }, { PATH: "/bin" })).toEqual({ TERM: "x" });
+  expect(withTerminalCommand({ TERM: "x" }, { PATH: "/bin", OVIS_TERMINAL_COMMAND_DIR: "relative/cli" })).toEqual({ TERM: "x" });
+});
+
+it.skipIf(process.platform === "win32")("names install.sh's ovis in OVIS_CLI, and puts its folder last where the PATH lacks it, but no other ovis there", () => {
+  const home = mkdtempSync(join(dir, "installed-"));
+  const bin = join(home, ".local", "bin");
+  mkdirSync(bin, { recursive: true });
+  const base = { HOME: home, PATH: "/usr/bin:/bin" };
+  writeFileSync(join(bin, "ovis"), "#!/bin/sh\n# someone's own ovis\n");
+  expect(withTerminalCommand({ PATH: "/usr/bin" }, base)).toEqual({ PATH: "/usr/bin" });
+  writeFileSync(join(bin, "ovis"), "#!/bin/sh\n# ovis launcher, written by install.sh\n");
+  expect(withTerminalCommand({ PATH: "/usr/bin" }, base)).toEqual({ PATH: `/usr/bin:${bin}`, OVIS_CLI: join(bin, "ovis") });
+  expect(withTerminalCommand({ PATH: `/opt/x:${bin}:/usr/bin` }, base)).toEqual({ PATH: `/opt/x:${bin}:/usr/bin`, OVIS_CLI: join(bin, "ovis") });
+  // the desktop app's own wins: its terminals belong to its server
+  expect(withTerminalCommand({ PATH: "/usr/bin" }, { ...base, OVIS_TERMINAL_COMMAND_DIR: "/app/cli" })).toEqual({ PATH: "/app/cli:/usr/bin", OVIS_CLI: "/app/cli/ovis" });
+});
+
+it.skipIf(process.platform === "win32")("takes no FIFO in ovis's place for install.sh's launcher, and reads none", async () => {
+  const home = mkdtempSync(join(dir, "fifo-"));
+  mkdirSync(join(home, ".local", "bin"), { recursive: true });
+  expect(await Bun.spawn(["mkfifo", join(home, ".local", "bin", "ovis")]).exited).toBe(0);
+  expect(withTerminalCommand({ PATH: "/usr/bin" }, { HOME: home })).toEqual({ PATH: "/usr/bin" });
+});
+
+it.skipIf(process.platform === "win32")("gives a terminal whose login set no PATH the core's, with the command, not the server's", async () => {
+  const running = { call: async () => ({}) } as never;
+  const env = terminalEnvFor(running, {}, { PATH: "/usr/bin", OVIS_TERMINAL_COMMAND_DIR: "/app/cli" }, async () => ({ PATH: "/opt/core-only/bin:/usr/bin" }));
+  expect(await env()).toEqual({ PATH: "/app/cli:/opt/core-only/bin:/usr/bin", OVIS_CLI: "/app/cli/ovis" });
+});
 
 const dir = mkdtempSync(join(tmpdir(), "ovis-terminal-env-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const win = process.platform === "win32";
+
+it.skipIf(win)("starts zsh in the hook's ZDOTDIR with the person's own passed on, and gives bash the hook before their PROMPT_COMMAND", () => {
+  const env = { PATH: "/app/cli:/usr/bin", OVIS_CLI: "/app/cli/ovis" };
+  expect(withShellHook({ ...env, SHELL: "/bin/zsh" }, {}, "/s/zsh")).toEqual({ ...env, SHELL: "/bin/zsh", ZDOTDIR: "/s/zsh" });
+  expect(withShellHook(env, { SHELL: "/bin/zsh", ZDOTDIR: "/home/me/.config/zsh" }, "/s/zsh")).toEqual({ ...env, ZDOTDIR: "/s/zsh", OVIS_ZDOTDIR: "/home/me/.config/zsh" });
+  const bash = withShellHook({ ...env, SHELL: "/bin/bash", PROMPT_COMMAND: "history -a" }, {}, "/s/zsh");
+  expect(bash["PROMPT_COMMAND"]).toEndWith("; history -a");
+  expect(withShellHook({ ...env, SHELL: "/usr/bin/fish" }, {}, "/s/zsh")).toEqual({ ...env, SHELL: "/usr/bin/fish" });
+  // no command named, no hook
+  expect(withShellHook({ PATH: "/usr/bin", SHELL: "/bin/zsh" }, {}, "/s/zsh")).toEqual({ PATH: "/usr/bin", SHELL: "/bin/zsh" });
+});
+
+it.skipIf(win)("writes the shell hooks only as the first terminal opens, never at the server's start", async () => {
+  const hooks = join(mkdtempSync(join(dir, "state-")), "shell");
+  const env = terminalEnvFor({ call: async () => ({}) } as never, {}, { PATH: "/usr/bin", SHELL: "/bin/zsh", OVIS_TERMINAL_COMMAND_DIR: "/app/cli" }, async () => null, hooks);
+  expect(existsSync(hooks)).toBe(false);
+  expect(await env()).toMatchObject({ ZDOTDIR: hooks, OVIS_CLI: "/app/cli/ovis" });
+  expect(existsSync(join(hooks, ".zshenv"))).toBe(true);
+});
+
+/** what an interactive login shell prints for `typed` in a terminal of its own (a PTY), started in `env` */
+async function shellSays(argv: string[], env: Record<string, string>, typed: string): Promise<string> {
+  let out = "";
+  const decoder = new TextDecoder();
+  const child = Bun.spawn(argv, { env, cwd: env["HOME"], timeout: 10_000, killSignal: "SIGKILL", terminal: { cols: 200, rows: 24, data(_terminal, bytes) { out += decoder.decode(bytes, { stream: true }); } } });
+  try {
+    child.terminal!.write(`${typed}\nexit\n`);
+    await child.exited;
+  } finally { child.terminal?.close(); }
+  return out.replaceAll("\r", "");
+}
+
+it.skipIf(win || !Bun.which("zsh"))("puts the ovis folder back after a .zshrc that sets PATH afresh, and zsh runs the person's files from their own ZDOTDIR", async () => {
+  const home = mkdtempSync(join(dir, "zsh-home-"));
+  const own = join(home, "own zdotdir");
+  mkdirSync(own);
+  for (const folder of [home, own]) writeFileSync(join(folder, ".zshrc"), `export PATH=/usr/bin:/bin\nRAN=${folder === own ? "own" : "home"}\n`);
+  const cli = join(home, "app cli");
+  const hooks = writeShellHooks(join(home, "hooks"));
+  const base = { HOME: home, PATH: "/usr/bin:/bin", TERM: "dumb", SHELL: Bun.which("zsh")! };
+  const typed = 'print -r -- "P=[$PATH] RAN=[$RAN] Z=[${ZDOTDIR-none}]"';
+  for (const [given, ran, zdotdir] of [[{}, "home", "none"], [{ ZDOTDIR: own }, "own", own]] as const) {
+    const env = withShellHook(withTerminalCommand({}, { ...base, OVIS_TERMINAL_COMMAND_DIR: cli }), { ...base, ...given }, hooks);
+    expect(await shellSays([base.SHELL, "-l", "-i"], { ...base, ...env }, typed)).toContain(`P=[/usr/bin:/bin:${cli}] RAN=[${ran}] Z=[${zdotdir}]`);
+  }
+});
+
+it.skipIf(win || !Bun.which("bash"))("puts the ovis folder back after a .bashrc that sets PATH afresh, keeping the last status for the person's prompt code", async () => {
+  const home = mkdtempSync(join(dir, "bash-home-"));
+  writeFileSync(join(home, ".bash_profile"), ". ~/.bashrc\n");
+  // the person's prompt code runs after what PROMPT_COMMAND had, as many .bashrc files add theirs
+  writeFileSync(join(home, ".bashrc"), 'export PATH=/usr/bin:/bin\nPROMPT_COMMAND="${PROMPT_COMMAND:+$PROMPT_COMMAND; }seen=\\$?"\n');
+  const cli = join(home, "app cli");
+  const base = { HOME: home, PATH: "/usr/bin:/bin", TERM: "dumb", SHELL: Bun.which("bash")! };
+  const env = withShellHook(withTerminalCommand({}, { ...base, OVIS_TERMINAL_COMMAND_DIR: cli }), base, join(home, "unused"));
+  expect(await shellSays([base.SHELL, "-l", "-i"], { ...base, ...env }, '(exit 7)\necho "P=[$PATH] SEEN=[$seen]"')).toContain(`P=[/usr/bin:/bin:${cli}] SEEN=[7]`);
+});
+/** hello of a core older than hc 0.1.20, which takes no environment on a restart */
+const noRestart = async () => ({ features: [] });
 
 function homeWith(profile: string): string {
   const home = mkdtempSync(join(dir, "home-"));
@@ -14,7 +115,6 @@ function homeWith(profile: string): string {
   return home;
 }
 
-/** a server an agent's shell started: colour off, the agent's own variable, Ovis's own and the herdr pane's */
 const fromAgent = (home: string) => ({
   HOME: home, PATH: "/usr/bin:/bin", SHELL: "/bin/sh", LANG: "C.UTF-8", SSH_AUTH_SOCK: join(dir, "agent.sock"),
   TERM: "dumb", COLORTERM: "", NO_COLOR: "1", AGENT_SESSION_VAR: "agent",
@@ -29,8 +129,6 @@ it.skipIf(win)("gives a terminal the login shell's environment in colour, withou
 });
 
 it.skipIf(win)("never hands a terminal BUN_BE_BUN, which the compiled server sets to run its own probe as Bun", async () => {
-  // regression: the probe printed its own BUN_BE_BUN=1 back as the login's, and a Bun-compiled program started in such
-  // a pane (Claude Code's native build, this server's own binary) then ran as plain `bun` instead of itself
   const env = await loginTerminalEnv({ env: fromAgent(homeWith("export BUN_BE_BUN=1 GH_TOKEN=from-profile\n")), shell: "/bin/sh" });
   expect(env).not.toHaveProperty("BUN_BE_BUN");
   expect(env["GH_TOKEN"]).toBe("from-profile");
@@ -46,54 +144,48 @@ it.skipIf(win)("still asks for colour when the login shell gives nothing", async
 });
 
 it("turns NO_COLOR off only on a core that has one, and keeps the core's PATH folders after the login's", () => {
-  // regression: NO_COLOR="" in every pane turned colour off where only the name is asked (consola, colorette, kleur),
-  // and a login PATH replaced a running core's, losing its /core/tools
   const terminal = { PATH: "/login/bin:/usr/bin", GH_TOKEN: "t" };
   expect(forCore(terminal, { PATH: "/usr/bin:/core/tools" })).toEqual({ PATH: "/login/bin:/usr/bin:/core/tools", GH_TOKEN: "t" });
   expect(forCore(terminal, { NO_COLOR: "1" })).toEqual({ ...terminal, NO_COLOR: "" });
-  // the user's own NO_COLOR stands
   expect(forCore({ NO_COLOR: "yes" }, { NO_COLOR: "1" })).toEqual({ NO_COLOR: "yes" });
-  // no PATH from the login: the core's own stays, untouched
   expect(forCore({ GH_TOKEN: "t" }, { PATH: "/core/tools" })).toEqual({ GH_TOKEN: "t" });
 });
 
 it.skipIf(process.platform !== "linux")("fits the terminals to the running core's own environment, else to the one that starts it", async () => {
-  // the running core stands in as a process started with an environment of its own, read from /proc
   const core = Bun.spawn(["/bin/sh", "-c", "echo started; read _"], { env: { PATH: "/usr/bin:/core/tools", NO_COLOR: "1" }, stdin: "pipe", stdout: "pipe" });
   try {
     // a pid is known before its program runs, and until then /proc shows the test's own environment; a real core
     // has answered by the time it is read, so this one is read once it has said something too
     await core.stdout.getReader().read();
-    const running = { call: async () => ({ pid: core.pid, holder: null, holders: [] }) } as never;
+    const running = { hello: noRestart, call: async () => ({ pid: core.pid, holder: null, holders: [] }) } as never;
     expect(await coreEnvironment(running)).toMatchObject({ PATH: "/usr/bin:/core/tools", NO_COLOR: "1" });
     expect(await terminalEnvFor(running, { PATH: "/login" }, { PATH: "/starter" })()).toEqual({ PATH: "/login:/usr/bin:/core/tools", NO_COLOR: "" });
   } finally { core.kill(); await core.exited; }
-  const unreadable = { call: async () => { throw new Error("no core"); } } as never;
+  const unreadable = { hello: noRestart, call: async () => { throw new Error("no core"); } } as never;
   expect(await terminalEnvFor(unreadable, { PATH: "/login" }, { PATH: "/starter", NO_COLOR: "1" })()).toEqual({ PATH: "/login:/starter", NO_COLOR: "" });
 });
 
 it("reads the environment the core's holder has, which starts its shells", async () => {
   // regression: on macOS the core itself is a launchd job with launchd's environment; its holder has the starter's
   const read: number[] = [];
-  const hc = { call: async () => ({ pid: 10, holder: { pid: 11 }, holders: [{ pid: 11 }] }) } as never;
+  const hc = { hello: noRestart, call: async () => ({ pid: 10, holder: { pid: 11 }, holders: [{ pid: 11 }] }) } as never;
   await coreEnvironment(hc, async (pid) => { read.push(pid); return {}; });
   expect(read).toEqual([11]);
   // no terminal yet, so no holder: Linux's core has the starter's environment, macOS's has launchd's and is not read
-  const fresh = { call: async () => ({ pid: 10, holder: null, holders: [] }) } as never;
+  const fresh = { hello: noRestart, call: async () => ({ pid: 10, holder: null, holders: [] }) } as never;
   await coreEnvironment(fresh, async (pid) => { read.push(pid); return {}; }, "linux");
   expect(await coreEnvironment(fresh, async (pid) => { read.push(pid); return {}; }, "darwin")).toBeNull();
   expect(read).toEqual([11, 10]);
-  // after an update the old holder drains: no current one, and the old one's environment is not the new core's
-  const draining = { call: async () => ({ pid: 10, holder: null, holders: [{ pid: 12, current: false }] }) } as never;
+  const draining = { hello: noRestart, call: async () => ({ pid: 10, holder: null, holders: [{ pid: 12, current: false }] }) } as never;
   await coreEnvironment(draining, async (pid) => { read.push(pid); return {}; }, "linux");
   expect(await coreEnvironment(draining, async (pid) => { read.push(pid); return {}; }, "darwin")).toBeNull();
   expect(read).toEqual([11, 10, 10]);
 });
 
 it("asks a macOS core with no holder yet for the environment it runs programs in", async () => {
-  // regression: on a core an agent started with `server start`, the first terminal got the agent's NO_COLOR=1 (no holder to read)
   const calls: string[] = [];
   const printed = (stdout: string, more: Record<string, unknown> = {}) => ({
+    hello: noRestart,
     call: async (method: string, params: { argv?: string[] }) => {
       calls.push(method === "machine.exec" ? `${method} ${params.argv?.join(" ")}` : method);
       return method === "server.status" ? { pid: 10, holder: null, holders: [] } : { code: 0, timed_out: false, truncated: false, stdout: Buffer.from(stdout).toString("base64"), ...more };
@@ -103,12 +195,10 @@ it("asks a macOS core with no holder yet for the environment it runs programs in
   expect(await coreEnvironment(core, async () => { throw new Error("no pid is read"); }, "darwin")).toEqual({ PATH: "/usr/bin:/core/tools", NO_COLOR: "1", MULTI: "a\nb=c" });
   expect(calls).toEqual(["server.status", "machine.exec /usr/bin/env -0"]);
   expect(await terminalEnvFor(core, { PATH: "/login" }, { PATH: "/starter" }, (hc) => coreEnvironment(hc, async () => null, "darwin"))()).toEqual({ PATH: "/login:/usr/bin:/core/tools", NO_COLOR: "" });
-  // a run that failed or was cut short says nothing about the core
   for (const failed of [{ code: 1 }, { timed_out: true }, { truncated: true }]) expect(await coreEnvironment(printed("NO_COLOR=1\0", failed), async () => null, "darwin")).toBeNull();
 });
 
 it("fits each terminal to the core as it is then, so a core restarted with another environment is read again", async () => {
-  // regression: the first core's environment was kept for the adapter's life, also when that first read failed
   const answers: (Record<string, string> | null)[] = [null, { NO_COLOR: "1" }, {}];
   const env = terminalEnvFor({ call: async () => ({}) } as never, { PATH: "/login" }, {}, async () => answers.shift() ?? null);
   expect(await env()).toEqual({ PATH: "/login" });
@@ -121,7 +211,6 @@ it("reads the variables macOS's ps -wwE prints after the command line", () => {
   const withEnv = `${command.trimEnd()} HOME=/Users/u NO_COLOR=1 PATH=/usr/bin:/Users/u/My Tools/bin TMPDIR=/var/folders/T/\n`;
   expect(envAfterCommand(command, withEnv)).toEqual({ HOME: "/Users/u", NO_COLOR: "1", PATH: "/usr/bin:/Users/u/My Tools/bin", TMPDIR: "/var/folders/T/" });
   expect(envAfterCommand(command, command)).toEqual({});
-  // another process's line: nothing to read
   expect(envAfterCommand(command, "/bin/zsh HOME=/x\n")).toBeNull();
   // a value holding " PATH=" reads as a second PATH: which one is the core's cannot be told
   expect(envAfterCommand(command, `${command} PATH=/core/bin OPTIONS=debug PATH=/other\n`)).toBeNull();
@@ -164,7 +253,6 @@ it.skipIf(win)("keeps the probe's own agent, tty and session out of the panes", 
   for (const name of ["SSH_AUTH_SOCK", "SSH_AGENT_PID", "GPG_TTY", "DISPLAY"]) expect(env).not.toHaveProperty(name);
 });
 
-/** a login shell that reads no profile: what it prints is what it was given, but for `setup` */
 function standInShell(setup: string): string {
   const shell = join(mkdtempSync(join(dir, "shell-")), "sh");
   writeFileSync(shell, `#!/bin/sh\n${setup}\nexec /bin/sh -c "$3"\n`);
@@ -173,7 +261,6 @@ function standInShell(setup: string): string {
 }
 
 it.skipIf(win)("gives no value the login shell left as this server had it, so a pane keeps the core's own", async () => {
-  // regression: a service's bare PATH, given back unchanged, replaced the PATH of an already running core in every new pane
   const env = fromAgent(homeWith(""));
   const unchanged = await loginTerminalEnv({ env, shell: standInShell("") });
   for (const name of ["PATH", "LANG", "HOME", "SHELL"]) expect(unchanged).not.toHaveProperty(name);
@@ -207,4 +294,41 @@ it("starts a core in the terminal environment, found where the server's own vari
   // the profile's XDG_CONFIG_HOME, which the server has none of, would point hc at another core's settings (hc then defaults it from HOME)
   const terminal = { HOME: "/elsewhere", XDG_RUNTIME_DIR: "/x", XDG_STATE_HOME: "/y", XDG_CONFIG_HOME: "/z", HC_SESSION: "other", NO_COLOR: "", PATH: "/b", GH_TOKEN: "from-profile" };
   expect(coreStartEnv(server, terminal)).toEqual({ ...server, NO_COLOR: "", PATH: "/b:/a", GH_TOKEN: "from-profile" });
+});
+
+it("finds a running core's environment wrong only where forCore patches each terminal", () => {
+  const login = { PATH: "/home/u/.local/bin:/usr/bin", EDITOR: "vim" };
+  // an agent's `hc server start`: its NO_COLOR and its short PATH
+  expect(coreEnvFix({ PATH: "/usr/bin", NO_COLOR: "1", HOME: "/home/u", AGENT: "x" }, login)).toEqual({ PATH: "/home/u/.local/bin:/usr/bin", HOME: "/home/u", AGENT: "x" });
+  expect(coreEnvFix({ PATH: "/home/u/.local/bin:/usr/bin:/opt/bin", HOME: "/home/u" }, login)).toBeNull();
+  // a PATH alone is no reason to restart: the login's can differ at every read (fnm), and forCore covers Ovis's panes
+  expect(coreEnvFix({ PATH: "/usr/bin", HOME: "/home/u" }, login)).toBeNull();
+  // the login's own NO_COLOR is the person's choice
+  expect(coreEnvFix({ PATH: "/home/u/.local/bin:/usr/bin", NO_COLOR: "1" }, { ...login, NO_COLOR: "1" })).toBeNull();
+  // the login said nothing of PATH (the same as this server's): only the colour is the core's fault
+  expect(coreEnvFix({ PATH: "/usr/bin", NO_COLOR: "1" }, {})).toEqual({ PATH: "/usr/bin" });
+});
+
+it("restarts a core with the fixed environment only where hc takes one", async () => {
+  const restarts: unknown[] = [];
+  const hc = (features: string[]) => ({
+    hello: async () => ({ version: "0.1.23", core: { id: "c", name: "pc" }, methods: [], features }),
+    call: async (method: string, params: unknown) => { restarts.push({ method, params }); return { stopped: true }; },
+  }) as unknown as Parameters<typeof fixCoreEnvironment>[0];
+  const read = async () => ({ PATH: "/usr/bin", NO_COLOR: "1" });
+  expect(await fixCoreEnvironment(hc([]), { PATH: "/usr/bin" }, read)).toBe(false);
+  expect(await fixCoreEnvironment(hc(["restart_environment"]), { PATH: "/usr/bin", NO_COLOR: "1" }, read)).toBe(false);
+  expect(restarts).toEqual([]);
+  expect(await fixCoreEnvironment(hc(["restart_environment"]), { PATH: "/usr/bin" }, read)).toBe(true);
+  expect(restarts).toEqual([{ method: "server.restart", params: { environment: { PATH: "/usr/bin" } } }]);
+});
+
+it("asks a core that takes an environment on a restart, never its holder, which a restart keeps", async () => {
+  const calls: string[] = [];
+  const restartable = {
+    hello: async () => ({ features: ["restart_environment"] }),
+    call: async (method: string) => { calls.push(method); return method === "machine.exec" ? { code: 0, timed_out: false, truncated: false, stdout: Buffer.from("PATH=/usr/bin\0").toString("base64") } : { pid: 10, holder: { pid: 11 }, holders: [{ pid: 11 }] }; },
+  } as never;
+  expect(await coreEnvironment(restartable, async () => { throw new Error("no pid is read"); }, "linux")).toEqual({ PATH: "/usr/bin" });
+  expect(calls).toEqual(["machine.exec"]);
 });

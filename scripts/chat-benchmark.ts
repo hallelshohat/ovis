@@ -28,9 +28,32 @@ try {
   try {
     const browser = await chromium.launch({ executablePath: chromePath(), args: ["--disable-background-timer-throttling"] });
     try {
-      for (const viewport of [{ width: 1440, height: 900 }, { width: 393, height: 852 }]) {
+      const viewports = [{ width: 1440, height: 900 }, { width: 393, height: 852 }];
+      const updateUrl = new URL("?updates=1", server.url);
+      const evidence = process.env["CHAT_EVIDENCE_DIR"];
+      if (evidence) {
+        await mkdir(evidence, { recursive: true });
+        for (const viewport of viewports) {
+          const phone = viewport.width < 500;
+          for (const theme of ["light", "dark"]) {
+            const page = await browser.newPage({ viewport, isMobile: phone, hasTouch: phone, reducedMotion: "reduce" });
+            try {
+              await page.addInitScript((theme) => {
+                localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", theme }));
+              }, theme);
+              await openActivityExample({ page, url: updateUrl });
+              await page.screenshot({ path: join(evidence, `update-headings-${viewport.width}-${theme}.png`) });
+            } finally { await page.close(); }
+          }
+        }
+      }
+      for (const viewport of viewports) {
         const page = await browser.newPage({ viewport, reducedMotion: "no-preference" });
-        try { await measure({ page, viewport, url: server.url.toString() }); }
+        try {
+          await openActivityExample({ page, url: updateUrl });
+          await checkActivityHeadings(page);
+          await measure({ page, viewport, url: server.url.toString() });
+        }
         finally { await page.close(); }
         const phone = viewport.width < 500;
         const composer = await browser.newPage({ viewport, isMobile: phone, hasTouch: phone });
@@ -41,6 +64,67 @@ try {
   } finally { server.stop(true); }
 } finally { await rm(out, { recursive: true, force: true }); }
 
+async function openActivityExample({ page, url }: { page: Page; url: URL }): Promise<void> {
+  await page.goto(url.toString(), { waitUntil: "domcontentloaded" });
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  await page.waitForFunction(() => {
+    const log = document.querySelector('[role="log"]');
+    const first = log?.querySelector(".next-chat-activity-summary");
+    const last = Array.from(log?.querySelectorAll(".next-chat-message") ?? []).at(-1);
+    if (!log || !first || !last?.textContent?.includes("The deployment is healthy.")) return false;
+    const viewport = log.getBoundingClientRect();
+    return first.getBoundingClientRect().top >= viewport.top && last.getBoundingClientRect().bottom <= viewport.bottom;
+  });
+}
+
+async function checkActivityHeadings(page: Page): Promise<void> {
+  const groups = page.locator(".next-chat-activity-summary");
+  assert.match(await groups.first().innerText(), /^1 step$/);
+  const failed = groups.filter({ hasText: "The deployment checkout has local chat edits." });
+  const recovered = groups.filter({ hasText: "The managed server is back on 7317" });
+  assert.equal(await failed.locator("..").getAttribute("data-activity-failed"), "true");
+  assert.match(await failed.locator(".next-chat-activity-meta").innerText(), /3 steps.*5s.*Failed/s);
+  assert.equal(await recovered.locator("..").getAttribute("data-activity-failed"), "false");
+  assert.doesNotMatch(await recovered.locator(".next-chat-activity-meta").innerText(), /Failed/);
+  assert.equal(await recovered.locator("..").evaluate((node) => getComputedStyle(node).borderBlockStartWidth), "0px");
+
+  const long = groups.filter({ hasText: "For the handoff" });
+  const heading = long.locator(".next-chat-activity-heading");
+  const preview = heading.locator(".next-chat-activity-preview");
+  const meta = long.locator(".next-chat-activity-meta");
+  const layout = await heading.evaluate((node) => {
+    const style = getComputedStyle(node);
+    return { height: node.clientHeight, lineHeight: parseFloat(style.lineHeight), weight: style.fontWeight };
+  });
+  assert.equal(layout.weight, "400");
+  assert.equal(layout.height, Math.round(2 * layout.lineHeight));
+  assert.equal(await preview.getAttribute("aria-hidden"), "false");
+  const headingBounds = await heading.boundingBox();
+  const metaBounds = await meta.boundingBox();
+  assert.ok(headingBounds && metaBounds && metaBounds.y >= headingBounds.y + headingBounds.height);
+  assert.ok(Math.abs(metaBounds.x - headingBounds.x) <= 1);
+
+  await long.press("Enter");
+  const reveal = heading.locator(".next-chat-activity-reveal");
+  await reveal.waitFor();
+  assert.equal(await reveal.getAttribute("aria-hidden"), "false");
+  await reveal.evaluate((node) => Promise.all(node.getAnimations().map((animation) => animation.finished)));
+  assert.ok(await heading.evaluate((node) => node.clientHeight) > layout.height);
+  await page.getByRole("button", { name: /Verify handoff notes/ }).waitFor();
+  await long.press("Enter");
+  await reveal.evaluate((node) => Promise.all(node.getAnimations().map((animation) => animation.finished)));
+  assert.equal(await long.getAttribute("aria-expanded"), "false");
+  assert.equal(await heading.evaluate((node) => node.clientHeight), layout.height);
+
+  const latest = groups.filter({ hasText: "The final update keeps" });
+  const latestHeading = latest.locator(".next-chat-activity-heading");
+  assert.equal(await latest.getAttribute("aria-expanded"), "false");
+  assert.equal(await latestHeading.locator(".next-chat-activity-preview").count(), 0);
+  assert.ok(await latestHeading.evaluate((node) => node.clientHeight > 2 * parseFloat(getComputedStyle(node).lineHeight)));
+  assert.equal(await page.getByText("The deployment is healthy.").locator("xpath=ancestor::article").getAttribute("data-chat-after-activity"), "true");
+  console.log(`PASS timeline disclosure, metadata, outcomes and two-line clamp at ${page.viewportSize()?.width}px`);
+}
+
 async function measure({ page, viewport, url }: { page: Page; viewport: { width: number }; url: string }): Promise<void> {
   const requestedDelay = process.env["CHAT_BENCH_COLD_DELAY"];
   if (requestedDelay) url += `?coldDelay=${encodeURIComponent(requestedDelay)}`;
@@ -50,6 +134,7 @@ async function measure({ page, viewport, url }: { page: Page; viewport: { width:
   const evidence = process.env["CHAT_EVIDENCE_DIR"];
   if (evidence) {
     await mkdir(evidence, { recursive: true });
+    await page.locator(".next-chat-activity-summary").filter({ hasText: "The board had already switched panes" }).click();
     const diff = page.locator(".next-chat-tool-summary").filter({ hasText: "server/chat-space.ts" });
     await diff.click();
     await page.locator(".next-chat-diff").waitFor();
@@ -58,9 +143,13 @@ async function measure({ page, viewport, url }: { page: Page; viewport: { width:
   assert.ok(cold < COLD_BUDGET, `cold paint: ${cold.toFixed(0)} ms`);
   await page.getByRole("button", { name: "Space two" }).click();
   await page.getByRole("heading", { name: "Refine phone navigation" }).waitFor();
-  await page.locator('[data-chat-status="ready"] [data-chat-row]').first().waitFor();
+  await page.locator('[data-chat-status="ready"][data-chat-source="claude-transcript"] [data-chat-row]').first().waitFor();
+  await checkLiveSteps(page);
   await page.evaluate(() => { performance.mark("chat-navigation"); });
-  await page.getByRole("button", { name: "Space one" }).evaluate((button) => { button.click(); });
+  await page.getByRole("button", { name: "Space one" }).evaluate((button) => {
+    if (!(button instanceof HTMLButtonElement)) throw new Error("Space one is not a button");
+    button.click();
+  });
   const warm = await visibleChat(page);
   assert.ok(warm < CACHE_BUDGET, `warm paint: ${warm.toFixed(0)} ms`);
   await checkFinishedSteps(page);
@@ -94,50 +183,94 @@ async function measure({ page, viewport, url }: { page: Page; viewport: { width:
   assert.ok(motion.fps >= 58 && motion.p95 <= 20, `scroll missed the 60 Hz budget: ${JSON.stringify(motion)}`);
   assert.ok(motion.maxMounted < 100, `too many mounted messages: ${motion.maxMounted}`);
   console.log(JSON.stringify({ width: viewport.width, coldMs: Math.round(cold), warmMs: Math.round(warm), ...motion }));
+  await page.getByRole("button", { name: "Show user notices" }).click();
+  const user = page.locator(".next-chat-mine .next-chat-bubble");
+  for (const notice of ["Stopped", "Background task completed", "Peer message received", "Local command output"]) {
+    await user.getByText(notice, { exact: true }).waitFor({ timeout: 4_000 });
+  }
+  await user.getByRole("button", { name: "Context summary" }).click();
+  await user.getByText("Earlier work was summarized.", { exact: true }).waitFor();
+  const withSkill = user.filter({ hasText: "Apply the chat skill" });
+  await withSkill.getByRole("button", { name: /chat-review/ }).click();
+  await withSkill.getByText(".agents/skills/chat-review/SKILL.md", { exact: true }).waitFor();
+  console.log("PASS user-role notices, context summary, and text mixed with a skill");
 }
 
 async function checkFinishedSteps(page: Page): Promise<void> {
+  const groups = page.locator(".next-chat-activity-summary");
+  const group = groups.filter({ hasText: "The board had already switched panes" });
+  await group.waitFor({ timeout: 3_000 });
+  assert.match(await group.innerText(), /The board had already.*4 steps.*2s.*Failed/s);
+  const next = groups.filter({ hasText: "Checking the active link again." });
+  await next.waitFor();
+  assert.match(await next.innerText(), /Checking the active link again.*1 step/s);
+  assert.equal(await next.getAttribute("aria-expanded"), "false");
+  assert.equal(await group.getAttribute("aria-expanded"), "false");
   const summaries = page.locator(".next-chat-tool-summary");
+  assert.equal(await summaries.filter({ hasText: "bun test server/chat-space.test.ts" }).count(), 0);
+  await group.press("Enter");
   const failed = summaries.filter({ hasText: "bun test server/chat-space.test.ts" });
   await failed.waitFor();
   assert.match(await failed.innerText(), /Failed.*2s/s);
   assert.equal(await failed.getAttribute("aria-expanded"), "false");
   assert.equal(await page.getByText("Assertion failed", { exact: true }).count(), 0);
   assert.equal(await summaries.filter({ hasText: "Thinking" }).getAttribute("aria-expanded"), "false");
-  assert.equal(await summaries.filter({ hasText: "the old session" }).getAttribute("aria-expanded"), "false");
+  assert.equal(await group.locator(".next-chat-activity-reveal").getAttribute("aria-hidden"), "false");
+  assert.equal(await group.locator("..").locator(".next-chat-activity-update").count(), 0);
   assert.equal(await summaries.filter({ hasText: "Interrupted command" }).getAttribute("aria-expanded"), "false");
   await page.getByText("Also cover a Codex restart in the same pane.", { exact: true }).waitFor();
   await page.getByText("I’ll keep the pane open, restart Codex, and assert that the next read uses the new session.", { exact: true }).waitFor();
+  await group.press("Enter");
+}
 
+async function checkLiveSteps(page: Page): Promise<void> {
+  const groups = page.locator(".next-chat-activity-summary");
+  await page.getByRole("button", { name: "Inspect bindings", exact: true }).click();
+  const previous = groups.filter({ hasText: "First, I’ll check the bindings." });
+  await previous.waitFor();
+  assert.equal(await previous.getAttribute("aria-expanded"), "true");
   await page.getByRole("button", { name: "Start check" }).click();
-  const live = summaries.filter({ has: page.getByText("check", { exact: true }) });
-  const disclosure = live.locator("xpath=..");
-  await page.getByText("Checking the selected space").waitFor();
+  const current = groups.filter({ hasText: "The bindings are ready." });
+  const body = current.locator("xpath=..").locator(":scope > .next-chat-tool-content");
+  const live = body.getByRole("button", { name: /Bash.*bun test current.*Running/ });
+  await live.waitFor();
+  assert.equal(await previous.getAttribute("aria-expanded"), "false");
+  assert.equal(await current.getAttribute("aria-expanded"), "true");
+  assert.equal(await current.locator("..").getAttribute("data-activity-live"), "true");
+  assert.equal(await current.evaluate((button) =>
+    document.getElementById(button.getAttribute("aria-describedby") ?? "")?.textContent), "Running");
   assert.equal(await live.getAttribute("aria-expanded"), "true");
-  const row = await disclosure.locator("xpath=ancestor::article").getAttribute("data-chat-row");
-  const content = disclosure.locator(".next-chat-tool-content");
-  await content.evaluate((element) => {
-    element.addEventListener("transitionend", (event) => {
-      if (event instanceof TransitionEvent && event.propertyName === "grid-template-rows") element.setAttribute("data-height-animated", "");
-    });
+  assert.match(await current.innerText(), /1 step/);
+  const row = await current.locator("xpath=ancestor::article").getAttribute("data-chat-row");
+  const runningHeight = await current.evaluate((button) => button.getBoundingClientRect().height);
+  await live.focus();
+  await page.getByRole("button", { name: "Finish check" }).evaluate((button) => {
+    if (button instanceof HTMLButtonElement) button.click();
   });
-  await page.getByRole("button", { name: "Finish check" }).click();
-  await live.getByText("Done", { exact: true }).waitFor();
-  assert.equal(await live.getAttribute("aria-expanded"), "false");
-  assert.equal(await disclosure.locator("xpath=ancestor::article").getAttribute("data-chat-row"), row);
-  await disclosure.locator("[data-height-animated]").waitFor({ state: "attached" });
-  assert.equal(await disclosure.getByText(/A longer final result/).count(), 0, "collapse should use the running preview height");
-  await live.focus();
-  await live.press("Enter");
-  await disclosure.getByText(/A longer final result/).waitFor();
+  await page.getByText("The project checks passed.", { exact: true }).waitFor();
+  await page.getByText("Checking the selected space", { exact: true }).waitFor({ state: "detached" });
+  assert.equal(await current.locator("xpath=ancestor::article").getAttribute("data-chat-row"), row);
+  assert.equal(await current.evaluate((button) => document.activeElement === button), true);
+  assert.equal(await current.getAttribute("aria-expanded"), "false");
+  assert.match(await current.innerText(), /1m 23s/);
+  assert.ok(Math.abs(await current.evaluate((button) => button.getBoundingClientRect().height) - runningHeight) <= 1);
+  assert.equal(await page.getByText(/A longer final result/).count(), 0);
+
+  await current.press("Enter");
+  assert.equal(await body.getByRole("button").count(), 1);
+  assert.equal(await body.getByText("First, I’ll check the bindings.", { exact: true }).count(), 0);
+  const check = body.getByRole("button", { name: /Bash.*bun test current.*Done/ });
+  assert.equal(await check.getAttribute("aria-expanded"), "false");
+  await check.press("Enter");
+  await body.getByText(/A longer final result/).waitFor();
   await page.getByRole("button", { name: "Hide wrapper" }).click();
-  await summaries.filter({ has: page.getByText("wrapper", { exact: true }) }).waitFor({ state: "detached" });
-  assert.equal(await live.getAttribute("aria-expanded"), "true");
+  assert.equal(await check.getAttribute("aria-expanded"), "true");
+
   await page.emulateMedia({ reducedMotion: "reduce" });
-  assert.equal(await content.evaluate((element) => getComputedStyle(element).transitionDuration), "0s");
-  await live.focus();
-  await live.press("Enter");
-  assert.equal(await live.getAttribute("aria-expanded"), "false");
+  assert.equal(await body.evaluate((element) => getComputedStyle(element).transitionDuration), "0s");
+  await current.press("Enter");
+  assert.equal(await current.getAttribute("aria-expanded"), "false");
+  await check.waitFor({ state: "detached" });
   await page.emulateMedia({ reducedMotion: "no-preference" });
 }
 
@@ -145,6 +278,7 @@ async function checkVirtualDisclosures(page: Page): Promise<void> {
   const scroll = page.locator(".next-chat-scroll");
   const read = page.locator(".next-chat-tool-summary").filter({ hasText: "server/chat-space.ts" });
   await scroll.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+  await page.locator(".next-chat-activity-summary").filter({ hasText: "The board had already switched panes" }).click();
   await read.click();
   await page.locator(".next-chat-diff").waitFor();
   await scroll.evaluate((element) => { element.scrollTop = element.scrollHeight - element.clientHeight - 10_000; });
@@ -156,18 +290,18 @@ async function checkVirtualDisclosures(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Start check" }).click();
   await page.getByText("Checking the selected space").waitFor();
   const anchor = page.locator("[data-chat-row]").filter({ hasText: "Also cover a Codex restart in the same pane." });
-  await scroll.evaluate((element) => { element.scrollTop = element.scrollHeight - element.clientHeight - 200; });
+  await scroll.evaluate((element) => { element.scrollTop = element.scrollHeight - element.clientHeight - 340; });
   const top = await anchor.evaluate((element) => element.getBoundingClientRect().top);
   await page.getByRole("button", { name: "Finish check" }).click();
-  const content = page.locator(".next-chat-tool").filter({ has: page.getByText("check", { exact: true }) }).locator(".next-chat-tool-content");
-  await content.waitFor({ state: "hidden" });
+  const livePreview = page.getByText("Checking the selected space", { exact: true });
+  await livePreview.waitFor({ state: "detached" });
   const after = await anchor.evaluate((element) => element.getBoundingClientRect().top);
   assert.ok(Math.abs(top - after) <= 2, `collapse shifted the visible transcript by ${after - top}px`);
   await scroll.evaluate((element) => { element.scrollTop = element.scrollHeight; });
   await page.getByRole("button", { name: "Start check" }).click();
   await page.getByText("Checking the selected space").waitFor();
   await page.getByRole("button", { name: "Finish check" }).click();
-  await content.waitFor({ state: "hidden" });
+  await livePreview.waitFor({ state: "detached" });
   const gap = await scroll.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop);
   assert.ok(gap <= 2, `collapse left the reader ${gap}px from the end`);
 }
@@ -223,9 +357,20 @@ async function checkComposer({ page, url, phone }: { page: Page; url: URL; phone
   assert.equal(requests.length, 0, "staging files or sending a quick reply must not upload them");
   const evidence = process.env["CHAT_EVIDENCE_DIR"];
   if (evidence) await page.screenshot({ path: join(evidence, phone ? "chat-composer-phone.png" : "chat-composer-desktop.png") });
+  await page.route("**/api/pane/conversation/image?*", async (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    assert.equal(query.get("pane_id"), "one");
+    assert.equal(query.get("path"), imagePath);
+    await route.fulfill({ body: screenshot, contentType: "image/png" });
+  });
   await page.getByRole("button", { name: "Send", exact: true }).click();
-  const text = `@${imagePath} @${filePath} Look at these attachments`;
-  await page.locator(".next-chat-pending").getByText(text, { exact: true }).waitFor();
+  const pending = page.locator(".next-chat-pending");
+  await pending.getByText(`@${filePath} Look at these attachments`, { exact: true }).waitFor();
+  const pendingImage = pending.getByRole("img", { name: imagePath });
+  await pendingImage.evaluate((image) => {
+    if (!(image instanceof HTMLImageElement)) throw new Error("Expected an image preview");
+    return image.decode();
+  });
   await attachments.waitFor({ state: "detached" });
   assert.deepEqual(requests.map(({ pane_id, content_type }) => ({ pane_id, content_type })), [
     { pane_id: "one", content_type: "image/png" },

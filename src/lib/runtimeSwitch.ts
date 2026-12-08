@@ -1,28 +1,18 @@
 /**
- * After a runtime switch (Settings → About → Terminals), the server restarts on the chosen runtime.
- * The wait for the restarted one lives here, for the page's lifetime, so neither closing Settings
- * nor anything else the page does stops it: it asks the bridge's boot id until another one answers
- * that its launcher took as its own (past the launcher's check, which rolls back a start that fails
- * it), then tells the app (`onBack`), which reads the new server's facts as after any restart; no reload.
- * A server that has not come back by the deadline is reported once (the `lost` state). Each ask is
- * bounded too, so one request that never settles cannot hold the deadline off.
+ * Each ask is bounded too, so one request that never settles cannot hold the deadline off.
  */
 import type { RuntimeName } from "../../shared/machines.ts";
 
 export interface FollowRestartOptions {
-  /** the boot id that answered before the switch: any other one is the restarted server */
   from: string | null;
-  /** the bridge's boot id now, and whether its launcher took it as its own; null while none answers */
-  boot: () => Promise<{ id: string; accepted: boolean } | null>;
+  boot: () => Promise<{ id: string | null; accepted: boolean } | null>;
   onBack: () => void;
-  onLost: () => void;
+  onTimeout: (reachable: boolean) => void;
   pollMs?: number;
   waitMs?: number;
-  /** the longest one ask is waited for */
   askMs?: number;
   now?: () => number;
   schedule?: (run: () => void, ms: number) => void;
-  /** settles with null after `ms`: what bounds one ask */
   limit?: (ms: number) => Promise<null>;
 }
 
@@ -35,18 +25,26 @@ export function followRestart(options: FollowRestartOptions): void {
   const schedule = options.schedule ?? ((run, ms) => { setTimeout(run, ms); });
   const limit = options.limit ?? ((ms) => new Promise<null>((resolve) => { setTimeout(() => resolve(null), ms); }));
   const deadline = now() + (options.waitMs ?? RESTART_WAIT_MS);
+  let reachable = false;
   const ask = async (): Promise<void> => {
-    const bound = Math.max(0, Math.min(options.askMs ?? RESTART_ASK_MS, deadline - now()));
-    const boot = await Promise.race([options.boot().catch(() => null), limit(bound)]);
-    if (boot !== null && boot.id !== options.from && boot.accepted) { options.onBack(); return; }
-    if (now() > deadline) { options.onLost(); return; }
-    schedule(() => void ask(), options.pollMs ?? RESTART_POLL_MS);
+    const remaining = deadline - now();
+    // A zero-timeout probe at the deadline would report an outage even if every real probe answered.
+    if (remaining <= 0) { options.onTimeout(reachable); return; }
+    const askMs = options.askMs ?? RESTART_ASK_MS;
+    const bound = Math.min(askMs, remaining);
+    const answer = await Promise.race([options.boot().then((boot) => ({ boot }), () => ({ boot: null })), limit(bound)]);
+    const boot = answer?.boot ?? null;
+    if (boot !== null && boot.id !== null && boot.id !== options.from && boot.accepted) { options.onBack(); return; }
+    // an ask the deadline cut short of its own time tells nothing: the last whole one stands
+    if (answer !== null || bound === askMs) reachable = boot !== null;
+    const left = deadline - now();
+    if (left <= 0) { options.onTimeout(reachable); return; }
+    schedule(() => void ask(), Math.min(options.pollMs ?? RESTART_POLL_MS, left));
   };
   void ask();
 }
 
-/** The switch the page waits on: which runtime, and whether the server stayed away past the deadline. */
-export type RestartState = { to: RuntimeName; lost: boolean } | null;
+export type RestartState = { to: RuntimeName; phase: "waiting" | "not-confirmed" | "unreachable" } | null;
 
 let state: RestartState = null;
 const listeners = new Set<() => void>();
@@ -61,12 +59,11 @@ export function subscribeRestart(listener: () => void): () => void {
   return () => { listeners.delete(listener); };
 }
 
-/** Starts waiting for the server a switch to `to` restarts, for the page's lifetime. */
-export function awaitRestart(to: RuntimeName, options: Omit<FollowRestartOptions, "onLost">): void {
-  set({ to, lost: false });
+export function awaitRestart(to: RuntimeName, options: Omit<FollowRestartOptions, "onTimeout">): void {
+  set({ to, phase: "waiting" });
   followRestart({
     ...options,
     onBack: () => { set(null); options.onBack(); },
-    onLost: () => set({ to, lost: true }),
+    onTimeout: (reachable) => set({ to, phase: reachable ? "not-confirmed" : "unreachable" }),
   });
 }

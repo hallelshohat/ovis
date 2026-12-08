@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { CLIProxyStatus, ProviderUsage } from "../shared/protocol.ts";
+import type { CLIProxyStatus, ProviderUsage, UsageFailure } from "../shared/protocol.ts";
 import { isJsonObject } from "./http.ts";
+import { withOwnerGuard } from "./owner-guard.ts";
 import { writePrivateState } from "./private-state.ts";
-import { FRESH_MS, MIN_REFRESH_MS, systemUsageContext, USAGE_PROVIDERS, UsageHttpError } from "./usage.ts";
+import { failureOf, FRESH_MS, MIN_REFRESH_MS, systemUsageContext, USAGE_PROVIDERS, UsageFailed, UsageHttpError } from "./usage.ts";
 
 export class CLIProxyError extends Error {
   constructor(readonly code: string, readonly status: number, message: string) { super(message); }
@@ -29,11 +30,6 @@ const knownAs = (known: readonly string[], identities: readonly string[]): boole
   const emails = known.filter(isEmail);
   return emails.length > 0 ? sameAccount(emails, identities) : sameAccount(known, identities);
 };
-/**
- * most identities one remembered account keeps: its newest ones, and beyond them every one a row the Hub lists now
- * still carries, so a listed row is never forgotten (#3449, #3453): bounded by the Hub's listing. What is saved is
- * bounded apart (saveHidden)
- */
 const IDENTITIES_MAX = 6;
 /**
  * `known` with what the same account is read as now added, so a later move or email change still tells it; never
@@ -48,10 +44,8 @@ const widened = (known: readonly string[], identities: readonly string[], named:
   return all.filter((identity) => !dropped.has(identity));
 };
 const isHubKey = (key: string) => key.includes(":cliproxy:");
-/** what a read is decided from: the hidden keys, whether read whole, blind, and which account each hidden key is (a copy) */
 interface ReadView {
   hidden: ReadonlySet<string>; blind: boolean; accounts: ReadonlyMap<string, readonly string[]>;
-  /** every identity of an account whose key is hidden: a row is checked against it in constant time, not against each account */
   hiddenIdentities: ReadonlySet<string>;
 }
 /**
@@ -64,13 +58,9 @@ const unreadableIn = (view: ReadView, key: string, identities: readonly string[]
   const named = view.accounts.get(key);
   return view.hidden.has(key) && (named === undefined || sameAccount(named, identities));
 };
-/** why no Hub account is read while blind (CLIProxyService.blind): shown where Settings shows the Hub's state */
 const BLIND_PROBLEM = "Hidden accounts could not be told apart, so no hub account is read. Show again each hidden hub account, or save the hub again to read them by file name.";
-/** in a saved list's partial keys: every hidden key, when not even the keys fit (no Hub key looks like this) */
 const EVERY_KEY = "*";
-/** a saved hidden list larger than this is no list this server wrote */
 const HIDDEN_MAX_BYTES = 64 * 1024;
-/** the size of the file writePrivateState writes for `document` (indented JSON and a final newline): what a start reads */
 const savedBytes = (document: string) => Buffer.byteLength(`${JSON.stringify(JSON.parse(document), null, 2)}\n`);
 
 /** The saved hidden list's text: a regular file of this user's, no link, at most HIDDEN_MAX_BYTES; throws otherwise. */
@@ -83,6 +73,19 @@ function readOwnFile(path: string): string {
     if (Buffer.byteLength(text) > HIDDEN_MAX_BYTES) throw new Error("not this server's file");
     return text;
   } finally { closeSync(fd); }
+}
+interface SavedHidden { hub: unknown; accounts: Record<string, string[]>; keys: string[]; blind: boolean; partial: string[] }
+const strings = (list: unknown): list is string[] => Array.isArray(list) && list.every((item) => typeof item === "string");
+/** The saved hidden list `text` holds, or null when it is not one. */
+function parseSaved(text: string): SavedHidden | null {
+  let value: unknown;
+  try { value = JSON.parse(text); } catch { return null; }
+  if (!isJsonObject(value)) return null;
+  const accounts = value["accounts"], keys = value["keys"], blind = value["blind"], partial = value["partial"];
+  if (!isJsonObject(accounts) || !strings(keys) || typeof blind !== "boolean"
+    || !Object.values(accounts).every((identities) => strings(identities) && identities.length > 0)
+    || (partial !== undefined && !strings(partial))) return null;
+  return { hub: value["hub"], accounts: accounts as Record<string, string[]>, keys, blind, partial: partial ?? [] };
 }
 type Config = { readonly url: string; readonly management_key: string };
 const DEFAULT_URL = "http://localhost:8317";
@@ -102,9 +105,7 @@ export class CLIProxyService {
   private requests: Promise<void> = Promise.resolve();
   /** the hidden or removed accounts of the last report: their credentials are not used (#3333) */
   private skipped: ReadonlySet<string> = new Set();
-  /** the accounts hidden or removed from Ovis now (UsageService.skipAccounts): hiding one starts no report */
   private hidden: () => ReadonlySet<string> = () => this.skipped;
-  /** when each account shown again was read on its own, so the next full read does not read it again within MIN_REFRESH_MS */
   private readonly shownAt = new Map<string, number>();
   /** the account (email, ChatGPT workspace) each row's file named when it was read; never reported */
   private readonly holders = new WeakMap<ProviderUsage, string>();
@@ -127,11 +128,8 @@ export class CLIProxyService {
   private readonly hiddenAccounts = new Map<string, readonly string[]>();
   /** where hiddenAccounts is saved, with the Hub it was learned on, so a restart keeps a moved hidden account unread (#3427) */
   private readonly hiddenPath: string;
-  /** the document last written to (or read from) hiddenPath; null: none there yet, or the last save failed */
   private savedHidden: string | null = null;
-  /** the hidden Hub keys the saved list covers, with or without a known account; null: no list was found at start */
   private covered: Set<string> | null = null;
-  /** whether the hidden Hub keys, read whole since this start, were checked against the saved list */
   private checkedCovered = false;
   /**
    * Fail closed (#3428): set when the saved list cannot be trusted (unreadable, not the list, a link, not this user's,
@@ -143,7 +141,6 @@ export class CLIProxyService {
    * by status().problem, which keeps the hidden keys unread by file name alone.
    */
   private blind = false;
-  /** the last save of the hidden list failed: the next change of the preferences tries again, and fails while it does */
   private hiddenSaveFailed = false;
   private hiddenWhole: () => boolean = () => true;
   /**
@@ -153,13 +150,11 @@ export class CLIProxyService {
    */
   private partial = new Set<string>();
   private isPartial(key: string): boolean { return this.partial.has(key) || this.partial.has(EVERY_KEY); }
-  /** every identity a row of the last completed report carries: what fitHidden never drops */
   private listed: ReadonlySet<string> = new Set();
 
   constructor(stateDir: string) {
     this.path = join(stateDir, "cliproxy.json");
     this.hiddenPath = join(stateDir, "cliproxy-hidden.json");
-    // with no Hub configured too: a removed Hub's accounts known by their email stay known for the next one
     this.load();
     this.loadHidden();
   }
@@ -278,24 +273,34 @@ export class CLIProxyService {
       console.warn("cliproxy: the saved hidden accounts cannot be read; no Hub account is read while a hidden one is unknown");
       return;
     }
-    let value: unknown;
-    try { value = JSON.parse(text); } catch { value = null; }
-    const accounts = isJsonObject(value) ? value["accounts"] : null;
-    const keys = isJsonObject(value) ? value["keys"] : null;
-    const strings = (list: unknown): list is string[] => Array.isArray(list) && list.every((item) => typeof item === "string");
-    if (!isJsonObject(value) || !isJsonObject(accounts) || !strings(keys) || typeof value["blind"] !== "boolean"
-      || !Object.values(accounts).every((identities) => strings(identities) && identities.length > 0)
-      || (value["partial"] !== undefined && !strings(value["partial"]))) {
+    const saved = parseSaved(text);
+    if (saved === null) {
       this.blind = true;
       console.warn("cliproxy: the saved hidden accounts are not a list; no Hub account is read while a hidden one is unknown");
       return;
     }
-    for (const [key, identities] of Object.entries(accounts)) this.hiddenAccounts.set(key, identities as string[]);
-    this.covered = new Set(keys);
-    this.partial = new Set(value["partial"] as string[] | undefined);
-    this.blind = value["blind"];
-    if (value["hub"] !== this.hub()) this.forgetIndexed();
+    for (const [key, identities] of Object.entries(saved.accounts)) this.hiddenAccounts.set(key, identities);
+    this.covered = new Set(saved.keys);
+    this.partial = new Set(saved.partial);
+    this.blind = saved.blind;
+    if (saved.hub !== this.hub()) this.forgetIndexed();
     this.savedHidden = this.hiddenDocument();
+  }
+
+  /**
+   * Takes from the list on disk which account each key still hidden here is, where this server does not know it: another
+   * server on the same state directory may have learned and saved it since (#3426). Never a key that list holds in part.
+   */
+  private adoptSaved(): void {
+    let saved: SavedHidden | null;
+    try { saved = parseSaved(readOwnFile(this.hiddenPath)); } catch { return; }
+    if (saved === null || saved.partial.includes(EVERY_KEY)) return;
+    const hidden = this.hidden(), whole = this.hiddenWhole(), hub = saved.hub === this.hub();
+    for (const [key, identities] of Object.entries(saved.accounts)) {
+      if (this.hiddenAccounts.has(key) || saved.partial.includes(key) || (whole && !hidden.has(key))) continue;
+      const kept = hub ? identities : identities.filter((identity) => !isIndexed(identity));
+      if (kept.length > 0) this.hiddenAccounts.set(key, kept);
+    }
   }
 
   private hiddenDocument(): string {
@@ -303,21 +308,25 @@ export class CLIProxyService {
       ...(this.partial.size > 0 ? { partial: [...this.partial] } : {}) });
   }
 
-  /** Saves the hidden list when it changed; a failed save is tried again at the next sync. false: not saved. */
   private saveHidden(): boolean {
-    if (this.hiddenDocument() === this.savedHidden) return true;
+    // what is on disk already: also after a guard that was not let go cleanly once its list was written
+    if (this.hiddenDocument() === this.savedHidden) { this.hiddenSaveFailed = false; return true; }
     try {
-      // never a list a start refuses (HIDDEN_MAX_BYTES): it would read no Hub account (#3449). One that cannot fit is a failed
-      // save, and not left to the older list either: knowing less of these accounts, a restart would read them (#3453)
-      if (!this.fitHidden()) {
-        // not even the hidden keys fit: every hidden key is partial, and nothing of them is kept
-        const blind = this.blindDocument() ?? JSON.stringify({ hub: this.hub(), accounts: {}, keys: [], blind: true, partial: [EVERY_KEY] });
-        if (blind !== this.savedHidden) { writePrivateState(this.hiddenPath, JSON.parse(blind)); this.savedHidden = blind; }
-        throw new Error("the hidden accounts do not fit in a saved list");
-      }
-      const document = this.hiddenDocument();
-      writePrivateState(this.hiddenPath, JSON.parse(document));
-      this.savedHidden = document;
+      // under the guard other servers on this state directory take too, with what one of them saved since: a server that
+      // knows less of a hidden account never writes over what another learned of it (#3426)
+      withOwnerGuard(this.hiddenPath, () => {
+        this.adoptSaved();
+        // never a list a start refuses (HIDDEN_MAX_BYTES): it would read no Hub account (#3449). One that cannot fit is a failed
+        // save, and not left to the older list either: knowing less of these accounts, a restart would read them (#3453)
+        if (!this.fitHidden()) {
+          const blind = this.blindDocument() ?? JSON.stringify({ hub: this.hub(), accounts: {}, keys: [], blind: true, partial: [EVERY_KEY] });
+          if (blind !== this.savedHidden) { writePrivateState(this.hiddenPath, JSON.parse(blind)); this.savedHidden = blind; }
+          throw new Error("the hidden accounts do not fit in a saved list");
+        }
+        const document = this.hiddenDocument();
+        writePrivateState(this.hiddenPath, JSON.parse(document));
+        this.savedHidden = document;
+      });
       this.hiddenSaveFailed = false;
       return true;
     } catch {
@@ -344,7 +353,6 @@ export class CLIProxyService {
       if (pick === null) return false;
       const { key, identities, at } = pick;
       this.hiddenAccounts.set(key, identities.filter((_, index) => index !== at));
-      // an indented array element is its JSON, its indent, a comma and a newline; measured again once it seems to fit
       excess -= Buffer.byteLength(JSON.stringify(identities[at])) + 8;
       if (excess <= 0) excess = savedBytes(this.hiddenDocument()) - HIDDEN_MAX_BYTES;
     }
@@ -385,14 +393,12 @@ export class CLIProxyService {
     return this.blind && (!whole || [...hidden].some((key) => isHubKey(key) && (!this.hiddenAccounts.has(key) || this.isPartial(key))));
   }
 
-  /** the hidden list as `hidden` and `whole` say, with the accounts known now copied: a later change leaves it as it is */
   private view(hidden: ReadonlySet<string>, whole: boolean): ReadView {
     const accounts = new Map(this.hiddenAccounts);
     const hiddenIdentities = new Set([...accounts].flatMap(([key, identities]) => (hidden.has(key) ? identities : [])));
     return { hidden, blind: !whole || this.blindTo(hidden, whole), accounts, hiddenIdentities };
   }
 
-  /** whether the last save of the hidden list failed, so a change of the preferences must try it again */
   hiddenUnsaved(): boolean { return this.hiddenSaveFailed; }
 
   /**
@@ -406,14 +412,12 @@ export class CLIProxyService {
       // while blind, a hidden key naming a file the Hub lists is taken to be that file's account (listed, never read)
       if (identities !== undefined && (this.shownRows.has(row) || this.blind) && hidden.has(row.key) && !this.hiddenAccounts.has(row.key)) this.hiddenAccounts.set(row.key, identities);
     }
-    // a shown account whose row an invalidation dropped is still known by the identity it was shown with
     for (const key of hidden) {
       const identities = this.shownIdentities.get(key);
       if (identities !== undefined && !this.hiddenAccounts.has(key)) this.hiddenAccounts.set(key, identities);
     }
     // a key missing from a list read only in part may still be hidden: it is forgotten only once the whole list says so
     if (whole) for (const key of this.hiddenAccounts.keys()) if (!hidden.has(key)) this.hiddenAccounts.delete(key);
-    // a partial mark goes with its key, whether or not its account was kept; EVERY_KEY once no Hub key is hidden
     if (whole) for (const key of this.partial) if (key === EVERY_KEY ? ![...hidden].some(isHubKey) : !hidden.has(key)) this.partial.delete(key);
     const hub = [...hidden].filter(isHubKey);
     // a Hub key hidden before this start that the saved list neither covers nor knows was hidden by a save that never landed
@@ -442,8 +446,6 @@ export class CLIProxyService {
     const atStart = keys();
     if (this.checkedCovered || !whole()) return;
     this.checkCovered(atStart, true);
-    // what the list covers from now on, read whole, as syncHidden sets it: a way out of blind saved before any sync
-    // saves these. (The first sync's own check, on a list maybe read in part, leaves coverage to syncHidden.)
     this.covered = new Set([...atStart].filter(isHubKey));
   }
 
@@ -464,15 +466,17 @@ export class CLIProxyService {
     this.entries = this.entries.filter((entry) => hidden.has(entry.key));
   }
 
-  call(path: string, init: RequestInit = {}): Promise<Record<string, unknown>> {
+  /** `sendable`: asked as the request's turn comes, after the calls queued before it; false withdraws it unsent. */
+  call(path: string, init: RequestInit = {}, sendable?: () => boolean): Promise<Record<string, unknown>> {
     // A revoked key must cause one refusal, not one per account (the proxy bans after five).
-    const request = this.requests.then(() => this.request(path, init));
+    const request = this.requests.then(() => this.request(path, init, sendable));
     this.requests = request.then(() => undefined, () => undefined);
     return request;
   }
 
-  private async request(path: string, init: RequestInit): Promise<Record<string, unknown>> {
+  private async request(path: string, init: RequestInit, sendable?: () => boolean): Promise<Record<string, unknown>> {
     if (this.blocked) throw this.blocked;
+    if (sendable !== undefined && !sendable()) throw new CLIProxyError("cliproxy_withdrawn", 409, "Hub request withdrawn");
     const config = this.config;
     if (!config) throw new CLIProxyError("cliproxy_not_configured", 409, "Configure Hub first");
     try {
@@ -535,8 +539,6 @@ export class CLIProxyService {
     // nothing is read until the list is whole, blind or not (#3437)
     const start = this.view(hiddenNow, whole);
     if (!due && shown.length === 0) return Promise.resolve(this.entries);
-    // before their time only the accounts shown again are read: every other row is still fresh and stays
-    // and a full read leaves out an account shown again and read less than MIN_REFRESH_MS ago
     const kept = due
       ? new Set([...skipped, ...[...this.shownAt].filter(([, at]) => now - at < MIN_REFRESH_MS).map(([key]) => key)])
       : new Set(this.entries.map((entry) => entry.key).filter((key) => !shown.includes(key)));
@@ -545,8 +547,6 @@ export class CLIProxyService {
     const learned = new Map<string, { identities: readonly string[]; shown: boolean; kept?: ProviderUsage }>();
     const pass = this.collect(kept, start, answer, learned).then((entries) => {
       if (generation !== this.generation) return [];
-      // a partial read that failed changes nothing: the cached rows, hidden ones included, stay, and the
-      // accounts shown again count as just shown at the next report, so it reads them again
       if (!due && entries === null) { this.skipped = new Set([...this.skipped, ...shown]); return this.entries; }
       // a full read that failed keeps the hidden accounts' rows, so they stay unread, and the next report reads again;
       // hidden by this report's snapshot or since (the live list), as invalidate keeps them
@@ -556,23 +556,17 @@ export class CLIProxyService {
         return this.entries;
       }
       this.entries = entries;
-      // the Hub's whole listing: only the keys it lists now stay known as shown, so the map stays bounded by its files
       for (const key of this.shownIdentities.keys()) if (!entries.some((entry) => entry.key === key)) this.shownIdentities.delete(key);
       // what this report learned, kept only now it completed: a report an invalidation (a Hub change) overtook teaches
       // nothing, what it read being of the Hub before
       let widenedHidden = false;
       const listed = new Set([...learned.values()].flatMap(({ identities }) => identities));
       this.listed = listed;
-      // each hidden account as this report widens it: what it is known by now (a set, so each row is matched in constant
-      // time), whether it has an email, and what each row it matched adds, newest last; widened once, after every row, so a
-      // report is linear in its rows however many of them one account has (#3453)
       const growing = new Map([...this.hiddenAccounts].map(([hiddenKey, account]) =>
         [hiddenKey, { known: new Set(account), named: account.some(isEmail), rows: [] as (readonly string[])[] }]));
       for (const [key, { identities, shown, kept }] of learned) {
         if (kept !== undefined) this.identities.set(kept, identities);
         const known = this.shownIdentities.get(key);
-        // a key still holding the account it was shown as stays known as it, by every identity it was read with; a hidden
-        // one holding another account is not that account's any more, a shown one is now the account shown
         if (known !== undefined && knownAs(known, identities)) this.shownIdentities.set(key, widened(known, identities, shown || known.some(isEmail), listed));
         else if (shown) this.shownIdentities.set(key, identities);
         else this.shownIdentities.delete(key);
@@ -593,8 +587,6 @@ export class CLIProxyService {
         if (next.length !== account.length || next.some((identity, at) => identity !== account[at])) { this.hiddenAccounts.set(hiddenKey, next); widenedHidden = true; }
       }
       if (widenedHidden) this.saveHidden();
-      // a list read only in part let nothing be read: not a fresh read, so the next report reads again, the accounts
-      // shown again included (#3437)
       if (!answer.whole) { this.skipped = new Set([...this.skipped, ...shown]); return this.entries; }
       if (due) { this.readAt = now; this.nextAt = now + FRESH_MS; this.shownAt.clear(); }
       else for (const key of shown) this.shownAt.set(key, now);
@@ -608,18 +600,17 @@ export class CLIProxyService {
    * `kept`: the accounts whose last rows stay unread (while their file still names the same account); `start`: the hidden
    * list as the report began. An account is read only if both `start` and the hidden list as the Hub answers let it be
    * (#3437): a hide, a show or a blind that changes meanwhile keeps it unread, never reads it. `answer.whole` turns false
-   * when either was read only in part. `learned`: each key's account as read, and whether shown then, for report to
-   * keep once it completes. null: the Hub could not be read
+   * when either was read only in part.
    */
   private async collect(kept: ReadonlySet<string>, start: ReadView, answer: { whole: boolean },
     learned: Map<string, { identities: readonly string[]; shown: boolean; kept?: ProviderUsage }>): Promise<readonly ProviderUsage[] | null> {
+    const generation = this.generation;
     try {
       const body = await this.call("/credentials");
       if (!Array.isArray(body["files"])) throw new CLIProxyError("cliproxy_response", 502, "Hub returned an unreadable response");
       const files = body["files"].filter(isJsonObject);
       this.problem = null; this.checked = true;
       const ctx = systemUsageContext();
-      // the keys first: reading them is what tells whether they were read whole (index.ts skippedAccounts)
       const liveKeys = this.hidden();
       const liveWhole = this.hiddenWhole();
       const live = this.view(liveKeys, liveWhole);
@@ -627,7 +618,8 @@ export class CLIProxyService {
       return await Promise.all(files.flatMap((file) => {
         const provider = USAGE_PROVIDERS.find((item) => (item.id === "claude" || item.id === "codex") && item.id === file["provider"]);
         const index = file["auth_index"];
-        if (!provider || typeof index !== "string" || !index) return [];
+        // an account turned off in the Hub is not listed at all (nor its last row): turned on again, it is listed anew
+        if (!provider || typeof index !== "string" || !index || file["disabled"] === true) return [];
         const name = typeof file["name"] === "string" ? file["name"] : index;
         const account = typeof file["email"] === "string" ? file["email"] : name;
         const claims = file["id_token"];
@@ -641,9 +633,9 @@ export class CLIProxyService {
         const last = kept.has(entry.key) && holder !== null ? this.entries.find((held) => held.key === entry.key && this.holders.get(held) === holder) : undefined;
         const identities = accountIdentities(provider.id, holder, email, index);
         const shown = !start.hidden.has(entry.key) && !live.hidden.has(entry.key);
-        // a kept row teaches what its file says now too: its account may have moved to another auth index (#3449)
-        // (set on the row only once the report completes: one an invalidation overtook teaches nothing)
-        if (last) { learned.set(entry.key, { identities, shown, kept: last }); return [Promise.resolve(last)]; }
+        // a kept row stands only while its account is not hidden under another key: then it is listed unread, without numbers (#3426)
+        const hiddenElsewhere = shown && identities.some((identity) => start.hiddenIdentities.has(identity) || live.hiddenIdentities.has(identity));
+        if (last && !hiddenElsewhere) { learned.set(entry.key, { identities, shown, kept: last }); return [Promise.resolve(last)]; }
         const held = (row: ProviderUsage): ProviderUsage => {
           if (holder !== null) this.holders.set(row, holder);
           this.identities.set(row, identities);
@@ -652,20 +644,44 @@ export class CLIProxyService {
           return row;
         };
         if (unreadableIn(start, entry.key, identities) || unreadableIn(live, entry.key, identities)) return [Promise.resolve(held({ ...entry, problem: null }))];
-        if (file["disabled"] === true || file["unavailable"] === true) return [Promise.resolve(held(entry))];
+        // a read that fails keeps the numbers last read of this same account, named by what went wrong since
+        const previous = holder === null ? undefined : this.entries.find((row) => row.key === entry.key && this.holders.get(row) === holder && row.checked_at !== null);
+        const unread = (problem: ProviderUsage["problem"], failure?: UsageFailure): ProviderUsage => ({
+          ...entry, ...(previous ? { plan: previous.plan, windows: previous.windows, checked_at: previous.checked_at } : {}), problem, ...(failure ? { failure } : {}),
+        });
+        // the hub set the account aside (its sign-in refused, or its limits reached): nothing is asked for it
+        if (file["unavailable"] === true) return [Promise.resolve(held(unread("failed", "hub")))];
         return [(async (): Promise<ProviderUsage> => {
+          // sent only while this report is the current one and the account may still be read: hidden, or the Hub changed,
+          // while the call waited behind others, it is withdrawn unsent (#3426)
+          let withdrawn = false;
+          const sendable = () => {
+            withdrawn = generation !== this.generation || unreadableIn(this.view(this.hidden(), this.hiddenWhole()), entry.key, identities);
+            return !withdrawn;
+          };
           try {
             const reading = await provider.read({ ...ctx, fetch: async (url, init) => {
               const header = Object.fromEntries(new Headers(init.headers).entries());
               header["authorization"] = "Bearer $TOKEN$";
-              const answer = await this.call("/requests/api-call", { method: "POST", body: JSON.stringify({ auth_index: index, method: "GET", url, header }) });
-              const status = answer["status_code"];
-              if (typeof status !== "number" || status < 200 || status > 599 || typeof answer["body"] !== "string") throw proxyInvalid();
-              return new Response(answer["body"], { status });
+              try {
+                const answer = await this.call("/requests/api-call", { method: "POST", body: JSON.stringify({ auth_index: index, method: "GET", url, header }) }, sendable);
+                const status = answer["status_code"];
+                if (typeof status !== "number" || status < 200 || status > 599 || typeof answer["body"] !== "string") throw proxyInvalid();
+                return new Response(answer["body"], { status });
+              } catch (error) {
+                // the hub, not the provider, failed to answer
+                throw new UsageFailed("hub", error instanceof Error ? error.message : String(error));
+              }
             } }, { token: "$TOKEN$", expiresAt: null, chatgptAccount: workspace });
+            // a provider may swallow a later call's failure (Codex's reset credits): a withdrawn call still leaves the row unread
+            if (withdrawn) return { ...entry, problem: null };
             return reading ? { ...entry, plan: reading.plan, windows: reading.windows, problem: null, checked_at: new Date().toISOString() } : entry;
           } catch (error) {
-            return { ...entry, problem: error instanceof UsageHttpError && (error.status === 401 || error.status === 403) ? "expired" : "failed" };
+            if (withdrawn) return { ...entry, problem: null };
+            const status = error instanceof UsageHttpError ? error.status : null;
+            if (status === 401 || status === 403) return unread("expired");
+            if (status === 429) return unread("rate_limited");
+            return unread("failed", failureOf(error) ?? undefined);
           }
         })().then(held)];
       }));

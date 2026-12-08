@@ -36,12 +36,10 @@ it("keeps a claude attach pane on its job's transcript when the poll's process r
   const clock = spyOn(Date, "now").mockReturnValue(at);
   spyOn(client, "sessionSnapshot").mockResolvedValue({ panes: [pane], layouts: [], agents: [], workspaces: [], tabs: [], protocol: 22, version: "fixture" });
   spyOn(client, "paneRead").mockResolvedValue({ ...pane, text: "", source: "detection", format: "text", truncated: false });
-  spyOn(client, "paneProcessInfo").mockRejectedValue(new Error("fixture: the poll's process read failed"));
-  spyOn(client, "herdrRpc").mockImplementation((async (method: string) => {
-    if (method === "agent.get") return { agent: pane };
-    if (method === "pane.process_info") return { process_info: foreground };
-    throw new Error(`fixture: unexpected ${method}`);
-  }) as typeof client.herdrRpc);
+  spyOn(client, "paneProcessInfo")
+    .mockRejectedValueOnce(new Error("fixture: the poll's process read failed"))
+    .mockResolvedValue(foreground);
+  spyOn(client, "agentGet").mockResolvedValue(pane as never);
   spyOn(claudeStore, "processClaudeConfigDir").mockResolvedValue(root);
   try {
     const sent = commandSendFrom(pane, "claude", [], "/context");
@@ -70,7 +68,7 @@ for (const delayed of [true, false]) {
     spyOn(client, "sessionSnapshot").mockResolvedValue({ panes: [pane], layouts: [], agents: [], workspaces: [], tabs: [], protocol: 22, version: "fixture", focused_workspace_id: null });
     spyOn(client, "paneRead").mockResolvedValue({ ...pane, text: "", source: "detection", format: "text", truncated: false });
     let transcript = "";
-    spyOn(conversation, "readCommandTranscript").mockImplementation(async () => ({ identity: "fixture", records: commandTranscriptRecords(transcript) }));
+    spyOn(conversation, "readCommandTranscript").mockImplementation(async () => ({ identity: "fixture", end: Buffer.byteLength(transcript), records: commandTranscriptRecords(transcript) }));
     const sent = (id: string) => {
       const command = { id, text: "/context", at: now, agent: "claude", screen: "", store: null,
         identity: JSON.stringify([pane.terminal_id, undefined]), form: null,

@@ -11,9 +11,9 @@ import { lstatSync, readFileSync, readlinkSync, realpathSync, statSync, type Sta
 import { homedir, userInfo } from "node:os";
 import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { HerdrCoreFacts } from "../../shared/machines.ts";
-import { readHerdrConfig } from "../herdr-sidebar.ts";
 import { loginPathProbe, loginShell } from "../shell-agent.ts";
 import { userHome } from "../user-home.ts";
+import { coreSocket, plainSession } from "./core-socket.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -22,18 +22,27 @@ export interface FoundHc {
   bin: string;
   /** what its `--version` says after `hc ` */
   version: string;
+  /** the app's own hc (OVIS_HC_BIN with OVIS_HC_BIN_BUNDLED) that did not answer, when this one runs in its place */
+  insteadOf?: string;
 }
 
 export interface FindHcOptions {
   env?: Env;
+  /**
+   * what a candidate's `--version` runs in, when that is not `env`: `env` then only says which hc is looked for and
+   * where (OVIS_HC_BIN, the PATH), and nothing else of it reaches the candidate
+   */
+  versionEnv?: Env;
   home?: string;
   platform?: NodeJS.Platform;
   /** the PATH the user's login shell sets up, or null; the default asks `$SHELL -lc` */
   loginShellPath?: () => Promise<string | null>;
   /** where hc gets installed; the default is usualHcDirs */
   usualDirs?: readonly string[];
-  /** how long one --version may take; PROBE_TIMEOUT_MS unset */
+  /** how long one --version may take; PROBE_TIMEOUT_MS unset. The app's own hc gets BUNDLED_PROBE_TIMEOUT_MS */
   timeoutMs?: number;
+  /** asks one candidate `--version`; the default is hcVersion */
+  version?: (bin: string, env: Env, timeoutMs: number) => Promise<string | null>;
   /** getfacl's path, or null when it is not installed; the default looks in /usr/bin and /bin */
   getfacl?: string | null;
   /** told each candidate the trust check refuses, and why */
@@ -41,16 +50,20 @@ export interface FindHcOptions {
 }
 
 /** a slow or interactive shell profile, or a hanging binary, must not hold the server up */
-const PROBE_TIMEOUT_MS = 3_000;
+export const PROBE_TIMEOUT_MS = 3_000;
+/** the hc the desktop app ships may be slow to answer its first --version (a fresh copy, a busy start) */
+export const BUNDLED_PROBE_TIMEOUT_MS = 10_000;
 /** how long output is still read after the probe exits: what it left behind holding stdout is not waited on */
 const EXIT_GRACE_MS = 500;
 /** a version line, and a PATH, are short: anything longer is not what was asked for */
 const PROBE_OUTPUT_LIMIT = 64 * 1024;
 
 /**
- * The first herdr-core found, or null. Where it looks, in order: OVIS_HC_BIN; the usual install
+ * The first herdr-core found, or null. OVIS_HC_BIN, when set, is the only place looked; else, in order: the usual install
  * places; this process's PATH; then the user's login shell's PATH (a server started by herdr's
- * plugin or a service may not carry it). In each folder `herdr-core` comes before `hc`, the name
+ * plugin or a service may not carry it). The desktop app's own hc comes with OVIS_HC_BIN_BUNDLED=1
+ * beside it: that one is given BUNDLED_PROBE_TIMEOUT_MS, and when it does not answer the usual
+ * places are looked in after all, and what is found says so (`insteadOf`). In each folder `herdr-core` comes before `hc`, the name
  * the core's installer gives it, and a candidate counts only when `--version` exits 0 and says
  * `hc …`: some window managers ship an unrelated `hc`.
  *
@@ -78,13 +91,14 @@ export async function findHc(options: FindHcOptions = {}): Promise<FoundHc | nul
   // starts hands that environment to every pane (connection.ts)
   let probeEnv: Env | undefined;
   const checkedDirs = (dirs: string[]) => dirs.map((dir) => resolve(dir)).filter((dir) => ownedByUser(dir, harmless!, true, acl));
-  const probing = () => probeEnv ??= harmless === null ? env : {
-    ...env,
-    PATH: [...new Set(checkedDirs(dirsOn(env["PATH"])))].join(delimiter) || checkedDirs(SYSTEM_PATH).join(delimiter) || "/nonexistent",
+  const versionEnv = options.versionEnv ?? env;
+  const probing = () => probeEnv ??= harmless === null ? versionEnv : {
+    ...versionEnv,
+    PATH: [...new Set(checkedDirs(dirsOn(env["PATH"])))].join(delimiter) || checkedDirs(SYSTEM_PATH).join(delimiter) || NO_PATH,
   };
   // Windows' trust boundary: the profile as the OS gives it, never a HOME the environment sets
   const profile = options.home ?? (env["USERPROFILE"] || homedir());
-  const pick = async (candidates: string[], named = false): Promise<FoundHc | null> => {
+  const pick = async (candidates: string[], named = false, timeoutMs = options.timeoutMs ?? PROBE_TIMEOUT_MS): Promise<FoundHc | null> => {
     for (const candidate of candidates) {
       // absolute: a terminal attach runs it from another folder (server/core/terminal-process.ts),
       // and what is run is what was checked, whatever folder the server is in
@@ -92,13 +106,13 @@ export async function findHc(options: FindHcOptions = {}): Promise<FoundHc | nul
       if (seen.has(bin)) continue;
       seen.add(bin);
       if (!isFile(bin)) continue;
-      const refused = named ? null : harmless === null ? insideProfile(bin, profile) : trustRefusal(bin, harmless, false, acl);
-      if (refused !== null) {
-        options.onRefused?.(bin, refused);
+      const checked = named ? { bin, refused: null } : harmless === null ? insideProfile(bin, profile) : { bin, refused: trustRefusal(bin, harmless, false, acl) };
+      if (checked.refused !== null) {
+        options.onRefused?.(bin, checked.refused);
         continue;
       }
-      const version = await hcVersion(bin, probing(), options.timeoutMs ?? PROBE_TIMEOUT_MS);
-      if (version !== null) return { bin, version };
+      const version = await (options.version ?? hcVersion)(checked.bin, probing(), timeoutMs);
+      if (version !== null) return { bin: checked.bin, version };
     }
     return null;
   };
@@ -108,32 +122,53 @@ export async function findHc(options: FindHcOptions = {}): Promise<FoundHc | nul
   const bare = configured !== undefined && !/[\\/]/.test(configured);
   const named = !configured ? [] : !bare ? [configured]
     : dirsOn(env["PATH"]).map((dir) => join(dir, platform === "win32" && !/\.[^.]+$/.test(configured) ? `${configured}.exe` : configured));
-  return await pick(named, !bare)
-    ?? await pick((options.usualDirs ?? usualHcDirs(home, platform, env)).flatMap(names))
+  // a set OVIS_HC_BIN is the only hc: one that fails is reported, never swapped for another, which
+  // could be one the user set it to avoid (a wrapper that keeps Ovis's environment out, say). The
+  // app's own hc is the app's choice, not the user's: one that fails leaves the usual places
+  const bundled = !!configured && env["OVIS_HC_BIN_BUNDLED"] === "1";
+  if (configured && !bundled) return await pick(named, !bare);
+  if (bundled) {
+    const own = await pick(named, !bare, BUNDLED_PROBE_TIMEOUT_MS);
+    if (own !== null) return own;
+    const other = await usual();
+    return other === null ? null : { ...other, insteadOf: bare ? configured : resolve(configured) };
+  }
+  return await usual();
+
+  async function usual(): Promise<FoundHc | null> {
+    return await pick((options.usualDirs ?? usualHcDirs(home, platform, env)).flatMap(names))
     ?? await pick(dirsOn(env["PATH"]).flatMap(names))
-    ?? await pick(dirsOn(await (options.loginShellPath ?? (() => loginShellPath(env, platform)))() ?? "").flatMap(names));
+      ?? await pick(dirsOn(await (options.loginShellPath ?? (() => loginShellPath(env, platform)))() ?? "").flatMap(names));
+  }
 }
 
 /**
- * Windows: null when `bin` is inside the user's profile, which only they, SYSTEM and administrators
- * may write, both as written (what is stored and run later) and with links and junctions followed;
- * else why not. Elsewhere on a drive, a folder made at its top inherits Modify for every signed-in
- * account, so a junction there could be pointed elsewhere after the check.
+ * Windows: `bin` with its links and junctions followed, when it is inside the user's profile, which
+ * only they, SYSTEM and administrators may write, both as written and followed; else why not.
+ * Elsewhere on a drive, a folder made at its top inherits Modify for every signed-in account, so a
+ * junction there could be pointed elsewhere after the check: what is probed and run is the followed
+ * path, which no link on the way (one through such a folder and back included) can redirect.
  */
-function insideProfile(bin: string, home: string): string | null {
+function insideProfile(bin: string, home: string): { bin: string; refused: string | null } {
   const inside = (from: string, to: string) => {
     const rel = relative(from, to);
     return rel !== "" && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
   };
   try {
-    return inside(resolve(home), resolve(bin)) && inside(realpathSync(home), realpathSync(bin)) ? null : `${bin} is outside your profile folder, where another account may have put it`;
+    const real = realpathSync(bin);
+    return inside(resolve(home), resolve(bin)) && inside(realpathSync(home), real) ? { bin: real, refused: null } : { bin, refused: `${bin} is outside your profile folder, where another account may have put it` };
   } catch (error) {
-    return `${bin} could not be checked (${(error as NodeJS.ErrnoException).code ?? String(error)})`;
+    return { bin, refused: `${bin} could not be checked (${(error as NodeJS.ErrnoException).code ?? String(error)})` };
   }
 }
 
 /** the PATH a probe gets when no PATH folder passes the check */
 const SYSTEM_PATH = ["/usr/bin", "/bin"];
+/**
+ * the PATH a probe gets when not even SYSTEM_PATH passes: a file, so no account can make a folder there
+ * (`/nonexistent`, the home Debian gives nobody, may be created and owned by it)
+ */
+const NO_PATH = "/dev/null";
 
 /** the most links followed to reach one candidate, as the kernel allows (Linux's MAXSYMLINKS) */
 const MAX_LINKS = 40;
@@ -159,7 +194,8 @@ export function trustRefusal(path: string, harmless: (gid: number, path: string)
   const writable = (stats: Stats, at: string): string | null => {
     if ((stats.mode & 0o002) !== 0) return `${at} is writable by everyone`;
     const group = (stats.mode & 0o020) !== 0;
-    if (group && !harmless(stats.gid, at)) {
+    // on Linux a path with an ACL shows its mask in the group bits: the owning group's own write is then the ACL's to say
+    if (group && !harmless(stats.gid, at) && !acl.masks(at)) {
       return `${at} is group-writable by gid ${stats.gid}, not trusted as your own private group (it has other members, or /etc/nsswitch.conf reads accounts from more than files and systemd, as sss does)`;
     }
     // on Linux a named ACL entry can write only through the group bits (they show its mask); a
@@ -276,18 +312,35 @@ export function privateGroup(user: string, gid: number, groups: string, passwd: 
 
 /** how long reading one ACL may take: one that does not answer counts as granting */
 const ACL_READ_TIMEOUT_MS = 2_000;
-/** how long a macOS ACL read stands: the walk from `/` asks the same folders on every look */
-const MAC_ACL_TTL_MS = 60_000;
-const macAcls = new Map<string, { at: number; grants: boolean }>();
+/**
+ * macOS ACL reads, each kept while the path's stamp stays: the walk from `/` asks the same folders on every look,
+ * and each read blocks the event loop
+ */
+const macAcls = new Map<string, { stamp: string; grants: boolean }>();
+
+/**
+ * what a cached ACL answer for `path` holds for: its inode, ctime, mode, owner and group (a changed ACL, chmod or
+ * chgrp changes the ctime, and the last three also show where the ctime ticks coarsely); null when it cannot be read
+ */
+function aclStamp(path: string): string | null {
+  try {
+    const stats = statSync(path);
+    return `${stats.ino}:${stats.ctimeMs}:${stats.mode}:${stats.uid}:${stats.gid}`;
+  } catch {
+    return null;
+  }
+}
 
 export interface AclReader {
   darwin: boolean;
   /** whether an ACL lets anybody else write `path` (a file or folder, never a link) */
   grantsWrite(path: string, uid: number, harmless: (gid: number, path: string) => boolean): boolean;
+  /** whether `path`'s group bits show a Linux ACL's mask rather than its owning group's own access */
+  masks(path: string): boolean;
 }
 
 /**
- * Reads ACLs, each path once. On Linux (only asked when the group bits allow write) from
+ * Reads ACLs, each path once until its stamp changes (aclStamp). On Linux (only asked when the group bits allow write) from
  * `getfacl`: a named user other than this one or root, or a named group or the owning group
  * `harmless` does not name, holding write that the mask lets through (linuxAclGrantsWrite). Without
  * getfacl, `ls -ld` says whether the path has an ACL at all: with none the group bits are the
@@ -296,7 +349,8 @@ export interface AclReader {
  */
 export function aclReader(options: { platform?: NodeJS.Platform; getfacl?: string | null } = {}): AclReader {
   const darwin = (options.platform ?? process.platform) === "darwin";
-  const cache = new Map<string, boolean>();
+  const cache = new Map<string, { stamp: string; grants: boolean }>();
+  const listings = new Map<string, { stamp: string; listing: string | null }>();
   let getfacl = options.getfacl;
   const read = (argv: string[]) => {
     try {
@@ -306,21 +360,36 @@ export function aclReader(options: { platform?: NodeJS.Platform; getfacl?: strin
       return null;
     }
   };
+  /** `getfacl -cpn` of `path`, read again once its stamp changes; null when it cannot be read, undefined without getfacl */
+  const facl = (path: string): string | null | undefined => {
+    if (getfacl === undefined) getfacl = Bun.which("getfacl", { PATH: SYSTEM_PATH.join(delimiter) });
+    if (getfacl === null) return undefined;
+    const stamp = aclStamp(path);
+    if (stamp === null) return null;
+    const kept = listings.get(path);
+    if (kept?.stamp === stamp) return kept.listing;
+    const listing = read([getfacl, "-cpn", "--", path]);
+    listings.set(path, { stamp, listing });
+    return listing;
+  };
   const grants = (path: string, uid: number, harmless: (gid: number, path: string) => boolean): boolean => {
     if (darwin) {
+      const stamp = aclStamp(path);
+      if (stamp === null) return true;
       const kept = macAcls.get(path);
-      if (kept !== undefined && Date.now() - kept.at < MAC_ACL_TTL_MS) return kept.grants;
+      if (kept?.stamp === stamp) return kept.grants;
       const listing = read(["/bin/ls", "-lde", "--", path]);
-      const answer = listing === null || macAclGrantsWrite(listing, userInfo().username);
-      macAcls.set(path, { at: Date.now(), grants: answer });
+      if (listing === null) return true;
+      const answer = macAclGrantsWrite(listing, userInfo().username);
+      macAcls.set(path, { stamp, grants: answer });
       return answer;
     }
-    if (getfacl === undefined) getfacl = Bun.which("getfacl", { PATH: SYSTEM_PATH.join(delimiter) });
-    if (getfacl === null) {
+    const acl = facl(path);
+    if (acl === undefined) {
+      // `ls -ld` marks a path that has an ACL with a `+` after its mode
       const listing = read(["/bin/ls", "-ld", "--", path]);
       return listing === null || /^\S{10}\+/.test(listing);
     }
-    const acl = read([getfacl, "-cpn", "--", path]);
     if (acl === null) return true;
     let owningGroup: number;
     try { owningGroup = statSync(path).gid; } catch { return true; }
@@ -329,16 +398,24 @@ export function aclReader(options: { platform?: NodeJS.Platform; getfacl?: strin
   return {
     darwin,
     grantsWrite(path, uid, harmless) {
-      let answer = cache.get(path);
-      if (answer === undefined) cache.set(path, answer = grants(path, uid, harmless));
+      const stamp = aclStamp(path);
+      if (stamp === null) return true;
+      const kept = cache.get(path);
+      if (kept?.stamp === stamp) return kept.grants;
+      const answer = grants(path, uid, harmless);
+      cache.set(path, { stamp, grants: answer });
       return answer;
     },
+    masks: (path) => !darwin && /^mask::/m.test(facl(path) ?? ""),
   };
 }
 
-/** a Linux `getfacl -cpn` listing: whether an entry the mask lets through gives anybody else write */
+/**
+ * a Linux `getfacl -cpn` listing: whether an entry the mask lets through gives anybody else write. A folder's
+ * `default:` entries only shape what is made in it later, which carries them in an ACL of its own, checked there.
+ */
 export function linuxAclGrantsWrite(acl: string, uid: number, harmless: (gid: number) => boolean, owningGroup: number): boolean {
-  const entries = acl.split("\n").map((line) => line.replace(/#.*$/, "").trim()).filter((line) => line !== "").map((line) => line.split(":"));
+  const entries = acl.split("\n").map((line) => line.replace(/#.*$/, "").trim()).filter((line) => line !== "" && !line.startsWith("default:")).map((line) => line.split(":"));
   if (entries.some((fields) => fields.length !== 3)) return true;
   const mask = entries.find(([kind]) => kind === "mask");
   if (mask !== undefined && !mask[2]!.includes("w")) return false;
@@ -450,66 +527,6 @@ async function probe(argv: string[], env: Env, timeoutMs: number): Promise<strin
   }
 }
 
-export interface CoreSocketOptions {
-  env?: Env;
-  home?: string;
-  platform?: NodeJS.Platform;
-  /** `/run/user/<uid>` when that folder exists, else null: hc's runtime dir without XDG_RUNTIME_DIR */
-  userRuntimeDir?: string | null;
-}
-
-export interface CoreSocket {
-  session: string;
-  path: string;
-  /** the socket file is there; it is never connected to, so a core that died may leave one */
-  running: boolean;
-}
-
-/**
- * Where the core of this environment listens, as hc works it out (herdr-core paths.rs): HC_SOCKET,
- * else `socket` in its config.toml, else `<session>.sock` in herdr-core under the runtime dir
- * (XDG_RUNTIME_DIR, else /run/user/<uid>), else beside the state in
- * `$XDG_STATE_HOME/herdr-core/<session>/` (macOS). The session is HC_SESSION, else `default`.
- */
-export function coreSocket(options: CoreSocketOptions = {}): CoreSocket {
-  const env = options.env ?? process.env;
-  const platform = options.platform ?? process.platform;
-  const home = options.home ?? userHome(env, platform);
-  const session = env["HC_SESSION"]?.trim() || "default";
-  const config = join(env["XDG_CONFIG_HOME"] || join(home, ".config"), "herdr-core", "config.toml");
-  const state = join(env["XDG_STATE_HOME"] || join(home, ".local", "state"), "herdr-core", session);
-  const path = env["HC_SOCKET"] || configuredSocket(config) || defaultSocket();
-  return { session, path, running: exists(path) };
-
-  function defaultSocket(): string {
-    if (platform === "win32") return `\\\\.\\pipe\\herdr-core-${(env["USERNAME"] ?? "").replace(/[^A-Za-z0-9]/g, "")}-${session}.sock`;
-    const run = runtimeDir(env, options);
-    return run === null ? join(state, `${session}.sock`) : join(run, "herdr-core", `${session}.sock`);
-  }
-}
-
-function runtimeDir(env: Env, options: CoreSocketOptions): string | null {
-  if (env["XDG_RUNTIME_DIR"]) return env["XDG_RUNTIME_DIR"];
-  if (options.userRuntimeDir !== undefined) return options.userRuntimeDir;
-  const uid = process.getuid?.();
-  if (uid === undefined) return null;
-  const dir = `/run/user/${uid}`;
-  try { return statSync(dir).isDirectory() ? dir : null; } catch { return null; }
-}
-
-/** `socket` in hc's config.toml, when it sets one */
-function configuredSocket(config: string): string | null {
-  // read as herdr's own config is: a regular file of a config's size, never a FIFO a health poll would block on
-  const parsed = readHerdrConfig(config);
-  const socket = parsed !== null && typeof parsed === "object" ? (parsed as Record<string, unknown>)["socket"] : undefined;
-  return typeof socket === "string" && socket !== "" ? socket : null;
-}
-
-/** hc's Windows pipe answers a stat with EBUSY while each of its instances is taken (live-seen with a core running): it is there */
-function exists(path: string): boolean {
-  try { statSync(path); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === "EBUSY"; }
-}
-
 /** how long one look for hc stands: it runs a login shell and each candidate's --version */
 const FIND_TTL_MS = 5 * 60_000;
 let found: { at: number; hc: FoundHc | null } | null = null;
@@ -543,9 +560,5 @@ export function herdrCoreFacts(): HerdrCoreFacts | undefined {
   if (found === null) return undefined;
   const socket = coreSocket();
   // hc takes only a plain folder name for a session; anything else is not told, so no path can be
-  return { version: found.hc?.version ?? null, session: plainSession(socket.session), running: socket.running };
-}
-
-export function plainSession(session: string): string | null {
-  return /^[A-Za-z0-9_.-]{1,64}$/.test(session) && session !== "." && session !== ".." ? session : null;
+  return { version: found.hc?.version ?? null, session: plainSession(socket.session), running: socket.running, ...(found.hc?.insteadOf ? { bundled_unused: true } : {}) };
 }

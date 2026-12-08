@@ -1,8 +1,10 @@
 import type { ChatPage, ChatResume, ChatSpaceResolution, ChatStreamEvent, ChatTarget } from "../../shared/chat.ts";
 import type { ConversationTurn } from "../../shared/protocol.ts";
+import { backoffDelay } from "../lib/ws.ts";
 
 const CACHE_SIZE = 16;
 const DEADLINE_MS = 3_000;
+const QUIET_WORKING_MS = 4_000;
 type Key = ChatTarget & { machineId: string };
 export type ChatKey = Key;
 export type ChatRow = { id: number; turn: ConversationTurn };
@@ -13,7 +15,9 @@ export type ChatSnapshot = {
   status: Status;
   space?: ChatSpaceResolution;
   problem?: Problem;
+  fallback?: true;
   online: boolean;
+  reconnecting: boolean;
   source?: ChatPage["source"];
   historyId?: string;
   before?: string | null;
@@ -31,6 +35,10 @@ type Entry = {
   olderRead?: AbortController;
   prefetch?: AbortController;
   timer?: ReturnType<typeof setTimeout>;
+  recovery?: ReturnType<typeof setTimeout>;
+  reconnectAttempts: number;
+  quietResumed: boolean;
+  rosterWorking?: boolean;
   revision: number;
   binding?: string;
   latest?: string | null;
@@ -45,14 +53,14 @@ export type ChatTransport = {
   read: (request: { key: ChatKey; binding?: string; historyId?: string; before?: string; signal: AbortSignal }) => Promise<ChatRead>;
 };
 
-const opening: ChatSnapshot = { status: "opening", online: false, rows: [], older: "idle" };
+const opening: ChatSnapshot = { status: "opening", online: false, reconnecting: false, rows: [], older: "idle" };
 
 export function createChatStore(transport: ChatTransport) {
   const cache = new Map<string, Entry>();
   let nextId = 0;
   let prefetching: Entry | undefined;
 
-  return { getSnapshot, subscribe, open, retry, loadOlder, prefetch };
+  return { getSnapshot, subscribe, open, retry, setAgentWorking, loadOlder, prefetch };
 
   function getSnapshot(key: ChatKey): ChatSnapshot {
     return cache.get(keyOf(key))?.snapshot ?? opening;
@@ -66,7 +74,7 @@ export function createChatStore(transport: ChatTransport) {
 
   function open(key: ChatKey): () => void {
     const entry = entryFor(key);
-    if (++entry.connections === 1) activate({ key, entry });
+    if (++entry.connections === 1) start({ key, entry });
     return () => {
       if (--entry.connections > 0) return;
       close(entry);
@@ -78,7 +86,14 @@ export function createChatStore(transport: ChatTransport) {
     const entry = entryFor(key);
     if (!entry.connections) return;
     close(entry);
-    activate({ key, entry });
+    start({ key, entry, fresh: true });
+  }
+
+  function setAgentWorking({ key, working }: { key: ChatKey; working: boolean | undefined }): void {
+    const entry = entryFor(key);
+    const previous = workingBinding(entry);
+    entry.rosterWorking = working;
+    updateQuietRecovery({ key, entry, previous });
   }
 
   async function prefetch(key: ChatKey): Promise<void> {
@@ -126,44 +141,93 @@ export function createChatStore(transport: ChatTransport) {
     }
   }
 
-  function activate({ key, entry }: { key: ChatKey; entry: Entry }): void {
+  function start({ key, entry, fresh }: { key: ChatKey; entry: Entry; fresh?: true }): void {
+    entry.reconnectAttempts = 0;
+    entry.quietResumed = false;
+    activate({ key, entry, reconnecting: false, fresh });
+  }
+
+  function activate({ key, entry, reconnecting, fresh }: { key: ChatKey; entry: Entry; reconnecting: boolean; fresh?: true }): void {
     entry.prefetch?.abort();
     entry.prefetch = undefined;
     entry.revision = 0;
-    show({ entry, next: { problem: undefined, online: false, status: entry.snapshot.rows.length ? "ready" : "opening" } });
+    show({ entry, next: { problem: undefined, online: false, reconnecting, status: entry.snapshot.rows.length ? "ready" : "opening",
+      older: entry.snapshot.older === "loading" ? "idle" : entry.snapshot.older } });
     let active = true;
+    let disconnect: (() => void) | undefined;
+    entry.connection = () => { active = false; disconnect?.(); };
+    entry.timer = setTimeout(() => {
+      entry.timer = undefined;
+      const problem = entry.snapshot.problem;
+      if (!isTranscriptProblem(problem) && (reconnecting || entry.rosterWorking)) { recover({ key, entry }); return; }
+      show({ entry, next: { status: "problem", problem: problem ?? "timeout", online: false, reconnecting: false } });
+    }, DEADLINE_MS);
     const { binding, latest, snapshot: { historyId } } = entry;
-    const resume = binding && historyId && latest !== undefined ? { binding, historyId, cursor: latest } : undefined;
-    const disconnect = transport.connect({
+    const resume = !fresh && binding && historyId && latest !== undefined ? { binding, historyId, cursor: latest } : undefined;
+    disconnect = transport.connect({
       key, resume,
-      onEvent: (event) => { if (active) receive({ entry, event }); },
+      onEvent: (event) => { if (active) receive({ key, entry, event }); },
       onClose: (reason) => {
         if (!active) return;
-        clearTimeout(entry.timer);
-        show({ entry, next: { status: "problem", problem: reason, online: false } });
+        if (reason === "connection") { recover({ key, entry }); return; }
+        close(entry);
+        show({ entry, next: { status: "problem", problem: reason, online: false, reconnecting: false } });
       },
     });
-    entry.connection = () => { active = false; disconnect(); };
-    entry.timer = setTimeout(() => {
-      show({ entry, next: { status: "problem", problem: entry.snapshot.problem ?? "timeout", online: false } });
-    }, DEADLINE_MS);
+    if (!active) disconnect();
   }
 
-  function receive({ entry, event }: { entry: Entry; event: ChatStreamEvent }): void {
+  function recover({ key, entry }: { key: ChatKey; entry: Entry }): void {
+    close(entry);
+    const delay = backoffDelay(entry.reconnectAttempts++);
+    entry.recovery = setTimeout(() => activate({ key, entry, reconnecting: true }), delay);
+    show({ entry, next: { online: false, reconnecting: true } });
+  }
+
+  function watchForSilence({ key, entry }: { key: ChatKey; entry: Entry }): void {
+    if (!entry.connection) return;
+    clearTimeout(entry.recovery);
+    if (!workingBinding(entry) || entry.quietResumed || entry.snapshot.fallback || isTranscriptProblem(entry.snapshot.problem)) return;
+    entry.recovery = setTimeout(() => {
+      entry.quietResumed = true;
+      recover({ key, entry });
+    }, QUIET_WORKING_MS);
+  }
+
+  function updateQuietRecovery({ key, entry, previous }: { key: ChatKey; entry: Entry; previous: string | undefined }): void {
+    if (previous === workingBinding(entry)) return;
+    entry.quietResumed = false;
+    watchForSilence({ key, entry });
+  }
+
+  function receive({ key, entry, event }: { key: ChatKey; entry: Entry; event: ChatStreamEvent }): void {
     if (event.kind === "binding") {
+      const previous = workingBinding(entry);
       receiveBinding({ entry, space: event.space, online: true });
+      updateQuietRecovery({ key, entry, previous });
       return;
     }
     if (event.kind === "problem") {
       if (entry.snapshot.status === "unavailable") return;
+      if (isTranscriptProblem(event.reason)) {
+        clearTimeout(entry.recovery);
+        const stillOpening = event.reason === "pending" && entry.timer !== undefined && entry.snapshot.status === "opening";
+        if (!stillOpening) clearDeadline(entry);
+        show({ entry, next: { status: stillOpening ? "opening" : "problem", problem: event.reason, online: false, reconnecting: false } });
+        return;
+      }
       show({ entry, next: { status: entry.snapshot.rows.length ? "problem" : entry.snapshot.status, online: false, problem: event.reason } });
       return;
     }
     const current = entry.snapshot.space;
     if (current?.status !== "bound" || current.binding !== event.binding || event.revision <= entry.revision) return;
     entry.revision = event.revision;
-    clearTimeout(entry.timer);
+    clearDeadline(entry);
+    entry.reconnectAttempts = 0;
+    const priorTail = entry.snapshot.rows.at(-1);
     fillPage({ entry, ...event });
+    if (entry.snapshot.rows.at(-1) !== priorTail) entry.quietResumed = false;
+    watchForSilence({ key, entry });
   }
 
   function receiveBinding({ entry, space, online }: { entry: Entry; space: ChatSpaceResolution; online: boolean }): void {
@@ -171,14 +235,15 @@ export function createChatStore(transport: ChatTransport) {
     if (space.status === "bound") entry.binding = space.binding;
     if (changed || space.status === "no_agent" || space.status === "workspace_missing" || space.status === "link_changed") {
       clearPage(entry);
-      entry.snapshot = { ...entry.snapshot, historyId: undefined, before: undefined, older: "idle" };
+      entry.snapshot = { ...entry.snapshot, historyId: undefined, before: undefined, older: "idle", fallback: undefined };
     }
     if (space.status !== "bound") {
-      clearTimeout(entry.timer);
-      publish({ entry, next: { space, online: false, status: space.status === "no_agent" ? "empty" : "unavailable" } });
+      clearDeadline(entry);
+      publish({ entry, next: { space, online: false, reconnecting: false, status: space.status === "no_agent" ? "empty" : "unavailable" } });
       return;
     }
-    publish({ entry, next: { space, online: online && entry.snapshot.online && !changed, ...(changed ? { status: "opening" as const, historyId: undefined, before: undefined } : {}) } });
+    publish({ entry, next: { space, online: online && entry.snapshot.online && !changed,
+      ...(changed ? { status: "opening" as const, historyId: undefined, before: undefined, problem: undefined } : {}) } });
   }
 
   function fillPage({ entry, page, replaceFrom, gap = [], reuse = 0 }: { entry: Entry; page: ChatPage; replaceFrom?: string | null; gap?: ConversationTurn[]; reuse?: number }): void {
@@ -204,7 +269,7 @@ export function createChatStore(transport: ChatTransport) {
     const newest = rows[gap.length];
     if (newest !== undefined) entry.anchors.set(cursor, newest);
     publish({ entry, next: {
-      status: "ready", online: true, problem: undefined, source: page.source, historyId: page.history_id,
+      status: "ready", online: true, reconnecting: false, problem: undefined, fallback: page.fallback, source: page.source, historyId: page.history_id,
       before, older: generationChanged ? "idle" : entry.snapshot.older,
     } });
   }
@@ -221,7 +286,8 @@ export function createChatStore(transport: ChatTransport) {
 
   function entryFor(key: ChatKey): Entry {
     const id = keyOf(key);
-    const entry = cache.get(id) ?? { snapshot: opening, order: [], entities: new Map(), anchors: new Map(), listeners: new Set(), revision: 0, connections: 0 };
+    const entry = cache.get(id) ?? { snapshot: opening, order: [], entities: new Map(), anchors: new Map(), listeners: new Set(),
+      revision: 0, reconnectAttempts: 0, quietResumed: false, connections: 0 };
     cache.delete(id);
     cache.set(id, entry);
     return entry;
@@ -246,11 +312,25 @@ function clearPage(entry: Entry): void {
 }
 
 function close(entry: Entry): void {
-  clearTimeout(entry.timer);
+  clearDeadline(entry);
+  clearTimeout(entry.recovery);
   entry.connection?.();
   entry.connection = undefined;
   entry.olderRead?.abort();
   entry.olderRead = undefined;
+}
+
+function clearDeadline(entry: Entry): void {
+  clearTimeout(entry.timer);
+  entry.timer = undefined;
+}
+
+function isTranscriptProblem(problem: Problem | undefined): boolean {
+  return problem === "pending" || problem === "unavailable";
+}
+
+function workingBinding({ rosterWorking, snapshot: { space } }: Entry): string | undefined {
+  return space?.status === "bound" && (rosterWorking ?? (space.working && !space.blocked)) ? space.binding : undefined;
 }
 
 function keyOf({ machineId, workspaceId, paneId }: ChatKey): string {

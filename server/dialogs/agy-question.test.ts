@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { answerKeys, parseInteractivePrompt } from "../prompt.ts";
-import { finishPrompt, publicPrompt } from "./shared.ts";
-import { agyWriteInWaits } from "./agy.ts";
+import { finishPrompt, parsedByPublicPrompt, publicPrompt } from "./shared.ts";
+import { agyCustomEditorMatches, agyWriteInWaits } from "./agy.ts";
 
 // Antigravity 1.5.6's ask_question, one question asked alone, as it drew it at 120 columns: its hint names Enter "Select"
 const screen = readFileSync(new URL("../fixtures/agy-1.5.6-ask.txt", import.meta.url), "utf8");
@@ -30,8 +30,36 @@ test("takes the write-in field for open only while it ends the screen", () => {
   expect(agyWriteInWaits(`${editor}user@host:~$ echo pending\n`)).toBe(false);
 });
 
+// Antigravity 1.5.19 draws the open write-in field with no `> `: empty rows, then the answer indented on every row it wraps onto
+test("reads Antigravity 1.5.19's write-in field, which marks no row", () => {
+  const fixture = (name: string) => readFileSync(new URL(`../fixtures/agy-1.5.19-${name}.txt`, import.meta.url), "utf8");
+  const question = parsedByPublicPrompt.get(parseInteractivePrompt("agy", fixture("ask"))!)!;
+  const answer = "a long answer that should wrap across more than one row of the pane so we can see how agy 1.5.19 draws the continuation rows of its write-in field ok";
+  const empty = fixture("writein-empty"), long = fixture("writein-long");
+  expect(agyWriteInWaits(empty)).toBe(true);
+  expect(agyCustomEditorMatches(empty, question, new Set(), answer, true)).toBe(true);
+  expect(agyCustomEditorMatches(long, question, new Set(), answer)).toBe(true);
+  expect(agyCustomEditorMatches(long, question, new Set(), "another answer")).toBe(false);
+  expect(agyWriteInWaits(`${long.trimEnd()}\nuser@host:~$ echo pending\n`)).toBe(false);
+  // an answer that starts with `>` is drawn as 1.5.6 drew its mark
+  const quoted = long.replace(/  a long answer[^\n]*\n  continuation[^\n]*\n/, "  > quoted answer\n");
+  expect(agyCustomEditorMatches(quoted, question, new Set(), "> quoted answer")).toBe(true);
+  expect(agyCustomEditorMatches(quoted, question, new Set(), "quoted answer")).toBe(true);
+  // rows of mixed indent are no field this reader knows
+  expect(agyWriteInWaits(long.replace("\n  continuation", "\n continuation"))).toBe(false);
+});
+
+test("accepts an aligned Antigravity model footer, not indented output", () => {
+  const question = screen.trimEnd().split("\n").slice(0, -1).join("\n");
+  expect(parseInteractivePrompt("agy", `${question}\n                    Gemini 3.8 Flash · high\n`)).not.toBeNull();
+  expect(parseInteractivePrompt("agy", `${question}\n                    auto · Gemini 4 Hydrogen · medium\n`)).not.toBeNull();
+  expect(parseInteractivePrompt("agy", `${question}\n                    $ echo unexpected\n`)).toBeNull();
+  expect(parseInteractivePrompt("agy", `${question}\n                    $ echo unexpected · high\n`)).toBeNull();
+});
+
 test("does not read the folder-trust picker as a question", () => {
-  expect(parseInteractivePrompt("agy", readFileSync(new URL("../fixtures/agy-1.5.6-trust.txt", import.meta.url), "utf8"))).toBeNull();
+  const trust = parseInteractivePrompt("agy", readFileSync(new URL("../fixtures/agy-1.5.6-trust.txt", import.meta.url), "utf8"))!;
+  expect(parsedByPublicPrompt.get(trust)?.responder).toBe("agy-trust");
 });
 
 test("ticks rows and types a write-in in one answer on Antigravity 1.5.6's multiple choice", () => {
@@ -54,7 +82,6 @@ test("gives a multiple choice a new card when its ticks change in the terminal",
 });
 
 test("refuses ticks with typed text for a card whose own steps cannot take both", () => {
-  // a multiple choice that says it takes ticks with text, as pi-ask's form does, but has no steps of its own for them
   const parsed = finishPrompt("pi", { kind: "question", title: "Question", question: "Which?", body: null, options: [{ label: "A", description: null }, { label: "B", description: null }], multi_select: true, checks_with_text: true, custom_option_index: 2 },
     { responder: "pi-ask-question", menuLabels: ["A", "B", "Other"], selectedIndex: 0, checkedOptionIndices: [], customMenuIndex: 2, rejectWithEscapeIndex: null });
   expect(() => answerKeys(publicPrompt(parsed), { option_indices: [0], custom_text: "C" })).toThrow("This prompt does not take ticks and typed text together.");

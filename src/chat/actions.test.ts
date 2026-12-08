@@ -15,8 +15,8 @@ test("a working turn holds the message and steers only the correlated pending it
   };
   const actions = createChatActions({ input: () => ({ socket, bracketed: true }), notReady: () => "Not ready" });
   expect(await actions.send({ guard, paneId, text: "hello", steer: true })).toEqual({ ok: true });
-  expect(socket.submit).toHaveBeenCalledWith(paneId, "hello", "\x1b[200~hello\x1b[201~", false, "hold", undefined, false, undefined, undefined, true, true, guard);
-  expect(socket.pendingAction).toHaveBeenCalledWith(paneId, held.id, "steer", undefined, false, true, guard);
+  expect(socket.submit).toHaveBeenCalledWith(paneId, "hello", "\x1b[200~hello\x1b[201~", false, "hold", undefined, false, undefined, undefined, true, true, undefined, undefined, guard);
+  expect(socket.pendingAction).toHaveBeenCalledWith(paneId, held.id, "steer", undefined, false, true, undefined, guard);
 });
 
 test("a switch or a turn that ends while steering keeps the held message", async () => {
@@ -44,7 +44,7 @@ test("a switch or a turn that ends while steering keeps the held message", async
   expect(socket.pendingAction).toHaveBeenCalledTimes(1);
   socket.pendingAction.mockResolvedValue({ ok: true });
   expect(await actions.resolveHeld({ ...request, action: "steer" })).toEqual({ ok: true });
-  expect(socket.pendingAction).toHaveBeenLastCalledWith(paneId, held.id, "steer", 1, false, false, guard);
+  expect(socket.pendingAction).toHaveBeenLastCalledWith(paneId, held.id, "steer", 1, false, false, undefined, guard);
   expect(await actions.resolveHeld({ ...request, action: "discard" })).toEqual({ ok: true });
-  expect(socket.pendingAction).toHaveBeenLastCalledWith(paneId, held.id, "discard", 1, true, false, guard);
+  expect(socket.pendingAction).toHaveBeenLastCalledWith(paneId, held.id, "discard", 1, true, false, undefined, guard);
 });

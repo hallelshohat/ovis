@@ -52,7 +52,6 @@ function AgentToolRow({ name, args }: { name: string; args: string }) {
   </div>;
 }
 
-/** why the detail was not read: each has a note of its own, and none shows an empty view as if it were the agent's */
 type Failure = "update" | "unsupported" | "missing" | "changed" | "offline" | "unavailable" | "error";
 
 const failureOf = (error: unknown): Failure => {
@@ -66,16 +65,7 @@ const failureOf = (error: unknown): Failure => {
   return "error";
 };
 
-/**
- * What a running background task is doing, read from the PC on request: for a Claude Code
- * subagent (`detail_kind` claude-subagent) its own transcript, for an OpenCode one (opencode-subagent)
- * its child session, bounded, as text; the prompt it was
- * dispatched with, then its prose and the tools it called. A task of another kind has no transcript
- * to open and the sheet says so, as it does for a PC whose bridge is from before the route; nothing
- * is shown as the agent's that the PC did not read. Read when opened and on Refresh, never polled.
- * A dialog over the task list: Escape, the scrim and a phone's Back close it, and the focus goes
- * back to the row that opened it.
- */
+
 export function BackgroundAgentDetail({ paneId, task, onClose, clockOffset = 0 }: { paneId: string; task: OmoTask; onClose: () => void; clockOffset?: number }) {
   const t = useT();
   const id = useId();
@@ -111,7 +101,6 @@ export function BackgroundAgentDetail({ paneId, task, onClose, clockOffset = 0 }
       (reason: unknown) => {
         if (mine !== generation.current) return;
         const failed = failureOf(reason);
-        // what is no longer this agent's, in this pane's session, goes with it: only a passing failure leaves the last read up
         if (failed !== "offline" && failed !== "unavailable" && failed !== "error") setDetail(null);
         setFailure(failed); setLoading(false);
       },
@@ -136,7 +125,6 @@ export function BackgroundAgentDetail({ paneId, task, onClose, clockOffset = 0 }
     return () => window.removeEventListener("keydown", onKey, true);
   }, [onClose]);
 
-  // what happened, then what to do about it: each on a line of its own
   const notes: Record<Failure, [string, string]> = {
     update: [t("This PC's bridge does not offer this yet"), t("Update this PC's bridge to see what a running agent is doing.")],
     unsupported: [t("This PC can't show details for this task"), t("Only Claude Code, Codex and OpenCode background tasks can be opened here.")],

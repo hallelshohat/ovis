@@ -2,7 +2,8 @@ import { z } from "zod";
 import { match } from "ts-pattern";
 import type { ConversationPart } from "../../shared/protocol.ts";
 import { codexNativeItem } from "../codex-items.ts";
-import { grokOutputText, type GrokEvent } from "../grok.ts";
+import { outputText as grokOutputText } from "../acp/updates.ts";
+import type { GrokEvent } from "../grok.ts";
 import { piMessage, piResults, resultText } from "../transcript-records.ts";
 
 type Tool = Extract<ConversationPart, { kind: "tool" }>;

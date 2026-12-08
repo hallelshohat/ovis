@@ -181,7 +181,7 @@ function mockSettings() {
 }
 
 function settingsValue(current: settings.Settings): ReturnType<typeof settings.useSettings> {
-  return { settings: current, resolvedLanguage: "en", resolvedTheme: "dark", resolvedEntry: rowFor(DEFAULT_THEME, "dark"), update() {} };
+  return { settings: current, resolvedLanguage: "en", resolvedTheme: "dark", resolvedEntry: rowFor(DEFAULT_THEME, "dark"), own: () => current, watch: () => () => {}, update() {} };
 }
 
 function showQuickReplies(): void {

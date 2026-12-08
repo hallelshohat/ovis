@@ -3,6 +3,8 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { shellHeaders, shellPolicies } from "../scripts/shell-build.ts";
+import { SHELL_POLICY_FILES } from "../shared/web-policy.ts";
 import { APP, mirrorOnce, REPOSITORY } from "./shell-mirror.ts";
 
 const dirs: string[] = [];
@@ -16,20 +18,17 @@ function temp(): string {
 const LIVE = "a".repeat(40);
 const OLDER = "b".repeat(40);
 
-/** A release's dist-shell.tar.gz, built by the real tar, holding a build.json for `revision`. */
 async function tarball(revision: string, index = "<!doctype html>", extra: Record<string, string> = {}): Promise<Uint8Array> {
   const src = temp();
   writeFileSync(join(src, "build.json"), JSON.stringify({ revision }));
   writeFileSync(join(src, "index.html"), index);
+  writeFileSync(join(src, "_headers"), shellHeaders());
   for (const [name, body] of Object.entries(extra)) writeFileSync(join(src, name), body);
   const out = join(temp(), "dist-shell.tar.gz");
   await Bun.$`tar -czf ${out} -C ${src} .`.quiet();
   return new Uint8Array(readFileSync(out));
 }
 
-/**
- * GitHub's tags and releases (a tag with no `archive` has a release without assets), and app.ovis.sh serving `served` (its build.json from `live`, read again by `lives` in turn).
- */
 function github(releases: { tag: string; commit: string; archive?: Uint8Array; digest?: string }[], live = LIVE,
   served: Record<string, string> = { "index.html": "<!doctype html>" }, lives: string[] = [], later = false) {
   const asked: string[] = [];
@@ -41,7 +40,6 @@ function github(releases: { tag: string; commit: string; archive?: Uint8Array; d
     if (path !== undefined && served[path] !== undefined) return new Response(served[path]);
     const tags = /\/tags\?per_page=100&page=(\d+)$/.exec(url);
     if (tags && url.startsWith(`https://api.github.com/repos/${REPOSITORY}/`)) {
-      // with `later`, a full first page of newer tags on other commits puts these on page 2
       const newer = Array.from({ length: later ? 100 : 0 }, (_, i) => ({ name: `v9.${i}`, commit: { sha: "c".repeat(40) } }));
       const all = [...newer, ...releases.map(({ tag, commit }) => ({ name: tag, commit: { sha: commit } }))];
       const page = Number(tags[1]);
@@ -74,6 +72,33 @@ it("serves the release built from the commit app.ovis.sh serves, and does nothin
   expect(readlinkSync(join(dir, "current"))).toMatch(/^releases\/v0\.4\.22\+/);
   expect(readFileSync(join(dir, "current", "index.html"), "utf8")).toBe("live");
   expect(await mirrorOnce({ dir, fetch: fetcher })).toEqual({ kind: "current", revision: LIVE });
+});
+
+it("writes beside it the policies its _headers gives Pages, which its web server sends", async () => {
+  const dir = temp();
+  const { fetcher } = github([{ tag: "v0.4.22", commit: LIVE, archive: await tarball(LIVE) }]);
+  await mirrorOnce({ dir, fetch: fetcher });
+  const written = (name: string) => readFileSync(join(dir, "current", name), "utf8").trimEnd();
+  expect({ page: written(SHELL_POLICY_FILES.page), render: written(SHELL_POLICY_FILES.render) }).toEqual(shellPolicies());
+  expect(written(SHELL_POLICY_FILES.page)).toContain("'wasm-unsafe-eval'");
+});
+
+it("installs the release it serves again when the copy lacks its policies (one served before they were written)", async () => {
+  const dir = temp();
+  const { fetcher } = github([{ tag: "v0.4.22", commit: LIVE, archive: await tarball(LIVE) }]);
+  await mirrorOnce({ dir, fetch: fetcher });
+  rmSync(join(dir, "current", SHELL_POLICY_FILES.page));
+  expect(await mirrorOnce({ dir, fetch: fetcher })).toEqual({ kind: "updated", tag: "v0.4.22", revision: LIVE });
+  expect(readFileSync(join(dir, "current", SHELL_POLICY_FILES.page), "utf8").trimEnd()).toBe(shellPolicies().page);
+});
+
+it("refuses a release whose _headers gives no policy, and keeps serving what it served", async () => {
+  const dir = temp();
+  const first = github([{ tag: "v0.4.21", commit: OLDER, archive: await tarball(OLDER) }], OLDER);
+  await mirrorOnce({ dir, fetch: first.fetcher });
+  const bare = github([{ tag: "v0.4.22", commit: LIVE, archive: await tarball(LIVE, "<!doctype html>", { _headers: "/*\n  Cache-Control: no-cache\n" }) }]);
+  await expect(mirrorOnce({ dir, fetch: bare.fetcher })).rejects.toThrow("no one Content-Security-Policy");
+  expect(readlinkSync(join(dir, "current"))).toMatch(/^releases\/v0\.4\.21\+/);
 });
 
 it("refuses a tarball that does not match its published SHA-256, and keeps serving what it served", async () => {
@@ -129,10 +154,10 @@ it("makes nothing current when app.ovis.sh moved on during the run", async () =>
 
 it("drops precompressed copies, which app.ovis.sh does not serve as files", async () => {
   const dir = temp();
-  const { fetcher } = github([{ tag: "v0.4.22", commit: LIVE, archive: await tarball(LIVE, "<!doctype html>", { "index.html.br": "x", _headers: "/*" }) }]);
+  const { fetcher } = github([{ tag: "v0.4.22", commit: LIVE, archive: await tarball(LIVE, "<!doctype html>", { "index.html.br": "x" }) }]);
   await mirrorOnce({ dir, fetch: fetcher });
   expect(() => readFileSync(join(dir, "current", "index.html.br"))).toThrow();
-  expect(readFileSync(join(dir, "current", "_headers"), "utf8")).toBe("/*");
+  expect(readFileSync(join(dir, "current", "_headers"), "utf8")).toBe(shellHeaders());
 });
 
 it("finds a release whose tag is past the first page of tags", async () => {

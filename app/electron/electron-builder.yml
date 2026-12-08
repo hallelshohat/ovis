@@ -11,16 +11,23 @@ extraResources:
   # herdr-core, Bun and the Ovis server, staged by scripts/build.ts; outside the asar so they run
   - from: stage
     to: ovis
-  - from: ../assets/icon-only.png
-    to: icon.png
-icon: ../assets/icon-only.png
+  - from: ../assets/icon-mono-light.png
+    to: icon-mono-light.png
+  - from: ../assets/icon-mono-dark.png
+    to: icon-mono-dark.png
+icon: ../assets/icon-mono-light.png
+# ovis://open?ws=…&pane=…&view=… shows that pane in the window (src/openLink.ts): the Mac's Info.plist
+# and the Linux .desktop file name the scheme; Windows registers it as the app starts (src/main.ts)
+protocols:
+  - name: Ovis
+    schemes:
+      - ovis
 npmRebuild: false
 # the installers' names carry no version (Ovis-linux-x64.AppImage, Ovis-linux-x64.deb, Ovis-mac-arm64.dmg, Ovis-win-x64.exe)
 # so releases/latest/download/<name> always links the newest: scripts/build.ts sets artifactName per build
 toolsets:
   # the static AppImage runtime, which needs no libfuse2 (gone from recent Ubuntu)
   appimage: '1.0.3'
-# notarize and staple the signed macOS app, then the dmg made from it (scripts/notarize-dmg.mjs)
 afterSign: ./scripts/notarize-app.mjs
 artifactBuildCompleted: ./scripts/notarize-dmg.mjs
 linux:
@@ -28,7 +35,7 @@ linux:
     - AppImage
     - deb
   category: Development
-  # 16 to 512 pixels, made by scripts/build.ts from ../assets/icon-only.png: hicolor lists no 1024 folder
+  # 16 to 512 pixels, made by scripts/build.ts from ../assets/icon-mono-light.png: hicolor lists no 1024 folder
   icon: .cache/linux-icons
   synopsis: Your coding agents in one app
   executableName: ovis
@@ -54,6 +61,7 @@ deb:
     - libasound2t64 | libasound2
     - libgbm1
 mac:
+  icon: ../mac/Resources/AppIcon-1024.png
   target:
     - dmg
     - zip
@@ -77,11 +85,9 @@ dmg:
   writeUpdateInfo: false
 win:
   target: nsis
-  # made by scripts/build.ts from ../assets/icon-only.png
   icon: .cache/icon.ico
 nsis:
   # per user, no administrator prompt: the core and the server run as the user anyway
   oneClick: true
   perMachine: false
-  # replaces the one-file Windows setup app (README.md)
   include: windows/installer.nsh

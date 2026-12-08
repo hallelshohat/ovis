@@ -8,11 +8,12 @@ import baseline from "./themes.legacy-baseline.json";
 import { DEFAULT_THEME, ROLES, SHADOW_GEOMETRY, SUPPORTED_ENTRIES, THEME_IDS, themeColor as tableThemeColor } from "./themes.ts";
 import { DEFAULT_ID } from "../../scripts/generate-themes.ts";
 import { FONT_FAMILY_MAX_CHARS } from "./fontFamily.ts";
-import { DEFAULT_KEY_BAR_ITEMS, migrateKeyBarItems } from "./keyBar.ts";
+import { DEFAULT_KEY_BAR_ITEMS, KEY_BAR_FULL_ITEMS, KEY_BAR_LEAN_ITEMS, migrateKeyBarItems , type KeyBarItem } from "./keyBar.ts";
 import { SHARED_SETTING_KEYS } from "../../shared/preferences.ts";
-import { NOTICE_VERSION, TELEMETRY_SETTINGS_KEYS, TELEMETRY_THEME_SIDE_KEYS, telemetrySettings } from "../../shared/telemetry.ts";
+import { TELEMETRY_SETTINGS_KEYS, TELEMETRY_THEME_SIDE_KEYS, telemetrySettings } from "../../shared/telemetry.ts";
+import { NOTICE_VERSION } from "../../shared/telemetry-notice.ts";
 import { SETTING_SCOPE, telemetrySettingsSnapshot, alertPrefs, CHAT_FONT_MAX, CHAT_FONT_MIN, CHAT_LANE_MAX_REM, CHAT_LANE_MIN, CHAT_WIDTHS, chatFontSize, chatLaneLength, chatLaneWidth, DEFAULT_SETTINGS, QUICK_REPLIES_MAX, QUICK_REPLY_MAX_CHARS, quickReplyButtons, sanitizeSettings, terminalTheme, forgetPaneViews, DICTATION_LANGUAGES, VOICE_BUTTONS, VOICE_ENGINES, wantsVoiceInput } from "./settings.ts";
-import { applyToDocument, loadSettings, pcLoadOn, PHONE_INBOX_STORAGE_KEY, phoneInboxOn, saveBootRows, saveSettings } from "./settings.ts";
+import { applyToDocument, KEY_BAR_STORAGE_KEY, loadSettings, pcLoadOn, PHONE_INBOX_STORAGE_KEY, phoneInboxOn, saveBootRows, saveSettings, secretFieldOn, TERMINAL_SECRET_FIELD_STORAGE_KEY } from "./settings.ts";
 import { customRow, NO_CUSTOM_THEMES, readThemeFile, withTheme } from "./customThemes.ts";
 import { CUSTOM_ROWS_STORAGE_KEY, CUSTOM_THEMES_STORAGE_KEY } from "./themeBoot.ts";
 import { sanitizeSettings as oldSanitizeSettings, saveSettings as oldSaveSettings } from "./settings.legacy-fixture.ts";
@@ -70,6 +71,127 @@ describe("saved theme migration", () => {
     expect(readOld().palette).toBe("amber");
   });
 
+  it("turns the mic off only where no choice of it was saved", () => {
+    expect(loadSettings().voiceInput).toBe("off");
+    putOld({ terminalFontSize: 18 });
+    expect(loadSettings().voiceInput).toBe("off");
+    for (const voiceInput of ["auto", "on", "off"] as const) {
+      putOld({ voiceInput });
+      expect(loadSettings().voiceInput).toBe(voiceInput);
+    }
+    putOld({ voiceInput: false });
+    expect(loadSettings().voiceInput).toBe("auto");
+    putOld({ voiceInput: true });
+    expect(loadSettings().voiceInput).toBe("on");
+    // an earlier version saved its whole record, its default Auto included, on any change
+    records.clear();
+    oldSaveSettings({ ...oldSanitizeSettings({}), terminalFontSize: 18 });
+    expect(loadSettings().voiceInput).toBe("auto");
+  });
+
+  it("keeps panel keys, key sequences, a kept custom bar and the person's own keys through an older tab's whole-record save", () => {
+    const items: KeyBarItem[] = [
+      { type: "modifier", modifier: "ctrl" }, { type: "key", key: "Escape" }, { type: "panel", panel: "arrows" },
+      { type: "steps", steps: [{ key: "b", modifiers: { ctrl: true, alt: false, shift: false } }, { key: "t", modifiers: { ctrl: false, alt: false, shift: false } }] },
+    ];
+    const custom: KeyBarItem[] = [{ type: "key", key: "F5" }, { type: "panel", panel: "replies" }];
+    const own: KeyBarItem[] = [{ type: "text", text: "git status", enter: true, label: "st" }];
+    saveSettings(sanitizeSettings({ keyBarItems: items, keyBarCustomItems: custom, keyBarOwnKeys: own }));
+    // the older code reads the plain keys it knows from the main record
+    expect(readOld().keyBarItems).toEqual(items.slice(0, 2));
+    oldSaveSettings({ ...readOld(), terminalFontSize: 18 });
+    expect(loadSettings().keyBarItems).toEqual(items);
+    expect(loadSettings().keyBarCustomItems).toEqual(custom);
+    expect(loadSettings().keyBarOwnKeys).toEqual(own);
+    expect(loadSettings().terminalFontSize).toBe(18);
+  });
+
+  it("keeps the person's own key bar keys when a tab of the build before them saves the key bar record", () => {
+    const own: KeyBarItem[] = [{ type: "text", text: "git status", enter: true }];
+    saveSettings(sanitizeSettings({ keyBarOwnKeys: own }));
+    // that build writes the record with the fields it knows, and no other key of the key bar's
+    window.localStorage.setItem(KEY_BAR_STORAGE_KEY, JSON.stringify({ items: DEFAULT_SETTINGS.keyBarItems, custom: null, history: true }));
+    expect(loadSettings().keyBarOwnKeys).toEqual(own);
+  });
+
+  it("keeps the style chosen for a Custom key bar through an older tab's whole-record save", () => {
+    saveSettings(sanitizeSettings({ keyBarCustomStyle: "lean" }));
+    expect(readOld()).not.toHaveProperty("keyBarCustomStyle");
+    oldSaveSettings({ ...readOld(), terminalFontSize: 18 });
+    expect(loadSettings().keyBarCustomStyle).toBe("lean");
+    expect(loadSettings().terminalFontSize).toBe(18);
+  });
+
+  it("lets an older tab's edit of the plain keys win over the stored key bar, with the buttons that tab drew at its start", () => {
+    saveSettings(sanitizeSettings({ keyBarItems: [{ type: "key", key: "Escape" }, { type: "panel", panel: "arrows" }] }));
+    oldSaveSettings({ ...readOld(), keyBarItems: [{ type: "key", key: "Escape" }, { type: "key", key: "F5" }] });
+    expect(loadSettings().keyBarItems).toEqual([...CONTROLS, { type: "key", key: "Escape" }, { type: "key", key: "F5" }]);
+  });
+
+  const CONTROLS: KeyBarItem[] = [{ type: "control", control: "direct" }, { type: "control", control: "paste" }, { type: "control", control: "attach" }];
+  const withoutControls = (items: readonly KeyBarItem[]): KeyBarItem[] => items.filter((item) => item.type !== "control");
+
+  it("starts a device that saved nothing on Lean", () => {
+    expect(loadSettings().keyBarItems).toEqual(KEY_BAR_LEAN_ITEMS);
+    putOld({ terminalFontSize: 18 });
+    expect(loadSettings().keyBarItems).toEqual(KEY_BAR_LEAN_ITEMS);
+  });
+
+  it("keeps Basic, Lean and a custom bar stored before the Input line switch, Paste and Attach files were keys showing all three where they were", () => {
+    for (const layout of [KEY_BAR_FULL_ITEMS, KEY_BAR_LEAN_ITEMS]) {
+      records.set("ovis:key-bar", JSON.stringify({ items: withoutControls(layout), custom: null, history: true }));
+      expect(loadSettings().keyBarItems).toEqual(layout);
+    }
+    const custom: KeyBarItem[] = [{ type: "key", key: "F5" }, { type: "panel", panel: "replies" }];
+    records.set("ovis:key-bar", JSON.stringify({ items: custom, custom, history: true }));
+    expect(loadSettings().keyBarItems).toEqual([...CONTROLS, ...custom]);
+    expect(loadSettings().keyBarCustomItems).toEqual([...CONTROLS, ...custom]);
+  });
+
+  it("keeps a bar the Input line switch, Paste or Attach files was moved on or taken off, and gives them back after a tab of an older build saved it", () => {
+    const moved: KeyBarItem[] = [{ type: "key", key: "Escape" }, { type: "control", control: "paste" }];
+    saveSettings(sanitizeSettings({ keyBarItems: moved }));
+    expect(loadSettings().keyBarItems).toEqual(moved);
+    // that build draws the three itself, and writes the record without them or the mark this build adds
+    records.set("ovis:key-bar", JSON.stringify({ items: withoutControls(moved), custom: null, history: true }));
+    expect(loadSettings().keyBarItems).toEqual([...CONTROLS, ...withoutControls(moved)]);
+  });
+
+  it("gives a fixed layout stored before the History key that key once, and keeps a bar saved without it", () => {
+    const leanBefore: KeyBarItem[] = [{ type: "modifier", modifier: "ctrl" }, { type: "key", key: "Escape" }, { type: "key", key: "Tab" }, { type: "panel", panel: "arrows" }, { type: "panel", panel: "replies" }];
+    putOld({ keyBarItems: leanBefore.slice(0, 3) });
+    records.set("ovis:key-bar", JSON.stringify({ items: leanBefore, custom: null }));
+    expect(loadSettings().keyBarItems).toEqual(KEY_BAR_LEAN_ITEMS);
+    saveSettings(sanitizeSettings({ ...loadSettings(), keyBarItems: leanBefore }));
+    expect(loadSettings().keyBarItems).toEqual(leanBefore);
+
+    // a record from before the separate key bar record: Basic as it was then
+    records.clear();
+    putOld({ keyBarItems: KEY_BAR_FULL_ITEMS.filter((item) => item.type !== "panel" && item.type !== "control") });
+    expect(loadSettings().keyBarItems).toEqual(KEY_BAR_FULL_ITEMS);
+  });
+
+  it("keeps a stored bar whose main record holds no plain keys at all", () => {
+    const items: KeyBarItem[] = [...KEY_BAR_FULL_ITEMS, { type: "panel", panel: "arrows" }];
+    putOld({ language: "en" });
+    records.set("ovis:key-bar", JSON.stringify({ items, custom: null, history: true }));
+    expect(loadSettings().keyBarItems).toEqual(items);
+  });
+
+  it("keeps text keys and key names through a save and an older tab's whole-record save", () => {
+    const items: KeyBarItem[] = [
+      { type: "key", key: "Escape" },
+      { type: "key", key: "c", modifiers: { ctrl: true, alt: false, shift: false }, label: "Stop" },
+      { type: "text", text: "git status", enter: true, label: "gs" },
+      { type: "text", text: "cd ~/", enter: false },
+    ];
+    saveSettings(sanitizeSettings({ keyBarItems: items }));
+    expect(loadSettings().keyBarItems).toEqual(items);
+    expect(readOld().keyBarItems).toEqual(items.slice(0, 1));
+    oldSaveSettings({ ...readOld(), terminalFontSize: 18 });
+    expect(loadSettings().keyBarItems).toEqual(items);
+  });
+
   it("survives an old sanitizer and whole-record unrelated save (f)", () => {
     saveSettings(sanitizeSettings({ darkTheme: "tokyo-night" }));
     const old = readOld();
@@ -106,13 +228,11 @@ describe("saved theme migration", () => {
   });
 
   it("keeps Return's default unchosen, and a choice, through an old tab's whole-record save", () => {
-    // unchosen: the old tab reads the boolean it knows and writes it back, which is still no choice
     saveSettings(sanitizeSettings({}));
     expect(oldSanitizeSettings(readOld()).enterSends).toBe(true);
     oldSaveSettings({ ...readOld(), terminalFontSize: 18 });
     expect(loadSettings().enterSends).toBeNull();
     expect(loadSettings().terminalFontSize).toBe(18);
-    // chosen either way: the old tab's unrelated save keeps it
     for (const enterSends of [true, false]) {
       saveSettings({ ...loadSettings(), enterSends });
       oldSaveSettings({ ...readOld(), terminalFontSize: 20 });
@@ -144,6 +264,20 @@ describe("saved theme migration", () => {
     expect(loadSettings().phoneTabs).toBe("row");
   });
 
+  it("keeps Chat Markdown style in its own key, out of an old tab's whole-record save", () => {
+    expect(loadSettings().markdownStyle).toBe("editorial");
+    saveSettings(sanitizeSettings({ markdownStyle: "tinted" }));
+    expect(JSON.parse(records.get(main) ?? "{}")).not.toHaveProperty("markdownStyle");
+    expect(records.get("ovis:markdown-style")).toBe(JSON.stringify("tinted"));
+    oldSaveSettings({ ...readOld(), terminalFontSize: 18 });
+    expect(loadSettings().markdownStyle).toBe("tinted");
+    expect(loadSettings().terminalFontSize).toBe(18);
+    saveSettings({ ...loadSettings(), markdownStyle: "plain" });
+    expect(loadSettings().markdownStyle).toBe("plain");
+    records.set("ovis:markdown-style", "not json");
+    expect(loadSettings().markdownStyle).toBe("editorial");
+  });
+
   it("keeps Wrap to screen / Original width in its own key, out of an old tab's whole-record save", () => {
     saveSettings(sanitizeSettings({ terminalMirrorWrap: false }));
     expect(JSON.parse(records.get(main) ?? "{}")).not.toHaveProperty("terminalMirrorWrap");
@@ -169,10 +303,25 @@ describe("saved theme migration", () => {
     expect(sanitizeSettings({ sidebarFilter: "on" }).sidebarFilter).toBe(false);
     records.set("ovis:sidebar-filter-shown", "not json");
     expect(loadSettings().sidebarFilter).toBe(false);
-    // the earlier key held the old default (on) on every device that saved any setting: it is not read
     records.delete("ovis:sidebar-filter-shown");
     records.set("ovis:sidebar-filter", "true");
     expect(loadSettings().sidebarFilter).toBe(false);
+  });
+
+  it("keeps the hidden Agents list choice on this device through an old tab's save", () => {
+    expect(SETTING_SCOPE.sidebarHideAgentsList).toBe("device");
+    expect(loadSettings().sidebarHideAgentsList).toBe(false);
+    expect(sanitizeSettings({ sidebarHideAgentsList: "true" }).sidebarHideAgentsList).toBe(false);
+    expect(sanitizeSettings({ sidebarHideAgentsList: true }).sidebarHideAgentsList).toBe(true);
+    saveSettings(sanitizeSettings({ sidebarHideAgentsList: true }));
+    expect(records.get("ovis:sidebar-hide-agents-list")).toBe("true");
+    expect(JSON.parse(records.get(main) ?? "{}")).not.toHaveProperty("sidebarHideAgentsList");
+    oldSaveSettings({ ...readOld(), terminalFontSize: 18 });
+    expect(loadSettings().sidebarHideAgentsList).toBe(true);
+    saveSettings({ ...loadSettings(), sidebarHideAgentsList: false });
+    expect(loadSettings().sidebarHideAgentsList).toBe(false);
+    records.set("ovis:sidebar-hide-agents-list", "invalid");
+    expect(loadSettings().sidebarHideAgentsList).toBe(false);
   });
 
   it("keeps the PC load choice in its own key, out of an old tab's whole-record save, and unchosen until chosen", () => {
@@ -195,7 +344,6 @@ describe("saved theme migration", () => {
       expect(records.get(PHONE_INBOX_STORAGE_KEY)).toBe(JSON.stringify(phoneInbox));
       expect(JSON.parse(records.get(main) ?? "{}")).not.toHaveProperty("phoneInbox");
       oldSaveSettings({ ...readOld(), terminalFontSize: 18 });
-      // off is kept as false, told apart from no choice
       expect(loadSettings().phoneInbox).toBe(phoneInbox);
       expect(loadSettings().terminalFontSize).toBe(18);
     }
@@ -204,10 +352,25 @@ describe("saved theme migration", () => {
     expect(loadSettings().phoneInbox).toBeNull();
     records.set(PHONE_INBOX_STORAGE_KEY, "\"true\"");
     expect(loadSettings().phoneInbox).toBeNull();
-    // the record's own field was never released: it is not read
     records.delete(PHONE_INBOX_STORAGE_KEY);
     putOld({ ...JSON.parse(records.get(main) ?? "{}"), phoneInbox: true });
     expect(loadSettings().phoneInbox).toBeNull();
+  });
+
+  it("keeps the password field choice in its own key, unchosen until chosen: on with touch, off with a mouse", () => {
+    expect(loadSettings().terminalSecretField).toBeNull();
+    expect([secretFieldOn(loadSettings(), true), secretFieldOn(loadSettings(), false)]).toEqual([true, false]);
+    for (const terminalSecretField of [true, false]) {
+      saveSettings(sanitizeSettings({ terminalSecretField }));
+      expect(records.get(TERMINAL_SECRET_FIELD_STORAGE_KEY)).toBe(JSON.stringify(terminalSecretField));
+      expect(JSON.parse(records.get(main) ?? "{}")).not.toHaveProperty("terminalSecretField");
+      oldSaveSettings({ ...readOld(), terminalFontSize: 18 });
+      expect(loadSettings().terminalSecretField).toBe(terminalSecretField);
+      expect([secretFieldOn(loadSettings(), true), secretFieldOn(loadSettings(), false)]).toEqual([terminalSecretField, terminalSecretField]);
+    }
+    expect(sanitizeSettings({ terminalSecretField: "on" }).terminalSecretField).toBeNull();
+    records.set(TERMINAL_SECRET_FIELD_STORAGE_KEY, "\"true\"");
+    expect(loadSettings().terminalSecretField).toBeNull();
   });
 
   it("keeps the agent groups off until chosen, in keys of their own, out of an old tab's whole-record save", () => {
@@ -231,6 +394,17 @@ describe("saved theme migration", () => {
     expect(loadSettings().voiceEngine).toBe("auto");
   });
 
+  it("keeps Latin American Spanish after an old tab saves an unrelated preference", () => {
+    putOld({ voiceLanguage: "es-ES" });
+    expect(loadSettings().voiceLanguage).toBe("es-ES");
+    const olderTab = readOld();
+    saveSettings({ ...loadSettings(), voiceLanguage: "es-419" });
+    oldSaveSettings({ ...olderTab, terminalFontSize: 18 });
+    expect(loadSettings()).toMatchObject({ voiceLanguage: "es-419", terminalFontSize: 18 });
+    saveSettings({ ...loadSettings(), voiceLanguage: "auto" });
+    expect(loadSettings().voiceLanguage).toBe("auto");
+  });
+
   it("keeps the file text size in its own key, out of an old tab's whole-record save", () => {
     expect(loadSettings().fileFontSize).toBeNull();
     saveSettings(sanitizeSettings({ fileFontSize: 20 }));
@@ -249,10 +423,8 @@ describe("saved theme migration", () => {
     expect(JSON.parse(records.get(main) ?? "{}")).not.toHaveProperty("fileFontBase");
     oldSaveSettings({ ...readOld(), terminalFontSize: 18 });
     expect(loadSettings()).toMatchObject({ fileFontSize: 20, fileFontBase: base });
-    // a size written without its base (a build from before it) leaves the base recorded for another size unread
     records.set("ovis:file-font-size", "22");
     expect(loadSettings()).toMatchObject({ fileFontSize: 22, fileFontBase: null });
-    // a save never keeps a base beside another size (a Reset over another tab's base, #2984)
     saveSettings({ ...loadSettings(), fileFontSize: null, fileFontBase: base });
     expect(records.get("ovis:file-font-base")).toBe("null");
   });
@@ -322,7 +494,6 @@ describe("saved theme migration", () => {
     records.set(CUSTOM_THEMES_STORAGE_KEY, "{not json");
     expect(loadSettings().customThemes).toBe(NO_CUSTOM_THEMES);
 
-    // no record of rows while no side draws an imported theme
     saveBootRows(NO_CUSTOM_THEMES);
     expect(records.has(CUSTOM_ROWS_STORAGE_KEY)).toBe(false);
     saveBootRows(custom);
@@ -450,7 +621,6 @@ describe("saved theme migration", () => {
     if (!("theme" in read)) throw new Error("the fixture is no theme");
     const row = customRow(read.theme, "dark");
     const settings = sanitizeSettings({ theme: "dark" });
-    // what the document answers: the row's own inline colours, and the stylesheet's tokens only once it has loaded
     const withSheet = (loaded: boolean, run: () => void): void => {
       const saved = Object.getOwnPropertyDescriptor(globalThis, "getComputedStyle");
       Object.defineProperty(globalThis, "getComputedStyle", { configurable: true, value: () => ({ getPropertyValue: (name: string) => props.get(name) ?? (loaded && name === "--pdf-page" ? "#ffffff" : "") }) });
@@ -481,8 +651,6 @@ describe("saved theme migration", () => {
     apply({ chatFontSize: 21, fileFontSize: 28 });
     expect(props.get("--chat-scale")).toBe("1.5");
     expect(props.get("--file-scale")).toBe(String(24 / 14));
-    // the source moves by the file size over the chat's, the size the stepper starts from: choosing that size changes
-    // nothing, and a step moves the source the way it moves the preview
     expect(props.get("--file-source-scale")).toBe(String(24 / 21));
     apply({ chatFontSize: 21, fileFontSize: 21 });
     expect(props.get("--file-source-scale")).toBe("1");
@@ -490,7 +658,6 @@ describe("saved theme migration", () => {
     expect(Number(props.get("--file-source-scale"))).toBeLessThan(1);
     apply({ chatFontSize: 11, fileFontSize: 12 });
     expect(Number(props.get("--file-source-scale"))).toBeGreaterThan(1);
-    // the chat's size when the file size was chosen is kept with it: a later chat size leaves the source be
     const base = { size: 24, chat: 21, ui: 14 };
     apply({ chatFontSize: 21, fileFontSize: 24, fileFontBase: base });
     const chosen = props.get("--file-source-scale");
@@ -498,7 +665,6 @@ describe("saved theme migration", () => {
     expect(props.get("--file-source-scale")).toBe(chosen);
     apply({ chatFontSize: 24, fileFontSize: 24, fileFontBase: base });
     expect(props.get("--file-source-scale")).toBe(chosen);
-    // so does a later interface size: the source is --fs-xs, which moves by --ui-scale, times this scale (#2984)
     const source = (): number => Number(props.get("--ui-scale")) * Number(props.get("--file-source-scale"));
     apply({ uiFontSize: 14, chatFontSize: 21, fileFontSize: 24, fileFontBase: base });
     const kept = source();
@@ -506,7 +672,6 @@ describe("saved theme migration", () => {
     expect(source()).toBeCloseTo(kept, 12);
     apply({ uiFontSize: 11, fileFontSize: 24, fileFontBase: base });
     expect(source()).toBeCloseTo(kept, 12);
-    // a base recorded for another size is not this size's: the size scales from the chat's as if just chosen
     apply({ chatFontSize: 21, fileFontSize: 20, fileFontBase: base });
     expect(props.get("--file-source-scale")).toBe(String(20 / 21));
     apply({ chatFontSize: 21 });
@@ -520,13 +685,11 @@ describe("saved theme migration", () => {
     const root = { lang: "", dataset: {}, style };
     Object.defineProperty(globalThis, "document", { configurable: true, value: { documentElement: root, querySelector: () => null } });
     const light = sanitizeSettings({ theme: "light", lightTheme: "rose-pine-dawn", darkTheme: "kanagawa" });
-    // the stylesheet failed: nothing defines --bg, so the boot surface stays, on whichever row is drawn
     withComputedBg("", () => applyToDocument(light, themeFor(light, "light"), "en"));
     expect(style.backgroundColor).toBe(themeFor(light, "light").bg);
     const dark = { ...light, theme: "dark" as const };
     withComputedBg("", () => applyToDocument(dark, themeFor(dark, "dark"), "en"));
     expect(style.backgroundColor).toBe(themeFor(dark, "dark").bg);
-    // a stylesheet that owns the surface takes it back
     withComputedBg(" #1f1f28", () => applyToDocument(dark, themeFor(dark, "dark"), "en"));
     expect(style.backgroundColor).toBe("");
   });
@@ -572,6 +735,13 @@ it("keeps a Codex pane's drag Ovis's until this device hands it to Codex, and ke
   expect(SHARED_SETTING_KEYS as readonly string[]).not.toContain("codexDrag");
 });
 
+it("keeps the Memory page out of Settings until this device turns it on", () => {
+  expect(DEFAULT_SETTINGS.memoryNotes).toBe(false);
+  expect(sanitizeSettings({ memoryNotes: true }).memoryNotes).toBe(true);
+  expect(sanitizeSettings({ memoryNotes: "true" }).memoryNotes).toBe(false);
+  expect(SETTING_SCOPE.memoryNotes).toBe("device");
+});
+
 it("keeps the sidebar's hover peek off until this device turns it on, and keeps that choice its own", () => {
   expect(DEFAULT_SETTINGS.sidebarPeek).toBe(false);
   expect(sanitizeSettings({}).sidebarPeek).toBe(false);
@@ -614,7 +784,6 @@ it("ignores what was saved for the rows Settings no longer has", () => {
   const settings = sanitizeSettings({ historyPrompts: 50, composerNewTabButton: true, markdownWidth: "full", alertInApp: false });
   for (const key of ["historyPrompts", "composerNewTabButton", "markdownWidth", "alertInApp"]) expect(settings).not.toHaveProperty(key);
   expect(telemetrySettingsSnapshot(settings).markdownWidth).toBe("readable");
-  // in-app alerts always drop in now: an older version's stored "off" is not reported either
   expect(telemetrySettingsSnapshot(settings).alertInApp).toBe(true);
 });
 
@@ -623,10 +792,8 @@ it("shows the selected PC's load until this device turns it off, however many PC
   expect(sanitizeSettings({}).pcLoad).toBeNull();
   for (const pcLoad of ["true", 1, null]) expect(sanitizeSettings({ pcLoad }).pcLoad).toBeNull();
   expect(sanitizeSettings({ pcLoad: false }).pcLoad).toBe(false);
-  // unchosen: on, also with a lone PC
   expect(pcLoadOn({ pcLoad: null }, [pc("connected")])).toBe(true);
   expect(pcLoadOn({ pcLoad: null }, [pc("connected"), pc("connected")])).toBe(true);
-  // a choice holds whatever the roster says
   expect(pcLoadOn({ pcLoad: true }, [pc("connected")])).toBe(true);
   expect(pcLoadOn({ pcLoad: false }, [pc("connected"), pc("connected")])).toBe(false);
   expect(SHARED_SETTING_KEYS as readonly string[]).not.toContain("pcLoad");
@@ -661,7 +828,6 @@ it("keeps the screen wake lock off until this device explicitly enables it", () 
   expect(sanitizeSettings({}).keepScreenOn).toBe(false);
   expect(sanitizeSettings({ keepScreenOn: true }).keepScreenOn).toBe(true);
   expect(sanitizeSettings({ keepScreenOn: "true" }).keepScreenOn).toBe(false);
-  // the terminal's wheel speed: one report per wheel event unless chosen, whole and bounded
   expect(sanitizeSettings({}).terminalWheelSpeed).toBe(1);
   expect(sanitizeSettings({ terminalWheelSpeed: 3 }).terminalWheelSpeed).toBe(3);
   expect(sanitizeSettings({ terminalWheelSpeed: 2.6 }).terminalWheelSpeed).toBe(3);
@@ -695,6 +861,11 @@ it("draws agent logos in their brand colors unless Mono was chosen", () => {
 });
 
 describe("telemetry settings snapshot", () => {
+  it("does not send the new dictation locale to older PCs and collectors", () => {
+    const snapshot = telemetrySettingsSnapshot(sanitizeSettings({ voiceLanguage: "es-419" }));
+    expect(telemetrySettings(snapshot)?.voiceLanguage).toBe("auto");
+  });
+
   it("reports current enum, boolean and bounded scalar values", () => {
     const settings = sanitizeSettings({
       terminalInputMode: "direct",
@@ -727,7 +898,7 @@ describe("telemetry settings snapshot", () => {
     });
     const snapshot = telemetrySettingsSnapshot(settings);
 
-    expect(NOTICE_VERSION).toBe(5);
+    expect(NOTICE_VERSION).toBe(6);
     expect(snapshot).toMatchObject({
       terminalInputMode: "direct",
       theme: "light",
@@ -857,8 +1028,16 @@ describe("telemetry settings snapshot", () => {
     expect(telemetrySettings({ ...snapshot, theme: "neon" })).toBeNull();
     expect(telemetrySettings({ ...snapshot, theme: null })).toBeNull();
     expect(telemetrySettings({ ...snapshot, terminalFontSize: 9 })).toBeNull();
+    for (const size of [9, 10]) {
+      const reported = telemetrySettingsSnapshot(sanitizeSettings({ terminalFontSize: size, uiFontSize: size }));
+      expect(reported.terminalFontSize).toBe(10);
+      expect(reported.uiFontSize).toBe(11);
+    }
     expect(telemetrySettings({ ...snapshot, terminalWheelSpeed: 2.5 })).toBeNull();
     expect(telemetrySettings({ ...snapshot, chatFontSize: 10 })).toBeNull();
+    for (const size of [9, 10]) expect(telemetrySettingsSnapshot(sanitizeSettings({ chatFontSize: size })).chatFontSize).toBe(11);
+    expect(telemetrySettingsSnapshot(sanitizeSettings({ chatFontSize: 12 })).chatFontSize).toBe(12);
+    expect(telemetrySettingsSnapshot(sanitizeSettings({})).chatFontSize).toBeNull();
     expect(telemetrySettings({ ...snapshot, quickReplyCount: 13 })).toBeNull();
     expect(telemetrySettings({ ...snapshot, usageHiddenCount: 65 })).toBeNull();
     expect(telemetrySettings(Object.assign(Object.create({ inherited: true }), snapshot))).toBeNull();
@@ -913,6 +1092,37 @@ it("keeps the key bar under the input line until this device folds it", () => {
   expect(SETTING_SCOPE.terminalFoldKeyBar).toBe("device");
 });
 
+it("keeps a set-aside custom key bar on this device only, sanitized like the bar itself", () => {
+  expect(sanitizeSettings({}).keyBarCustomItems).toBeNull();
+  expect(sanitizeSettings({ keyBarCustomItems: "x" }).keyBarCustomItems).toBeNull();
+  expect(sanitizeSettings({ keyBarCustomItems: [{ type: "key", key: "F5" }, { type: "key", key: "rm -rf /" }] }).keyBarCustomItems).toEqual([{ type: "key", key: "F5" }]);
+  expect(SETTING_SCOPE.keyBarCustomItems).toBe("device");
+});
+
+it("draws a Custom key bar as Basic's bar until this device chooses Lean's rounded row for it", () => {
+  expect(sanitizeSettings({}).keyBarCustomStyle).toBe("full");
+  expect(sanitizeSettings({ keyBarCustomStyle: "lean" }).keyBarCustomStyle).toBe("lean");
+  expect(sanitizeSettings({ keyBarCustomStyle: "custom" }).keyBarCustomStyle).toBe("full");
+  expect(SETTING_SCOPE.keyBarCustomStyle).toBe("device");
+});
+
+it("keeps the person's own key bar keys on this device only, sanitized like the bar itself", () => {
+  expect(sanitizeSettings({}).keyBarOwnKeys).toEqual([]);
+  expect(sanitizeSettings({ keyBarOwnKeys: "x" }).keyBarOwnKeys).toEqual([]);
+  const text: KeyBarItem = { type: "text", text: "git status", enter: true };
+  expect(sanitizeSettings({ keyBarOwnKeys: [text, { type: "text", text: "clear\u001b[2J", enter: true }, text] }).keyBarOwnKeys).toEqual([text]);
+  expect(SETTING_SCOPE.keyBarOwnKeys).toBe("device");
+});
+
+it("keeps the chat key row, double-tap paste and key vibration off until this device turns them on", () => {
+  for (const key of ["chatKeyRow", "terminalDoubleTapPaste", "keyBarHaptics"] as const) {
+    expect(sanitizeSettings({})[key]).toBe(false);
+    expect(sanitizeSettings({ [key]: "true" })[key]).toBe(false);
+    expect(sanitizeSettings({ [key]: true })[key]).toBe(true);
+    expect(SETTING_SCOPE[key]).toBe("device");
+  }
+});
+
 it("draws no Attach files control in the terminal until this device turns it on", () => {
   expect(sanitizeSettings({}).terminalAttachButton).toBe(false);
   expect(sanitizeSettings({ terminalAttachButton: "true" }).terminalAttachButton).toBe(false);
@@ -924,6 +1134,19 @@ it("drops the folder grouping an older version stored", () => {
   expect(sanitizeSettings({ sidebarGrouping: "directory" })).not.toHaveProperty("sidebarGrouping");
 });
 
+describe("interface and terminal font minimums", () => {
+  it("accepts 9 and 10 without changing defaults or ceilings", () => {
+    expect(DEFAULT_SETTINGS.uiFontSize).toBeNull();
+    expect(DEFAULT_SETTINGS.terminalFontSize).toBe(13);
+    for (const size of [9, 10, 13, 22]) expect(sanitizeSettings({ terminalFontSize: size }).terminalFontSize).toBe(size);
+    expect(sanitizeSettings({ terminalFontSize: 1 }).terminalFontSize).toBe(9);
+    expect(sanitizeSettings({ terminalFontSize: 99 }).terminalFontSize).toBe(22);
+    for (const size of [9, 10, 14, 20]) expect(sanitizeSettings({ uiFontSize: size }).uiFontSize).toBe(size);
+    expect(sanitizeSettings({ uiFontSize: 1 }).uiFontSize).toBe(9);
+    expect(sanitizeSettings({ uiFontSize: 99 }).uiFontSize).toBe(20);
+  });
+});
+
 describe("chat font size", () => {
   it("follows the density until one is chosen, and keeps a chosen one within bounds", () => {
     expect(chatFontSize(DEFAULT_SETTINGS)).toBe(14);
@@ -931,6 +1154,7 @@ describe("chat font size", () => {
     expect(chatFontSize(sanitizeSettings({ density: "compact", chatFontSize: 17 }))).toBe(17);
     expect(sanitizeSettings({ chatFontSize: 99 }).chatFontSize).toBe(CHAT_FONT_MAX);
     expect(sanitizeSettings({ chatFontSize: 2 }).chatFontSize).toBe(CHAT_FONT_MIN);
+    for (const size of [9, 10, 11, 24]) expect(sanitizeSettings({ chatFontSize: size }).chatFontSize).toBe(size);
     expect(sanitizeSettings({ chatFontSize: 15.6 }).chatFontSize).toBe(16);
     expect(sanitizeSettings({ chatFontSize: "18" }).chatFontSize).toBeNull();
     expect(sanitizeSettings({ terminalFontSize: 15 }).chatFontSize).toBeNull();
@@ -960,28 +1184,21 @@ describe("chat width", () => {
     const css = (name: string): string => readFileSync(join(import.meta.dir, "..", name), "utf8");
     const tokens = css("styles.css");
     expect(tokens).toContain("--content-w: 820px;");
-    // unmeasured, the lane is the Default rule's floor; the measured one is chatLaneLength's
     expect(tokens).toContain("--chat-w: var(--content-w);");
     expect(tokens).toContain(`--content-w: ${CHAT_LANE_MIN}px;`);
     const step = (name: string): string | undefined => new RegExp(`\\[data-chat-width="${name}"\\] \\{\\s*--chat-w: ([^;]+);`).exec(tokens)?.[1];
     expect(step("narrow")).toBe("var(--content-w)");
     expect(step("wide")).toBe("72rem");
     expect(step("full")).toBe("100%");
-    // the default step has no rule here: PaneTerminal writes its pane's lane on .terminal-stack, and a
-    // file viewer, outside every pane, the lane of the pane that opened it on itself (lib/chatLane.ts)
     expect(step("default")).toBeUndefined();
     // a percentage in the token would resolve against each column's own box; Full is the one
     // step that means exactly that
     expect([...tokens.matchAll(/--chat-w: ([^;]+);/g)].map((match) => match[1]).filter((value) => value?.includes("%"))).toEqual(["100%"]);
-    // one rule for both, so a change to it cannot miss the viewer
     expect(css("lib/chatLane.ts")).toContain(`setProperty("--chat-w", chatLaneLength(`);
     expect(css("components/PaneTerminal.tsx")).toContain("usePaneLane(stackRef)");
     expect(css("components/FileViewer.tsx")).toContain("useOpeningPaneLane(");
     for (const name of ["components/PaneTerminal.tsx", "components/FileViewer.tsx"]) expect(css(name)).not.toContain("chatLaneLength(");
-    // the root font size is not read in JS: the ceiling is 60rem in the length itself
     expect(css("lib/chatLane.ts")).not.toContain("chatLaneWidth(");
-    // Settings and New workspace stay on --content-w. That the chat columns share the lane is
-    // measured in the browser (scripts/ui-regression.ts), not read from the stylesheets
     for (const file of ["components/SettingsDialog.css", "components/NewSessionDialog.css"]) {
       expect(css(file)).toContain("var(--content-w)");
       expect(css(file)).not.toContain("var(--chat-w)");
@@ -995,7 +1212,6 @@ describe("the default chat lane", () => {
     expect(CHAT_LANE_MAX_REM).toBe(60);
     // the pane beside a 320px sidebar in a 1280, 1440, 1680 and 1920 window
     expect([960, 1120, 1360, 1600].map((pane) => chatLaneWidth(pane))).toEqual([820, 820, 960, 960]);
-    // between the two ends it follows the pane, in whole px
     expect(chatLaneWidth(1148)).toBe(820);
     expect(chatLaneWidth(1149)).toBe(821);
     expect(chatLaneWidth(1200)).toBe(857);
@@ -1019,7 +1235,6 @@ describe("the default chat lane", () => {
     expect([960, 1149, 1344, 1600, 4000].map((pane) => chatLaneWidth(pane, 13))).toEqual([820, 820, 820, 820, 820]);
     // the two ends meet at 820 / 60 = 13.67px; a root just over it has a ceiling just over the floor
     expect(chatLaneWidth(4000, 14)).toBe(840);
-    // a fractional root
     expect(chatLaneWidth(4000, 17.6)).toBe(1056);
     for (const root of [13, 14, 16, 17.6, 20, 24]) {
       for (const pane of [0, 960, 1344, 1920, 4000]) {
@@ -1122,7 +1337,6 @@ describe("font families", () => {
     const kept = family(long);
     expect(kept.length).toBeLessThanOrEqual(FONT_FAMILY_MAX_CHARS);
     expect(kept.startsWith('"Font Name 0", "Font Name 1"')).toBe(true);
-    // every name that made it is whole: its quotes pair up
     expect(kept.split(", ").every((name) => /^"Font Name \d+"$/.test(name))).toBe(true);
     expect(family("x".repeat(FONT_FAMILY_MAX_CHARS + 1))).toBe("");
     expect(family("x".repeat(FONT_FAMILY_MAX_CHARS))).toBe("x".repeat(FONT_FAMILY_MAX_CHARS));
@@ -1166,34 +1380,32 @@ describe("alert choices", () => {
 describe("quick replies", () => {
   it("keep replies as typed, bounded, and show only the ones with something to send", () => {
     expect(quickReplyButtons(DEFAULT_SETTINGS)).toEqual(["continue", "yes", "no", "commit and push", "retry"]);
-    // a trailing space is the next word being typed: it stays
     const typed = sanitizeSettings({ quickReplies: ["run the ", "", "  ", 7, "ship it"] });
     expect(typed.quickReplies).toEqual(["run the ", "", "  ", "ship it"]);
     expect(quickReplyButtons(typed)).toEqual(["run the ", "ship it"]);
     const many = sanitizeSettings({ quickReplies: Array.from({ length: 20 }, (_, index) => "x".repeat(300) + index) });
     expect(many.quickReplies).toHaveLength(QUICK_REPLIES_MAX);
     expect(many.quickReplies.every((reply) => reply.length === QUICK_REPLY_MAX_CHARS)).toBe(true);
-    // an emptied list is a choice, not a broken record
     expect(sanitizeSettings({ quickReplies: [] }).quickReplies).toEqual([]);
     expect(sanitizeSettings({}).quickReplies).toEqual(DEFAULT_SETTINGS.quickReplies);
   });
 });
 
 describe("microphone button", () => {
-  it("is automatic until chosen, and reads a record from before it had three places", () => {
-    expect(DEFAULT_SETTINGS.voiceInput).toBe("auto");
-    expect(sanitizeSettings({}).voiceInput).toBe("auto");
+  it("is off until chosen, and reads a record from before it had three places", () => {
+    expect(DEFAULT_SETTINGS.voiceInput).toBe("off");
+    expect(sanitizeSettings({}).voiceInput).toBe("off");
     for (const voiceInput of VOICE_BUTTONS) expect(sanitizeSettings({ voiceInput }).voiceInput).toBe(voiceInput);
-    // the old toggle: on was a choice, off was also what an untouched device stored
     expect(sanitizeSettings({ voiceInput: true }).voiceInput).toBe("on");
     expect(sanitizeSettings({ voiceInput: false }).voiceInput).toBe("auto");
-    for (const voiceInput of [null, 1, "yes", "ON"]) expect(sanitizeSettings({ voiceInput }).voiceInput).toBe("auto");
+    for (const voiceInput of [null, 1, "yes", "ON"]) expect(sanitizeSettings({ voiceInput }).voiceInput).toBe("off");
   });
 
   it("listens for the browser's language until another is chosen from the list", () => {
     expect(DEFAULT_SETTINGS.voiceLanguage).toBe("auto");
     expect(sanitizeSettings({}).voiceLanguage).toBe("auto");
     for (const voiceLanguage of DICTATION_LANGUAGES) expect(sanitizeSettings({ voiceLanguage }).voiceLanguage).toBe(voiceLanguage);
+    expect(sanitizeSettings({ voiceLanguage: "es-419" }).voiceLanguage).toBe("es-419");
     for (const voiceLanguage of [null, 1, "", "hu", "hu-hu", "xx-XX", "auto "]) expect(sanitizeSettings({ voiceLanguage }).voiceLanguage).toBe("auto");
   });
 
@@ -1205,6 +1417,9 @@ describe("microphone button", () => {
   });
 
   it("is asked for in the chat off a phone on auto, everywhere when on and nowhere when off", () => {
+    for (const mode of ["chat", "terminal"] as const) for (const phone of [false, true]) expect(wantsVoiceInput(sanitizeSettings({}).voiceInput, mode, phone)).toBe(false);
+    expect(wantsVoiceInput(sanitizeSettings({ voiceInput: "auto" }).voiceInput, "chat", false)).toBe(true);
+    expect(wantsVoiceInput(sanitizeSettings({ voiceInput: false }).voiceInput, "chat", false)).toBe(true);
     expect(wantsVoiceInput("auto", "chat", false)).toBe(true);
     expect(wantsVoiceInput("auto", "chat", true)).toBe(false);
     expect(wantsVoiceInput("auto", "terminal", false)).toBe(false);
@@ -1247,7 +1462,6 @@ describe("language", () => {
 describe("palette", () => {
   it("defaults to codex, and reads a record from before palettes as amber, the look it had", () => {
     expect(DEFAULT_SETTINGS.palette).toBe("codex");
-    // settings stored before palettes existed carry no palette key
     expect(sanitizeSettings({ theme: "light" }).palette).toBe("amber");
     expect(sanitizeSettings({ palette: "charcoal" }).palette).toBe("charcoal");
     expect(sanitizeSettings({ palette: "catppuccin" }).palette).toBe("catppuccin");
@@ -1265,12 +1479,9 @@ describe("palette", () => {
     expect(sanitizeSettings({ ...reloaded, theme: "light" }).palette).toBe("catppuccin");
   });
 
-  // Every check below iterates the supported entries of src/lib/themes.generated.ts and reads each value from
-  // src/styles.css through the theme parser, never from generated data, so a new theme is checked with no edit here.
   const css = readFileSync(join(import.meta.dir, "..", "styles.css"), "utf8");
   const legacy = new Set([...Object.keys(baseline.combos), "catppuccin-latte/light"]);
   const entries = SUPPORTED_ENTRIES.map(({ id, mode }) => ({ id, mode, key: `${id}/${mode}` }));
-  /** Runs one entry's checks; an unreadable theme value becomes a failure naming entry and role, not a crash. */
   const checked = (failures: string[], check: () => void): void => {
     try {
       check();
@@ -1292,10 +1503,8 @@ describe("palette", () => {
         const { declared, resolved } = resolveEntry(css, id, mode);
         for (const [role, kind] of Object.entries(ROLES)) {
           if (resolved[`--${role}`] === undefined) failures.push(`${key} ${role}: missing`);
-          // the legacy entries inherit from the amber blocks as they always did; a new theme falls through to nothing
           else if (!legacy.has(key) && own[`--${role}`] === undefined) failures.push(`${key} ${role}: not declared in its own block`);
           if (kind !== "shadow" || resolved[`--${role}`] === undefined) continue;
-          // a whole-value alias names another shadow; any other target is not one
           let value = declared[`--${role}`] ?? "";
           for (let alias = /^var\((--[\w-]+)\)$/.exec(value); alias?.[1]; alias = /^var\((--[\w-]+)\)$/.exec(value)) value = declared[alias[1]] ?? "";
           const shadow = parseThemeValue(key, role, value);
@@ -1427,7 +1636,6 @@ describe("palette", () => {
     for (const { id, mode, key } of entries) {
       checked(failures, () => {
         const { resolved } = resolveEntry(css, id, mode);
-        // the committed value through the theme value parser: an unexpected form is named, never a null match
         const rgba = (role: string): [Rgb, number] => {
           const raw = resolved[`--${role}`] ?? "(missing)";
           const parsed = parseThemeValue(key, role, raw);
@@ -1439,7 +1647,6 @@ describe("palette", () => {
           return [[Number(parts[1]), Number(parts[2]), Number(parts[3])], Number(parts[4])];
         };
         const color = (role: string, under: Rgb = [0, 0, 0]): Rgb => over(rgba(role), under);
-        // a field's placeholder is --text-dim on --bg-input (src/styles.css ::placeholder)
         const input = color("bg-input");
         if (ratio(color("text-dim", input), input) < 4.5) failures.push(`${key} placeholder (text-dim) on bg-input`);
         for (const surface of ["bg", "bg-panel", "bg-elevated", "bg-hover"]) {
@@ -1447,16 +1654,13 @@ describe("palette", () => {
           for (const text of ["text", "text-dim"]) {
             if (ratio(color(text, ground), ground) < 4.5) failures.push(`${key} ${text} on ${surface}`);
           }
-          // a status badge: its color on its tint, over a (hovered or selected) row
           for (const state of ["working", "blocked", "done"]) {
             const backdrop = over(rgba(`status-${state}-tint`), ground);
             if (ratio(color(`status-${state}`, backdrop), backdrop) < 4.5) failures.push(`${key} ${state} badge on ${surface}`);
           }
         }
-        // a primary control's label on its own fill (.btn-primary)
         const fill = color("primary");
         if (ratio(color("primary-text", fill), fill) < 4.5) failures.push(`${key} primary-text on primary`);
-        // highlighted code sits on the panel (a file preview) or an elevated card (a chat code block)
         for (const surface of ["bg-panel", "bg-elevated"]) {
           const ground = color(surface);
           for (const token of ["function", "keyword", "string", "number", "type", "variable", "meta"]) {
@@ -1516,7 +1720,7 @@ describe("key bar settings", () => {
     const reloaded = sanitizeSettings(JSON.parse(JSON.stringify(settings)));
     expect(reloaded.keyBarItems).toEqual(settings.keyBarItems);
     expect(sanitizeSettings({ ...reloaded, theme: "light" }).keyBarItems).toEqual(settings.keyBarItems);
-    expect(settings.keyBarItems.map((item) => item.type === "modifier" ? item.modifier : item.key)).toEqual(["ArrowLeft", "shift", "Enter"]);
+    expect(settings.keyBarItems.map((item) => item.type === "modifier" ? item.modifier : item.type === "key" ? item.key : item.type)).toEqual(["ArrowLeft", "shift", "Enter"]);
   });
 });
 
@@ -1547,7 +1751,6 @@ it("keeps where web links open to a tab or the panel, a tab by default", () => {
   expect(DEFAULT_SETTINGS.webLinks).toBe("tab");
   expect(DEFAULT_SETTINGS.reuseExternalLinkTab).toBe(false);
   expect(DEFAULT_SETTINGS.fileOpen).toBe("popup");
-  // Files beside the pane is opt-in: the dialog stays the default
   expect(DEFAULT_SETTINGS.filesPanel).toBe(false);
   expect(sanitizeSettings({ filesPanel: true }).filesPanel).toBe(true);
   for (const bad of ["true", 1, null]) expect(sanitizeSettings({ filesPanel: bad }).filesPanel).toBe(false);
@@ -1565,7 +1768,6 @@ it("keeps where web links open to a tab or the panel, a tab by default", () => {
     expect(sanitizeSettings({ claudeLaunchMode: bad }).claudeLaunchMode).toBe("default");
     expect(sanitizeSettings({ codexLaunchMode: bad }).codexLaunchMode).toBe("default");
   }
-  // a new agent's model and effort: none set starts it on its own, and only what its launch takes is kept
   expect(DEFAULT_SETTINGS).toMatchObject({ claudeLaunchModel: "", claudeLaunchEffort: "", codexLaunchModel: "", codexLaunchEffort: "" });
   expect(sanitizeSettings({ claudeLaunchModel: "opus", claudeLaunchEffort: "max", codexLaunchModel: "gpt-5-codex", codexLaunchEffort: "ultra" }))
     .toMatchObject({ claudeLaunchModel: "opus", claudeLaunchEffort: "max", codexLaunchModel: "gpt-5-codex", codexLaunchEffort: "ultra" });
@@ -1575,6 +1777,26 @@ it("keeps where web links open to a tab or the panel, a tab by default", () => {
   }
   for (const bad of ["ultra", "ultracode", "High", "", null, 3]) expect(sanitizeSettings({ claudeLaunchEffort: bad }).claudeLaunchEffort).toBe("");
   for (const bad of ["minimal", "High", null]) expect(sanitizeSettings({ codexLaunchEffort: bad }).codexLaunchEffort).toBe("");
+});
+
+it("keeps each agent's permission only where its launch takes it, and none by default", () => {
+  expect(DEFAULT_SETTINGS.agentPermissions).toEqual({});
+  expect(sanitizeSettings({ agentPermissions: { copilot: "on", devin: "smart", grok: "yolo", gjc: "on", omo: 1, kiro: "off" } }).agentPermissions).toEqual({ copilot: "on", devin: "smart" });
+  expect(sanitizeSettings({ agentPermissions: ["copilot"] }).agentPermissions).toEqual({});
+  expect(sanitizeSettings({}).agentPermissions).toEqual({});
+});
+
+it("keeps a known browser tool only for an agent that takes one, none by default", () => {
+  expect(DEFAULT_SETTINGS.agentBrowserTools).toEqual({});
+  expect(sanitizeSettings({ agentBrowserTools: { claude: "playwright", copilot: "chrome-devtools", grok: "playwright", codex: "npx evil" } }).agentBrowserTools)
+    .toEqual({ claude: "playwright", copilot: "chrome-devtools" });
+  expect(sanitizeSettings({ agentBrowserTools: "playwright" }).agentBrowserTools).toEqual({});
+});
+
+it("keeps pi's approvals on unless turned off", () => {
+  expect(DEFAULT_SETTINGS.piApprovals).toBe(true);
+  expect(sanitizeSettings({ piApprovals: false }).piApprovals).toBe(false);
+  for (const bad of ["off", 0, null]) expect(sanitizeSettings({ piApprovals: bad }).piApprovals).toBe(true);
 });
 
 describe("shared settings", () => {
@@ -1598,6 +1820,17 @@ describe("shared settings", () => {
     for (const key of ["agentNamedGroups", "agentGroupNames", "agentGroupOf"] as const) expect(SETTING_SCOPE[key]).toBe("shared");
     const kept = sanitizeSettings({ agentNamedGroups: true, agentGroupNames: ["Tasks", "", "Tasks"], agentGroupOf: { "local:p1": "Tasks", "local:p2": 1 } });
     expect([kept.agentNamedGroups, kept.agentGroupNames, kept.agentGroupOf]).toEqual([true, ["Tasks"], { "local:p1": "Tasks" }]);
+  });
+
+  it("defaults Chat Markdown style to editorial, sanitizes unknown values, and shares it across browsers", () => {
+    expect(DEFAULT_SETTINGS.markdownStyle).toBe("editorial");
+    expect(SETTING_SCOPE.markdownStyle).toBe("shared");
+    for (const style of ["editorial", "tinted", "colorful", "plain"] as const) {
+      expect(sanitizeSettings({ markdownStyle: style }).markdownStyle).toBe(style);
+    }
+    for (const bad of [null, "", "Editorial", "classic", 1]) {
+      expect(sanitizeSettings({ markdownStyle: bad }).markdownStyle).toBe("editorial");
+    }
   });
 });
 

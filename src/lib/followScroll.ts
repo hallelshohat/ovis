@@ -1,6 +1,5 @@
 import type { LegendListRef } from "@legendapp/list/react";
 
-// No row is this object, so the list finds nothing to scroll to.
 const NO_ROW = Object.freeze({});
 /**
  * The list's scrollToEnd does not scroll at once: it waits for the list's next commit, and then
@@ -27,4 +26,13 @@ export function dropPendingListScroll(list: LegendListRef | null): void {
 export function listEndPadded(scroller: HTMLElement): boolean {
   const content = scroller.querySelector<HTMLElement>(".chat-transcript-virtual");
   return content !== null && content.style.paddingBottom !== "";
+}
+
+/**
+ * The scroller's scrollHeight without that room: where the transcript ends as drawn, its header and
+ * footer included (the content has no padding of its own, so the inline one is all the list's).
+ */
+export function unpaddedScrollHeight(scroller: HTMLElement): number {
+  const content = scroller.querySelector<HTMLElement>(".chat-transcript-virtual");
+  return scroller.scrollHeight - (content === null ? 0 : parseFloat(content.style.paddingBottom) || 0);
 }

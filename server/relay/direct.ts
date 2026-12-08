@@ -28,9 +28,11 @@ import { SignedInSessions } from "./admissions.ts";
 import type { RelayIdentity } from "./identity.ts";
 import { RelaySession, relayClock } from "./session.ts";
 import type { RelaySocketHandlers } from "./virtual-socket.ts";
-import { version } from "../../package.json";
+import { appBuild } from "../app-revision.ts";
+import { MIN_SUPPORTED_CLIENT_VERSION } from "./client-floor.ts";
+import type { DirectFirewall } from "../../shared/protocol.ts";
+import { readFirewall, systemFirewallProbe } from "./firewall.ts";
 
-/** The port asked for first; another one when it is taken (AUTH_OK says which). */
 export const DIRECT_PORT = 7319;
 /** Carriers not yet signed in: per source address, and in total across every address listened on. */
 const MAX_PENDING_PER_SOURCE = 2;
@@ -41,6 +43,8 @@ const SIGN_IN_MS = 15_000;
 /** How long a client that has not signed in keeps its place against newer ones. */
 const GRACE_MS = 1_000;
 const REFRESH_MS = 30_000;
+/** How often the firewall is read again on the same port: a person who opened it sees the line go within this. */
+const FIREWALL_MS = 120_000;
 
 /** Adapters a phone on the PC's network is not on: containers, VMs, VPNs and tunnels. */
 const VIRTUAL_INTERFACE = /^(docker|br-|virbr|veth|vmnet|vboxnet|vnic|utun|tun|tap|tailscale|zt|wg|lxc|lxd|podman|cni|flannel|cali|vethernet|vmware|virtualbox|hyper-v|wsl|bridge)/i;
@@ -63,7 +67,7 @@ export function rankLanAddresses(interfaces: NodeJS.Dict<NetworkInterfaceInfo[]>
 function routedAddress(): Promise<string | null> {
   return new Promise((resolve) => {
     const socket = createSocket("udp4");
-    const done = (address: string | null): void => { try { socket.close(); } catch { /* already closed */ } resolve(address); };
+    const done = (address: string | null): void => { try { socket.close(); } catch {} resolve(address); };
     socket.once("error", () => done(null));
     socket.connect(9, "1.1.1.1", () => {
       try { done(socket.address().address); } catch { done(null); }
@@ -107,25 +111,23 @@ export function directPeerAllowed(listening: string, source: string | undefined)
 export interface DirectCarrierOptions {
   readonly identity: RelayIdentity;
   readonly services: RequestServices;
-  /** The main listener's port, as RelaySession takes it. */
   readonly port: number;
   readonly serverVersion?: string;
+  readonly minSupportedClient?: string;
   readonly clock?: MuxClock;
   /** The private addresses to listen on; this PC's own by default (rankLanAddresses). Tests name loopback. */
   readonly addresses?: () => readonly string[];
-  /** The PC's signed-in sessions over every way in (admissions.ts); its own when not given. */
   readonly sessions?: SignedInSessions;
-  /** The port to try first (DIRECT_PORT); 0 lets the system pick. */
   readonly preferredPort?: number;
   /** Whether a peer may connect; private IPv4 only by default. Tests on loopback widen it. */
   readonly peerAllowed?: (address: string | undefined) => boolean;
   readonly refreshMs?: number;
-  /** What AUTH_OK names for the port listened on, in place of the addresses: tests on loopback name a private one. */
   readonly advertise?: (port: number) => readonly string[];
   /** This PC's Tailscale address as `tailscale status` says it (tailnetAddresses), or null when unknown. */
   readonly tailnetIp?: () => string | null;
-  /** The Tailscale addresses to listen on; this PC's own by default (tailnetAddresses), none when `addresses` is given. */
   readonly tailnetAddresses?: () => readonly string[];
+  /** What this PC's firewall does to `port` (firewall.ts); read on this PC by default, never where tests name `addresses`. */
+  readonly firewall?: (port: number, lan: readonly string[]) => Promise<DirectFirewall | null>;
 }
 
 interface SocketData {
@@ -139,15 +141,14 @@ interface Carrier {
   readonly transport: Transport;
   readonly sockets: Set<Parameters<RelaySocketHandlers["open"]>[0]>;
   cancelTimeout: () => void;
-  /** opening order, for giving way oldest first */
   readonly order: number;
   /** when it opened, on the carrier's clock: a client gets GRACE_MS before a newer one may take its place */
   readonly openedAt: number;
+  /** the port listened on when it opened */
+  readonly port: number | undefined;
   session?: RelaySession;
   deviceId?: string;
-  /** Gives its signed-in place back (SignedInSessions.admit). */
   release?: () => void;
-  /** counts the session as its device's for good: its client opened a stream on it */
   chosen?: () => void;
 }
 
@@ -194,16 +195,17 @@ export class DirectCarrier {
   private cancelRefresh: (() => void) | undefined;
   private readonly clock: MuxClock;
   private readonly signedIn: SignedInSessions;
+  private firewallFound: DirectFirewall | null = null;
+  private firewallReadAt: { port: number; at: number } | null = null;
+  private firewallReads = 0;
+  /** a port a device came in on directly from the home network: no firewall stops it there */
+  private provenPort: number | null = null;
 
   constructor(private readonly options: DirectCarrierOptions) {
     this.clock = options.clock ?? relayClock;
     this.signedIn = options.sessions ?? new SignedInSessions();
   }
 
-  /**
-   * Listens and follows the PC's addresses; settles once the first bind was tried. A failure leaves it
-   * off (and the relay as it is) with a message.
-   */
   async start(): Promise<void> {
     if (this.stopped) return;
     await this.refresh();
@@ -215,12 +217,32 @@ export class DirectCarrier {
   }
 
   private async refresh(): Promise<void> {
-    // addresses named (tests) name every one: nothing of this PC's own is looked up beside them
     const tailnet = this.options.tailnetAddresses?.()
       ?? (this.options.addresses ? [] : tailnetAddresses(networkInterfaces(), this.options.tailnetIp?.() ?? null));
     const lan = this.options.addresses?.() ?? rankLanAddresses(networkInterfaces(), await routedAddress());
-    // the Tailscale one keeps a place: the home network's first ones fill the rest
     if (!this.stopped) this.bind([...lan.slice(0, MAX_DIRECT_CARRIERS - Math.min(tailnet.length, 1)), ...tailnet.slice(0, 1)]);
+    this.readFirewall();
+  }
+
+  /** Reads the firewall again for a new port, or once FIREWALL_MS has passed; in the background, so a slow read holds nothing up. */
+  private readFirewall(): void {
+    const read = this.options.firewall ?? (this.options.addresses ? undefined : (port: number, lan: readonly string[]) => readFirewall(port, systemFirewallProbe, lan));
+    const bound = this.bound;
+    if (!read || !bound || this.stopped || this.provenPort === bound.port) return;
+    const { port } = bound;
+    const last = this.firewallReadAt;
+    if (last && last.port === port && this.clock.now() - last.at < FIREWALL_MS) return;
+    this.firewallReadAt = { port, at: this.clock.now() };
+    // only the latest read's answer counts: an older one that ends late would bring back what a newer one found gone
+    const ticket = ++this.firewallReads;
+    const keep = (found: DirectFirewall | null): void => { if (ticket === this.firewallReads && this.bound?.port === port) this.firewallFound = found; };
+    void read(port, bound.addresses.filter((address) => !tailnetPeer(address))).then(keep, () => keep(null));
+  }
+
+  /** What keeps phones off the port listened on, until one on the home network has come in directly. */
+  get firewall(): DirectFirewall | undefined {
+    const found = this.firewallFound;
+    return found && found.port === this.bound?.port && found.port !== this.provenPort ? found : undefined;
   }
 
   /**
@@ -234,12 +256,10 @@ export class DirectCarrier {
     return named.filter((carrier) => isDirectCarrier(carrier) && (tailnet || !isTailnetCarrier(carrier))).slice(0, MAX_DIRECT_CARRIERS);
   }
 
-  /** The port listened on, or null while nothing is. */
   get port(): number | null { return this.bound?.port ?? null; }
 
   get sessions(): number { return [...this.carriers.values()].filter((carrier) => carrier.deviceId && carrier.session?.mux.active).length; }
 
-  /** (Re)binds when the addresses changed: every one on one port, or none. Carriers already open stay. */
   private bind(listed: readonly string[]): void {
     const addresses = [...new Set(listed)];
     if (this.bound && addresses.join() === this.bound.addresses.join()) return;
@@ -313,7 +333,6 @@ export class DirectCarrier {
     });
   }
 
-  /** Room for one more client that has not signed in (admissionDrops), or false; `apply` false only asks. */
   private makeRoom(source: string, apply: boolean): boolean {
     const pending = [...this.carriers.values()].filter((carrier) => !carrier.deviceId);
     const drops = admissionDrops(pending, source, this.clock.now());
@@ -322,7 +341,6 @@ export class DirectCarrier {
     return true;
   }
 
-  /** Ends a client that had not signed in, all at once: its place, timers and handshake go now, not at its close. */
   private drop(carrier: Carrier): void {
     const id = carrier.socket.data.id;
     if (this.carriers.get(id) !== carrier) return;
@@ -344,9 +362,8 @@ export class DirectCarrier {
       send: (data) => { if (socket.send(data) === 0) socket.close(1011, "Send dropped"); },
       close: (code, reason) => socket.close(code, reason),
     };
-    const carrier: Carrier = { socket, source, transport, order: ++this.opened, openedAt: this.clock.now(), sockets: new Set(), cancelTimeout: this.clock.setTimeout(() => socket.close(), HANDSHAKE_MS) };
+    const carrier: Carrier = { socket, source, transport, order: ++this.opened, openedAt: this.clock.now(), port: this.bound?.port, sockets: new Set(), cancelTimeout: this.clock.setTimeout(() => socket.close(), HANDSHAKE_MS) };
     this.carriers.set(id, carrier);
-    // the relay's word to a client that it reached the PC (shared/relay-channel.ts)
     socket.send(JSON.stringify({ type: "assigned", connection_id: id }));
     const { identity, services } = this.options;
     void openDaemonSecureChannel(transport, {
@@ -362,7 +379,7 @@ export class DirectCarrier {
       const handlers = services.core.socketHandlers;
       carrier.session = new RelaySession({
         channel, services, port: this.options.port, serverId: identity.server_id,
-        serverVersion: this.options.serverVersion ?? version, minSupportedClient: "0.4.20",
+        serverVersion: this.options.serverVersion ?? appBuild.version(), minSupportedClient: this.options.minSupportedClient ?? MIN_SUPPORTED_CLIENT_VERSION,
         routingOverhead: 0, maxWireMessageBytes: 64 * 1024, signInOnly: true,
         directCarriers: (tailnet) => this.advertised(tailnet),
         onAuthenticated: (deviceId) => this.authenticated(id, carrier, deviceId),
@@ -396,19 +413,17 @@ export class DirectCarrier {
     if (this.carriers.get(id) !== carrier) return;
     carrier.cancelTimeout();
     carrier.deviceId = deviceId;
+    if (!inTailnet(carrier.source) && carrier.port !== undefined) this.provenPort = carrier.port;
     const line = carrier.session ? { route: inTailnet(carrier.source) ? "tailscale" as const : "lan" as const, since: Date.now(), mux: carrier.session.mux } : undefined;
-    // an app racing its carriers drops all but one: only the one it uses makes its device's older sessions give way
     const admission = this.signedIn.candidate(deviceId, () => carrier.session?.close("resource_exhausted"), line);
     carrier.release = admission.release;
     carrier.chosen = admission.chosen;
   }
 
-  /** Stops listening and ends every carrier, signed in or not. */
   async stop(): Promise<void> {
     if (this.stopped) return;
     this.stopped = true;
     this.cancelRefresh?.();
-    // no new connections; the carriers' GOAWAY goes out before their sockets close
     const listeners = this.listeners.splice(0);
     for (const listener of listeners) listener.stop(false);
     this.bound = null;

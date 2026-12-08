@@ -17,14 +17,14 @@ export function createChatActions({ input, notReady }: {
       if (!current) return refuse();
       const { socket, bracketed } = current;
       const sent = socket.submit(paneId, composerMessage(text), composerPayload(text, bracketed),
-        false, steer ? "hold" : "immediate", undefined, false, undefined, undefined, true, steer, guard);
+        false, steer ? "hold" : "immediate", undefined, false, undefined, undefined, true, steer, undefined, undefined, guard);
       if (!sent) return refuse();
       const receipt = await sent;
       return steer ? steerHeld({ socket, paneId, guard, receipt }) : receipt;
     },
     resolveHeld: async ({ guard, paneId, pendingId, action, generation }) =>
-      input(paneId)?.socket.pendingAction(paneId, pendingId, action, generation, action === "discard", false, guard) ?? refuse(),
-    interrupt: ({ guard, paneId }) => input(paneId)?.socket.sendKeys(paneId, ["Escape"], guard) ?? false,
+      input(paneId)?.socket.pendingAction(paneId, pendingId, action, generation, action === "discard", false, undefined, guard) ?? refuse(),
+    interrupt: ({ guard, paneId }) => input(paneId)?.socket.sendKeys(paneId, ["Escape"], undefined, guard) ?? false,
   };
 
   function refuse(): SubmitResult {
@@ -36,7 +36,7 @@ export function createChatActions({ input, notReady }: {
   }): Promise<SubmitResult> {
     if (!receipt.ok || !receipt.pending || receipt.pending.state !== "held" || receipt.pending.waiting || receipt.pending.error
       || input(paneId)?.socket !== socket) return receipt;
-    const steered = socket.pendingAction(paneId, receipt.pending.id, "steer", undefined, false, true, guard);
+    const steered = socket.pendingAction(paneId, receipt.pending.id, "steer", undefined, false, true, undefined, guard);
     if (!steered) return receipt;
     const result = await steered;
     if (!result.ok && (submitNotTyped(result.code) || result.code === "disconnected")) {

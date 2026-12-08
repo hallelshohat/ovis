@@ -8,7 +8,6 @@ import { agentRowTokens, snapshotWithoutHiddenTokens } from "./herdr-sidebar.ts"
 import { RECEIPT_RESUME_ID } from "../shared/receipt-resume.ts";
 import type { SessionSnapshot } from "../shared/protocol.ts";
 
-/** Samples every 100 ms like the relay's timer, returning the first close code. */
 function run(clock: RelayStallClock, buffered: (at: number) => number, from: number, until: number): number {
   for (let at = from; at <= until; at += 100) {
     const code = clock.sample(buffered(at), at);
@@ -126,7 +125,6 @@ describe("MachineRelay stall timer", () => {
   });
   afterAll(() => { upstream.stop(true); });
 
-  /** A relay bound to a stub phone socket whose queue holds `buffered` bytes; `closes` records its close codes. */
   async function relayWithQueue(buffered: number) {
     const manager = {
       endpoint: () => ({ url: `http://127.0.0.1:${upstream.port}`, token: "test" }),
@@ -224,7 +222,6 @@ describe("MachineRelay snapshot frames", () => {
     const upstream = Bun.serve({
       port: 0, hostname: "127.0.0.1",
       fetch(request, server) { return server.upgrade(request) ? undefined : new Response("no", { status: 400 }); },
-      // the second snapshot names its type last: it is read all the same
       websocket: { open(socket) { socket.send(JSON.stringify({ type: "snapshot", snapshot, features: [] })); socket.send(output); socket.send(JSON.stringify({ snapshot, type: "snapshot" })); }, message() {} },
     });
     const manager = { endpoint: () => ({ url: `http://127.0.0.1:${upstream.port}`, token: "test" }), trackTerminal: () => () => {} } as unknown as MachineManager;
@@ -246,6 +243,51 @@ describe("MachineRelay snapshot frames", () => {
     } finally {
       clearTimeout(deadline);
       relay.close();
+      upstream.stop(true);
+    }
+  });
+  test("keeps whoever the open LAN or Portal let in from that PC's agent tabs: not told of them, nor let take one", async () => {
+    const features = JSON.stringify({ type: "features", features: ["submit", "server-browser", "browser-control"], connection: "c1" });
+    const held = JSON.stringify({ type: "browser-control", tab: "T1", holder: "other" });
+    const snapshot = JSON.stringify({ type: "snapshot", snapshot: { workspaces: [], tabs: [], panes: [], agents: [] }, features: ["submit", "browser-control"], connection: "c1" });
+    const last = JSON.stringify({ type: "pong" });
+    const reached: string[] = [];
+    let heard = (_raw: string) => {};
+    const upstream = Bun.serve({
+      port: 0, hostname: "127.0.0.1",
+      fetch(request, server) { return server.upgrade(request) ? undefined : new Response("no", { status: 400 }); },
+      websocket: { open(socket) { socket.send(features); socket.send(held); socket.send(snapshot); socket.send(last); }, message(_socket, raw) { reached.push(String(raw)); heard(String(raw)); } },
+    });
+    const manager = { endpoint: () => ({ url: `http://127.0.0.1:${upstream.port}`, token: "test" }), trackTerminal: () => () => {} } as unknown as MachineManager;
+    try {
+      for (const takesTabs of [false, true]) {
+        reached.length = 0;
+        const relay = new MachineRelay(manager, "pc", false, (read: SessionSnapshot) => read, undefined, undefined, takesTabs);
+        const frames: string[] = [];
+        const done = Promise.withResolvers<void>();
+        const deadline = setTimeout(() => done.reject(new Error("timed out waiting for the relayed frames")), 5_000);
+        try {
+          await relay.ready;
+          relay.bind({ getBufferedAmount: () => 0, send: (raw: string) => { frames.push(raw); if (raw === last) done.resolve(); return raw.length; }, close: () => {} } as unknown as ServerWebSocket<unknown>);
+          await done.promise;
+          if (takesTabs) expect(frames).toEqual([features, held, snapshot, last]);
+          else expect(frames.map((frame) => JSON.parse(frame))).toEqual([{ type: "features", features: ["submit", "server-browser"], connection: "c1" }, { ...JSON.parse(snapshot), features: ["submit"] }, JSON.parse(last)]);
+          frames.length = 0;
+          relay.message(JSON.stringify({ type: "browser-control", tab: "T1", action: "take" }));
+          relay.message(JSON.stringify({ type: "browser-input", tab: "T1", input: { kind: "copy" } }));
+          // a frame after them reaches that PC once they would have
+          const after = JSON.stringify({ type: "ping" });
+          const passed = new Promise<void>((arrived) => { heard = (raw) => { if (raw === after) arrived(); }; });
+          relay.message(after);
+          await passed;
+          expect(reached.some((raw) => raw.includes('"browser-'))).toBe(takesTabs);
+          expect(frames.map((frame) => JSON.parse(frame).code)).toEqual(takesTabs ? [] : ["browser_refused", "browser_refused"]);
+        } finally {
+          clearTimeout(deadline);
+          relay.close();
+        }
+      }
+    } finally {
       upstream.stop(true);
     }
   });

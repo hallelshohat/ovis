@@ -10,7 +10,9 @@ The herdr look (amber) is a warm terminal: an amber-phosphor console on lamp-lit
 with chat-app clarity. Tonal surfaces and hairlines keep the chrome out of the way. There is ONE
 chrome color, amber: focus, the chosen lens, the terminal cursor and the user's own action (Send, primary
 buttons). Agent states carry the remaining saturated colors and none of them is amber. The user's
-chat turns are neutral raised cards, so a long thread never turns into a wall of color. Dark is the
+chat turns are softly accent-tinted raised cards (`--bubble-bg`, `--bubble-edge`), so sent messages
+stand out from long assistant prose and neutral tool/code cards without turning a long thread into a
+wall of saturated color. Dark is the
 default, light follows the same hierarchy, and comfortable or compact density changes scale without
 changing information architecture. A new browser starts on the Codex theme (dark and light), which
 draws this hierarchy in Codex's neutral surfaces and blue accent; amber, charcoal, Catppuccin and
@@ -50,7 +52,22 @@ Messages say only what the person needs now, not everything the app knows:
   `lib/api.ts`, by the 502 code). Nothing new is drawn. None of the reference apps (the Codex and
   Claude apps, Paseo, T3 Code) relays a second PC's bridge, so there is no app precedent to follow;
   this applies the known-cause rule above.
+- A PC that herdr-core says stops programs at logout follows `hc machine ls`: one warning mark
+  beside its existing name. For a lone PC, use the desktop status bar or the phone drawer's top
+  bar, where that PC is already named. The tooltip gives the fix; no row or control is added.
 - One situation, one message, one place.
+- A registered device signing in is one account event, not one question per PC. Use the existing
+  device notice row: the sign-in first, its name, system, place, time and method below. **That was
+  me** closes it here and confirms matching open admissions on connected PCs; **Not me** is
+  available only to an older device. Keep both controls in place while sending. Each PC decides
+  whether to accept its admission answer; the card does not authorize commands.
+- A PC's optional new-device approval belongs in **PCs & devices** as one switch.
+  The approval card names the waiting device and the target PC; the older device shows
+  the system, location and time beside its single Allow action. The PC's own card
+  also offers Decline to revoke the key here. Turning the switch off does not decide
+  cards already waiting. Use the existing Ovis
+  pairing card rather than a terminal permission dialog: this decision is about a PC
+  connection, not an agent tool call.
 - The resting screen is calm: a destructive control looks neutral until it asks to confirm;
   danger color is for the moment of risk. PC removal is the exception: its red tint and border
   stay visible before and after the first click arms the second, so the destructive consequence is
@@ -78,7 +95,7 @@ Only tokens overridden by `[data-theme="light"]` have a light value. Both column
 | Surface/input | `--bg-input` | `#1c1916` | `#fffdf9` |
 | Border | `--border` | `#2d2924` | `#dcd4c6` |
 | Border/strong | `--border-strong` | `#3e3830` | `#c5baa8` |
-| Chat bubble edge | `--bubble-border` | `transparent` | `var(--border)` |
+| Legacy bubble edge (unused) | `--bubble-border` | `transparent` | `var(--border)` |
 | Text/primary | `--text` | `#d8d0c3` | `#2a251f` |
 | Text/dim | `--text-dim` | `#9b9183` | `#685e52` |
 | Text/strong | `--text-strong` | `#f2ebdf` | `#16120d` |
@@ -164,6 +181,8 @@ The glass tokens are expressions over the palette above, not colors of their own
 | Surface/raised | `--surface-raised` | `var(--bg-elevated)` | `var(--bg-panel)` |
 | Surface/overlay | `--surface-overlay` | `var(--bg-elevated)` | `var(--bg-input)` |
 | Surface/navigation | `--bg-nav` | `var(--bg)` | `var(--bg-panel)` |
+| Chat bubble background | `--bubble-bg` | `color-mix(in srgb, var(--accent) 9%, var(--bg))` | same expression |
+| Chat bubble border | `--bubble-edge` | `color-mix(in srgb, var(--accent) 28%, var(--border))` | same expression |
 | Border/input | `--border-input` | `color-mix(in srgb, var(--text-dim) 78%, var(--border-strong))` | same expression |
 | Border/contrast | `--border-contrast` | `var(--border-strong)` | `var(--border-strong)` |
 | Status/reconnecting | `--status-reconnecting` | `var(--notice)` | `var(--notice)` |
@@ -183,7 +202,7 @@ The glass tokens are expressions over the palette above, not colors of their own
 
 `--border-contrast` is the edge of a field, a card, a chip or a switch that must stay readable when
 the OS asks for more contrast: the strong border by default, the text ink under
-`prefers-contrast: more`, where `--border-input` takes it too (the same block turns the glass bars
+`prefers-contrast: more`, where `--border-input` and `--bubble-edge` take it too (the same block turns the glass bars
 and cards opaque and `--border` strong). `--status-ink` is the numeral drawn on a status fill (the
 More button's waiting count): the panel's paper, which every palette's `--status-blocked` clears at
 6:1 or more (the contrast test floors the status colours at 3:1 on the panel the other way round,
@@ -252,10 +271,15 @@ custom themes, a small file of colours the app draws its interface from; it diff
 Base16, so the schemes that exist work as they are, and in checking contrast when a file is
 imported.
 
-`--bubble-border` is the edge of the chat's user bubble. It is `transparent` where `--bg-elevated`
-alone parts the bubble from `--bg`: dark amber and dark charcoal. It is `var(--border)`
-where the two surfaces sit close: every light theme (the `[data-theme="light"]` block sets it for
-all palettes) and dark Catppuccin, whose elevated surface is darker than its canvas.
+The user's bubbles (`.chat-bubble`, `.pending-message-bubble`, `.setup-preview-user`) draw
+`--bubble-bg` (9% `--accent` over `--bg`) inside `--bubble-edge` (28% `--accent` over `--border`),
+both derived in `:root` so no palette needs an override of its own (#4329). Every built-in theme
+keeps `--text`, `--text-strong` and `--text-dim` at 4.5:1 on `--bubble-bg`, the fill at 1.08:1 and
+the edge at 1.5:1 on `--bg` (`themes.contrast.test.ts`). An imported theme keeps the text floor
+(`themeDerive.ts` moves its text, or its accent as a last resort); how far its bubble stands off
+the canvas follows its accent and `base02`. `--bubble-border`, the edge of the neutral bubble
+before #4329, is drawn by nothing now: it stays in the theme blocks (`transparent` in dark amber,
+charcoal and Codex, `var(--border)` elsewhere) only for the frozen palette parity baseline.
 
 - **Charcoal** is a neutral Ghostty-style dark: near-black canvas, a slightly lighter panel and
   terminal, a near-white accent and primary, and muted agent states. It keeps amber's rounded
@@ -468,20 +492,21 @@ pre-fill. The CSS blocks remain the color source; explicit repairs are recorded 
 
 ### Terminal theme
 
-xterm.js reads a JavaScript theme, not CSS, so `bun run generate:themes` copies these four tokens
-of every supported entry into `src/lib/themes.generated.ts`, and `terminalTheme()` hands them to
-xterm (`settings.test.ts` checks the match).
+The terminal (libghostty, `src/lib/ghostty/`) reads a JavaScript theme, not CSS, so
+`bun run generate:themes` copies these four tokens of every supported entry into
+`src/lib/themes.generated.ts`, whose `terminal` colors the app hands to the terminal;
+`terminalTheme()` returns the same colors, and `settings.test.ts` checks the match.
 
 The amber dark and light values are generated in the Terminal rows of the table above.
 
-The xterm keys are `background` for `--term-bg`, `foreground` for `--term-fg`, `cursor` for
+The theme keys, which keep xterm's names, are `background` for `--term-bg`, `foreground` for `--term-fg`, `cursor` for
 `--term-cursor` and `selectionBackground` for `--term-selection`.
 
-Programs pick their own colors for one background, so xterm keeps a cell's text at 4.5:1 or more
+Programs pick their own colors for one background, so the terminal keeps a cell's text at 4.5:1 or more
 against the cell's background (`minimumContrastRatio`, WCAG AA): a foreground below it moves toward
-black or white. Dim text needs half that ratio, and box-drawing, block and powerline glyphs keep the
+black or white. Dim text is mixed halfway toward its background, then held to the same ratio, and box-drawing, block and powerline glyphs keep the
 program's color so borders and bars still meet the background. Claude Code's default dark theme draws its question titles in `#ffffff`,
-which a light palette's terminal shows at 1.04 to 1.13:1.
+which would read at 1.04 to 1.13:1 on a light palette's terminal without that rule.
 
 ### Syntax highlighting
 
@@ -670,10 +695,11 @@ floor of `--fs-meta` holds at scale 1 and only grows with it.
 | Title | `--fs-xl` | `calc(18px * var(--ui-scale))` | `calc(17px * var(--ui-scale))` | Compact heading |
 | Heading 3 | `--fs-h3` | `calc(19px * var(--ui-scale))` | `calc(18px * var(--ui-scale))` | Markdown h3 (1.25x+ over reading body) |
 | Display | `--fs-display` | `calc(22px * var(--ui-scale))` | `calc(21px * var(--ui-scale))` | The empty chat's greeting |
+| Title | `--fs-title` | `calc(28px * var(--ui-scale))` | `calc(28px * var(--ui-scale))` | A dialog step's title over the app: the setup guide (`.setup-title`) |
 | Heading 2 | `--fs-h2` | `calc(24px * var(--ui-scale))` | `calc(23px * var(--ui-scale))` | Markdown h2 (1.25x+ over h3) |
 | Heading 1 | `--fs-h1` | `calc(30px * var(--ui-scale))` | `calc(29px * var(--ui-scale))` | Markdown h1 (1.25x+ over h2) |
 | Input | `--fs-input` | `16px` | `16px` | Mobile-safe text input |
-| Pairing | `--fs-pairing` | `calc(32px * var(--ui-scale))` | `calc(26px * var(--ui-scale))` | The pairing code in Settings → Devices |
+| Pairing | `--fs-pairing` | `calc(32px * var(--ui-scale))` | `calc(26px * var(--ui-scale))` | The pairing code in Settings → PCs & devices |
 
 | Token | Value | Usage |
 |-------|-------|-------|
@@ -719,7 +745,7 @@ floor of `--fs-meta` holds at scale 1 and only grows with it.
   same Mac showed 17px rows in Chrome and 16.5px in the app. It is never a `local()` copy,
   which the app's canvas cannot measure either. A font typed in Settings still goes ahead of it. The
   terminal opens without it until it has loaded and the font effect then sets it, as for a typed
-  font: xterm measures a cell once, when the family is set. A new terminal's pane is attached only
+  font: the terminal measures a cell once, when the family is set. A new terminal's pane is attached only
   once that first font is set (within the font effect's 3 s wait), so its pty is sized for the
   face's grid, not for a fallback's and then again. Zed likewise draws its terminal in a
   face it ships (`.ZedMono`) rather than the system's.
@@ -745,18 +771,18 @@ floor of `--fs-meta` holds at scale 1 and only grows with it.
   with no row given up. Terminal.app and iTerm2 draw a fallback syllable at its own size and leave
   the gap beside it; this keeps its height and closes the gap.
 - A row is as tall as Hangul's ink and a gap of 0.35em below it, and never shorter than the
-  Latin font's line (xterm's `lineHeight`, from `terminalLineHeight` in
+  Latin font's line (the terminal's `lineHeight`, from `terminalLineHeight` in
   `lib/terminalLineHeight.ts`, set again after every change of the font's family or size).
   Hangul fills the height of its line where Latin's lowercase does not, and even at D2Coding's own
   height Korean lines read crowded in Menlo's 15px row (2.5px between them at 13px). The row is
   computed rather than a fixed factor because Latin lines differ: Menlo and Consolas give 15px at
   13px and get 16.5px rows on a 2x screen (16px on 1x), about a tenth of the rows; Noto Sans Mono
   CJK KR's 19px line (Linux) and JetBrains Mono's 17px already leave Hangul 5-6px and keep every
-  row, where a fixed 1.1 took a tenth of them for nothing. The row is counted in whole device pixels as xterm counts
-  it. Zed's terminal also draws taller rows than its font's line ("comfortable", 1.618, by
+  row, where a fixed 1.1 took a tenth of them for nothing. The row is counted in whole device pixels, as xterm
+  counts it (`src/lib/ghostty/cellMetrics.ts`). Zed's terminal also draws taller rows than its font's line ("comfortable", 1.618, by
   default), and Warp defaults to 1.2.
 - Except in Ovis for Mac's window: WebKit there draws a font the user installed, but its canvas,
-  which xterm and the glyph fit measure with, sees only the system's fonts. The terminal leaves
+  which the terminal's cell size and the glyph fit measure with, sees only the system's fonts. The terminal leaves
   such a font out of its stack (`measurableFontStack`) and draws what Safari draws, Menlo with
   Hangul in Ovis Hangul Mono, rather than a grid measured in one font and drawn in another. It follows
   Zed and Warp, whose terminals size a cell with the font that draws it. VS Code's xterm.js
@@ -830,6 +856,21 @@ floor of `--fs-meta` holds at scale 1 and only grows with it.
 - `palette`: the legacy mirror of the drawn side's theme for older app versions; default `codex`.
   A record with no palette (saved before palettes) or a removed one (`report`, `lilac`, `forest`)
   loads as `amber`.
+- `markdownStyle`: `editorial`, `tinted`, `colorful`, or `plain`; default `editorial`, shared across
+  devices (`SHARED_SETTING_KEYS`) and stored in its own key (`ovis:markdown-style`, applied at cold
+  boot via `data-markdown-style` on `<html>`). Picked from a row of four miniature preview cards
+  under Settings → Appearance → Chat Markdown (following the Theme picker's card strip rather than a
+  binary toggle). Scoped to assistant chat turns only (`.chat-turn-agent .markdown`); user bubbles,
+  file previews, fenced code blocks, and clickable file/link chips (`.markdown-file`,
+  `.markdown-code-link`, `a > code`) keep their own affordances. `editorial` follows Claude and
+  Linear's restrained typography (neutral headings with a hairline rule under `h2`, single-accent
+  tints on bullets while ordered numbers keep the text color, one blockquote rail/wash however deep
+  the quote, and non-file inline code pills in `--text-strong`, never a mix of two text colors, so an
+  imported theme keeps it readable); `tinted` adds soft
+  two-tone theme heading and inline-code tints; `colorful` uses the active theme's `--syntax-*`
+  roles across headings, emphasis, and inline code (following the syntax-colored Markdown direction
+  proposed in #4262); `plain` keeps the original monochrome Markdown. Every preset's foreground and
+  surface mixes meet WCAG AA (4.5:1) across all built-in dark and light themes (`themes.contrast.test.ts`).
 - `density`: `comfortable` or `compact`; default `comfortable`.
 - `sidebarRows`: `one` or `two`; default `one`.
 - Terminal font size is independent: default `13px`, clamped to `10–22px`.
@@ -838,6 +879,10 @@ floor of `--fs-meta` holds at scale 1 and only grows with it.
   Cancellation restores the starting size. The badge is hidden from assistive tech; a polite live
   region says "Terminal text size {px} px" once, when a pinch ends at a new size, and says nothing
   for a cancelled pinch.
+- A phone's terminal grid follows Termux in using a stationary long press to start selecting
+  text instead of scrolling. Drag to include more visible cells and lift to copy if herdr's
+  `copy_on_select` is on; otherwise the selection offers **Copy**, with no new setting.
+  A swipe without the hold and a two-finger pinch keep their usual actions.
 - A split pane that would have fewer than 80 columns at that size draws in the largest smaller
   whole-pixel size that gives it 80, never below `10px`. A pane alone in its tab or zoomed, a pane that `10px` cannot bring
   to 80 columns, and a pane this browser only watches or mirrors keep the user's size. The saved
@@ -882,6 +927,16 @@ floor of `--fs-meta` holds at scale 1 and only grows with it.
   takes the focus on the marked entry, centered; a choice, Escape or a press outside closes it and
   the focus goes back to the button.
 - Web links from every agent's chat and terminal open in a new tab by default. The device setting `reuseExternalLinkTab` follows the Codex app's reusable-tab choice: one Ovis page keeps one external tab and replaces its address on later clicks. A browser lets a page steer a tab of another site only as its opener, so that tab keeps Ovis as its opener: the site in it can see and navigate the Ovis tab, which is why the setting is off by default and says so (Ovis's `Referrer-Policy: no-referrer` still sends no address). A new tab has no opener. If the browser refuses to steer the tab, the link opens in a new tab. Reuse is best effort: a site that sets Cross-Origin-Opener-Policy cuts the link, and the next click opens a new tab. Ctrl, Cmd and Alt clicks still open a new tab, and the iOS, Android, Mac and desktop apps, which hand links to the system browser, neither show the setting nor reuse a tab. The Web links panel choice and Shift-click behavior stay independent.
+- Browser for links (the desktop and Mac apps only, Settings → Chat → Files, under Web links): one select, the
+  system default first and named when the system says which it is, then the browsers the app found
+  on the PC (app/electron/src/browsers.ts, app/mac/Sources/OvisMac/LinkBrowsers.swift). The Codex and Claude apps, Paseo and T3 Code hand every
+  link to the system default; the row follows the system's own default-browser list instead, and
+  only for web links (`kind` link): sign-ins, Ovis pages and mailto stay with the system default.
+  The row is missing where the browser itself shows the link (a browser tab, the phone apps).
+- Antigravity (Settings → Agents) distinguishes API-key mode from account sign-in, as the
+  [Codex app's profile menu](https://developers.openai.com/codex/auth#check-authentication-or-sign-out)
+  does. Ovis uses the existing agent status line, hides the OAuth controls in that mode, and
+  does not present the API key as a subscription.
 - New agents (Settings → Agents): `claudeLaunchMode` (`--permission-mode`: `acceptEdits`,
   `auto`, `plan`, `dontAsk`, `bypassPermissions`) and `codexLaunchMode` (`readOnly`, `auto`,
   `fullAccess`, each a `--sandbox` and `--ask-for-approval` pair) become the `agent.args` the new
@@ -1026,7 +1081,6 @@ Comfortable values are `:root`; the final column is the complete compact overrid
 | `--outline-w` | `240px` | — | Markdown outline column width |
 | `--file-panel-min-w` | `320px` | — | Docked file panel minimum width |
 | `--qr-size` | `132px` | — | Pairing QR code box |
-| `--guide-w` | `552px` | — | Onboarding guide column width |
 | `--btn-submit-min-w` | `88px` | — | Modal primary submit button minimum width (stable across idle/pending) |
 | `--content-w` | `820px` | — | Settings and dialog content |
 | `--pending-max-h` | `min(20dvh, 12rem)` | — | Pending-message stack ceiling |
@@ -1034,17 +1088,13 @@ Comfortable values are `:root`; the final column is the complete compact overrid
 | `--chat-fold-lines` | `12` | — | Lines of prose a long user message shows before it folds behind Show full message (Chat turn); `lib/userMessageFold.ts` folds a message past the same count |
 | `--palette-w` | `640px` | — | Command palette |
 | `--palette-top` | `12vh` | — | Palette top offset |
-| `--table-row-h` | `44px` | `40px` | The hosted relay app's rows that carry an action (PC table, attention list); a coarse pointer gets `--touch-target` in either density. `--row-h` stays for the lists above |
-| `--tabbar-h` | `56px` | — | The relay app's phone tab bar, before the bottom safe area; a minimum, larger text grows it |
-| `--relay-sidebar-w` | `240px` | — | The relay dashboard's sidebar: its own width, never the terminal sidebar's density step |
-| `--relay-content-w` | `1280px` | — | The relay dashboard's main column cap, gutters included |
 | `--relay-signin-w` | `368px` | — | The relay sign-in column |
+| `--relay-step-w` | `440px` | — | A pairing step's column (RelayStepFrame): the whole width of a phone, this on a wider screen |
+| `--relay-step-h` | `720px` | — | A pairing step's height on a wider screen, so its actions sit at the column's foot and not the window's |
+| `--relay-step-bar` | `3px` | — | The pairing step's progress bar |
+| `--relay-step-icon` | `48px` | — | The square behind a pairing card's glyph (the PC card) |
 | `--relay-sheet-w` | `520px` | — | The Add-a-PC sheet |
-| `--relay-detail-w` | `360px` | — | The PC details column from `1100px` |
-| `--relay-table-head-h` | `36px` | — | The PC table's sticky header |
 | `--relay-control-icon-size` | `16px` | — | One glyph size for the relay app's controls and navigation, and every segmented control's glyph (the old `15px` is retired) |
-| `--relay-fs-min` | `11px` | — | Floor under a compact or scaled tab label: `max(var(--relay-fs-min), var(--fs-2xs))` |
-| `--relay-fs-body-min` | `12px` | — | Floor under scaled relay body text |
 | `--panel-inset` | `var(--space-2)` | — | Workbench: the gap between the app's edge and the inset work panel, and around a desktop side sheet |
 | `--panel-radius` | `var(--radius-lg)` | — | Workbench: the work panel's corners |
 | `--inspector-w` | `300px` | — | Workbench: the inspector column beside the work panel, until the person drags its edge |
@@ -1114,7 +1164,10 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   one picked from the list opens there; `lib/tabOverflow.ts` picks them. The row is the panel's surface and the
   open tab a raised pill on it (`--bg-elevated`); its close (×) shows on the open tab alone, and a
   resting tab closes from its menu or a middle click, as a browser's does. A split view keeps a
-  strip per half and the title in the header. The Herdr app's Changes button is not carried over:
+  strip per half and the title in the header; from `769px` each half draws the same browser-style
+  tab row (`.tab-strip-row.browser-tabs`, following VS Code's and Zed's split editor tab bars) with
+  its shell glyph, open-tab close (×), `+` and More overflow, dimming the inactive half's open tab
+  to a hairline outline so the active half stays clear. The Herdr app's Changes button is not carried over:
   Files holds the changes as one of its tabs.
 - The Chat/Terminal switch (`.view-switch`) shows both lenses as Apple's segmented control: a
   track with the open lens on a raised thumb that slides to it in 180ms (`--ease-out`; no motion
@@ -1133,11 +1186,11 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
 - From `769px` with a fine pointer (a touch screen keeps the room for its key bar) the pane column ends in a 28px status bar (`.status-bar`, after the Herdr app's
   workspace status line) on `--bg-panel` under a `--divider` rule: the PC › workspace (› folder)
   and the branch at its start, the session's worked time; at its end View only on a watching
-  device, a tinted "N waiting for you" button that opens the next session waiting, and the
-  connection (Connected, or the word while it is not live). The header draws no session counts
-  and no connection route; More's first item still jumps to the next waiting session, with a
-  waiting dot on its button on a phone. More's header keeps the session's lines and the route, and
-  the place and path where no status bar shows them.
+  device, a tinted "N waiting for you" button that opens the next session waiting (not drawn while
+  the sidebar's foot shows its Inbox count), and the connection (Connected, or the word while it
+  is not live). The header draws no session counts and no connection route; More's first item
+  still jumps to the next waiting session, with a waiting dot on its button on a phone. More's
+  header keeps only the path where no status bar shows it, and an omo goal's line.
   `--divider` (each theme's `--border-strong`) draws the lines between the shell's regions: the
   sidebar's seam, the status bar's rule, the tabs' rules; `--border` stays for lines inside a
   region.
@@ -1148,14 +1201,13 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   without them (a split view, the setup guide, no pane), the header takes the pane's surface: under
   the chat lens `--bg` with no bottom rule, the transcript scrolling under a `--space-5` fade from
   `--bg`; under the terminal lens, with no pane, or with a pane herdr could not restore, `--term-bg`
-  and the rule. A split view's strips take the same surface as the header over them (`--strip-bg`:
-  `--bg` under the chat lens, `--term-bg` otherwise, `--bg-panel` below `769px`) and keep their
-  hairline, under the chat the one line over the transcript (no fade under it). The update notice, the alerts health notice, a PC's action banner and the pairing line (below) are drawn in
+  and the rule. A split view's strips take the panel surface (`--bg-panel`) from `769px` as the
+  header's tab row does (and `--bg-panel` below `769px`) and keep their hairline, under the chat the one line over the transcript (no fade under it). The update notice, the alerts health notice, a PC's action banner and the pairing line (below) are drawn in
   the pane column, over the tab strip, never across the window: the sidebar and its top row stay
   one piece. A device pairing with this server while a window is open (`device-paired` on the
   machines event stream) is one `.update-notice.is-paired` line there: a `--accent` phone glyph
   (`--icon-size`), one sentence naming the device and the time with the warning in words ("If that
-  was not you, revoke it."), a neutral **Phone & devices** button that opens Settings there and
+  was not you, revoke it."), a neutral **Connect devices** button that opens Settings → PCs & devices and
   takes the line down, and an X (**Dismiss**). It has no tint of its own, since the usual case is
   the owner's own phone: the words carry the other case, so no colour has to. Up to three lines
   wait, the oldest giving way, until read; on a phone the two controls sit together on a row
@@ -1192,9 +1244,49 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   dialog, a menu or popover the focus is in or on, or a field in it whose Escape does something (a rename, a filter with
   words), takes it first; hidden with the focus in it, it hands the focus to its toggle; a click on the toggle
   keeps the sidebar open as before. A touch never peeks (lib/sidebarPeek.ts). On touch, a mostly horizontal swipe in
-  from the left `24px` edge opens the drawer and a swipe to the left closes it. While the finger is
+  from the left `24px` edge opens the drawer and a swipe to the left closes it. Away from that
+  edge, opening requires `dx >= 2 * |dy|` so diagonal scrolling stays with the page; strokes
+  starting on a split divider (`role="separator"`) or its children cannot open a closed drawer,
+  but still close an open drawer. Interior strokes remain uncancelled until they reach `56px`
+  horizontally at that angle, letting an initially flat stroke turn into vertical scrolling.
+  [Paseo phone web](https://github.com/getpaseo/paseo/blob/main/packages/app/src/mobile-panels/gesture-intent.ts)
+  keeps opening edge-only to protect interior scrollers. Ovis deliberately allows a flatter interior
+  stroke as agreed in [#2705](https://github.com/devswha/ovis/issues/2705), retaining its existing
+  horizontal-scroll, input, selection and modal exclusions. While the finger is
   down the drawer is under it and the scrim darkens with it; let go, it stays open when more than half
   shows or a flick (`0.35` px/ms, not after a `100ms` rest) went that way, and slides the rest from there.
+  An interior opening released at or beyond `56px` stays open even when less than half shows,
+  so a slow stroke near the right edge works; reversing below that threshold or flicking left
+  can still close it. Edge-started strokes keep their original settling behavior. The opening
+  yields if a scrollable origin or the page has moved, including a compositor scroll delivered
+  while the finger is held, with one final movement check at lift. Once the stroke ends its
+  origin is discarded: a delayed send receipt's smooth follow is no longer touch scrolling and
+  cannot close the settled drawer. Instant automatic chat scrolling announces its actual writes through
+  `layoutScroll` and the LegendList patch, including delayed end follows and row adjustments.
+  Before a write the gesture checks for an unread native scroll; after it the gesture rebases
+  its origin. Nested writes share that interval. Terminal cursor follows and fit corrections use
+  the same layout notifications. A browser clamp to a shorter end also rebases.
+  This keeps opening available while an answer streams, including near-end and two-stage follows,
+  without excusing a reader's scroll. Smooth scrolling and explicit reader navigation still yield.
+  A committed interior opening tells its connected origin to discard pending touch work:
+  terminal remainder pixels and queued wheel reports cannot escape at the lift. If scrolling has
+  not already won, that claim also locks the origin's auto/scroll axes with inline overflow:hidden.
+  A later upward turn keeps the drawer under the finger instead of starting native scrolling.
+  Lift, cancel, a second touch, a wide viewport, backgrounding, exceptions and cleanup restore
+  each original inline value and priority; the original target also hears end/cancel if detached.
+  Settled openings hold neither a lock nor scroll ownership. Programmatic streaming and cursor follows still
+  work while locked. An actual movement despite the lock retains the scroll-yield fallback. Native end/cancel
+  events still reach their consumers to finish pinch, reorder and other gesture cleanup.
+- A phone's open drawer has no X: the drawer toggle's place holds the Ovis mark (`.drawer-toggle.is-mark`, `OvisMark`),
+  still the toggle, named **Close workspace list**, as the app's mark at the head of the Codex and Claude apps'
+  sidebars. Beside it the header names the PC and the workspace the list is on (`.drawer-head-title`: the PC, then
+  the workspace under it, or **Reconnecting…** there, after **View only ·** on a PC this device only watches), never the pane's agent mark and name: the owner read those
+  over the open list as the inbox mode (0.5.10 owner test). The way into the inbox is **Inbox** beside the gear at
+  the drawer's foot. It closes by a tap on the mark, on the dimmed pane beside
+  it, a swipe, Back, Escape, or **Close workspace list** (`.drawer-close`), the modal drawer's first control: read
+  by a screen reader, drawn as a button only while the keyboard is on it. The mark stands where the menu button
+  was, so a tap on it within `400ms` of the tap that opened the drawer is that double tap's second half and does
+  nothing (the two clicks' own times, lib/useSidebarLayout.ts `SECOND_TAP_MS`).
 - The terminal stack contains a positioned terminal surface, then composer or key bar. The xterm
   mount stays alive under the chat lens; changing views never creates a second connection.
 - At `<=480px` the brand name, the offline pill and desktop-only control labels go, and the
@@ -1232,7 +1324,7 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
 ### Button (`.btn`, `.icon-button`)
 - `.btn` is a medium text control. Variants: neutral, `.btn-primary`, `.btn-danger`, `.btn-ghost`.
   Primary uses `--primary`; danger uses danger tint plus blocked border; ghost removes fill/edge.
-  A destructive action that asks twice (Settings → Phone & devices, Revoke) is a neutral
+  A destructive action that asks twice (Settings → PCs & devices, Revoke) is a neutral
   `.icon-button` (the trash glyph, named "Revoke {name}") at rest and becomes `.btn-danger` with
   its "Revoke?" label only while it asks to confirm; the same element through both steps, so focus
   stays on it. A trust decision (the SSH host key) shows the fingerprint to compare
@@ -1335,7 +1427,7 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   named (git refusing a dirty checkout) turns the action into its escalation (**Delete anyway**),
   with the refusal's words above it. Closing a repository workspace over open worktrees says so
   and closes the group, as herdr's `--group` does.
-- Revoking every paired device (Settings → Phone & devices, **Revoke every device**) is one Settings
+- Revoking every paired device (Settings → PCs & devices → More settings → Devices and access, **Revoke every device**) is one Settings
   row under the pairing controls, parted from them by a hairline: the label, one sentence that says
   the caller's own pairing goes too and what does not (the access token, this PC, its Tailscale
   login), and a neutral `.btn` **Revoke all** at the line's end. It opens the confirm above, whose
@@ -1380,6 +1472,13 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
 - Bordered `--radius-lg` surface with `--shadow-pop`; rows use `--control-h`, `--radius-md`, icon,
   ellipsized main label and optional hint.
 - Hover or `aria-selected` uses `--bg-hover`. Headings are dim uppercase micro labels.
+- Layout: a row menu's bottom sheet (`<=640px`) - a head of any length over the actions and a
+  Cancel that must stay in reach -> `scroll-body-shell`
+  (<https://github.com/changeroa/StyleGallery/blob/main/patterns/viewport-shell/scroll-body-shell.md>);
+  scroll owner: `.row-sheet-items` for the actions, and `.row-sheet-head` for a head past three
+  tenths of the screen; the grip and Cancel scroll with neither; anti-patterns: a head that grows
+  until the actions have no room, a box that scrolls inside the head, a Cancel that scrolls away
+  with the actions.
 - The sidebar's row menu (`.row-menu`) is a `.menu` drawn through a portal at fixed coordinates,
   under its `⋯` with right edges aligned, above it when the screen ends first, and over the drawer.
   Both the button and right-click offer the same native workspace actions: Rename workspace,
@@ -1390,9 +1489,16 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   a grip, the row's name and place, 48px rows and a Cancel button; Tab stays among them. A row
   whose agent waits says what it waits for on a line of its own under the place
   (`.row-sheet-alert`, `--status-blocked`, `--fs-sm`, wrapped and whole): a one-line row has no
-  room for it, and the sheet is where a thumb reads it without opening the pane. The words are
-  the agent's own, of any length: past a fifth of the screen they scroll in their own box, so the
-  name, the actions and Cancel stay in reach. The popover a
+  room for it, and the sheet is where a thumb reads it without opening the pane. The head's
+  words are not the app's (a name, a path, the agent's reason, a plugin's tokens) and can be of
+  any length: past three tenths of the screen, of what a keyboard leaves of it (`--app-height`),
+  the head (`.row-sheet-head`) scrolls as one box from the name down, over a `--space-3` gap
+  that stays, so the actions and Cancel stay in reach on the shortest phone (#3439). Nothing in
+  the head scrolls by itself: a box that scrolls inside one that scrolls leaves a thumb two
+  things to move. While the head scrolls, a keyboard reaches the rest of its words: it is a
+  region named by the sheet's title (`role="region"`) and a stop of Tab, before the first
+  action, with the rows' focus ring, and its own keys scroll it. The sheet still opens with the
+  focus on its first action, and a head that fits is no stop at all. The popover a
   wider screen opens says it too, under its header (`.row-menu-alert`, `--fs-meta`, wrapped and
   whole): a touch screen too wide for the sheet has no tooltip either. There it is the menu's
   description (`aria-describedby`): a screen reader inside a menu reads the items alone. The
@@ -1406,10 +1512,23 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   unchanged. It follows herdr's workspace scope: Rename, Close workspace/group, repository
   worktree actions, and Expand/Collapse for a group. Dismissal restores the prior focus. The
   explicit `⋯` uses those same actions at its button. An edited name keeps the browser's paste menu;
-  touch long press still reorders. Agents and PC headers keep the browser's context menu.
+  touch long press still reorders. Agents keep the browser's context menu; a PC's header opens its own
+  menu (below).
   An agent row selects its pane. Its `⋯` (drawn as a workspace row's is) opens its menu with
   Pin agent or Unpin agent and Mute alerts or Unmute alerts; a right-click opens the same menu at
-  the pointer and leaves the focus where it was.
+  the pointer and leaves the focus where it was. After a divider come the items of the tab the agent
+  sits in (#4250, `agentTabMenu.ts`), in the tab row's order: **Move to workspace…** for a one-pane
+  tab where the PC's layout moves tabs (it turns the menu into the workspaces it can go to, the tab
+  row's second level, and moves the tab with `moveTabToWorkspace` as the palette does), **New tab with
+  agent…** in the row's workspace, **Rename tab** where the PC's layout renames, and **Close tab**
+  unless a locked agent is in that tab (**Close tab (2 panes)** for a split tab, which closes whole),
+  so an agent seen in the sidebar is moved, renamed or closed without opening it first, as the Claude and ChatGPT apps
+  rename or delete a conversation from its row. Rename and Close select the row's pane and ask its
+  tab row as the command palette does (`renameTabOf` / `closeTabOf`, lib/useRenameRequest.ts keeps a
+  request aimed at the pane being selected), so the inline rename, the confirmation (which names a
+  split tab's other panes) and the lock check are the tab row's own. Move tab left / right stay in
+  the tab row, where they have a meaning. A watching device sees the tab's items disabled, as Mute
+  alerts is, and no Close tab, which it could not send; so does a device that only views the row's PC.
   Mute alerts is one switch for every alert channel (web push, the in-app alert, the chime and
   the tab notification) and every browser and device of the server: the list of muted panes is
   shared with the pins (`muted_panes` in shared/preferences.ts), keyed by the PC and the pane as
@@ -1477,6 +1596,10 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   pane's tab, and is not offered where the strip is left out (a lone tab on a cramped screen).
   The `⋯` beside the selected tab holds the same tab actions (the strip's `+` opens a shell tab, so
   New tab with agent… stays here) and also carries the open pane's actions, less Split and Zoom where a phone shows one pane at a time.
+  In a tab of one pane it leaves out Close pane, which Close tab does there, and Clear pane name,
+  which is Rename pane saved empty; Rename pane stays, since the pane's label (the sidebar's, the
+  alerts') is not the tab's. The header's More does likewise. The pane's right-click menu, the
+  palette and the Close pane shortcut keep the pane's own items.
   Touch and narrow layouts keep that `⋯` in view; a desktop with a mouse (`hover: hover`,
   `pointer: fine`, wider than 768px) draws it on the selected tab only, in its place at rest but
   hidden (`opacity` 0, `visibility` hidden, so the strip never reflows), and fades it in
@@ -1484,7 +1607,9 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   itself has keyboard focus, or while its menu is open; it is named "Actions for {tab}" with
   `aria-haspopup="menu"`. Right-click and the context-menu key open the full tab menu as before.
   A lone pane beside such a `⋯` draws no second ellipsis (its actions are in the tab's menu), on a
-  desktop as on touch. The pane's own context menu carries pane actions; it opens at the pointer
+  desktop as on touch. Nor does a lone pane under the header's tab strip (from 769px, one pane in
+  view): the header's More, beside the strip, lists its actions after its own items, splits and zoom
+  included, so two `⋯` buttons never stand one above the other. The pane's own context menu carries pane actions; it opens at the pointer
   without changing which pane is focused. The pane header's ellipsis opens the same menu on touch.
   A phone (at most 640px wide, the sheets' width) draws its tabs as Settings -> Appearance -> Tabs on
   a phone says, a choice of the device's (`phoneTabs`, #3375). Under the header, the default, is the
@@ -1498,7 +1623,7 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   (a shell's glyph) and name, the open one a pill capped at 7rem so the next tab's mark shows beside
   it and the row reads as tabs, not a title, a split tab's open pane (`1/2`, heard as "Pane 1 of 2", the
   digits hidden from the tab's name) after its name, and the open tab always scrolled into view. A tap
-  opens a tab where it was left; a press held 450ms (moving no more than 8px) opens that tab's menu, as
+  opens a tab where it was left, and a tap on the open split tab lists its panes (its menu, as below); a press held 450ms (moving no more than 8px) opens that tab's menu, as
   a long press does a phone's list row, and the click lifting it opens no tab; Android's own long-press
   `contextmenu` opens the same menu once, and a press still held when the PC or workspace changes opens
   nothing. No `+` or `⋯` is drawn
@@ -1574,9 +1699,9 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   rather than another app's policy; at `<=480px` both go with the other header pills.
 
 ### Sidebar roster row and footer
-- No top bar. The sidebar opens with the plan panel (when Settings puts it there), the PC workspace groups and a separate **Agents** list spanning the connected PCs. A workspace starts from the `+` on its PC's header (the lone Host's **New workspace** row, below), from the `+` beside the logo that a desktop's One line rows draw for the selected PC, or from the **New workspace**
+- No top bar. The sidebar opens with the plan panel (when Settings puts it there), the PC workspace groups and a separate **Agents** list spanning the connected PCs. A workspace starts from **New workspace** in its PC's menu (the lone Host's **New workspace** row, below), from the `+` beside the logo that a desktop's One line rows draw for the selected PC, or from the **New workspace**
   button in the dashed **No workspaces yet** box of an empty PC. **Add PC** lives in Settings →
-  Remote PCs and in the command palette. Search, as in finding anything and acting on it (panes by
+  PCs & devices and in the command palette. Search, as in finding anything and acting on it (panes by
   status, path or folder, actions, plugins), lives in the command palette, as the Codex and Claude
   apps keep it; the roster has only the label filter below, which the maintainer approved in #1043
   and which differs from the palette-only design on purpose: it narrows the lists in place, by the
@@ -1683,22 +1808,23 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   With **Group agents by state**, Agents is above PCs, and the line's directions, folds and
   `aria-controls` follow that order. Each order keeps its own height: `ovis:sidebar-split` for
   PCs above, `ovis:sidebar-split-agents-first` for Agents above.
-- Each PC's header stays the head of its workspaces, and its own caret beside the `+` folds
-  those workspaces; a pointer on its name folds them too, and the keyboard has the caret. The
-  section's caret folds the whole roster instead. A folded PC is one row, with no gap to the
-  next: a `--space-4` gap of its own made each about a row and a half (issue 2617). An open PC's
-  workspaces end with a `--space-2` gap before the next header. At rest a header's trailing cell
-  says how many agents run on that PC (`.machine-agent-count`, its words, **3 agents running**, for
-  a screen reader; no tooltip, as presses pass through it to the `+` and a hover hides it), and a
-  disconnected PC, whose snapshot is the last one seen, counts nothing; a pointer over the header
-  or the focus in it trades that count for its manage button, caret and `+`, as the Codex app shows
-  a row's actions on hover. The caret and the `+` keep their cells while unseen, so the name never
-  moves and a press lands on them. Only a fine pointer that hovers, with no touch screen beside it,
-  gets the trade: under a finger, on a hybrid laptop with a touch screen, or with no hover, the
-  actions always show (a disabled `+` dimmed as ever) and the count stays out of sight, still read by a
-  screen reader. A coarse primary pointer gets the existing finger-sized actions (`Machines.css`);
-  hybrid action visibility does not change that sizing rule. A connected PC's clipped state line keeps no padding, which
-  would lengthen the list's scroll.
+- Each PC's header stays the head of its workspaces, and has no button but its title: a press on the name folds
+  those workspaces (Enter and Space from the keyboard). The section's caret folds the whole roster instead. A folded
+  PC is one row, with no gap to the next: a `--space-4` gap of its own made each about a row and a half (issue 2617).
+  An open PC's workspaces end with a `--space-2` gap before the next header. The header's trailing cell always says
+  how many agents run on that PC (`.machine-agent-count`, its words, **3 agents running**, for a screen reader), and a
+  disconnected PC, whose snapshot is the last one seen, counts nothing. Beside a PC's name a small word says how this
+  PC reaches it (`lib/pcWay.ts`): **Relay**, **Tailscale** or **Same Wi-Fi** for a PC added through the relay, by the
+  route it is on now (`Machine.route`, `direct_via`), **SSH**, or **Address**; the Host says **Host**, a herdr-core
+  machine nothing. The PC's menu (manage, New workspace) opens on the header itself: a right click (or Ctrl+click), a
+  held press under a finger, or Shift+F10 / the Menu key (`lib/usePressMenu.ts`); the title's tooltip and its
+  accessible description say so. A screen reader also finds **Manage {name}** as a button the Tab key skips
+  (`.machine-menu-reader`, visually hidden), since a gesture or a key chord is no sure way in there. In Settings a PC's
+  row opens the same kind of menu (Remove PC…), and its **Manage {name}** button is drawn only while the keyboard is
+  on it. This follows Finder's sidebar and Zed's project panel, whose rows carry their actions
+  in a context menu rather than in buttons on the row, which kept the header to its name (it used to trade the count
+  for a manage button, a caret and a `+` on hover). A connected PC's clipped state line keeps no padding, which would
+  lengthen the list's scroll.
 - When the sidebar shows one PC and it is the Host (the only PC, or the others hidden on this device), its group
   has no header: there is no other PC to tell it from, and the workspaces start the list, as the Claude app lists its
   sessions with no heading for the computer they run on. Nothing the header held is lost. The state words, the notice
@@ -1709,10 +1835,10 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   filter neither searches nor suggests a name no row shows. The Claude and Codex apps put their New button at the top;
   here it closes the list, so the workspaces come first. A desktop's One line rows leave the row out, since the `+`
   beside the logo starts the workspace there; a phone's drawer (`<=768px`) keeps the row on either row height, as its
-  top row draws no `+` (the PC group header, below). A Host has no Manage PC menu, and Add PC is in Settings and the
-  palette. A lone PC that is not the Host keeps its header: its name says which PC this is, and its Manage PC menu has
+  top row draws no `+` (the PC group header, below). A Host's menu holds only New workspace, and Add PC is in Settings
+  and the palette. A lone PC that is not the Host keeps its header: its name says which PC this is, and its menu has
   no other place. No setting turns this off, since nothing is lost.
-- **Settings → Remote PCs → Show in sidebar**, and Manage PC's **Hide on this device**, hide a PC on this device (`lib/hiddenMachines.ts`,
+- **Settings → PCs & devices → More settings → Show in sidebar**, and the PC menu's **Hide on this device**, hide a PC on this device (`lib/hiddenMachines.ts`,
   its own `ovis:hidden-pcs` key, like the fold): it leaves the PC groups, the Agents list and the
   command palette, stays connected, and a link or an alert to its pane still opens that pane. The
   list shows when there are two PCs or more, the Host first; the last PC shown cannot be hidden, and
@@ -1824,6 +1950,40 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   shows where the task now stands; every other row, menu and pane stays usable. The design
   follows the web Board's own buttons and questions (same words, a merge and a remove ask first) and
   Linear's archive toast with Undo.
+- In Board tasks, a parent with a stack shows its merged count and next child. Its disclosure opens
+  by default and shows each layer in merge order, with its PR, waits and archive status. The
+  parent’s Messages disclosure shows conversation excerpts from the board. Split into stacked PRs
+  opens a form with one title and scope per layer. The separate PR per layer follows
+  [Conductor’s issue-to-PR workflow](https://www.conductor.build/docs/guides/issue-to-pr).
+  Ovis shows the board’s dependency order because it starts each layer when the previous one merges.
+- Removing or archiving a parent defaults to including its direct children. The confirmation
+  follows the Codex app's archive warning for running work and lists each task affected. The
+  board acts on children first, so a refusal partway through leaves the parent holding the rest.
+  [Codex archive confirmations](https://help.openai.com/en/articles/20001333-archiving-and-deleting-codex-chats-in-the-chatgpt-app).
+- In the sidebar, a parent workspace shows its stack's merge count and next task. Its disclosure
+  reveals indented layers in stack order, including waiting tasks that have no workspace yet.
+  The nesting and count follow Linear's sub-issues, and the layer order follows Graphite's PR
+  stacks. [Linear’s display options](https://linear.app/docs/display-options),
+  [Graphite’s Stack section](https://graphite.com/docs/pr-page-overview).
+- **Mission Control** opens from the board PC's header. The amber Needs you strip puts the
+  oldest board waits first and uses the same guarded approvals as Board tasks. Six lanes show
+  the path from To do through Done today. A confirmed board link and checkout open the agent's
+  Chat. The header summarizes agents, slots, waits, merges and measured tokens. Today’s
+  scrubber draws stage intervals, hatched human waits and merge dots. Old history is reconstructed
+  only from available board milestones. The daily token total uses dated Claude and Codex
+  request records linked by the board, including cached input, and marks incomplete coverage.
+  Token reads advance in bounded slices while a viewer has Mission Control open. The Coordinator
+  button docks the board Coordinator's Chat beside the dashboard, or opens it in place on phones.
+  Closing Chat keeps the dashboard's selection. Starting a stopped Coordinator takes an explicit
+  click, and a watching device can only read.
+  The longest wait takes visual priority. Desktop keeps the lane rail compact, and phones have
+  both swipe and direct stage navigation. The timeline range works with touch and keyboard and
+  names each task's stage at the selected time. Cards move with transform animations between confirmed stages. Working pulses and
+  attention entrances respect reduced motion. The design follows the [Codex app's project and
+  thread navigation](https://openai.com/index/introducing-the-codex-app/) for jumping into a task.
+  Ovis puts approval age and a stage timeline beside that entry point because the board owns
+  those decisions. The feed watches the board's own files once per server, coalesces writes, and
+  keeps a rolling observation history in Ovis state. It does no scheduled board or GitHub reads.
 - What herdr plugins report on a pane (its `tokens`, `herdr pane report-metadata --token`: the Quota
   plugin's usage left, a task's progress) is a line of its own under an agent row's place, on One
   line and Two lines alike, only where the pane has one (`.agent-tokens`: `--fs-xs` in
@@ -1839,7 +1999,7 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   carries no rule's operands. Another Ovis server reading this PC with its bridge token gets the
   snapshots whole and applies its own rows. The values are text, never markup; a blank
   or missing token draws nothing; the row's tooltip, and a phone's ⋯ sheet under its place
-  (`.row-sheet-detail`, wrapped, scrolling past a third of the screen so the actions stay in
+  (`.row-sheet-detail`, wrapped, scrolling with the sheet's head so the actions stay in
   reach, and following the row while open), say each whole. A PC that is away draws none, as it draws no
   state. A plugin's line for the agent (`display_agent`) leads the place, as before, where it says
   more than the mark and the title; it changes live like the tokens.
@@ -1859,13 +2019,12 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   way, whole or not at all. On a touch screen the row is one line too, as the setting promises: its
   mark, its title and its time, in a `--touch-target` row. It draws no place there (a screen reader
   still hears it, and the row's `⋯` sheet says it whole); the one-line row gives the title what
-  the place took, and loses the place from sight. Two lines draws the row as the
-  roster did before it was one line, on an agent row's height and type: the title of the pane the
-  row opens, and under it in `--text-dim` `--fs-xs` the place, "workspace · folder" with no name
-  said twice (`taskRowLines`, lib/paneName.ts). A shell titled by its folder leads with the
-  workspace instead; a linked worktree is placed by its branch, then its own workspace name. The
-  folder, the mark, the status cell, the menu and the fold count stay where they are, and the menu
-  and rename still act on the workspace. The choice is shared with the other browsers of the server
+  the place took, and loses the place from sight. Two lines draws a workspace row on an agent row's
+  height and type, led by the workspace's name as herdr's own sidebar always titles a space, and
+  under it in `--text-dim` `--fs-xs` what the pane the row opens is on: "pane title · branch ·
+  folder" with no name said twice and no title that is only `~` (a shell at its home folder) (`unsaidLine`, lib/paneName.ts), the branch only for a linked
+  worktree whose name is neither its branch nor made from it (`feature-api` for `feature/api`). The folder, the mark, the status cell, the menu and the
+  fold count stay where they are, and the menu and rename act on the workspace. The choice is shared with the other browsers of the server
   and applies at once.
 - An agent row is titled by what its agent is on, on One line and Two lines alike: the label the
   user gave the pane, else (on One line) a tab the user named, else the agent's or the pane's own
@@ -1889,9 +2048,34 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   workspace, tab and pane order. **Activity** pins a blocked agent on top and orders the rest by
   their most recent state change (herdr's `state_change_seq`, read from the snapshot's `agents`),
   within each PC, so the agent just worked in stays on top while it runs and after it finishes.
+  With agents on more than one PC, it orders them all together: the blocked agents of every PC
+  first, then by when this server saw each agent's state change (`changed_at`,
+  `server/agent-changes.ts`), kept in `agent-changes.json`, so a reload or a restart keeps the
+  order and every browser shows the same one. A change made while the server was away or the PC
+  unreachable is dated when its raised counter is first seen again; an agent with no time yet keeps
+  its PC's own Activity order after the dated ones. Do not compare two PCs' `state_change_seq`:
+  each herdr counts from an origin of its own. Do not keep this order in the browser: a reload
+  loses it, and two browsers disagree. With one PC, herdr's counters alone order the list.
   It changes only the Agents list; herdr's order and the workspace rows stay as they are.
   A raw counter rollback clears synthetic recency even on older bridges without an epoch.
   This ordering correction never changes finish identities or read records.
+- **Waiting first** on One line rows folds the families that rest (idle or finished) under a
+  **+N resting** line, after the ones that wait or work, with the selected agent in sight through
+  it. While the pointer, the keyboard focus or a touch that just ended is in the list, the rows
+  keep the order and the side of the line they were drawn on, so no row moves under a hand; what
+  the reader does (the filter, the fold, a selection, a pin) draws them anew at once. One change
+  does not wait for the hand to leave: an agent that starts to wait for the reader shows through
+  the closed line in the place it holds, as the selected one does, and moves up with the rest
+  when the hold ends (#3439). The line counts the rows under it that do not wait, and is not
+  drawn when none is left; a keyboard focus it held then goes to the row that took its place
+  (else to the Agents head), since no blur tells of a control that is gone and the list would
+  stay held after the focus had left it. It is the rule the helpers' fold keeps (below): a row
+  that needs the reader is never folded out of sight.
+- Screen readers can browse the named status badges and the transcript without their DOM changes
+  speaking. Following T3 Code, separate polite regions announce completed replies in the open chat
+  and transitions to input needed or done in other panes, with the agent and workspace named.
+  Chat reads at most 300 characters of each new final answer. Opening a thread or loading older
+  rows does not announce their contents; the composer's own open-pane status stays in place.
 - Appearance's **Group agents by state** (off by default, kept on this device, as the sidebar
   filter is) moves the Agents list above the workspaces and splits its unpinned rows into
   groups: **Needs you** (blocked), **Working** (BG included), **Done** (a finish not read yet)
@@ -2089,9 +2273,10 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   needs a successful fresh read for the displayed finish and a loaded timeline, not just cached
   turns or a loading/error placeholder. Any agent's DONE can precede its transcript flush.
   The newest real assistant turn must end in native `final_answer` evidence: Claude `end_turn`,
-  Codex `final_answer`, Pi/OMP/OmO/GJC `stopReason: stop`, OpenCode `finish: stop`, or Grok
-  `turn_completed`. Devin, Hermes and Agy adapters do not currently supply that proof, so their
-  chats keep the dot; Terminal can acknowledge actual output. Only informational/local-command
+  Codex `final_answer`, Pi/OMP/OmO/GJC `stopReason: stop`, OpenCode `finish: stop`, Grok
+  `turn_completed`, or Agy's dated tool-free planner reply with no step, empty step or unanswered
+  wake after it (the step its status ends the turn on). Devin and Hermes adapters do not currently
+  supply that proof, so their chats keep the dot; Terminal can acknowledge actual output. Only informational/local-command
   notices are skipped after an answer, not real user messages or runtime wakes.
   A completed answer is bound to a finish within its PC/pane/epoch. A later finish must have
   a different completed-answer identity with a later native completion timestamp, not just
@@ -2223,49 +2408,36 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   palette, which has no header, names the workspace and folder once when they are the same.
 - A PC group header is a monitor icon in the leading cell, the name in `--text-strong` semibold, “Host” for
   the local machine (also when it is the only PC: the name alone does not say which computer it
-  is), and a state dot (done = connected, working pulse = connecting/reconnecting, blocked =
-  error, idle = disconnected), then the fold's caret (`.machine-toggle`, always shown; the name
-  itself is not a control) and a `+` in the status column that starts a workspace on that
-  PC (disabled while it is offline). An SSH PC's manage button sits before the
-  caret and shows on hover, focus, while its menu is open, while the PC is not connected, and always
-  on touch. Connected is the dot alone; every other state is also written under the name, with the server's
-  error clamped to two lines and complete in the tooltip.
-- In a phone's drawer (`<=768px`) a PC's own `+` is how the list starts a workspace on it, on a folded PC too:
-  the top row over the drawer draws no `+`. One `+` there made the workspace on the selected PC without saying
-  which, and the owner asked for it on the PC's row (before, One line rows hid each PC's `+` in the drawer). Under
-  a finger on One line rows the header ends on its rows' own trailing columns: the `+`, a `--touch-target` square,
-  is centred on their state cell (`--space-6` wide, so it reaches into the gutter), and the caret's glyph on their
-  `⋯`, the caret's `--touch-target` box ending where the `+`'s starts, so the two never share a tap and the name
-  keeps the room it had. With a mouse in a window that narrow the `+` shows on hover, as a desktop's does. Two lines
-  rows there keep their header's layout, and every width from `769px` keeps the header as it was. A `+` that is off
-  (its PC away, or a device that only watches) rests in view there wherever a finger may come, a touch screen beside
-  a mouse too (`any-pointer: coarse`), so it dims to `0.75`, not the `0.55` of a row action a pointer brings out:
-  the least round step that holds its glyph at 3:1 on the drawer's surface in all 25 shipped theme entries
-  (Catppuccin Latte and Solarized Light, the tightest, need `0.73`; `0.55` leaves 15 of them under 3:1, `0.7`
-  three). The lone Host's row is off the same way on a watching device: its `+` as dim and its words in their own
-  ink, as a menu's item that is off keeps AA, while the header over the drawer says **View only**. It follows this
-  header's own desktop form, whose actions on the PC's row are modelled on the Codex app's (above), and shows them
-  at rest since a finger has no hover. It differs from T3 Code on a phone, whose one New thread starts in the
-  current thread's project: that is what the drawer's top row did, and with several PCs it did not say which.
+  is) or, for any other PC, the way it is reached in the same small dim word, and a state dot (done = connected,
+  working pulse = connecting/reconnecting, blocked = error, idle = disconnected), then the agent count. The title is
+  the one control: a press folds the PC, and its menu opens on the header (right click, a held press, Shift+F10).
+  Connected is the dot alone; every other state is also written under the name, with the server's error clamped to
+  two lines and complete in the tooltip.
+- In a phone's drawer (`<=768px`) a PC's menu (a held press on its header) is how the list starts a workspace on it,
+  on a folded PC too: the top row over the drawer draws no `+`. One `+` there made the workspace on the selected PC
+  without saying which. The lone Host's **New workspace** row stays (above); on a watching device it is off, its `+`
+  dimmed to `0.75` and its words in their own ink, while the header over the drawer says **View only**. It differs
+  from T3 Code on a phone, whose one New thread starts in the current thread's project: that is what the drawer's
+  top row did, and with several PCs it did not say which.
 - Brief (a PC's header in a phone's drawer). Primary action: fold or open the PC by its name. Priorities: which
-  PC this is, whether it is connected, then what can be done on it (manage, fold, start a workspace). Required
-  content: the monitor, the name, **Host** for the local machine, the state dot, an SSH PC's Manage button, the
-  fold's caret, the `+`. Left out on purpose: a `+` in the top row over the drawer, a word beside the `+` (its name
-  says the PC to a screen reader), the agent count, heard and not seen under a finger.
-- Layout: a PC's header over its rows in a phone's drawer - a label with trailing actions on the columns its rows
-  keep -> `badge-list` rows
+  PC this is, how it is reached and whether it is connected, then what can be done on it (in its menu). Required
+  content: the monitor, the name, **Host** for the local machine or the way it is reached, the state dot, the agent
+  count. Left out on purpose: buttons on the header (a held press opens its menu), a `+` in the top row over the
+  drawer.
+- Layout: a PC's header over its rows in a phone's drawer - a label with its count on the column its rows keep ->
+  `badge-list` rows
   (<https://github.com/changeroa/StyleGallery/blob/main/patterns/in-line-grouping/badge-list.md>); scroll owner:
   `.machine-list`, the PCs' one scroller, beside the Agents' own (`.agent-list-contents`); a group, a header and a
-  row scroll nothing of their own; anti-patterns: a trailing action whose column moves with the name's length, an
-  action in the bar over the list rather than on the row it acts on, two actions that share a tap, a focus order
-  that leaves the drawn order.
-- Manage PC opens a row menu (`RowMenu`): a popover under the button on a desktop, a bottom sheet on a phone, as a
-  workspace's and an agent's ⋯ do. Its head names the PC, with its state word and "over SSH" (a PC added through the relay:
-  "through the relay") under the name. The items
-  are **Rename…**, **Disconnect** (**Connect** while the PC is disabled), **Reconnect / setup**, **Update bridge…**,
+  row scroll nothing of their own; anti-patterns: an action in the bar over the list rather than on the row it acts
+  on, a held press that also folds the PC.
+- The PC's menu is a row menu (`RowMenu`): a popover at the pointer on a desktop, a bottom sheet on a phone, as a
+  workspace's and an agent's ⋯ do. Its head names the PC, with its state word and the way it is reached under the
+  name ("over SSH", "by its address"; a PC added through the relay "through the relay", "Tailscale, direct" or "Same
+  Wi-Fi, direct" by the route it is on now). It starts with **New workspace** (disabled while the PC is away or this
+  device only watches), then, after a rule, **Rename…**, **Disconnect** (**Connect** while the PC is disabled), **Reconnect / setup**, **Update bridge…**,
   **Hide on this device** and, after a rule, **Remove PC…** in the danger colour. Rename… swaps the name in the header
   for a field (up to 100 characters, its text selected): Enter saves, and Escape or a click away keeps the old name;
-  Enter and Escape give the focus back to the manage button, and on a phone that Escape leaves the drawer out. Remove PC… asks in the dialog a workspace's Close asks
+  Enter and Escape give the focus back to the PC's name, and on a phone that Escape leaves the drawer out. Remove PC… asks in the dialog a workspace's Close asks
   in (`ConfirmDialog`), which says only the registration goes and shows a failure in place. Hide on this device
   follows Show in sidebar's rules: the last PC shown has no such item, and the focus goes to the PC list's first row
   that takes it, not the page. A PC herdr manages keeps herdr's limits: no Rename…, Disconnect or Remove PC…, and
@@ -2291,21 +2463,21 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   It carries no product name or version: the running versions are read in Settings. Nor does it
   offer **Install app**: the page can only tell it is installed from inside the app's own window,
   so a footer row kept showing in every browser tab and in browsers that never prompt. Settings →
-  Phone & devices → Install offers it when the browser can install, and the steps otherwise,
+  PCs & devices → More settings → This device → Install app offers it when the browser can install, and the steps otherwise,
   as the Claude web app keeps getting its apps in the account menu rather than a sidebar row.
-- The footer's first row, above every other, is **Open agent inbox** (`.inbox-foot-entry`, a
-  full-width `.sidebar-footer-action` as the Change PC row is: lucide `Inbox` in the icon's
-  column, then the words, and no chevron at its end: the Agents disclosure row above it starts
-  with one, and one foot does not draw two with two meanings): the way into the inbox mode
-  (Inbox mode, below), in
-  the drawer on a phone and in the sidebar from `769px`. The setup guide's shell does not draw
-  it.
-- Above that row, only where the page is one PC of a phone's list (a PC's page on the hosted
-  relay shell, or the phone app), one full-width row (`.sidebar-footer-pc`) names the PC, the lone
-  Host's name its header no longer shows, then **Change PC** in `--text-dim` and a switch glyph: a
-  tap goes back to the list of PCs (the shell's front page, or the app's list), as the Claude app's
-  sidebar foot names whose account it is and switches it in one tap. Settings → Phone & devices
-  keeps its Change PC row. A PC's own app never shows it: its sidebar lists its PCs itself.
+- **Inbox** sits beside the gear in the footer's row (`.sidebar-footer-inbox`, the gear's own
+  `--side-box` square with lucide `Inbox`, titled **Inbox**): the way into the inbox mode (Inbox mode,
+  below) on a phone's drawer, the sidebar from `769px` and a collapsed sidebar's peek alike, so the
+  sidebar's head keeps only the Ovis wordmark (a phone's, the mark and the PC's name). While sessions wait
+  for you it carries More's red count badge (`.header-more-dot.is-waiting[data-count]`) and says the count
+  in its name ("Inbox · 2 waiting for you"). Under a coarse pointer its target grows to `44px` on both
+  sides, with room kept beside it so it never covers the gear's own target. The setup guide's shell
+  does not draw it.
+- No foot row and no Settings page switches PCs: every PC's sidebar lists the account's PCs itself
+  (SidebarAccountPcs.tsx adds the ones missing), and the hosted shell and phone app open an online
+  PC by themselves (lib/relay/pcPick.ts), so there is nothing to switch to. The phone app keeps one
+  way back to its own connect screen, Settings → This app, and an access refusal's card keeps its
+  button.
 
 ### Inbox mode (`.mode-inbox`, `.inbox-rail`, `.thread-title`, `.thread-top`)
 - The agent inbox is a mode of the app: the list of agents and the thread a row opens, in the
@@ -2323,16 +2495,15 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   rail's width (a plain box with no control in it, so no landmark), and nothing shifts when
   the list and the rail's buttons arrive. It never draws the classic header or sidebar, not for
   a frame.
-- **Open agent inbox** enters it: More's last group in the classic header at every width, a row
-  at the sidebar's foot (the drawer's on a phone; Sidebar roster row and footer), a row of
-  the command palette, and from `769px` the Ovis wordmark at the sidebar's head
-  (`.sidebar-brand.is-entry`, a button named and titled **Open agent inbox**; drawn only with
-  the sidebar shown, so a phone has no such button; a button, so the installed app's title-bar
-  drag region gives it the click). Its hover and press fill as an icon button's. The design
-  follows this app's own entries into the mode: the wordmark runs the same way in as More's
-  item, the sidebar's foot row and the palette, under the same name. **Back to Ovis** leaves it: first in a phone's More, the
-  Ovis mark at the top of the rail on a wide window (the rail, below; no More there says it a
-  second time: one fact, one place), and in the palette, the app's own mark (`OvisMark`) standing for it in each. Entering leaves a file open over the pane behind,
+- **Inbox** beside the sidebar's gear enters it, wherever the sidebar is drawn (Sidebar footer); where
+  the sidebar is not on screen (a phone, a collapsed sidebar) More's last group in the classic header
+  says **Open agent inbox** too; and a row of the command palette at every width. The Ovis wordmark at
+  the sidebar's head is no button: an entry there read as a mode of the header. The design follows the
+  Codex and Claude apps, whose sidebar head is the app's mark alone and whose places sit in the
+  sidebar's own rows. **Back to Ovis** leaves it: first in a phone's More and in the palette, the
+  app's own mark (`OvisMark`) standing for it; on a wide window **Back to main view**, the
+  monitor right above Settings at the rail's foot (the rail, below; no More there says it a
+  second time: one fact, one place). Entering leaves a file open over the pane behind,
   as a move to another pane does: its viewer closes, its own entry stays under the mode's, and
   Back shows the pane with its file again. The setup guide has the classic shell to itself
   and shows no entry. A watching device may use the mode and is offered no New workspace.
@@ -2462,8 +2633,11 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
     …** when the last words are the user's own message). Where it has none the line says its
     state's word (**Needs you**, **Working**, **Done**), and for an agent at rest the place it
     runs in (the workspace, a worktree by its short name, then the tab), or **Ready** when its
-    name already says the place. With more than one PC shown the PC's name leads the line
-    ("mac-mini · Adding the replay metric"). The words are `--text-dim`; a row that asks for a
+    name already says the place. With more than one PC shown each PC's rows stand under its own
+    header, the sidebar's one-line PC header (MachineHeader.tsx: the monitor mark, the name, the
+    host tag or the way it is reached, the away dot and the agent count), in the PCs' order and
+    folded with the same stored fold as that PC in the sidebar; the line names no PC. A filter or
+    a search draws only the groups it leaves a row in. The words are `--text-dim`; a row that asks for a
     look (needs you, done and not looked at) draws them in `--text`, one step stronger, as a
     messenger darkens an unread line.
   - The state's mark at the end of the words' line (`.inbox-state`): the sidebar's compact
@@ -2483,8 +2657,8 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
     (`--status-blocked`) in the mark's place and is named **Turn failed**, never Done. The row's
     accessible name says the agent's kind, its name, its state's word, its words, then the
     time.
-  A PC that is away draws its rows disabled and faded to 0.55, with no mark, saying **Offline**
-  after the PC's name.
+  A PC that is away draws its rows disabled and faded to 0.55, with no mark, saying **Offline**;
+  its header is faded with its dot, as in the sidebar.
 - Order: needs you first, then working, done and ready, by the same displayed state the Agents
   list draws (a finish that was read is ready), and inside a state in the order the Agents list
   grouped by state uses: this device's Settings → Within a state (the longest in the state
@@ -2544,8 +2718,8 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   rows (the roster's event stream, lib/useMachineRoster.ts `rosterConnection`), whether or not a
   pane is mounted under the list, a cold load of the mode's own address included: Reconnecting…
   while it is lost after the page had it, Connected for a moment when it is back. A thread says
-  its own pane's word under its name. On a wide window the list draws no line: the rail's PC
-  says the word (the rail, below), in its name and its tooltip and with a dot, which is drawn
+  its own pane's word under its name. On a wide window the list draws no line: the rail's
+  monitor says the word (the rail, below), in its name and its tooltip and with a dot, which is drawn
   only while the open thread's chip does not say the same word: one fact, one place.
 - The monitor button (`LensToggle` `thread`; lucide `Monitor`, **Show the terminal**, then
   **Show the chat**) runs the lens switch for the thread's pane: the terminal already mounted
@@ -2574,21 +2748,20 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
     band's centre line, with the list's top controls and the thread's chip. Its surface is the
     column's (`--bg-nav`) with a hairline `--border` at its end: the rail and the list are one
     region. Its buttons stand `--space-3` from its top, its foot and both sides (the end inset
-    counts the hairline) and `--space-2` apart, twice that after the first. From the top: the
-    Ovis mark (**Back to Ovis**: `OvisMark` at `--mark-size`; it leaves the mode by one history
-    entry, on the pane of the open thread), **Agent inbox** (lucide `Inbox`: the mode's one
+    counts the hairline) and `--space-2` apart. At its top: **Agent inbox** (lucide `Inbox`: the mode's one
     place, always the current one, `aria-current="page"`; a press takes the list to its top and
     gives it the keyboard's focus). It draws no magnifier: the list's search field is the
     screen's one, and the command palette is under its shortcut and in the thread's More
     (below), where a touch screen with no keyboard reaches it. Pushed to the foot, so that
     the last one stands where the list's foot stood: the count of the agents that wait (below),
     **Alerts** (lucide `Bell`, `BellOff` while they are off, `aria-pressed`, the bell's own
-    sentence as its tooltip: this device's alerts), **Settings** (lucide `Settings`, its
-    shortcut in the tooltip) and the PC (below). Each of them is in the rail and nowhere else
+    sentence as its tooltip: this device's alerts), the main view (below) and **Settings**
+    (lucide `Settings`, its shortcut in the tooltip), always the rail's last button, as the
+    gear ends the sidebar's foot. Each of them is in the rail and nowhere else
     on a wide window. The list's own search says its scope: **Search agents**, in its field and
     in its button's name and tooltip.
   - A rail button is the icon button at `--inbox-control`, `--radius-md`, with an `--icon-size`
-    glyph, and no box at rest (a `--text-dim` glyph on the rail's surface): six raised discs
+    glyph, and no box at rest (a `--text-dim` glyph on the rail's surface): five raised discs
     would be the loudest thing in the window. Under a hovering pointer it fills with
     `--side-hover` and its glyph takes `--text`; a press fills it half way from
     `--side-selected` to `--border-strong` under a `--text-strong` glyph, the list row's own
@@ -2615,24 +2788,22 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
     for you**, and a press opens the next of them as its row would. The pill is hidden from a
     screen reader. With none to open the button is not drawn; it is the first of the lower
     group, so nothing under it moves when it comes or goes.
-  - The PC is the rail's last button (lucide `Monitor`; `MonitorOff` only while every PC is
-    away). Its name and its tooltip say the one PC and how it stands (**PC workstation ·
-    Connected**, **Reconnecting…**, **Offline**), or with several PCs how many are connected
-    (**PCs, 2 of 3 connected**); Reconnecting… is said of every PC while the page has lost the
-    stream its rows come from. Its dot (`.inbox-rail-dot`, `--dot-size`, on the glyph's lower
+  - The main view is the button right above Settings (lucide `Monitor`, **Back to main view**):
+    the one way out of the mode on a wide window, by one history entry, on the pane of the open
+    thread. It opens no menu: the list's PC headers say which PCs there are, and a row opens its
+    own PC. While the page has lost the stream its rows come from its name and tooltip add the
+    word (**Back to main view · Reconnecting…**). Its dot (`.inbox-rail-dot`, `--dot-size`, on the glyph's lower
     end corner, ringed as the count is) is drawn only while the connection has something to
     say, as the list's line was: `--status-reconnecting`, pulsing, while it is lost after the
     page had it, `--status-done` for the moment after it is back, and not at all while the open
     thread's chip says the same word. The word is also announced from a status line that is in
-    the document before it. A press opens the list of PCs as a menu (`RowMenu`): one row per PC
-    with its name and its state in words, the one the app is on marked (`aria-current`). A row
-    of another connected PC opens that PC as the classic app opens one, with no thread chosen;
-    a PC that is away opens nothing, as its rows in the list.
+    the document before it.
   - The design follows the strip of icon-only controls that Claude's web app (claude.ai) draws
     down the left edge of a wide window: its controls near the top, the account at its foot,
-    the current place on a pale rounded fill. The mode's rail begins with the way out of the
-    mode instead, and its foot holds the agents that wait, this device's alerts, Settings and
-    the PC. Zed opens its panels from buttons in its status bar, Warp's vertical tabs are a
+    the current place on a pale rounded fill. The mode's rail holds its one place at the top,
+    and its foot the agents that wait, this device's alerts, the way back to the main view and,
+    last, Settings (owner test #18: a mark at the top as the way back, and a PC button under
+    Settings, read as "switch PC"). Zed opens its panels from buttons in its status bar, Warp's vertical tabs are a
     sidebar, and T3 Code lists its threads in a sidebar: the mode's list is already
     that sidebar, and its shell draws no status bar. No icon, colour or markup of any of them
     is used.
@@ -2668,8 +2839,11 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
     rail's end and the column's own edge), with
     `--radius-lg`: the mark at `--avatar-size`, `--space-2-5` before the name (`--fs-md`) over
     the words (`--fs-sm`), the state's mark at the row's end on its middle, `--space-2` inside
-    the row's box. A wide row draws no time; its tooltip says the name and the words whole and
-    the time, with the full local time. The open thread's row has the sidebar's selection
+    the row's box. A wide row draws its time at the end of the name's line, as a narrow row
+    does (the Agents list and the Codex app's sidebar draw each row's age on the row too), so a
+    glance down the list says which agent has waited longest; its tooltip says the name and
+    the words whole and the time, with the full local time. The open thread's row has the
+    sidebar's selection
     (`--side-selected`, the name at `--fw-selected`, `aria-current="true"`), with no border,
     stripe or outline; no row is open while no agent is chosen. A row fills with the sidebar's
     `--side-hover` under a hovering pointer and, under a press, half way from `--side-selected`
@@ -2685,7 +2859,7 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
     narrower than 769px the same rule keeps a row's time and mark where they are.
   - The column has no foot: the rows run to the window's edge, `--space-3` and the bottom safe
     area under the last one. What the foot held is in the list's top row (the state filter) and
-    in the rail (Back to Ovis, and More's items as buttons of their own).
+    in the rail (Back to main view, and More's items as buttons of their own).
   - Over the pane (`.thread-top`) a name chip (`.thread-chip`) stands on the pane's middle: an
     opaque pill, `--control-h` tall, `--bg-elevated` inside a hairline `--border`, holding the
     agent's round mark at `--mark-size`, the name (`--fs-md`, `--fw-medium`) and, after it, the
@@ -2713,10 +2887,10 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   only draws it again takes none: a window widened past a phone's with a thread open leaves the
   focus in the thread's composer. The column's search field, put away by Escape in a list too
   narrow to show it always, gives the focus to the round Search button that opened it. On a wide window the keyboard's order is the drawn
-  one, which is the document's: the rail's buttons from the Ovis mark down to the PC, each a
+  one, which is the document's: the rail's buttons from Agent inbox down to Settings, each a
   plain Tab stop that Enter and Space press, then the list's top row, its rows, the column's
   resize grip, and the thread. The rail's Agent inbox gives the focus to the list's section,
-  as an opening does, and the list of PCs gives it back to its button when it closes. Back to Ovis takes the control that was pressed away with the mode's
+  as an opening does. Back to main view takes the control that was pressed away with the mode's
   shell: a focus left nowhere goes to the classic header's workspace-list toggle (the drawer's
   on a phone, the sidebar's from 769px), as it does whenever the control that held it is gone
   (lib/focus.ts). Where something took it meanwhile it stays there: the pane's composer on a
@@ -2726,7 +2900,7 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   it, and a touch screen no shortcut), **Alerts**, **Settings**. In a phone's thread also,
   between the first two and the last two, the next waiting agent, Find, **Browse files**,
   **Copy link** and what the pane's menu adds for what it shows (Search conversation, the
-  mirror's width, unsent text), under More's header of the pane's title, place and path, whose fixed lines never scroll there:
+  mirror's width, unsent text), under More's header of the pane's path (and an omo goal), whose fixed lines never scroll there:
   only a path longer than six lines scrolls, in its own lines (`.header-more-crumb.is-inbox`; the
   classic app's header scrolls as a whole). On a
   wide window the column has no More: Back to Ovis, Alerts and Settings are buttons of the rail,
@@ -2892,12 +3066,13 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   as the number is not ours, and the age is in the line, as a phone has no tooltip. No code is borrowed.
 - Under the limits, only when the provider reports them: **Usage credits** (Claude's extra usage,
   spent against its monthly cap in the provider's currency, over a bar counted like the limits) or
-  **Credits** (Codex's balance, in whole credits), then **Limit resets** (Codex's: how many are
+  **Credits** (a balance left to spend: Codex's in whole credits, Devin's extra-usage wallet in its
+  currency, which can go negative), then **Limit resets** (Codex's: how many are
   left, and when the soonest expires). Reference: Claude Code's `/usage` (its "Usage credits" row) and
   Codex's `/status` (its "Credits" row), whose own readings these are; no code is borrowed.
 
 ### PC load (`.machine-stats`)
-- Shown while Settings → Devices and PCs → **PC load in the status bar** is on, for this device
+- Shown while Settings → PCs & devices → **PC load in the status bar** is on, for this device
   only. It is on until it is turned off: the reading is one small ask every 5 s for the selected PC
   while the page is visible, read from counters the kernel keeps anyway.
 - In the desktop status bar (a `.status-bar-text` item), as one line of plain text for the selected PC:
@@ -2923,9 +3098,10 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   ShellAgentLocator), and the start types the same absolute path the offer found. The login shell
   runs only on demand: when `/api/agents` or a shell-agent start asks for an agent its own PATH
   misses and the last answer is more than a minute old, never from a timer, and concurrent askers
-  share one run. Each run is bounded (2 s, 64 KiB of output, a short wait after a kill or the
-  shell's exit); a run that finds no PATH is a miss, and the server logs why once each time the
-  reason changes. A server run as a service with a bare PATH therefore still offers an agent
+  share one run. Each run is bounded (2 s for the plain login shell, 10 s for the interactive one,
+  whose .zshrc may load nvm or Oh My Zsh; 64 KiB of output, a short wait after a kill or the
+  shell's exit); a run that finds no PATH is a miss, which a lookup a minute on gets at once while
+  it runs the shell again behind it, and the server logs why once each time the reason changes. A server run as a service with a bare PATH therefore still offers an agent
   installed under `~/.local/bin` or a version manager. The agents herdr starts keep their own
   environment's answer. The picker itself is unchanged. Directory defaults to
   the selected pane cwd and name is an optional workspace label. **Browse** updates Directory as
@@ -2939,8 +3115,15 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   (`enterKeyHint="done"`) rather than its inferred **Next**; moving focus alone makes nothing.
   Unlike Paseo's separate New directory step, this keeps Ovis's existing inline Enter flow without
   another control or step; no code is borrowed.
-- Recent folders appear as neutral `.btn` chips with `--radius-pill` and `--space-2` gaps: the
-  three most recent, on one row that never wraps. Each shows the folder basename with ellipsis
+- Recent folders appear as neutral `.btn` chips with `--radius-pill` and `--space-2` gaps, on one
+  row that never wraps: the ten most recent at first. A wider screen shows as many as the row holds
+  and a `+N` chip counting every other folder kept; it opens a list of the loaded ones with their
+  paths, which ends with **Show N more** while more are kept. That item adds the next ten, leaves
+  the list open and hands the focus to the first folder it added. A phone swipes the row sideways,
+  and its `+N` chip at the end adds the next ten to the row. Keyboard activation follows the
+  wide-screen list: it focuses and reveals the first folder added, even when `+N` disappears.
+  Zed's Open Recent lists every recent project in a searchable picker; here Directory and Browse
+  already search, so the list stays short and grows ten at a time only when asked. Each shows the folder basename with ellipsis
   and the full path in its tooltip and accessible name. Clicking puts the folder in Directory and
   starts nothing. History is per PC in this browser and retained after panes close. Only a
   successful workspace start puts its folder first; a folder merely seen in a connected PC's panes
@@ -3055,7 +3238,21 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   two-character name (탭 1) is still a finger's target with the `⋯` a target of its own beside it; a desktop with a mouse draws the same `⋯` on the selected tab, hidden in its place
   until the strip is hovered or the tab has keyboard focus (Menu / popover). Shift+F10 or the menu key opens the full tab menu from a focused tab.
   Pane actions are not tab actions. Up to 768px, where a split tab shows one pane at a time, the
-  tab's menu lists the tab's panes first, the open one marked current, over a hairline.
+  tab's menu lists the tab's panes first, the open one marked current, over a hairline, each pane
+  once (the pane's own actions, which carry the panes where the row counts as hidden, add no
+  second list). A pane picked there while a pane's field held the typing (the keyboard up) takes
+  the typing, its field focused inside the tap, so the keyboard comes back on the pane now shown
+  (herdr's TUI sends the next key to the pane its focus moves to; a zoomed tab keeps the typing on
+  its zoomed pane, the one still in view).
+  There a tap on the open split tab opens that menu, in the row and in the header alike, and the
+  open split tab is that pane: it wears the pane's agent mark (none for a shell) and
+  its name (the pane's agent or first-message name, else its title), unless someone named the tab,
+  whose name stays, and its place among them (`1/2`, heard as "Pane 1 of 2") follows its name, in the
+  row as in the header; in the row under the header that name is cut with an ellipsis at
+  `min(var(--tab-max-w), 40vw)`, so its place, its `⋯` and the row's `+` stay in view. The tab's
+  menus and the tab sheet keep the tab's own name and mark. herdr's TUI, which
+  draws every pane of a split, needs none of this; the Codex and Claude phone apps open their thread
+  list from a tap on the title, which the tap follows.
   Only at these narrow widths does it omit Split and Zoom pane; Unzoom pane stays available whenever the tab is zoomed.
 - A tab herdr still names by its number ("Tab 2"), which a CLI that sets only its own title leaves
   alike, shows a few words of the first message its agent was given, about 24 columns (a wide
@@ -3088,7 +3285,13 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   The snapshot's tab order is authoritative: a tab's stable `number` is not its place. A drop calls
   `tab.move` with an insertion boundary before removal, within that workspace and PC. The visible
   order changes with herdr's snapshot, keeping selection and keyboard focus; a refusal shows an
-  inline error. One request waits for acknowledgement before another move is accepted. Escape,
+  inline error. One request waits for acknowledgement before another move is accepted. Dragging a
+  one-pane tab out of the strip onto another workspace's sidebar row on the same PC outlines that
+  row (`--accent` on `--accent-tint`, hiding `SplitDropPreview` while aimed at a row) and moves the
+  tab there via `POST /api/tab/move-to-workspace`, matching the tab menu's **Move to workspace…**
+  guards (no highlight and no move for the tab's own workspace, a split tab, a watching device, a
+  PC whose layout Ovis does not keep, or another PC); it follows VS Code and Zed dragging an editor
+  tab across groups and Chrome/Firefox dragging a tab across windows (#4458). Escape,
   a tab-list change or leaving the workspace cancels an unsent drag. Touch keeps native sideways
   scrolling and uses Move tab left/right in the selected tab's menu; Alt+Shift+Left/Right provides
   the same adjacent moves only while a tab has keyboard focus.
@@ -3110,7 +3313,8 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   zoomed one where panes are shown one at a time, is borderless and draws neither button; its actions live in the tab's `⋯` menu rather than a second ellipsis, on a desktop as on touch.
 - A left click or keyboard focus selects the actual pane. Right-click opens the clicked pane's
   menu without changing the selected pane: Rename pane, Clear pane name when named, Swap with
-  focused pane when another is selected, Split right, Split down, Zoom/Unzoom pane, Recover
+  focused pane when another is selected, Split right, Split down, Bring pane here… when another tab
+  holds a pane (below), Zoom/Unzoom pane, Recover
   unsent text while there is some (Unsent text, below), Close pane. It appears at the pointer, clamped to the window. Up/Down
   stop at the ends, hover selects, Enter acts, Escape and an outside click dismiss.
 - Split selects the new pane (`focus:true`), like the TUI. Swap exchanges the right-clicked
@@ -3154,6 +3358,22 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   swap: only from the pane herdr picked when the focused pane left, or from the swap's source. This follows VS Code's editor-group drop overlay (the half a dragged
   editor would take, by the nearest edge) without its centre target: a pane joins no other pane, and
   its title is the swap target.
+  A pane's menu also offers Bring pane here… after Split right and Split down, where the PC splits and
+  moves panes and another tab holds one: a second menu at the same place lists the panes of the PC's
+  other tabs, the pane's own workspace first, then the others in the sidebar's order, each with its
+  tab (and its workspace, when another) as a hint. A row puts its pane right of the pane, as Split
+  right puts a new one, through `POST /api/pane/move`: herdr moves a pane into another tab in one call
+  (from another workspace with a new ID there) and herdr-core relabels it into the tab, then places it
+  in Ovis's document, so the pane keeps its terminal and its running program, as a split's new pane
+  never would. One pane moves, never a tab: a split tab it leaves keeps its other panes as herdr
+  leaves them, and a tab or workspace it leaves empty closes. herdr has no tab merge, and moving a
+  split tab's panes one by one would lose its arrangement; the moved pane is then dragged to another
+  side like any pane of its tab. This follows tmux's `join-pane` (a pane of another window joins the
+  current one beside a pane) and kitty's `detach_window ask` (a window picks the tab it joins from a
+  list). It is no drop onto the canvas: the sidebar's and the strip's drags already open the browser's
+  split view, which shows panes side by side without moving them in herdr.
+  A bridge from before this answers `cross_tab`, and the canvas says the PC does not offer it yet.
+  It is left out with the splits where a phone shows one pane at a time.
   A close confirms when
   the pane is busy or is the last pane of the workspace. Rename is herdr's label; clearing it
   returns to its automatic title. Herdr owns every resulting layout and name.
@@ -3220,6 +3440,17 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   draft before the pane attachment is released. No input is replayed. A canvas that already released
   its panes while away opens a replacement as view-only until the user returns.
   An automatic queue also retains its original pane lease until sent, discarded or held.
+- A mounted pane holds the frame it already has, and only the frames its tab draws take their order
+  from the layout (lib/paneTabCache.ts `orderedPaneCells`): an explicit swap moves one of the two
+  exchanged frames, since a swap reorders what is already drawn, and never a frame of another tab
+  mounted between them; a split inserts its pane at the new pane's layout place without moving a
+  sibling; a cached pane keeps its place; a tab switch appends the presented frames and drops the
+  closed ones. React moves a keyed child whose rank
+  changed by re-inserting it, and a moved frame loses the `scrollTop` of everything it scrolls, the
+  chat view included: reordering on every switch landed the chat of the tab being returned to on
+  its oldest row and then restored the stored place, which read as a flash and a scroll from the
+  oldest message to the newest. Placement is drawn from the cell's rectangle, not from the frame's
+  rank, so the layout is unchanged.
 - The unlocked app owns one connection per visited PC, shared by its pane mounts. A pane leaving
   the canvas without an outstanding submit or automatic queue sends detach and loses its
   automatic-delivery lease, while the PC connection keeps
@@ -3231,6 +3462,9 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   A right-click on a pane always opens its menu.
   Native app shortcuts default to Mod+Shift in the browser, so Ctrl+key continues to reach the PTY;
   a plain Ctrl/Alt chord is taken only after the user records it and confirms Save anyway.
+  Like Zed's scoped shortcut opt-out, **Off** disables only the selected action. Chat's **Hold
+  message in chat** and the **Dictate (hold)** key can be turned off independently. These two keep
+  their default chords when enabled; **Off** does not change a terminal's Alt+Enter or the mic button.
 
 ### Worktree dialog (`.worktree-modal`)
 - From a workspace row's menu, as herdr's prefix+shift+g: **New worktree** asks for the branch
@@ -3538,6 +3772,83 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
 - Layout: one column inside the Files sheet; bar, branches line, Checks, Open review threads,
   Merge, each separated by a hairline.
 
+### Browser side panel (`.browser-side-panel`)
+- The desktop app's built-in browser keeps a right panel, 232px, beside the pane and after the
+  docked file panel, on a wide window only and only while the browser's setting is on (main
+  answers the page's bridge, `window.ovisBrowser`, with null when it is off; `lib/desktopBrowser.ts`).
+  It follows the Claude and Codex apps' artifact rail: outputs sit beside the conversation, never
+  in it. GOAT's per-thread right panel was looked at for ideas; no code was taken.
+- **Results** (`결과물`): the files the browser kept and an agent's screenshots (from main), then
+  the pages the selected Claude Code pane published (`GET /api/pane/artifacts`, the Artifacts
+  chip's own read). A file row shows it in its folder; nothing is opened. Each row: icon,
+  name, `kind · size · time` in `--fs-xs` `--text-dim`.
+- **Tabs the agents use** (`에이전트가 쓰는 탭`): one card per agent (the pane that opened its tabs; a tab of
+  no known pane is a card of its own). Its head: the agent's name, then **Using the browser** (`조작 중`,
+  a `--status-working` dot) for a minute after its last step, or **You have control** in `--accent` while
+  a person holds its tab, and **x** (closes the tab). Then a 132px picture of the tab of its newest step
+  (else the one it opened last), taken on request when the page settles and kept nowhere, its site at
+  the foot and **Enlarge · take control** (`크게 · 제어 가져오기`): pressing it opens the tab large. Under
+  it one line of what the agent does now, with its time, built from its newest browser call
+  (`GET /api/browser/steps`): the call, the element's name in the agent's last outline, the page's
+  title, as `Clicking “First post” on News`; never the text it typed or an address's query. A chevron
+  unfolds its earlier steps (a PC keeps 20 a pane, for 32 panes). Its other tabs follow as rows. It
+  follows the step line of ChatGPT's agent mode and Claude in Chrome: the screen on top, what it does
+  in words under it, every command folded away. A PC that tells no steps (an older one) shows the
+  tab's title in the line.
+- Empty sections say what will show there in one dim line. The panel never polls the desktop app's
+  browser: it follows main's change events. The agents' steps are read from the PC that drives the
+  browser for them every 4 s while the panel shows a tab, whichever browser that is.
+- A tab the selected pane's agent opens after the list came takes the panel's place at once, as
+  pressing its card does (`lib/agentTabReveal.ts`), the way T3 Code's browser panel shows the page its
+  agent opens: an agent typed in a terminal (`ovis browser`) otherwise left one small card to find.
+  Only while the place shows the cards alone: a file, a web page or a tab there stays, the docked
+  Files browser keeps the cards (a tab's wider panel beside it would leave the conversation no
+  room), and a tab that came meanwhile, another pane's and the person's own stay cards. The same holds for a PC's
+  own browser below.
+- A PC that runs a browser of its own for its agents (no desktop app there; it lists the
+  `server-browser` feature) fills the same panel on every device that opens it, a phone or the desktop
+  app looking at that PC included: its agents' tabs, read every 4 s while the panel can show
+  (`GET /api/browser/tabs`), each card with the 96px picture that PC takes on request, and the PC's
+  name beside the heading when it is another PC. These cards have no **x**: closing an agent's tab is
+  the agent's.
+- Results lists what those tabs downloaded, kept on that PC (at most 50, 200 MB each, from this run of
+  its browser), as the desktop app's own rows: pressing a finished one saves it to this device (a device
+  that only watches sees the row, not the file).
+- Pressing such a card opens the tab large in the file panel's place, as the desktop app's own agent
+  tab opens: read-only address, `<agent> is using it · <PC>`, and the page drawn from the pictures that
+  PC sends while the view shows (`/api/browser/live`, up to 15 a second direct, 2 through the relay).
+  It closes its socket while the window is hidden. Through the relay it pauses after 5 minutes with
+  **Keep watching** (`계속 보기`) in the holder line, and ends after 30; why a watch ended is one line
+  under the header. Same idea as the Claude app's computer-use view: the agent's screen beside the
+  conversation, watched, not driven.
+- Settings → Browser, an agent's browser tool row shows no start command: Ovis adds the tool only to an agent
+  it starts (the built-in browser's with an endpoint and token it fills in then), so a copied command did
+  nothing, and a person who pasted one into an agent typed in a terminal was misled. One `.settings-condition`
+  line takes its place. For the built-in browser: agents Ovis starts get it as tools, and one typed in a terminal
+  uses the `ovis browser` command. For Playwright MCP or Chrome DevTools MCP: agents Ovis starts (**+**,
+  **New worktree**) get the tool, and the agent's own command (`claude`, `codex`) typed in a terminal does not;
+  nothing can add an MCP server there without changing the agent's own settings, which Ovis never does. It follows
+  Claude Code's `/mcp`: a tool is named with who has it, never shown as a command line to copy.
+- With **Ovis built-in browser** chosen, a second `.settings-condition` line says how many of that agent's
+  running launches hold the browser now
+  (read from main when the row opens and when the window comes back to the front, never polled), or
+  that none does yet and a new one has to be started from Ovis. Claude Code's `/mcp` list follows the
+  same idea: a configured server is not shown as working until a running session has it.
+
+### Browser element picker (`.browser-panel-pick`)
+- In the desktop app's built-in browser panel (`BrowserPanel.tsx`), a single **Pick element**
+  button (`MousePointerClick`, right beside the address input) lets the person click an element
+  on a page they control (`mine` tabs, or `agent` tabs while held) and attach safe element metadata
+  (allowed address without query, tag/id/classes selector, role, accessible label, dimensions and
+  visible text) to the chat composer draft without sending. A cropped PNG screenshot is attached
+  only when capture succeeds. The button works only for a pane this window can type in.
+- Follows Orca's Design Mode and T3 Code's preview Annotate flow, narrowed to Ovis's security
+  boundary: tabs still carry no preload and no app bridge; picking injects a one-shot script into
+  an isolated world (`PICK_WORLD`, inline element styles so strict page CSP holds) only while
+  active, skips `<input>`, `<textarea>`, `<select>` and `[contenteditable]` values (passwords
+  included), removes the overlay before `capturePage`, and cleans up on Escape, Cancel, tab
+  switch, dialog cover or navigation. No new button is added to the composer.
+
 ### Header context and connection
 - A selected pane shows agent mark + title (`--fs-md`), then on the same line the crumb
   PC › workspace › folder (`--fs-xs`, `--text-dim`); with one PC registered the PC is left out, as
@@ -3552,22 +3863,23 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   own durations, each one's "Worked for"; **Worked at least …** until the chat has loaded back to the
   beginning), the transcript file's size (`transcript_bytes` on the newest conversation page), and
   a Target glyph with the omo goal's status. It is its own item after the crumb, so it wraps out of
-  sight before the crumb does, and it gives the line to the connection's word. Its tooltip, and the
-  More menu's header under the path at every width, say it in full: the totals (an unknown one says
-  so) and `Goal: objective · status · time`. The Codex desktop app shows a thread's active goal by
+  sight before the crumb does, and it gives the line to the connection's word. Its tooltip says it in
+  full: the totals (an unknown one says so) and `Goal: objective · status · time`; the More menu's
+  header repeats only the goal line, under the path. The Codex desktop app shows a thread's active goal by
   its title the same way; Ovis puts it on the crumb line because the header is one line. A Codex
   goal (kept in Codex's own state store, not the rollout) is not read.
 - The More menu (`.header-more-button`, the `RowMenu` popover, a bottom sheet at `<=640px`) opens
-  with the location on two lines, "PC › workspace" then the full path in mono. Where no status bar
-  shows, the pane's whole title and its agent lead those lines (`.header-more-title`, `--text`
-  `--fw-medium`, "Claude Code · Guard the export button"): the header cuts a long title short and a
-  touch has no tooltip, so More is where a phone reads it in full. Its first item,
+  with one line, the full path in mono, where no status bar shows (the status bar's tooltip has it),
+  and an omo goal's line when the chat has one. It repeats no title, PC, workspace, session totals
+  or connection route: the header, the sidebar and the status bar already say them, and none is
+  something to act on. Its first item,
   at every width, is **Search panes and actions**, which opens the command palette (its shortcut
   as the item's hint where the pointer is fine); then **Find in terminal**, **Browse files** (at
   `<=768px` only: from `769px` Files is the header's own button), **Copy link** and **Alerts**,
   each under the condition its own button had. New tab stays on the tab strip's `+`. Its last group,
-  under a hairline at every width, is **Open agent inbox** (lucide `Inbox`), which enters the inbox
-  mode (Inbox mode, below). The Alerts item says
+  under a hairline, is **Open agent inbox** (lucide `Inbox`), which enters the inbox mode (Inbox
+  mode, below), wherever the sidebar is not on screen: a phone and a collapsed sidebar. With the
+  sidebar shown from `769px` its foot's **Inbox** is the way in and More does not repeat it. The Alerts item says
   this device's state in words after its label ("On in the app", "On in this tab", "On, pushed to
   this device", "Off on this device") and switches it: it is a `menuitemcheckbox` with
   `aria-checked` in the popover and a button with `aria-pressed` in the sheet. While alerts are off on this device the
@@ -3603,26 +3915,17 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   the PC and split half the header shows, by the half that reported it: a recovery on one PC or half
   is not said once another is shown, and a pane's first connection is not a reconnect. A stalled
   output, which retries nothing, gets no line: the chip says disconnected. The return sends nothing: a draft stays a draft.
-- In More's header, one quiet mark says how this device reaches Ovis (`.conn-route`,
-  `components/ConnectionRouteMark.tsx`, `lib/connectionRoute.ts`): a 14px glyph and one short
-  `--text-dim` word, **relay** (the hosted shell, or a request Portal vouched for, whatever signed it in), **Tailscale** (a tailnet address, or a
-  request the server saw come through serve; a MagicDNS name alone says "Via Tailscale, or Funnel
-  from the internet", since the name serves both), **LAN** (a private address or a local-only name), **direct** (any other
-  address, a bare machine name and a request the server saw come through Funnel included) or
-  **local** (loopback: this PC, or a tunnel to another, which nothing can tell apart). The route,
-  not the connection's state, is its title and accessible text ("Via Tailscale"); the chip tells the
-  state. It is read from what the page owns and the server's own word on the request
-  (`observed_ingress`), never guessed. It is not a button and never wraps. The phone app's demo
-  shows none. It
-  follows Paseo's app, which says beside a host whether it is reached directly or through its relay.
 - The header draws no session counts: the sidebar and each tab's mark say every session's state, and
-  the status bar (from `769px` with a fine pointer) its waiting count. Its "N waiting for you" button
+  one place per screen says how many wait: the sidebar foot's Inbox badge while the sidebar (or a phone's drawer) shows,
+  else the status bar (from `769px` with a fine pointer) or More's dot. The folded Agents section
+  adds no "N need you" of its own. The status bar's "N waiting for you" button
   (`lib/headerSessions.ts` `nextWaitingTarget`) opens the next waiting session after the selected one in
   the roster's order, wrapping, never the selected one and never one a zoomed tab hides; with none
   to open it stays a button, `aria-disabled`, so a keyboard's focus is not dropped. It follows
   Slack's "next unread". More carries the same jump: **Open the next session waiting for you** is
-  its first item, and where no status bar shows the count its button wears a `--status-blocked` dot
-  (`.header-more-dot.is-waiting`, in place of the alerts-off dot) and says the count in its name.
+  its first item, and where neither the sidebar foot nor the status bar shows the count its button wears a `--status-blocked` dot
+  (`.header-more-dot.is-waiting`, in place of the alerts-off dot) and says the count in its name;
+  elsewhere its name is plain More.
   The dot says the count itself: with `data-count` its `::after` widens it into a `--status-blocked`
   pill from the dot's own corner, the numeral in `--fs-meta` `--fw-semibold` `--status-ink`, its
   line box `--lh-tight` so it scales with the type, so a phone reads how many wait without opening
@@ -3687,9 +3990,12 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   floor stays in px (`--content-w` is px); under a 13.67px root, where 60rem is less than 820px, the
   floor wins and Default is the same lane as Narrow.
   Structured Claude/omp transcripts fall back to ANSI-stripped pane scrollback when unavailable.
-- The register is Codex / gajae-code-app: a quiet document. User turns are right-aligned neutral
-  cards (`--bg-elevated`, a `--bubble-border` edge, `--radius-lg` on all four corners, ≤80% wide,
-  no avatar or name). Assistant turns have no header: the answer is plain prose.
+- The register is Codex / gajae-code-app: a quiet document. User turns are right-aligned
+  accent-tinted cards (`--bubble-bg`, a `--bubble-edge` border, `--radius-lg` on all four corners,
+  ≤80% wide, no avatar or name), following the Claude app and T3 Code in framing the user's own
+  turns distinctly beside long assistant prose and neutral work/code cards while keeping the tint
+  at low strength tied to `--accent` rather than a saturated fill or a separate bubble-color
+  setting (#4329). Assistant turns have no header: the answer is plain prose.
 - A long user message (`lib/userMessageFold.ts`: more than `--chat-fold-lines` lines, or more
   characters than about that many lines of the widest bubble hold, a link or image counted by its
   label) is capped at `--chat-fold-lines` lines of its prose. Only such a message is measured, and
@@ -3703,8 +4009,19 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
 - Space separates exchanges, not a rule: the transcript's gap is `--space-3`, so an answer sits
   close under its prompt, and a user turn that follows an assistant turn takes `--space-5` more.
   The one rule of an exchange is the hairline under its turn's "Worked for" line.
-- Meta (time, copy) fades in on hover or focus and takes no click or tap while unseen; with any
-  coarse pointer (a phone, or a touch screen beside a mouse) it is always visible. With a mouse and no touch screen (`(hover: hover) and
+- Each pane keeps its reading row and viewport offset when returning from another tab, workspace
+  or the terminal lens. A remounted chat loads earlier pages when needed to find that row in the
+  same history, only until the loaded turns reach back past the row's time (ten pages for a row
+  with no time); an outcome row waits for the prompt state that draws it. A row that is gone
+  returns to the latest messages. A pane following the latest messages continues to follow,
+  including one that reached its end without a scroll. This is the return
+  behavior requested for the [Codex desktop app](https://github.com/openai/codex/issues/58227),
+  applied to Ovis's panes and lenses.
+- Meta (time, copy) fades in on hover or focus and takes no click or tap while unseen. Where the
+  primary pointer is coarse (a phone) it waits, visually hidden but still read and shown on focus,
+  for a tap on the message's words, and a second tap hides it again (`useMetaTap`, as the Claude
+  iOS app keeps a message's actions off the transcript until you act on it); a tap on a control, a
+  link, the time or a diagram is not for it. A touch screen beside a mouse always shows it. With a mouse and no touch screen (`(hover: hover) and
   (pointer: fine) and (not (any-pointer: coarse))`): from 481px a user turn's time and copy sit
   beside its bubble, and an answer has one copy glyph (it copies Markdown) with a **Plain text**
   text button in the regular weight beside it. Otherwise the answer keeps two labelled buttons,
@@ -3715,6 +4032,12 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   look and take a `--pointer-target` hit area through an invisible `::before` expander.
 - A message carries no rewind action: an agent's own `/rewind` (Claude Code, grok, Antigravity) is run in the pane's terminal, and
   Chat follows the native transcript's active branch once the agent records it; it never guesses a restore from a dialog's wording.
+- A stop in Claude Code (Esc) is one quiet line where the turn stopped, **Stopped** and its time
+  (`.chat-stopped`, drawn as a goal's wait is: `--text-dim` `--fs-sm` between hairlines), not a bubble.
+  Claude Code records a stop in the person's seat, `[Request interrupted by user for tool use]` after
+  the call it refused or `[Request interrupted by user]`; nobody typed it, and it starts no turn. It
+  follows Claude Code's own terminal, which draws a stop as a dim **Interrupted** line rather than as
+  the person's message; the word is the chat's own (**Stopped on an error**).
 - A terminal-only command sent from Chat is one quiet right-aligned row, not a bubble:
   `SquareTerminal`, the command in mono `--fs-sm`, **Ran in terminal** in `--text-dim`,
   and one **Open Terminal** text button, which opens a terminal peek over the chat (see the
@@ -3746,7 +4069,7 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   The chip's **Answer** / **Open Terminal** are text
   buttons in the fold control's register (`--chip-h`, `--touch-target` where the primary pointer
   is coarse). A command the transcript keeps no turn for (Claude's `/btw`, an informational
-  command) still gets a sent row (`.chat-turn-sent`): the same neutral bubble, time and copy,
+  command) still gets a sent row (`.chat-turn-sent`): the same bubble, time and copy,
   placed by its send time; once a transcript turn records the command the chip moves onto that
   turn and the row goes, so a command never shows twice. Prose messages carry no chip.
 - Selecting text in chat copies the browser's rendered selection as plain text, not reconstructed
@@ -3757,13 +4080,26 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
 - Markdown supports headings, lists (a task item `- [x]` / `- [ ]` shows a checked or empty box in
   place of its bullet, not clickable), links, quotes, tables, inline/fenced code and code-copy
   actions.
-  A long press on a rendered link in the Android app opens the phone's sheet (RowMenu,
-  `MarkdownLinkMenu.tsx`) with **Copy link**, **Open link** (the tap's own way) and, where the
-  WebView has `navigator.share`, **Share link**; the link's words are its title, the address under
-  them. Android's WebView draws no link menu of its own, while Chrome, Safari and the iOS app's
-  WKWebView do, and keep theirs: the sheet follows Android Chrome's link menu, cut to those three.
-  Only the WebView's own long press (its `contextmenu`, not a mouse's) opens it, so a tap, a swipe
-  and a press on other words keep their meaning.
+  A long press on a rendered link in the Android app and the iPhone and iPad Home Screen web app
+  opens the phone's sheet (RowMenu, `MarkdownLinkMenu.tsx`) with **Copy link**, **Open link** (the
+  tap's own way) and, where the phone has `navigator.share`, **Share link**; the link's words are
+  its title, the address under them. Android's WebView draws no link menu of its own, and the Home
+  Screen app's opens one press in several and selects the link's words otherwise, while Chrome,
+  Safari and the iOS app's WKWebView keep theirs: the sheet follows Android Chrome's link menu, cut
+  to those three. On Android only the WebView's own long press (its `contextmenu`, not a mouse's)
+  opens it; iOS fires no `contextmenu` for a touch, so there a touch or a pen held still on a link
+  for `LONG_PRESS_MS` opens it, the link's words are not selectable while that press lasts, and a
+  click on the link within `LONG_PRESS_CLICK_MS` of its lift, and before the next press, is dropped.
+  A tap, a swipe and a press on other words keep their meaning.
+  In the iPhone and iPad Home Screen web app on iOS or iPadOS 17 and later, an HTTPS link to
+  another site opens in Safari, where the user is signed in, not in the app's own view.
+  `safariLinks.ts` uses Safari's undocumented `x-safari-https:` for `ExternalLink` taps and terminal links alike, a
+  sign-in page's link included; a sign-in its button opens through `reserveTab` stays in the app's
+  view, and both finish, since the app polls for the code. A plain http link and a link to the app's
+  own origin stay in the app; iOS 16, unknown versions, Safari tabs, native apps and other systems
+  are unchanged. A native coding-agent app can open a link in Apple's in-app Safari view
+  (`SFSafariViewController`); a Home Screen web app has no such view, so it hands the link to Safari
+  instead.
   Markdown files use the same renderer in the file viewer. **Open in a new tab** opens an
   app link to the resolved absolute file on its own PC, independent of the originating pane.
   **Open raw file** (Code glyph) opens the original bytes; Download still saves those bytes.
@@ -3882,6 +4218,12 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   Pending reads cannot confirm a finish, an empty conversation or a sent-message receipt. Leaving
   Chat stops the retries and clears the deadline. This uses Ovis's existing failure line so the
   retry stays beside the affected timeline and the composer stays in place.
+  Board-linked Chat waits 1.5 seconds for live Codex session verification. When the exact
+  worktree has an eligible rollout, the status region identifies its newest conversation as
+  provisional and offers Try again. The transcript stays readable while sending waits for
+  verification. The worktree scope follows Claude Code's
+  [session picker](https://code.claude.com/docs/en/how-claude-code-works#work-across-branches).
+  Ovis keeps the decision in its own Chat status region because it is matching a separate live terminal.
   Codex tool recovery indexes native commands and possible quotations once per history prefix,
   retaining byte ranges and quotation command prefixes instead of large outputs. Ordinary test
   summaries do not select every historical output. Candidate ranges in the same file share handles
@@ -3968,12 +4310,17 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   verb (Read, Edited, Wrote, Ran; `lib/toolVerbs.ts`, by exact tool id) is in the interface face,
   `--fs-sm`, `--text-dim`; the object is mono `--fs-xs`. A tool the table does not know, a call
   with no object, or a call summed up by something other than its own command or path (omp's
-  `intent`: `bash Checking ports`) keeps its id in mono `--text` in the verb's place. A failed row
+  `intent`: `bash Checking ports`) keeps its id in mono `--text` in the verb's place; an MCP tool's
+  id (`mcp__claude_ai_HomeAssistant__get_entity_state`) reads as its server and tool, as Claude
+  Code splits it, without a claude.ai connector's or a plugin's prefix (`HomeAssistant
+  get_entity_state`; `lib/toolVerbs.ts`), and so do a picture's preview bar and viewer caption. A
+  failed row
   turns the verb or id `--status-blocked` and adds the word "failed": after the object under a
   verb (`▸ Ran pnpm test [failed]`), after the id otherwise.
 - A row expands to the typed input (command, diff, file, checklist, raw) and an Output pane. Under
-  a verb the tool's own id (`exec`, `Bash`, `apply_patch`) is the first line of that detail
-  (`.work-row-tool`, mono, dim) and the row's title.
+  a verb, or under an MCP tool's server and tool, the tool's own id (`exec`, `Bash`,
+  `apply_patch`, `mcp__claude_ai_HomeAssistant__get_entity_state`) is the first line of that
+  detail (`.work-row-tool`, mono, dim) and the row's title.
 - A file the detail names (`.chat-tool-file`: an edit's or a read's file, each file of a patch,
   a sent file) reads from the pane's folder as the file browser does, with the folder's name
   first: `/work/app/src/a.ts` in a pane on `/work/app` is `app/src/a.ts`. Only a folder herdr
@@ -4114,13 +4461,54 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   further in. An agent row is a one-line workspace row's height: its mark, the title the Agents list
   gives it, its live name and its tab's name where the workspace has several, its background and plan
   counts, the context ring while Context left on agent rows is on, and its state in the rows' trailing
-  cell (NOT RESTORED for a pane herdr could not bring back, as on a workspace row). It opens its pane as the Agents row does; its pin, mute and group
-  stay in the Agents list's menu, which stays as it is. The selected agent's row takes the selection's
+  cell (NOT RESTORED for a pane herdr could not bring back, as on a workspace row). It opens its pane as the Agents row does. Its `⋯` (on hover, focus or an open menu, and
+  always on a touch screen, as a workspace row's) and a right-click open the Agents row's menu
+  (#4250): the agent's own items (Pin, Lock, the named groups, Mute alerts; `agentOwnMenu.ts`, one hook
+  over the same pins, locks, mutes and settings, so both lists change one state), then the tab's. The selected agent's row takes the selection's
   fill (and the forced-colors bar) from its workspace's row, so one row is filled. Under the filter
   only the agents it keeps are listed, the selection's as context; a folded worktree group, a folded
   PC and an offline PC treat them as they treat the rows they hang from. Conductor and the Codex app
   list a project's sessions under it the same way; Ovis keeps herdr's workspace as the parent and the
-  flat Agents list beside it.
+  flat Agents list beside it. **Hide the Agents list** (`sidebarHideAgentsList`, device-only and off
+  by default) removes that separate list and its divider while the tree is on, leaving the PCs list
+  the space; unlike Zed's separate project-grouped Threads Sidebar, the workspace tree keeps the
+  agent rows and their menus in the PCs list. Those menus then leave out what only the hidden list
+  shows: the named groups, and Pin unless Agent locks is on (a pin is then the way to a lock).
+- Settings → Appearance → **List switch atop the sidebar** (`sidebarListSwitch`, device-only and off by default, so
+  the sidebar stays as it is until someone asks for it) adds a switch atop the sidebar (`.sidebar-lists`, the device setting
+  `sidebarLists`, `shownSidebarLists` in settings.ts) that picks its lists. Hide the Agents list wins over it: with that on the
+  sidebar has one list already, so the switch is neither offered nor drawn. The switch picks
+  **All** (the PCs and workspaces list and the Agents list, as before, and the default),
+  **Workspaces** (the PCs list alone) or **Agents** (the Agents list alone). It is drawn as T3 Code
+  and Herdr Desktop's Better Sidebar mod draw theirs: text tabs aligned to the start, only the chosen
+  one filled, the Agents count in a hairline chip, and at the row's end a `+` (`.sidebar-lists-new`,
+  named New tab with agent…) that opens the new-tab dialog for the open agent's workspace, with the
+  same target as that workspace row's New tab with agent…, kept in reach when the workspaces are out of sight; it is
+  disabled while nothing on a connected PC is open, the PC is view-only, or the device only watches.
+  One list alone takes the sidebar's height, with no split (`.is-workspaces-only`,
+  `.is-agents-only`). The PCs list alone lists each workspace's agents under it whatever Agents under
+  workspaces says, as Better Sidebar's Spaces tab does: it would show no agent otherwise. The Agents
+  list alone has no heading of its own, since the switch names it, so it never folds, and it lists
+  its agents in their state groups (Needs you, Working, Done, Idle, their headings in the state
+  colors) whatever Settings → Agents order says, as T3 Code's thread list does (named groups, when
+  Settings has them and hold an agent, stand in for the state groups, as they do in By state); PC rows and their
+  states show in All and Workspaces, while Agents alone keeps what only those rows said in sight: a PC waiting
+  for its first Connect stands above the agents with its notice, and a lost connection's error and Retry take
+  the list's top, as with the inbox shown. Each tab is a finger's width on a coarse pointer (#5131).
+- While the tree is on, a workspace row with agents under it is a fold (#3771), as a project row is in
+  the Codex app and T3 Code: a click, Enter or Space folds or unfolds what hangs under it and opens
+  nothing (the agent rows open panes), so a phone's drawer stays open while one folds a way to the
+  workspace wanted; Left folds and Right unfolds, and the row carries `aria-expanded`. A workspace
+  with no agent under it opens as before, and with the tree off every row does. One fold per row: a
+  repository's row with worktrees folds its agents with them, through its face button, its menu's
+  Collapse / Expand and the worktree fold's own state and storage; any other row's menu gets the same
+  Collapse / Expand for its agents. Folded, the row keeps the selected agent's place
+  (`has-selected-agent`), the rolled-up state (a waiting agent shows there) and a `+N` count of
+  what is put away. Agent folds are kept per PC on this device as one list of folded workspaces
+  (`ovis:workspace-agents-folded:<machineId>`), pruned to the roster at each change; everything
+  starts unfolded. Under the filter a match among a folded row's agents holds them open for the
+  filter's time, as a worktree fold does. New tab with agent… from a folded row's menu unfolds it
+  first, so the new agent is in sight. Collapse all and Expand all are not offered yet.
 - The chip opens one list above the card: a **Plan** heading with `N of M done`, the steps in wave
   order (a status glyph, the name, what a running step does now, then a dim state · time · teammate
   line; a waiting step's name is dim), then a **Background tasks** heading over the tasks list when
@@ -4235,7 +4623,9 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   the card's one red (`--status-blocked`, `--fs-sm`, semibold); the "input needed" badge is read
   by assistive tech and not drawn. The question is prose in `--text-strong`. Reference text (the
   command of an approval, a plan, a diff: the prompt's `body`) is the card's one mono box
-  (`--bg`, `--fs-xs`); a question in words is never set in mono.
+  (`--bg`, `--fs-xs`); a question in words is never set in mono. An approval's command wraps at
+  the box's edge and never scrolls sideways, so the end of what Yes runs is always in the box; it
+  follows Claude Code's own dialog, which wraps the command at the pane's edge.
 - Claude's words before its question (#2088): Claude Code 2.1.311 writes a turn's text to its
   session file only with the answer, so while a question waits the card shows the text the
   terminal draws right over the question (`screen_words`, read off the screen; the pane's wrapping
@@ -4255,9 +4645,12 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   pane of about 40) shows the preview in unreadable pieces, so the card shows none. It follows
   Claude Code's terminal, which shows the preview beside the option it belongs to.
 - Height: at most the larger of 60% of the app's height (`--app-height`, so a phone's keyboard
-  counts) and six touch rows (`240px`), at every width. Only the reference text gives way: six
-  lines at rest, two at the least (one for a one-line command), scrolling in itself with a fade
-  on its fold. The header, step chips, question, hint, options, custom answer and confirm row
+  counts) and six touch rows (`240px`). Questions without preceding terminal words use 80%
+  instead, leaving room for their options and up to ten scrollable lines of their own context.
+  The separate terminal words keep the standard limit and give way as described above, following
+  Claude Code's terminal. Reference text gives way too: six lines at rest, two at the least
+  (one for a one-line command), scrolling in itself with a fade on its fold.
+  The header, step chips, question, hint, options, custom answer and confirm row
   never shrink. A card still taller than its limit scrolls as a whole with a fade at its bottom
   edge, and the confirm row of a typed pick stays pinned on that edge. The card's scroll is
   contained (`overscroll-behavior: contain`), so a drag past its top is never the page's
@@ -4282,6 +4675,10 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   then reads `Question 1 of 2`; the review after the last question keeps the chips, all checked.
 - Single options submit immediately; multi-select exposes checks plus Submit; supported custom input
   has its own labelled field. The prompt id names what the prompt says and which asking of it this is; an answer to another prompt, or to an earlier asking of the same one, is rejected with `prompt_changed`.
+- When Chat sees a terminal resize during a Claude Code approval, it keeps the card in place and
+  briefly disables its choices while reading the redrawn screen. This follows Claude Code's
+  terminal, where a resize leaves the approval open. The live answer check still binds the
+  selection to the command and permission scope on screen.
 - OpenCode's native multi-step form uses the same question card, not a new wizard. Back and
   answered-step chips save the current step's unsent text and checks before navigating. Returning
   restores them without submitting them to the agent. This keeps the existing T3 Code-inspired
@@ -4336,6 +4733,15 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   `--card-glass` and `--glass-blur`.
   The input box is a card: `--bg-elevated`, hairline border, `--radius-2xl`, `--shadow-card`
   (the only other card on this surface is the prompt card docked over it, while an agent asks);
+  on a rounded-screen iPhone in portrait with a bottom safe-area inset (`lib/deviceCorner.ts`,
+  `lib/viewport.ts`) the card keeps one even gap from the screen's side, corner and bottom edge,
+  following Apple's concentric corners (the gap a bottom bar keeps from the display's rounded corner):
+  the composer's side gap is its bottom one (`--composer-edge-gap`, 18px over a 34px home
+  indicator; the held list and the prompt card keep that column) and, without a soft keyboard, the
+  card's corner is `--device-corner-radius` less that gap (44px on an iPhone 16 Pro, 37px on an
+  iPhone 15, floored at `--radius-2xl`). Its insides stay as they are (the text clears the larger
+  corner), so it is as tall for the same number of lines; being 12px narrower, a long line wraps a
+  little sooner. Above a soft keyboard the corner returns to `--radius-2xl`;
   focus turns its border `--accent` (no inner outline). Above it the notices (below), the
   completion popover and the background-task list; inside, the image strip is its own row at the top, then the auto-growing
   message box as a row of its own at the card's full width (each tile's X is a `--chip-h` circle
@@ -4352,22 +4758,6 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   sends nothing, and an empty, refused or too-long clipboard is said in the note, never cut to fit.
   The Codex and Claude apps have no such button; it follows the terminal key bar's Paste here.
   The message's text starts `--space-4` in (`--space-3` on a phone, `480px` and below).
-- The strip (`.composer-strip`) tucked under the card, as t3code's composer context strip: the
-  card's own `--bg-elevated` with a `--border` hairline, inset on each side by the card's radius
-  (`--radius-2xl`, never under `--space-5`) so it stays under the card's straight bottom edge,
-  its top `--space-4` under the card, where the card's hairline and `--shadow-card` part the two,
-  and only its bottom corners rounded (`--radius-xl`); `--space-5` top padding (so `--space-1`
-  shows under the card), `--space-3` at the sides, `--space-1` under. It names the pane's
-  working folder at its start (lucide `Folder`, the folder's last name, the whole path in its
-  `title`) and the branch at its end (lucide `GitBranch`), each a glyph the text's size and a
-  name in `--text-dim` at `--fs-xs`, `--chip-h` tall; a name that does not fit is cut short.
-  A linked worktree's folder takes lucide `FolderGit2` and the word Worktree after its name, in
-  a `--border` hairline box with `--radius-sm` corners.
-  Nothing in it is pressed. `composerStrip` (`src/lib/composerStrip.ts`) decides what it draws from
-  the composer's optional `cwd` and `branch`: a blank one is absent, and with neither there is no
-  strip at all. A phone (`640px` and below, or a coarse pointer) draws no strip: the screen is the
-  conversation's. The card stands over it (`z-index: 1`, so its popovers go with it and still rise
-  over the transcript).
 - Empty chat (`.composer-greeting`): one line on the composer's column, directly over it,
   `What should <agent> do in <folder>?` in `--text-strong`, `--fs-display`, `--fw-semibold`, `--tracking-display`, centred,
   and under it `PC · full path` in `--text-dim`, `--fs-sm`. Both wrap anywhere. While dictation's
@@ -4406,17 +4796,135 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   only the first letter drawn as a capital (`::first-letter`, the text is not rewritten); a pane
   that records no level draws no dot and no dash, only the name. On the
   fill the ring's track is `--border-strong`; a ring left bare on the card keeps `--border`.
-  No part carries a chevron: herdr owns the agent, so none of them opens a menu. It is display only: a `span` with no role, no
+  Where the pane's agent takes no change from Ovis, no part carries a chevron and none opens a menu: the pill is display only, a `span` with no role, no
   focus, no hover or pressed state, no pointer cursor and no chevron; the ring inside it is the
-  one thing to press on desktop; mobile keeps the ring inert. The `title` of the model is the id as received, and the level's is its
+  one thing a keyboard reaches on desktop (`tabindex="0"`; while its focus is visible its number
+  stands in a tooltip above it, `--bg-elevated` on `--border-strong`, which no box around it
+  clips). A touch screen has no hover and no such focus to read the number by, so where the
+  composer is `mobile` (a coarse pointer, or a window `640px` wide or less) the ring is a `button`
+  named by its number (its hidden text alone, by `aria-labelledby`: the drawn tooltip is not read
+  into the name a second time; `ContextRing`, `ComposerContextRing.tsx`, #5020). A press shows the
+  same tooltip; a second press, a press outside it, Escape, typing in the message box or the focus
+  arriving on another control takes it away. A press outside does nothing else: the click it ends
+  in goes no further, so Send or a key of the phone's key row under it does not act. The press on
+  the ring leaves the focus where it is, so a phone's keyboard stays up. Escape goes no further, nor
+  do its repeats while the key is held (in the message box each would also stop the agent's turn),
+  unless a dialog came up over the app, which keeps its own Escape. The button is drawn no larger than the ring: its
+  hit area is `--touch-target` tall under a finger and `--pointer-target` under a mouse, and as wide
+  as nothing else answers, from the model before it to Send's own area after it. This tooltip is the
+  card's to place, not the ring's: it stands over the ring's row from the card's end, on one line
+  where the card has the room and wrapped where it has not (a large Interface font size: between
+  its words, into centered lines of a like length, the dot ending a line and never starting one),
+  so it never leaves a `320px` screen and no box of the row clips it. Under the pointer, pressed or open the ring takes `--text-strong`; a
+  ring with little left keeps `--status-blocked`. The Codex and Claude Code status lines print this
+  percentage in words; the composer's row keeps the ring alone, so here the number is one press
+  away, as it is one focus away on a desktop. The `title` of the model is the id as received, and the level's is its
   sentence; behind a name the id is also repeated as `.visually-hidden` text, since a touch
   cannot reach a title. A pane that names no model draws no pill: the mark and the ring stand
-  alone, with a dim `Model —` and the level between them if the pane records only a level.
+  alone, with a dim `Model —` and the level between them if the pane records only a level, or as
+  the button where its agent lists models to pick from.
+- Where the agent does take a change (`GET /api/pane/model` answers: an ACP child, a Codex on Ovis's own server, an
+  OmO terminal, and a Claude Code terminal where Ovis runs agent tools), the model and the level are one button in the
+  pill (`.composer-model-switch`, `ComposerModel.tsx`) with a `--icon-size-xs` chevron after them. The chevron's slot
+  draws the spinner once a change has been out about a second (the agent mostly answers within a frame or two, and a
+  glyph that came and went then would only flicker) and a `--status-blocked` alert when the agent refused one, when a
+  change went unanswered past **15 s** (CHANGE_DEADLINE_MS: the server answers a refusal at once and Claude Code's
+  confirmation within 8 s), or when the first read failed, so the button keeps its size in every state. While a change
+  is out the button says so at once (its `title` and words that are read, **Changing the model…** or **Changing the
+  reasoning level…**) and opens nothing (`aria-disabled`, a progress cursor), since a second choice would not be sent;
+  a press on the busy button draws the spinner at once. Under a mouse and while pressed its words and glyph take
+  `--text-strong`. Under a finger the button answers a `--touch-target` tall while the pill is drawn no taller. An
+  agent whose lists leave nothing to choose gets the words alone, as one that takes no change.
+- Claude Code in a terminal takes no change as data: Ovis types its own `/model <id>` or `/effort <level>` through the
+  FAP terminal driver, only into a pane at rest at an empty prompt (the checks a person's task passes: no answer waited
+  on, no turn running, nothing in its box, not even a task Claude put back; and Claude's input box drawn at the live
+  bottom, so no dialog is over it), with the same program in front, still at rest, on a read right before the keys (and
+  hc typing only while it stays idle where it was), and counts the change once Claude wrote it back to its transcript,
+  within 8 s; else the pill shows the alert and the panel the cause, and the model shown stays what Claude reports. What
+  Claude reports already is not typed again. Its models are Claude's own list (its SDK `initialize` answer, asked
+  headless with every hook and MCP server off), typed by the model's id, which names one model in any pane, where an
+  alias may name another under other settings. Claude may keep a model or level picked this way as its default for
+  new sessions, as when a person types it, so its panel says so in one line.
+  omp and Copilot have a `/model` of their own but no safe way here to list theirs (omp's catalog may refresh its
+  sign-in; Copilot lists its models only in a new session): their pill opens one line saying so (404
+  `model_in_terminal`), and nothing else.
+- The pill opens the model panel (`.composer-model-menu`): one column, as T3 Code's model picker without its rail of
+  providers (credited in THIRD_PARTY_NOTICES.md), the Codex app's and Claude app's composer pickers being one list too.
+  It lists what the pane's own agent runs and nothing else: it picks a model, it is not a way to another agent. Left out
+  of T3's picker: its rail, the bar under its lists (speed, Ultracode, access), its favourites, its shortcut chips, its
+  New and Unavailable badges, and the glass of its surface. On a wide screen it is a `.menu` through a portal, over the
+  drawer as the row menu is, `--popover-w` wide, its right edge on the button's, hanging from its edge at the pill
+  (above a pill in the lower half of the screen, below one in the upper half), and nothing typed or picked in it changes
+  its size. On a phone (`SHEET_QUERY`, `<=640px`) it is the app's bottom sheet (`.modal.row-sheet` over a scrim, with
+  its grip, swipe and Back), as the row menu is there: the lists get the screen's width and rows a finger's height.
+  - Brief. Primary action: picking a model. Read first: the model in force among the agent's models, then the level in
+    force. Required, each by name: every model's mark and name, the check, **Show more**, the **Search models…** field
+    and **No matches** on a long list, **Reasoning** and every level, **Default** where the agent names one, after a
+    change the agent refused its cause, where there are no lists why, and for Claude Code its note.
+  - The models (`.composer-model-models`): `menuitemradio` rows, `--space-1-5` from the panel's edges and
+    `--space-half` apart, `--control-h` less `--space-half` tall with a mouse and `--touch-target` under a finger: the
+    maker's mark (`AgentMark`, else the pane's agent's; read on no row since the name says the model), the name, cut
+    short with an ellipsis, and on the model in force the row's own highlight (`--bg-hover`, `--text-strong`,
+    `--fw-selected`, as the app's current row) with a `--icon-size-sm` check at the row's end. A Claude model's name
+    drops the maker's word its mark already shows ("Claude Opus 4.7" reads **Opus 4.7**, as the pill names it), unless
+    two rows would then read the same. A model the agent runs without listing it stands first, by its id, in the
+    identifier face. A list of more than seven has the **Search models…** field over it (a rule and no box, its focus
+    the rule in `--accent`), filtering by every word typed, in a name or an id, Enter taking the first match, **No
+    matches** on the first row's line; it shows its first six over a dim **Show more** row, and stands in a box of seven
+    rows and a half whatever is typed, cut through the middle of a row so it reads as going on, scrolled to the model in
+    force where that one is outside the box. A shorter list stands whole, with no field: seven names need no search.
+  - The reasoning levels (`.composer-model-efforts`), under a `--border` hairline: **Reasoning** at `--fs-xs` in
+    `--text-dim`, then the levels as one `.segmented` row the panel's width wide (wrapping where they do not fit), each
+    the agent's own word with its first letter a capital, the one in force chosen as a segmented option is. The level
+    the agent names as its model's own (only a Codex server names one) has a dotted line under its word, **Default** in
+    its `title` and read. An agent that reports no efforts gets no such row, and one that lists no model gets it alone.
+  - Over the lists, after a change the agent refused or did not answer in time, its cause
+    (`.composer-model-refused`: a `--icon-size-md` lucide `TriangleAlert` and the sentence, `--status-blocked` at
+    `--fs-md`, over a `--border` hairline; it describes the dialog); where there are no lists, why
+    (`.composer-model-note`): the agent's reason in `--text-dim` (omp, Copilot), or, after a first read that failed,
+    **Could not read the agent's models:** and the reason in `--status-blocked` over a **Try again** row that reads
+    again. Their words can be selected. Under everything, for Claude Code, **Claude Code may also keep what you pick
+    as its default for new sessions.** in `--text-dim` at `--fs-xs` over a hairline. The alert is settled as the panel closes,
+    and a pick there is the retry.
+  - A pick closes the panel and the pill then shows what the agent answers; picking what is in force sends nothing. One
+    model has one name on the pill: the agent's answer is shown by the id the conversation gives that model (OmO's agent
+    names a model `<provider>/<id>`, its conversation by the id alone), and a change of level answers for the level
+    alone. Tab moves between the models (the field first, where there is one) and the levels; the arrows, Home and End
+    move within one, Left and Right too along the levels; the sheet is modal, so Tab comes round inside it. Escape, a press outside (on a phone, the scrim), the focus
+    leaving the popover and a phone's Back close it, and the focus returns to the pill. A finger gets no keyboard until
+    it taps the field; a mouse finds the field focused as the panel opens.
+
+  | State, and what decides it | Shown | Offered | Requests | Never shown | Leaves by |
+  |---|---|---|---|---|---|
+  | Not known yet: the pane's first read is out | the model and the level as words | nothing to press | `GET /api/pane/model` | a chevron; a button that opens nothing | the answer |
+  | No change from here: the read answered 404 `no_model_control` | the model and the level as words | nothing to press | the read again when the pane's model, level or status moves | a chevron; a menu; an error | a read that answers |
+  | Picked in its terminal: 404 `model_in_terminal` (omp, Copilot, a Claude Code where Ovis runs no agent tools or that gave it no models) | the button with its chevron; its panel says why in one line | the panel | the read, as above, and again as the panel opens | lists; a spinner | a read that answers |
+  | First read failed, for another reason than a 404 | the button with the alert; its panel says it could not read, and the reason | **Try again** | the read again on Try again, or when the pane's model, level or status moves | lists; a chevron | a read that answers |
+  | A later read failed | the button and, if open, the panel, with what this pane's agent listed last | what was offered | the read again, as above | the button leaving; an open panel closing; another agent's lists | a read that answers |
+  | The lists: the read answered and the button is pressed | models each behind its maker's mark (the field and six over **Show more** when more than seven), the levels' row, the check and highlight on what the agent runs, **Default** on the level the agent names as that model's own, Claude Code's note | a model, a level, a word to filter by on a long list | none | another agent; a check or a **Default** on anything the agent did not report | a pick, or closing |
+  | Filtered: the field holds a word | every model that matches, levels unchanged | a match, Enter for the first | none | **Show more**; a panel of another size | clearing the field |
+  | Filtered to nothing | **No matches** in the rows' place | another word | none | an empty box; an error | typing |
+  | A model or a level picked | the panel is gone; the pill says it is busy, its glyph the spinner once the change has been out about a second | nothing: the pill is busy, and a press on it opens nothing | `POST /api/pane/model`, one | a check moved before the agent answers; a second request | the answer, or the deadline |
+  | What is in force picked again | the panel is gone, the pill as it was | the button | none | a spinner | at once |
+  | Refused: the agent refused, answered another value, or (Claude Code) did not write the change back in 8 s | the alert glyph beside the model and level the agent still runs; the cause over the lists | the lists again: a pick is the retry | the read again, once | the choice shown as taken | that panel closing, or a pick |
+  | Not answered in time: no answer 15 s after the pick | the alert glyph; **The agent did not answer in time. Check its terminal.** over the lists | the lists again | the read again, once; the request is not cut, and its answer, if it comes, stands | a spinner for ever | that panel closing, a pick, or the late answer |
+  | Another agent in the pane while a change is out | the new agent's pill, free | its lists | its read | a spinner or alert of the change before | - |
+| Nothing to choose: no second model and no second level | the model and the level as words | nothing to press | the read, as above | a chevron; a panel of one row or none | a read that lists a choice |
+- Layout: the model panel - one list picked from, with a short row of levels under it -> `main-with-rail` reduced to
+  its main column (<https://github.com/changeroa/StyleGallery/blob/main/patterns/split-sidebar/main-with-rail.md>);
+  scroll owner: `.composer-model-rows` of the models, where a long list scrolls in its box and which gives way first on
+  a short screen; anti-patterns: a list behind a second press, a list that sets the panel's height as it is filtered, a
+  title or a describing sentence above the lists (a cause or a reason is the one line said there), a bar of unrelated
+  switches under them, a rail of other agents beside them, a phone popover cut short by the keyboard.
 - Before a session's first message no transcript names its model, so the pill takes it from the
   agent's own screen (`server/start-screen.ts`), as the Codex and Claude apps show the model in
   their composers before anything is sent: Claude Code's model under its title, and the live
-  status line of Codex and gjc. omp waits for its transcript to record the model: resolving its
-  screen's catalog names would require `omp models`, whose discovery can refresh OAuth tokens.
+  status line of Codex, gjc and Antigravity. Antigravity's ledger never records the model, so the
+  same status row is read after the conversation exists: the display name and the effort word on
+  the right (`Gemini 3.8 Flash · high`, or `auto · Gemini 4 Hydrogen · medium` with a mode word in
+  front). That name is kept as written. It is not a catalog id. omp waits for its transcript to
+  record the model: resolving its screen's catalog names would require `omp models`, whose
+  discovery can refresh OAuth tokens.
   The bridge never runs that command or infers an omp model from its status line or directory.
   Codex is read only from the live footer beneath its composer; an answer quoting the /model
   picker or a draft cannot supply a model, and while a popup hides the footer the model is unknown.
@@ -4429,9 +4937,11 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   reports no session, so its terminal-output fallback carries the status line's model, and whether
   it has begun nothing yet (its greeting) is decided on the same live screen. Such an answer is
   marked `screen`, and the chat re-reads it on terminal output, so a switch made in the terminal
-  shows once the agent draws it. A name on the screen that the
-  agent's own naming does not turn into one id draws no pill (no catalog is looked up), nor does a
-  screen that states no model, and an agent's default model never stands in for the session's.
+  shows once the agent draws it. An existing Antigravity conversation is marked `screen` the same
+  way, including when the row cannot be read, so the next draw can fill or change the pill. A name
+  on the screen that the agent's own naming does not turn into one id draws no pill (no catalog is
+  looked up), nor does a screen that states no model, and an agent's default model never stands in
+  for the session's. Antigravity's status-row name is the exception: it is drawn as written.
 - The model is drawn by name only where its id is one `modelLabel` (`src/lib/modelName.ts`) can
   name for certain, from the vendor's own regular naming and matched whole:
   `claude-<family>-<major>[-<minor>]`, also behind `anthropic/`, is `<Family> <major>.<minor>`
@@ -4443,7 +4953,10 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   canonical one (a leading zero as in `claude-sonnet-5-05`, uppercase, a stray separator or
   space) — is drawn exactly as received in
   `--font-mono` at regular weight (`.composer-model.is-id`), so it reads as an identifier and no
-  suffix is dropped.
+  suffix is dropped. One more name is not a guess: where the pane's agent lists its models (the model switch above)
+  and names exactly one of them that is this id with a provider before it (OmO spells a model `<provider>/<id>`,
+  its conversation the id alone), an id no name is known for takes the name the agent lists that model by
+  (`reportedModelName`, `ComposerModel.tsx`), as the list beside the pill does.
 - What does not fit the row gives way in this order: the task chip's words (icon and count below
   a `640px` card), then the reasoning level and model name according to the measured row. A long
   identifier can shorten inside the pill; the context ring remains visible: a name that would
@@ -4467,7 +4980,8 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   The title names the account and reset times. A limit another tool recorded is underlined dotted, as
   its chip's bar is, and its title names that tool and when, whatever the state of this PC's own
   sign-in of the account; a stale record is left out like a failed limit. This is not active-account detection. Mobile and
-  remote panes omit it. The context ring only shows: its number is in the tooltip, and a press does nothing.
+  remote panes omit it. The context ring draws no number: it is in the tooltip, which a keyboard's
+  focus shows on a desktop, where a press does nothing, and a press shows on a touch screen (above).
 - Working Send uses the CLI's steering input through the same bridge action as **Send now**.
   This follows the [Codex app's Steer behavior](https://developers.openai.com/blog/mastering-codex-remote-for-engineering),
   with Steer as Ovis's default. Turning **Steer active turns automatically** off keeps a follow-up
@@ -4476,7 +4990,7 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   draft Claude Code restored. If the turn ends before the paste, the message stays held.
   If the paste already reached the terminal, the message is shown as uncertain and its Enter
   is held back. The pending message sits above the input card,
-  before the prompt dock. `PendingMessages` uses the chat's column and neutral user-bubble surface: plain
+  before the prompt dock. `PendingMessages` uses the chat's column and user-bubble surface (`--bubble-bg`, `--bubble-edge`): plain
   text aligned right, with no outer card. Its scrolling stack is capped by `--pending-max-h`
   (`min(20dvh, 12rem)`). The text stays selectable. Its separate ↑ Send now action sends it, and the small sibling X
   discards it. A sibling pencil **Edit queued message** withdraws only that exact unsent ID
@@ -4836,11 +5350,29 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   text they sit in, so typing while files upload is not disturbed.
 - An upload that failed is one note on the box's top edge (`.composer-note`, `role="alert"`): what
   failed and the cause when it is known (`Couldn't attach · PC disk is full`, from the status or the
-  server's own words, `lib/userError.ts` `userFailure`); with no known cause the line is
-  `Couldn't attach` and Try again beside it uploads the file again (`offersRetry`: no cause, or the
-  PC was only slow). The advice and the server's words fold behind a dim Details toggle under the
-  line, never on it; the size limit's own sentence is the whole note. Removing the tile removes its
-  note.
+  server's own words, `lib/userError.ts` `userFailure`); with no known cause the line names the
+  first line of the error's own words instead, capped so a long diagnostic never pushes the
+  composer controls off screen (`IMG_4242.jpg could not be attached: Relay request failed`,
+  `failureReason`), or the HTTP status of an answer with no body words (`uploadFailure`), and Try
+  again beside it uploads the file again (`offersRetry`: no cause, or the PC was only slow). Unlike
+  the Claude and Codex apps, which show a generic attachment error without surfacing transport
+  details inline, Ovis places the cause or single-line error reason directly on the note so phone
+  users do not need to open a disclosure to see why a relay or bridge upload failed. The advice,
+  and the full server words when a cause already stands on the line or the diagnostic was shortened,
+  fold behind a dim Details toggle under the line, never on it; the size limit's own sentence is the
+  whole note. Removing the tile removes its note.
+- A JPEG or HEIC photo is drawn to a JPEG of at most 2048 pixels a side in the browser before it
+  uploads, about 1 MB, so it uploads fast on mobile data, at the cost of detail an agent's newest
+  models could read.
+  An iPhone's still HEIC or HEIF photo always is, since the agents read PNG, JPEG, GIF and WebP
+  only; a JPEG one always too, since the redraw drops its camera metadata (location, device,
+  date); an animated HEIC sequence and a PNG screenshot never. A JPEG the browser cannot redraw
+  keeps only JFIF, ICC and valid Exif orientation alongside the first image's pixel data, so a
+  portrait stored sideways still stands up. If the JPEG's markers cannot be parsed through the
+  end of the first image, or if a HEIC cannot be redrawn, it uploads as it is, metadata included.
+  A name can suggest an image type when the browser leaves it empty; its bytes must agree before
+  the composer treats it as an image
+  (`uploadableImage`, `lib/composerImageMime.ts`).
 - While a phone's keyboard is up, a tap on the transcript or a drag down it (`32px`) puts the
   keyboard away. Each only blurs the field, so the draft stays. The prompt card, which can stand
   where the transcript was on a short screen, does the same: a tap on its text (never on an
@@ -4900,7 +5432,9 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
 ### Voice input
 - A mic button sits beside the add button in the composer and beside Send in the terminal input line; it
   fills with `--accent` while recording. Dictated text is inserted at the caret, never sent.
-- `voiceInput`: `auto`, `on` or `off`; default `auto`. Auto puts the mic in the composer only, not on
+- `voiceInput`: `auto`, `on` or `off`; default `off`, as the composer's other extra buttons are
+  (few installs that saw the mic used it). A device that saved its settings before keeps what it
+  saved, Auto included: the record holds every row. Auto puts the mic in the composer only, not on
   a phone (the composer's `(max-width: 640px), (pointer: coarse)`), and leaves it out where dictation
   cannot work (no HTTPS, or no key and no browser recognition). On shows it in both inputs and on a
   phone, disabled with its reason where it cannot work.
@@ -4912,7 +5446,10 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   text, which only the key's path does. The choice has its own storage key (`ovis:voice-engine`),
   so an older tab's save keeps it, and open tabs follow it at once. Two rows, no new composer
   control: macOS's Dictation settings likewise keep the language and the source beside the switch,
-  not on the input.
+  not on the input. Latin American Spanish (`es-419`) and European Spanish (`es-ES`) are separate
+  choices on the existing language row. The choice is stored in `ovis:voice-language`; the older
+  record and telemetry keep their supported values (Auto for `es-419`). This is a speech
+  recognition language, not an app locale.
 - A mouse holds the mic to talk (release finishes) or taps it to toggle. A touch on the browser's
   speech recognition (no key) taps to start and taps to finish, from the click: iOS starts it only
   from a user activation, which a touch's pointerdown is not (#2343). With a key, a touch holds too.
@@ -4959,7 +5496,8 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
 - Rows are grouped as herdr's Goto picker groups them: a `.menu-heading` per PC/workspace (PC
   name when multiple PCs are registered, workspace name, a linked worktree's branch in mono when
   the name does not say it, the row count), Recent (up to
-  three, an unsearched and unfiltered list only) before the workspaces, Actions last. The
+  eight recently visited panes, not counting the selected one, storing nine; an unsearched and
+  unfiltered list only, following VS Code's recently opened list) before the workspaces, Actions last. The
   workspaces stand in PC then roster order (a move in the sidebar moves the section); a search puts
   the best match's workspace first, and finds a tab by the name the strip shows it under ("Tab 2").
   A row's subtitle is "tab · folder" (the tab only in a workspace with several), "workspace · folder"
@@ -5011,14 +5549,41 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   above the preview). Settings owns Escape until it closes; the preview keeps its history entry
   underneath for the next Back or close. With no preview open Settings stays at `--z-modal`. The
   command palette opened from its shortcut shows above both (`--z-palette`).
-- One page at a time. From 641px the dialog is two columns at a fixed size (`--content-w` wide,
-  `40rem` tall, so turning a page never moves its edge): a `13rem` list of pages on `--bg`
-  (icon + name, the open one on `--bg-hover` with its glyph in `--accent`) and the open page
-  beside it under its own title and the close button. A phone shows one of the two: the sheet
-  (`92%` tall) opens on the list, drawn as one card of rows with a chevron each, and a page
-  replaces it under a Back to settings control. The dialog's accessible name stays **Settings**
-  on every page; the list is a vertical `tablist` with one Tab stop, and the arrows walk it
-  (beside an open page they turn the page too). Escape closes the dialog from any page.
+- One page at a time, laid out as T3 Code's settings (its `_chat.settings` route): from 641px
+  Settings is a page of its own over the app, the full window without a border or shadow, with a
+  `15rem` list of pages down the left on `--bg-nav` and the open page beside it in one column of
+  `--content-w` under its own title and the close button. The list is grouped under small titles
+  as T3 Code's: the general pages (Appearance, Chat, Terminal, Alerts, Shortcuts), **Agents**
+  (Agents, Permissions, Models, Usage, Memory while it is on, Browser), **Connections** (Runtime,
+  PCs & devices), then Experimental and About. A phone shows one of the two: the sheet (`92%` tall)
+  opens on the list, drawn as one card of rows per group with a chevron each, and a page replaces
+  it under a Back to settings control. The dialog's accessible name stays **Settings** on every
+  page; the list is a vertical `tablist` with one Tab stop, and the arrows walk it (beside an open
+  page they turn the page too). Escape closes the dialog from any page.
+- What concerns every agent is set by topic, one page each listing every agent Ovis supports as a
+  row with the agent's own mark in the icon's place (`SettingsRow`'s `mark`), as T3 Code lists
+  its providers: **Permissions** (one row per agent whose launch takes a permission flag, from one
+  table read from each CLI's `--help`, `lib/agentLaunchMode.ts` `AGENT_PERMISSIONS`, plus Claude
+  Code's mode, Codex's sandbox and approvals and pi's **Run without asking**; an agent with no such
+  flag is not listed, and **Skip confirmations for every agent…** at the list's head sets every row
+  to skip asking, through a confirmation), **Models** (the model, and the effort where the CLI has
+  an effort flag, a new agent starts with: Claude Code, Codex and every agent whose launch takes
+  `--model`), **Usage** (Plan limits and Limit shown, each account's limits as bars, then Other
+  accounts with Add account and the hub; **Read Claude's limits from its status line** shows there
+  only while it is on, and is turned on from the usage popover's offer) and **Browser** (links, the
+  built-in browser in the desktop app, blocked sites and the agents' browser tool). **Agents** keeps the list
+  of agents with each one's sign-in, binary, version and session resume, read only, in two columns
+  beside a phone's width (list and detail, as T3 Code's providers page). Ovis only adds launch
+  flags: no agent's own settings file is written.
+- **Runtime** lists this PC's two runtimes, herdr-core (Default) and herdr TUI, the one in use
+  marked with its version. **Use this** switches where both are installed, and a herdr TUI PC that
+  can move offers **Move everything to herdr-core** (or **Install herdr-core and move everything**).
+- **PCs & devices** (page id `environments`; `?settings=devices`, `remote` and `environments` land
+  there) is the released app's Devices and PCs, renamed: the account groups first, then one card
+  with this PC (its **This PC** tag), the paired devices, the other PCs (each with a menu: rename,
+  connect or disconnect, setup, update bridge, hide, remove) and the account's PCs, then **Add a
+  connection**. Its More settings: Update PC bridges automatically, PC load in the status bar, Show
+  in sidebar, Devices and access, This device and Ovis relay.
 - Each page shows first what people change (set by the install counts of which settings differ
   from their defaults) and folds the rest under one quiet line at its end, as herdr-app keeps its
   Settings to a dozen rows and leaves the rest to its settings file: **More settings**, and
@@ -5048,6 +5613,18 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   closed entry (the palette's), stays open: those steps, and the address the app writes on the entry
   left, are no Back of the user's. Its own step that lands over a second after it was asked for is
   taken for one, as Back then may be the user's.
+- A link or a tapped alert that lands while Settings is open closes it, as Escape does, so the pane
+  it names is shown (#3971): an `ovis://open` link in the desktop app, an alert tapped in a browser
+  or the phone app, also one that names the pane already selected. T3 Code and Paseo do the same:
+  their Settings is a route, and a tapped notification navigates to its thread or agent, away from
+  it (T3 Code's `ThreadNotificationCoordinator`, Paseo's `notification-open`); Ovis draws Settings
+  over the pane, so it closes it. Settings stays open while one of its fields, or a field of a
+  dialog over it, still holds text typed into it (a memory note, a webhook address, a device's new
+  name): its choices are saved as they are made and typed text is not, so the pane changes beneath
+  as before and closing is the user's. A search field is no such text. The pane is selected first
+  and Settings closes in the commit after, so the step back off its history entry stays its own and
+  the pane is said on the entry beneath, as when the user closes Settings over a pane that changed.
+  The New workspace dialog stays open as before: all it holds is input still to be sent.
 - Pages, in order (eight): **Appearance** (theme, dark theme, light theme, density, language;
   **Typography**: interface font size; **Sidebar**: sidebar rows, agents order), **Chat**
   (panes open in, show thinking, chat width, chat font size; **Composer**: Enter sends; **Quick
@@ -5055,14 +5632,14 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   **Voice input**: microphone button), **Terminal** (font size, font family, input mode, Key bar),
   **Alerts** (the test, sound and other destinations; which alerts come is the **Alert me when**
   group of its More settings, as almost every install keeps them), **Agents**, **Shortcuts** (the
-  platform-resolved global bindings), **Devices and PCs**
-  (**Account**; **My devices**: Connect a device, this PC with its ID, the other PCs and the paired
-  phones and browsers in one list; its More settings: This device, Ovis relay, Show in sidebar,
-  Access, the PCs' bridge updates and load line), **About** (Updates,
+  platform-resolved global bindings), **PCs & devices**
+  (the account; this PC, the paired devices, the other PCs and the account's PCs in one card; Add a
+  connection; its More settings: the PCs' bridge updates and load line, Show in sidebar, Devices
+  and access, This device, Ovis relay), **About** (Updates,
   herdr, the repository links). Each page's other rows are in its folds (above). Voice input was a
   page and is Chat's group (its dictation language, speech recognition, tidying and OpenAI key in
   Chat's More settings);
-  Remote PCs was a page and is a group of Devices and PCs; a link or a history entry naming either
+  Remote PCs was a page and is a group of PCs & devices; a link or a history entry naming either
   old page opens the page it went to (lib/deepLink.ts). A button that points at Updates opens the
   dialog on About.
 - Three rows each stand for two settings and keep both as they are stored: **Agents order** is
@@ -5181,35 +5758,106 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   but keeps the native select and OS picker rather than a custom popup. The decorative arrow
   passes clicks through; forced-colors mode restores the native indicator.
 - Terminal keeps Key bar as a compact description and Edit key bar button. That button opens
-  a detail screen in the same dialog with its own scroll body and a Back to settings control.
-  Back or Escape returns to the Terminal page's scroll position and focuses Edit key bar;
-  closing the dialog resets it for the next open. The detail lists the terminal keys
-  in their display order. Every key can be
-  removed or moved with up/down buttons; those controls keep `--touch-target` hit areas on phones.
-  A leading Lucide grip gives pointer and touch users a shorter path: press to drag, with an
-  insertion line before or after the target row and a raised fill on the source. Only the grip
-  owns the gesture; swiping the row still scrolls. Holding it at the detail body's edge scrolls
-  that body. Release saves once; Escape or pointer cancellation leaves the order untouched.
-  Like [T3 Code's Arrange threads](https://github.com/pingdotgg/t3code/blob/main/docs/user/thread-sidebar.md#pin-and-reorder-threads),
-  the handle supplements Move up/down rather than replacing the no-drag path. This uses the
-  sidebar's existing hit-testing and edge scrolling, with an insertion line instead of animated
-  gaps. The up/down controls remain the keyboard and screen-reader path; the grip is decorative
-  to assistive technology. No transition is added.
-  Add key offers the supported key catalog, and Ctrl/Alt/Shift toggles add or remove held-modifier
-  buttons. Custom combination chooses one key or printable character plus modifiers, with its cap
+  a detail screen in the same dialog with a Back to settings control. Back or Escape returns to
+  the Terminal page's scroll position and focuses Edit key bar; closing the dialog resets it for
+  the next open. The detail (`KeyBarEditor`) is a palette over a phone. The palette scrolls; the
+  phone's lower end stays at the bottom at a phone's own width (`390px`, the whole sheet on a
+  phone): a strip of terminal, then the real `KeyBar` with this device's layout, so what is
+  arranged is what the terminal draws: on a touch screen with its keyboard control (and the mic
+  where dictation is on), on a desktop without them. The Input line switch, Paste and Attach files
+  the bar holds are drawn there on a desktop too, being keys of the bar to arrange. Its keys type nothing there:
+  a press picks a key.
+  The palette has three groups: **Basic keys**, **Function keys** (the three panel keys and the
+  Input line switch, Paste and Attach files by name, then the rest of the key catalog) and **My keys** (the person's own, each with a delete button,
+  then **New key**, which opens the form for a text key or a combination in place). A palette key
+  that is on the bar is filled (`--accent-tint`, `aria-pressed`); a tap puts it at the bar's end
+  or takes it off.
+  A key is picked up by holding it (`HOLD_MS`, with a short buzz where the device has one) or,
+  with a mouse, by dragging; a swipe still scrolls the palette and the bar's row. The bar in the
+  phone is a phone's bar under a mouse too: while its row runs past its end, a sideways mouse drag
+  over its keys scrolls it as a swipe does (the release picks no key), a wheel turns it sideways,
+  and a key is lifted by holding still or by pulling it up out of the row. The lifted key
+  follows the pointer as a raised copy, and the bar's keys step aside to show where it lands (a
+  `--dur-base` transform, none under reduced motion); held at an end of the row, the row scrolls.
+  A key passes a neighbour when the middle of its cap passes the middle of that neighbour's place,
+  so a key held and let go where it was stays there, and the slot saved is the slot shown.
+  Dropped on the bar it is added or moved there. A bar key let go off the bar is taken off, and
+  while one is up the terminal strip says so (**Drop here to take it off the bar**, in
+  `--danger-tint` once the pointer has left the bar). Release saves once; Escape or a cancelled
+  touch leaves the bar as it was, and while a key is up the keyboard edits nothing. The mic and the
+  keyboard control are not keys of the bar: they cannot be lifted, and a press says why in the status line.
+  No drag is required. The palette's taps add and remove; a picked key gets **Move left**, **Move
+  right** and **Remove** beside its cap and place (`^C · 3/12`); with a keyboard the bar is one
+  tab stop, where the arrow keys choose a key, Shift with an arrow moves it and Delete takes it
+  off. **Undo** steps back through the visit's own changes (20 at most). A tab still open draws
+  the bar another tab arranged (the settings provider takes the key bar's storage changes up
+  without saving them), an edit here is made on the bar storage holds, and a change of the bar
+  from anywhere else ends what Undo can take back. **Restore defaults** returns the Basic row,
+  keeping the bar that was there as the Custom one.
+  None of the coding-agent apps this file compares against has a key bar to arrange, so the
+  gesture is the phone's own: a home screen's hold, drag and drop into the dock, under a palette
+  of what can be added, as a system's customize-toolbar sheet lays it out.
+  New key's combination chooses one key or printable character plus modifiers, with its cap
   previewed before Add. Saved combinations send exactly those modifiers; ordinary keys inherit the
-  held modifiers. Restore defaults returns the original row. The keyboard mode control stays first.
+  held modifiers. The keyboard mode control stays first.
 - A font family is a text field saved when it is left, on Enter or when the dialog closes, not
   per keystroke.
-- Devices and PCs follows WhatsApp's **Linked devices**: the account on top, then one list of
+- PCs & devices follows WhatsApp's **Linked devices**: the account on top, then one list of
   everything connected (**My devices**) under one **Connect a device** row whose **Connect** button
-  opens every way in, as Tailscale's admin **Add device** does. Devices and other PCs are one list
+  opens every way in, as Tailscale's admin **Add device** does. The page has no sentence of its own
+  under its title. The account is one line, as the ChatGPT and Claude apps keep the signed-in
+  account to one row with its sign-out: signed in, **Signed in with GitHub** (the provider's mark,
+  no account id anywhere), a neutral **Manage account** and **Sign out**; **Manage account** opens
+  a `.modal` sheet (`ManageAccountSheet` in `components/AccountHead.tsx`, rows from
+  `AccountManageLists` in `components/AccountManage.tsx`), as the Claude and Codex apps keep
+  account settings to compact rows with each destructive action behind one confirm. In order: the
+  ways to sign in (`AccountMethods` in `components/AccountMethods.tsx`, the same row in the desktop
+  app, on app.ovis.sh and in the phone app): one chip for each with the provider's mark, a remove
+  `X` on all but the only one and the one this device signed in with, and a dashed add chip for each
+  provider the account service offers that the account lacks (none on a PC's own page in a browser,
+  which adds none). Under the row, why a change was refused, with **See how** for a provider account
+  that another Ovis account holds, or the sign-in again it waits for; then **Recent changes**, at
+  most the three latest changes to the ways in as dim one-line entries ("Nov 27 · Google added ·
+  Device 3", the device left out where the service numbers none), drawn only when there are any, as
+  Google Account's Security page keeps recent security activity beside how you sign in. Left out on
+  purpose: a box or a rule around the entries, a full history, and a way to join two accounts. Then
+  the plan, when known; **My devices**, each registered sign-in's name, system when reported,
+  last use and one confirmed **Remove**. The current sign-in is marked inline; no live status is
+  inferred from a past use. An older service keeps its PC-based **Devices** and **Disconnect**.
+  In the hosted app, removing this device still disconnects its PC pairings and closes the sheet,
+  unless a PC kept a pairing and needs to be named. A plain browser on a PC's own address does
+  not offer Remove for other devices: it does not hold the hosted app's registered-key and
+  device-removal reauthentication flow.
+  **PCs**, a dot and the name on each PC in the directory, with **Remove** only on one
+  not heard from for 15 minutes; **Delete account** last. Each action asks once in a
+  `ConfirmDialog` ("Disconnect {name}?", "Remove {name} from your account?"); Delete account on the
+  hosted app asks twice. Where Add a connection's relay tab signs in (a page
+  of this PC that offers the relay), a signed-out page draws no account card at all: only why a
+  sign-in ended, when one did. A page without that tab keeps its sign-in in the card, and Add this
+  PC under it. Strict mode is one row of More settings → Devices and access, **Strict mode (Linux)**
+  with its switch and at most one line of why it is off; what it ends and what it cannot cover is
+  said in the confirmation that turning it on asks (`ConfirmDialog`), not on the page. The account's
+  PCs under My devices carry no sentence or link to the hosted app. Devices and other PCs are one list
   because to the person they are one thing: something connected to this PC. Rows are as short as
   the page allows; what pairing means is one folded sentence, and what few people change is in
   More settings. Old links to the Phone, Remote PCs and Portal groups land on My devices.
-- My devices (`MyPcRows` in SettingsDialog.tsx, then `components/DevicesPanel.tsx`): this PC
-  first (its name, a **This PC** pill in the accent and its relay ID in `--font-mono` under it: the
-  ID a device that typed this PC's code compares, so it is shown here and not in the dialog), then
+- While the relay is on, PCs & devices has one **Direct connection** row in More settings, under Devices and access
+  (`RelayDirectRow` in `components/RelayPanel.tsx`; not in My devices, which lists what is connected),
+  its label the same whether on or off and its switch named the same, with one line under it: off, "Relay connections
+  stay on the relay."; on, "The Ovis app on a phone that reaches this PC on the same Wi-Fi or over Tailscale moves to a
+  direct connection: faster, and this PC listens for it on those addresses." (the app, since a browser always stays on
+  the relay). It is off by default: one switch for the home network and the Tailscale carrier, since both are a
+  listener on this PC, and a person who wants the faster path turns it on; the relay never moves a connection off
+  itself unasked. Settings search finds it by Wi-Fi, Tailscale, LAN, same Wi-Fi or home network (`keywords`, in each
+  language), whichever line it shows. While it is on and this PC's firewall keeps phones off its port
+  (`direct.firewall` in `GET /api/relay`, `server/relay/firewall.ts`), one more line under it says so ("A firewall on
+  this PC is blocking port 7319:", or "may be blocking" where the rules cannot be read, as ufw's) with the one command
+  for this PC's system and Copy (`CommandToCopy`, cut to one line; the whole command is copied). No panel, no new row,
+  nothing changed for the person: they run the command. The line goes once a phone on the home network has come in
+  directly. None of the coding-agent apps diagnose a firewall; this follows Plex's Remote Access, which says the port
+  it cannot be reached on and what to open, in the setting it concerns.
+- My devices (`MyPcRows` in SettingsDevicesPage.tsx, then `components/DevicesPanel.tsx`): this PC
+  first (its name and a **This PC** pill in the accent; no ID line), then
   the PCs this app shows (a neutral **PC** pill and their state; one that is not connected is
   dimmed, and one this app added over SSH or the relay carries a **Remove PC** trash button that asks
   once, as the sidebar's PC menu does), then signed in the account's other PCs (their
@@ -5221,19 +5869,68 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
 - Add a connection (`components/ConnectPhoneDialog.tsx`, a `.modal`, a bottom sheet on a phone) follows
   herdr's own **Add a machine** sheet: one tab per way across the top (the `.segmented` primitive,
   as FilesDialog's tabs), and under each the things that way found, each with one action, then a
-  field to type one. **SSH** (only for the PC's owner on its own page) lists the PCs saved in herdr
-  (**Connect**), the server's ssh config hosts and its Tailscale login's PCs, one row each: the name,
+  field to type one. If the PC's own window is signed in to a different account, the relay tab keeps
+  this hierarchy: one line explaining the mismatch, **Move this PC to this account** as the primary
+  action, then a quiet button for the PC's existing sign-in path; while a PC whose account no longer
+  exists moves there by itself, the line is **Moving this PC to this account…** with no button, and
+  the buttons come back if that move could not be made (`OtherAccountNotice`). **SSH** (only for the PC's owner
+  on its own page) lists the PCs saved in herdr (**Connect**), the server's ssh config hosts and its
+  Tailscale login's PCs, one row each: the name,
   the address dim and ellipsized (under the name on a phone), a neutral pill for where it was found
   (herdr, ssh config, Tailscale), then **Add** or a quiet **Added** in the done green; **Add** and the
-  typed address close Settings and open the PC setup dialog with the address filled in. **Phones and
+  typed address close Settings and open the PC setup dialog with the address filled in. **Tailscale**
+  lists its login's PCs one row a machine, as Tailscale's own machine list does (the model: one row per
+  machine, by its machine name): the ssh config aliases the server resolved to one of them fold into
+  that row only when they reach it the same way (the same User, ssh's port), under Tailscale's machine
+  name when that PC is reached only one such way. Each row is two lines: the name with its control or
+  state (a long state line wraps on the right), then, dim and whole, what the row opens before the
+  press (the alias when the name is not it, the user and the MagicDNS name), broken after its dots
+  (`atDots`, as My PCs does) and never cut with an ellipsis. **Connect** opens the alias
+  named as the machine, else the first in config order. An alias on another port (an sshd in WSL or
+  a container), as another user, or whose User a Match may set is a row of its own, by its alias,
+  with its port in the dim text, and only the PC's own plain row takes that PC's Tailscale answer
+  (Added, In your account, the update line). Nothing merges by name: two hosts of one HostName stay
+  two (`lib/reachablePcs.ts`). It has no field of its own: a PC not in the list is typed in the SSH
+  tab's, and a list that could not be read is said, with **Try again**, here and not in the SSH tab
+  (owner, 2026-11-28: no input in two tabs). **Phones and
   devices** stacks, under a hairline each, the Tailscale address and QR code, the six-digit pairing
   code (`components/CompactPair.tsx`, started when the tab first opens) and Portal where the server
-  offers it. **Ovis relay** is the account's: signed out one sentence and **Sign in to Ovis** (which
-  opens the account's sign-in in More settings), signed in the relay's switch and **Open the
-  account** while this PC is in no account. Under either, behind a hairline (none where nothing is
+  offers it. **Ovis relay** is the account's, and draws buttons, not sentences, by state: signed
+  out, the sign-in buttons alone (GitHub, Google and Apple where the page signs in itself, the
+  desktop app and the PC's own window; one **Sign in to Ovis** that opens the link page elsewhere);
+  signed in with this PC in no account, one full-width primary **Add this PC to my account**
+  (`.account-add-pc-button`), which also turns the relay on when it is off, and then **Added** in
+  the done green (`--status-done` on `--status-done-tint`), or, where the one press does not
+  apply, one line naming the device to choose Add on and **Stop waiting** (when the service refused
+  the sign-in itself and the page signs in its own way, once per wait also **Sign in again**, whose
+  fresh sign-in of the same account presses again); a sign-in to the account
+  this PC is already in closes the sheet and Settings onto the main screen, and opened by hand with
+  this PC in the account and the relay online, the tab is the signed-in line and the phone's QR code,
+  no list of the account's PCs (the sidebar has them). Where Add PC over SSH adds a PC to the account
+  (this PC's own window, signed in to the account this PC is in, as `sshAddOffered` says), the tab
+  puts its phone part first (owner, 2026-11-23): the QR code that
+  opens this PC's page (below), and beside it Pair with a code's six digits, made only on a press
+  (**Get a pairing code**, then Refresh and Copy), then the signed-in line; no Pair with a code below
+  it. Nothing that admits a device by itself is made as the tab opens: a code drawn at once would let
+  in whoever saw the screen (on macOS and Windows a relay code pairs at once; only Linux has the
+  screen's key approval), and no code kind admits the account's devices at once and others only on a
+  press on a PC already in an account. The phone part is followed, behind a hairline (`.connect-reachable`), by
+  the PCs this PC can reach: one line of
+  what Add does, then the Tailscale tab's rows and the ssh config's other hosts in one list, two lines
+  each as there: the name, then dim its way and what it opens (**Tailscale · mymac · devswha@macbookpro.tail….ts.net**,
+  **SSH config · root@hosthatch**), then **Add**, which opens the PC setup dialog with that host filled in and **Add
+  it to my account** ticked, whose Connect runs the add over SSH (docs/account.md); or in words why
+  not: **In your account** in the done green (its relay ID, as that PC's Tailscale answer or this
+  app's PC at that address gives it, is one of the account's PCs), **Added** (this app has it), or
+  the older Ovis's update line. Last, **A PC not in the list** with a user@host field and **Add**,
+  which takes an SSH address only (another PC's https address gets one line saying so).
+  Signed out, on a PC in no account and on any other device (a phone, a PC through the relay) the tab
+  is as above, with no list. The
+  relay's own switch is in More settings, and on this tab only while a PC in the account has its
+  relay off. Under either, behind a hairline (none where nothing is
   drawn above it), one part (`.connect-account-qr`) that depends on the PC, not on the sign-in. On a PC in no account it is
-  **Add with a QR code**: one sentence and a neutral **Show the QR code**, which draws the relay's
-  QR code alone (`--qr-size`, its countdown, **New code**; no code to type). The QR code gives way
+  a small accent text button, **Phone QR code** (`.connect-qr-link`), which draws the relay's
+  QR code alone under **Add with a QR code** (`--qr-size`, its countdown, **New code**; no code to type). The QR code gives way
   to a notice box (`.connect-account-qr-notice`: `--bg-elevated`, a hairline, `--radius-md`) that
   says which account the PC joined and which device added it, or asks about a device nobody
   vouched for. In a notice the `.btn-danger` (**Not me: remove it**, **Not me: revoke every
@@ -5241,15 +5938,28 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   primary **Done** is only for the browser's own account, and no **Done** or **Keep it** shows
   while a device is unanswered (one still being checked is named in a plain line). Another
   account's notice takes the `--status-blocked` border on `--danger-tint`. On a PC that is in an
-  account the part has no button and no QR code: its label says which account (the browser's own,
-  another one, or one it cannot tell while signed out), one sentence says to sign in to that
-  account on the device, and a hint says the QR code is only for a PC in no account; the
-  relay's switch stays above while the relay is not online. Linked-device apps draw the same
+  account the part has no button: its label says which account (the browser's own, another one,
+  or one it cannot tell while signed out), and while the relay is online the phone part below shows
+  the QR code of this PC's page in the hosted app (`signInLink`: `/s/<server_id>/`, with
+  `#sign-in=<provider>` when the account is the browser's own), which signs in on the phone and
+  joins the PC there; no code, key or token is in it. The relay's switch stays above while the
+  relay is not online. On a PC that no account was named
+  for, nothing stands where the button would be: the sign-in or **Add this PC to my account**
+  above names one. Only a relay that asks for a pass keeps its one hint line, to sign in above first.
+  Linked-device apps draw the same
   line (WhatsApp shows its linking QR code on the device being added, never on one already
-  linked), and it is deliberate here: a QR code on a PC with members would let in whoever scans
-  it with nobody approving. Relay pairing without the
-  account, a code from another PC and Tailscale PCs added through the relay are gone from it. A phone
-  opens on Phones and devices, a PC's window on SSH; a tab once opened stays mounted, so its code
+  linked), and it is deliberate here: a pairing QR code on a PC with members would let in whoever
+  scans it with nobody approving, so that PC's QR code only opens its page and the account's own
+  approval decides. Relay pairing without the
+  account, a code from another PC and Tailscale PCs added through the relay are gone from it. The phone
+  part (`PhoneScan`, `.connect-phone-scan`: a hairline above, a phone icon and one line, **Scan it with
+  the Ovis app on your phone**, then the QR code) is the relay tab's alone, and a touch screen
+  (`(pointer: coarse)`) is drawn none, since it cannot scan itself; the six-digit code is Pair with a
+  code's alone, and the Tailscale tab keeps only the one Tailscale step that gives this PC an address,
+  above its list (`.connect-tailscale-step`; owner, 2026-11-28: the same code and QR code stood in two
+  tabs; the setup guide's Tailscale way still draws that address as a QR code); there is no separate
+  Phones and devices tab. A window with no tab (a phone's page, the hosted shell, a device that only watches)
+  shows what pairs a device without signing in alone. A tab once opened stays mounted, so its code
   is not minted again. The dialog closes by itself once My devices sees the device a code let in.
 - The Ovis relay's own group in More settings: its state as the row's sentence with the switch,
   then **Reset relay identity** (confirmed in the shared `ConfirmDialog`; none for a serve-only
@@ -5257,14 +5967,105 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
 - Install (a row of More settings' This device, shown only when the browser can install) offers it;
   About links the repository.
 - In the hosted relay shell (app.ovis.sh, `<meta name="ovis-shell">`, lib/shellMode.ts) the page
-  opens with a **This app** group of two rows the native build never shows: **Change PC** (a neutral button to the
-  shell's front page: the paired-PC list, or, signed out where the account service runs, the sign-in
-  screen with that list behind **Continue without an account**; the same row the iOS app gets for
-  its own list)
-  and **Forget this PC** (a neutral button that asks once in a `ConfirmDialog`, **Forget**, then
+  opens with a **This app** row the native build never shows: **Forget this PC** (a neutral button that asks once in a `ConfirmDialog`, **Forget**, then
   deletes this phone's key for the PC and leaves for the front page). Neither is destructive on the
   PC, which keeps listing the phone until it is revoked there, so neither is a `.btn-danger`.
-- Portal, in Add a connection's Phones and devices tab where the server offers it: while it runs,
+- The hosted shell's front page is **My PCs** once anything opens here (signed in, or a PC saved on this phone: a relay
+  pairing, or one the phone app saved by a Tailscale address, over SSH or at another address), else **Connect a PC**;
+  it has no account overview page. My PCs is one list of every such PC, each row its name, a small way tag (Relay,
+  Tailscale, SSH, Address) and, for a relay PC, On, Off or Update needed (never Needs approval: a PC this device is not
+  let into yet asks for that on its own page; a pairing of this phone's is On once its own check or the directory says
+  so), its name alone on the first line, ending in an ellipsis only where it does not fit there (the state word sits on
+  the second line with the way tag, beside the name only on the wide screen), an address never cut (it goes under the
+  way tag when it does not fit beside it; a row of several ways shows none on a phone, where its tags say enough, and
+  gives it a line of its own on the wide screen), and **Add PC** pinned at the bottom while
+  the list scrolls, as the Claude app keeps New chat in reach over its list. No row carries Forget: the ⋮ menu (there whenever a row can be
+  forgotten, signed in or not) has Forget PCs, after which each row this phone can forget shows Forget in its chevron's
+  place and no row opens, until Done in Add PC's place; Forget on the PC in use asks once more in the row (This is the
+  PC in use now. Forget it?). A row this screen cannot forget says why in Forget's place, in grey, so the row keeps its
+  height: Account PC (one this device has no pairing for; no way to remove it is added here) or SSH PC (which goes with
+  its keys from the app's own screen only). With no PC on it is the same
+  list, the rows Off under No PC is online and Check again; with none in the account yet, the list says to sign in with
+  the same account on the PC where Ovis runs, over Add PC (#16 drew both as a page of their own). On a screen 1024 px
+  wide or more the two stand side by side: My PCs on the left and Add a PC always open on the right in a panel, each
+  pane scrolling on its own when it is taller than the window, with no Add PC button; Connect a PC alone is one centred
+  card. Both stay mounted under one parent across the 1024 px line, so a rotation or a resize keeps the chosen tab, what
+  is typed, the focus, the search and an open under way; a pairing dialog open when the window narrows again stays the
+  top of the history, and Add PC takes its entry once the dialog closes. Past eight PCs My PCs offers a
+  search by name (any case, the PC in use found like any other, one line when nothing matches), and on the wide screen
+  the All, On and Off chips. The code is one small Pair with a code line that opens its field in place, under what to
+  do on the PC (beside the QR way in the phone app, both held while a sign-in is under way); the code is looked up
+  right there, the field read-only while it looks and keeping what was typed through a failure to correct, until it
+  finds its PC (the comparison) or Cancel closes it; the screen owns that lookup, so folding the field, Add PC's Back,
+  another tab, the comparison's Cancel or a sign-in each end it too, and what it answers later opens nothing. In the
+  phone app, a PC opened by its address says Opening it, with Cancel (only where the app has cancelOpen: iOS opens at
+  once), one at a time for the whole screen, which owns it: it follows the person to Add PC and back on a phone and
+  stands in both panes on a wide screen, a tab or a pane giving way does not end it, a QR read after its scanner's tab is
+  gone starts none, and an open the app has not answered in 25 s ends with the PC did not answer, taking taps again (a
+  second tap while the app is asked whether Tailscale is on replaces the first; one already opening holds the next;
+  leaving the screen ends it). The Tailscale tab asks the app whether Tailscale is on only while it is on screen. A
+  failed open says why from the app's own reason, with Tailscale's hint for a tailnet address (its IPv6 too), never the
+  app's own words, which are not the person's language; a saved Tailscale PC tapped while the app says
+  Tailscale is off shows Open Tailscale instead of trying it; an SSH PC whose address another app on the phone
+  took says so above the list; and while the app keeps a PC open as the person chooses another, My PCs marks it In use
+  now and its Back goes back to it (backToCurrent), the app's own connect page's ‹ PC; the In use now row goes back too,
+  rather than load that PC again. One PC is one row, as Tailscale's machine list draws one row per machine whatever
+  addresses reach it (the owner's own mockup otherwise): in the phone app a PC saved by several ways (the relay, its
+  Tailscale address, SSH, another address) is listed once, with each way's tag (Relay · Tailscale), when the page of
+  each saved way told the app that PC's relay ID (never by name: a way with no ID stays a row of its own). That is for
+  the eye alone: a row with a relay way is the relay's row (its name, or Unnamed PC, its word, In use now only when the
+  relay PC is) and a tap on it always opens by the relay, whose key is checked and whose connection stays on the relay
+  unless that PC's Direct connection is on (off by default); an address way never names it or states it, and its
+  address is not shown on the row. A row of saved ways alone opens by the one whose page loaded last in the app, and
+  shows that one's address on the wide screen; while the app keeps one of its ways open, the row shows that one and
+  goes back to it. Since the relay no longer moves to a faster way by itself, a row of
+  several ways has **More ways** beside its link (a round outlined chevron in the column Forget takes, named "More ways
+  to open {name}", `aria-expanded`, closed at first, its glyph turned up when open; a row of one way has none): open, it
+  lists under the row, one to a line, each saved way the row's tap does not open as the failure's other-way button
+  draws it (`OtherWayButton`: its way tag, then Open and its host, whole, wrapping after a dot rather than cut), and a
+  line opens that way with the checks its own row would make (Tailscale off on the phone gives the Tailscale-off card;
+  the way the app keeps open goes back to it). Choosing one is always that explicit tap on a line that shows its host;
+  it never renames, re-states or redirects the relay row. Phone width and the wide screen alike. It follows the
+  Tailscale app, which lists every address that reaches a machine under that machine, each whole, rather than picking
+  one for the person; it differs in folding them under the row in place, so My PCs stays one screen. When a row's open fails or is refused and the PC has another saved way, the failure offers it, one button
+  naming that way's tag and the host it opens, whole (Tailscale · Open macbookpro.tail1e211e.ts.net:17317, wrapping
+  rather than cut), so the person sees what will answer: on My PCs, and on a relay PC's own failure card (not for a key
+  that is not the PC's). In Forget PCs a row of several lists its ways under it, one to a line, each with its
+  own Forget (the relay's on the PC in use asks once more) or Account PC or SSH PC; a row of one way stays as it was. A
+  browser has only the relay's rows, so nothing there is put together.
+  With no network on the device (the browser's online state: only an explicit offline
+  counts), My PCs says so in one line with Try again (this phone in the app, this device in a browser), in place of No
+  PC is online and the account service's failure, as Slack and WhatsApp say it over a list they keep; it still lists
+  every PC this device knows, the account's ones from its last read that answered (kept on the device for that account
+  by id and name, with no state word, and dropped at sign-out; while the account cannot be read, offline or not, no row
+  says On or Off by the account's word, only by this device's own check); a row tapped then says to connect first instead of
+  trying the PC; and once the network is back the screen reads the account, the app's PCs and their checks again by
+  itself. Add PC (and Connect a PC, the
+  same screen as the front page) is the desktop's Add a connection tabs holding only the ways in: the sign-in signed out
+  (under Reach your PCs from anywhere with your Ovis account, and over Tailscale and SSH need no sign-in), the PC's QR
+  (its code in a browser), a Tailscale address (with Tailscale off on the phone, under Open Tailscale, for an address on
+  the home network), user@host. A PC page's Add PC (the sidebar's last row, the header's PC menu) and its More →
+  Connect a PC open Add PC itself (`/#add`), with Back to that PC: the sidebar there lists every PC of the account, the
+  ones this device opens as trees and the off ones in one muted fold, so a phone is never sent to a list of PCs to pick
+  from (owner, 2026-12-03, as the Codex app and T3 Code keep every project in the sidebar). A launch opens the PC this device opened last unless its
+  check finds it off (the relay had nobody for it), then the next saved PC not found off (`launchOrder`, at most
+  four, two at a time; signed in with none saved here or every saved one found off, the account's PC opened last, else the one seen most
+  recently that has a way to join and is not off, on its own page with its join card; a check still running after four seconds, or one the relay refused, opens that PC, and when its
+  page then hears from the relay that it is off, the launch goes on to the front page, once; a PC a person opened
+  keeps its failure card and Try again; the connecting card meanwhile); every one off, a later visit, Back, a sign-in's return or the phone app's own row
+  (`#pcs` inside the app) shows the front page, as the Claude and ChatGPT apps open on the last conversation and keep
+  account pages behind Settings. An old link to
+  `#overview`, `#pcs`, `#devices`, `#relay`, `#settings` or `#relay-dash-*` lands like the bare address:
+  the hash is dropped and the launch goes on. The account's devices and PCs are managed in Settings →
+  PCs & devices → Manage account.
+  A launch is asked once a page; an address taken while it waits wins over it, and a page Back restores whole from
+  the browser's cache loads again rather than keep the launch's wait. A PC page restored that way connects again: in a
+  browser its transports take their sockets as gone and reconnect in place; in the phone app, whose bridge dropped its
+  native listeners and sockets at the navigation away, the page loads again once its unsent text is in storage. When
+  storage refuses that text, the page stays as it is, the text in its fields, under a warning line with Reload app (as
+  the update notice draws it) that reloads once the text is stored or gone, and while it is not connected its
+  connection reads Disconnected, as stopped output does, never Reconnecting.
+- Portal, under the phone part of Add a connection's Direct tab where the server offers it: while it runs,
   the address and QR code as the Tailscale way draws them over a Relay row with Stop; otherwise one
   hint for what blocks it (no token, serve-only, no `portal` or an old one, with a link to get it)
   or a wide Relay row whose text field and Start stack on a phone. Starting and stopping are one
@@ -5319,20 +6120,8 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   key and relay in a QR `#offer=` fragment the phone confirms, shown while the relay is up); this
   differs in keeping the state a sentence in the switch's row rather than a status badge, and in
   sharing one pending code with the pairing code route instead of a code of its own.
-- Access, a group of Devices and PCs' More settings, is read-only: one row per fact the server reports
-  (`security` on `/api/health`), each a label, its dim sentence and the value in place of a
-  control (`.settings-fact`: `--fs-md`, `--fw-medium`, `--text-strong`, end-aligned, at most 45%
-  of the line). Access token Set or Not set; Pairing gate Not yet closed, Closed or Unavailable;
-  Listens on Loopback, Tailscale address or Other address; This connection No proxy seen (with a line saying a proxy that adds nothing looks the same), Through a proxy,
-  Through Tailscale, Through Tailscale Funnel or Unknown; Public internet Reachable (only seen on a
-  Funnel request) or Unknown. No colour, icon or summary line carries a meaning, and nothing reads
-  "safe", "secure" or "local only": a proxy or router in front can expose any bind, and only this
-  request's own path is known. Before the server answers the group is one Loading line; a server
-  that answers without the facts (an older one) and a check that failed are one sentence each, and
-  neither shows an earlier answer or rebuilds one from `auth` or a missing LAN warning. The open-LAN
-  warning stays where and as it was. Neither the Codex nor the Claude app shows such a summary, so
-  there is no app to follow; Agent of Empires' security page was the prompt, but its short summary
-  calls a loopback bind local-only, which this group does not.
+- PCs & devices has no Access group: its read-only list of the server's facts was removed. The
+  open-LAN warning stays where and as it was.
 - The running versions are always written, since the sidebar carries none. Updates opens with
   **Running vX.Y.Z (commit)**: the server's version and commit, or the client's own build version
   before the server answers and where it names neither. While the server runs another version than
@@ -5502,7 +6291,12 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   resize it to reveal the caret. No terminal pixels or input handling code are copied from Zed.
   Local wheel panning in an oversized mirror survives subsequent output. A tap or a touch movement
   that produces no history step sends no shared scroll request.
-- A mirrored grid wider than its mount (a Windows PC's pane, whose size a phone cannot change) is
+- A Windows terminal whose CLI and daemon support the native control stream fits the active
+  browser's grid, like a locally sized terminal in Zed, but only after herdr grants the
+  exclusive attachment. Other viewers adopt the confirmed grid; an observe or kept-size
+  attach never claims the slot. Neither opening a second view nor reconnecting takes over.
+  Without verified stream support the existing mirror stays fixed.
+- A mirrored grid wider than its mount (for example, a Windows PC without verified stream support) is
   drawn folded (`lib/terminalFold.ts`): its rows are drawn again as SGR runs in a pre-wrap block at
   the mount's width, over the grid, which stays at the pane's size for input, the masked prompt, the
   input row and Find; it moves down under the folded rows until its cursor row lies on theirs, so an
@@ -5531,8 +6325,10 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   scrolls the mirror's history at the chosen speed. Find's boxes are hidden while folded.
 - In Safari, a Hangul syllable being typed and a dictation hypothesis wait in the terminal's
   editor as a preedit, and the next key, paste or blur sends the corrected text once. Dictation
-  replaces its hypothesis in place (`thi`, `this`, `this is a test`), so sending each one typed
-  every draft. A chord typed or tapped with the key bar's held modifier sends that preedit first,
+  replaces its hypothesis in place (`thi`, `this`, `this is a test`). On iOS, the first hypothesis
+  can be a plain insertion without a typing key. Later keyless edits over the whole hypothesis
+  or just its suffix revise the preedit; typing Space or inserting at the caret still commits it.
+  A chord typed or tapped with the key bar's held modifier sends that preedit first,
   as text, never as the chord. This follows native macOS terminals (Terminal, iTerm2), where
   provisional input stays marked text and only the inserted result reaches the shell. A pane
   switch drops a pending preedit. A view-only terminal starts no dictation preedit, and one still
@@ -5542,12 +6338,23 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   "Jump to bottom" button floats over the grid's bottom-right corner and sends `pane.scroll`
   offset 0, the one-tap way back to the live bottom now that no scrollbar offers End. It uses
   the chat lens' round button form (`--control-h`, `--touch-target` on coarse pointers,
-  `--radius-pill`, `--shadow-pop`), keeps focus in the terminal, and is hidden at the bottom, in
+  `--radius-pill`, `--shadow-pop`, and the edge `--border-input`, which both share with the chat's
+  **New messages** pill, at rest and under a resting pointer (`.btn`'s hover edge would be the faint
+  one again): the elevated fill alone melts into the terminal's and the chat's surface, while the
+  edge stands at 4:1 or more against every theme's `--term-bg`), keeps focus in the terminal, and is hidden at the bottom, in
   read-only views and while Find owns the viewport. A grown touch input line floats over it.
   On a herdr-core server (`terminal-history`) xterm keeps the history itself, so the same
   button shows whenever xterm's own view is above its bottom, under the same conditions, and
   takes it back with xterm's scrollToBottom. This follows VS Code's integrated terminal,
   whose history scrolls locally and returns to the bottom on demand.
+- A switch from the Chat lens to the Terminal lens shows the terminal's newest rows: the history
+  xterm keeps on a herdr-core server goes to its bottom, once per switch, unless a selection is
+  made in it (any selection left there holds the view), and a scroll after the switch stands. A
+  terminal peek over the chat uncovers the grid the same way: it opens on the newest rows, also
+  when **Open Terminal** opens it again after the reader read up, since its point is the
+  command's screen. herdr's own viewport is not moved by a
+  switch: it is shared with herdr's TUI and its other clients, and moving a shared reading
+  position is left to an explicit Jump to bottom, which the switch shows when that view is up.
 - Mod+Shift+PageUp/PageDown pages the selected pane only, preserving chat composer focus and
   selection. Chat moves instantly by its viewport minus one prose line;
   Terminal uses native viewport rows minus one. A page still
@@ -5561,15 +6368,21 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
 - A herdr-core server (`terminal-history`) has no viewport to scroll, so there the browser keeps
   the history, as VS Code's and Zed's terminals keep their own: xterm holds 2,000 lines, each
   attach clears them and replays hc's last 2,000 first, and xterm's own scrollbar shows in the
-  column the fit leaves it. The wheel and scrollbar scroll it natively, a swipe through
-  `scrollLines`; a program that reads the mouse, or the alternate screen, still gets the wheel, as
-  in those terminals. Find and the scroll buttons need herdr's own viewport, so herdr-core has
-  neither.
+  column the fit leaves it. The wheel and scrollbar scroll it natively, a swipe and its glide
+  through `scrollPixels`, pixel by pixel under the finger; a program that reads the mouse, or the
+  alternate screen, still gets the wheel, as in those terminals. Find and the scroll buttons need
+  herdr's own viewport, so herdr-core has neither.
 - An attached touch swipe sends its wheel reports from animation frames, at most 6 per frame and in
   order, with at most 64 waiting: a fast flick that derived up to 24 reports in one frame now spreads
-  them over the next few, and a two-screen swipe has drained within 300 ms of the lift. Every step
-  the swipe derives (`wheelSteps`, then `finalStep` at the lift) still arrives; only travel beyond
-  64 waiting reports is dropped, and the terminal counts it in `data-touch-wheel-dropped`. A new
+  them over the next few. Queued steps are discarded if the pane, attach, input role, scroll route,
+  screen or mouse mode changes, and a program that switches its screen or mouse mode mid-swipe gets
+  none of the travel or glide made before the switch. The terminal counts queue overflow in
+  `data-touch-wheel-dropped`.
+  The normal three-row step matches herdr's default. On herdr-core, a Codex or Claude Code pane on
+  the alternate screen with mouse reporting gets one report per row of touch travel instead: both
+  scroll their transcript one row a report, so the three-row step moved the text a third as far as
+  the finger, a row every 51 px. herdr's attach is on the alternate screen with mouse reporting
+  whatever the pane runs, so there every pane keeps the three-row step, as do other apps. A new
   touch (a second finger anywhere on the page too), a key typed in the terminal, the key bar or the
   input line, a disconnect, another pane, a role acknowledgement, an attach held or released and
   unmount all drop what is left of the swipe, queued reports and unsent travel alike, and each
@@ -5578,22 +6391,37 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   and desktop wheels are not paced. This differs from Zed's locally resized terminal, which scrolls
   a grid it owns: here the grid is herdr's, shared by every attached client, so a report is input
   to a pane other people may be using. No app interaction precedent is claimed for the pacing.
+- A swipe still moving fast when the finger lifts glides on and slows to a stop, as a phone's own
+  pages do (`lib/touchFling.ts`): its speed is the finger's travel over the last 100 ms, none when
+  it held still for 40 ms before the lift, never got 8 px from where it began (a tap that jittered;
+  Android's touch slop, under which no fling starts) or moved slower than 0.3 px/ms (Android's
+  `VelocityTracker` horizon and stopped time), at most 8 px/ms (Android's maximum fling), and it
+  decays by 0.998 per millisecond (UIScrollView's normal deceleration), so a glide travels about
+  half a second of the lift's speed. Each frame's travel becomes wheel steps through the same
+  `wheelSteps` and pacer as the finger's, and the last half step goes when the glide ends. A glide
+  of one-row steps (fullscreen Codex and Claude Code) stops instead once its speed
+  falls below one row per 90 ms, without rounding a leftover half row: its slow tail would be a
+  string of isolated one-row jumps. herdr's three-row step keeps its whole glide. A slow drag still
+  ends where the finger does. Anything that drops a swipe's queued reports stops the glide too,
+  and a glide reaches only the pane and attach its touch began on: a pane switched
+  before the lift gets nothing. Termux's terminal view flings its scrollback the same way. A pan of
+  folded rows or an oversized mirror, done in the browser, does not glide. The wheel speed setting
+  is for wheels and trackpads only: the finger keeps the text under it.
 - The screen a new attach is handed (`pty-data` with `replay: true`: a second tab, a phone, a
-  reconnect) is presentation history: xterm draws it byte for byte, and an OSC 52 copy request in
-  it is not run again. Output reaches xterm one frame at a time, so the frame being parsed is
-  known; a replayed frame that ends inside an OSC that may still become OSC 52 (xterm's own
-  `oscStringState()`, added by the xterm patch) keeps the next OSC 52 dispatch suppressed until
+  reconnect) is presentation history: Ghostty draws it byte for byte, and an OSC 52 copy request in
+  it is not run again. Output reaches Ghostty one frame at a time, so the frame being parsed is
+  known; a replayed frame that ends inside an OSC that may still become OSC 52 (`oscStringState()` in
+  `src/lib/ghostty/hooks.ts`) keeps the next OSC 52 dispatch suppressed until
   that OSC ends. The edge is fail-closed: when such an OSC is aborted (CAN, SUB) or completes as
   another identifier, a whole live OSC 52 later in that same live frame is not copied either; one
   in the next frame is. An older bridge marks nothing, so its replay still counts as live output.
   A reconnect, a pane switch or a tab letting go of its attach retires the output from before
-  it: frames still waiting are dropped unwritten, the one xterm is still parsing copies nothing,
+  it: frames still waiting are dropped unwritten, the one Ghostty is still parsing copies nothing,
   and an OSC the old output left open is guarded as a replayed one.
   The idea that a new viewer does not act on earlier writes is AoE's (Agent of Empires), whose
   clipboard consumer starts at the current point and never sees the replay; Ovis differs because a
-  joining view needs the replay drawn, so only its side effect goes. Every xterm upgrade ports
-  `oscStringState` (`scripts/xterm-parser-state.test.ts`) and reruns
-  `scripts/replay-clipboard-demo-regression.ts`.
+  joining view needs the replay drawn, so only its side effect goes. The parser state and replay
+  guard are checked by `src/lib/ghostty/hooks.test.ts` and `scripts/replay-clipboard-demo-regression.ts`.
 - Terminal banners stack top-right for ended, reconnecting, view-only and held-input states, and
   say only what the person needs now (section 1). Ended reads **Terminal ended**; input held for
   the pane stays until the person sends or discards it (pty-exit also comes with a herdr restart).
@@ -5629,27 +6457,103 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   saved combination sends its own chord and leaves it held. Locked, it is also filled
   (`--accent-tint`) and underlined, carries every key, and says "…, locked" in its name. Both end
   on leaving the pane/lens or disconnecting; each exposes `aria-pressed` and `data-latch`.
-- **More keys** (`ChevronUp`, then **Fewer keys** with `ChevronDown`, `aria-expanded`) is pinned at
-  the bar's end, out of the row's scroll, and is a Tab stop like the keyboard control. Under
-  `360px` (a cover screen) it scrolls at the row's end instead, so `^C` stays in the first view. It opens a
-  second row over the first: Esc, Tab, `|`, `~`, `/`, `-` (the keys a phone keyboard hides behind
-  its symbol pages), which narrow below `--touch-target` on a narrow phone rather than scroll, and
-  an arrow pad at the right-hand end of both rows in a hardware keyboard's inverted T (Up over Down,
-  Left and Right beside it), each a `--touch-target` column, whose arrows repeat while held. The
-  first row then leaves out the plain keys the second row and the pad show. Rows are
-  `--touch-target` tall so the keys' expanders meet without overlapping, and the keys keep the
-  compact bar's room above and below them. The choice is the device's (`keyBarExpanded`). Termux's
-  two rows of extra keys with their inverted-T arrows are the model; here the second row is opened
-  on demand, since the terminal gives up a row's height for it.
+- The bar is one row with no More keys: the second row it used to open (Esc, Tab, `|`, `~`, `/`,
+  `-`) is on the phone keyboard's symbol pages or added from the editor, and its arrow cross is the
+  floating **Arrow pad** (below), which any layout can carry.
 - That is the default row. Settings → Terminal → Key bar can add, remove and reorder every
   terminal key and register exact combinations. Removing a held modifier clears it immediately.
-  A deliberately empty row retains only the Input line switch, Paste and the keyboard control on a
-  touch screen.
-- On a touch screen the row starts with controls that are not keys: the **Input line** switch
-  (the keyboard glyph, `aria-pressed` while the input line is on), **Paste** (below) and, after
-  them, **Show keyboard** / **Hide keyboard** (#1046), which moves the soft keyboard without changing the input mode. Its glyph
-  is the panel at the screen's bottom with the way it goes next (`PanelBottomOpen` to show,
-  `PanelBottomClose` to hide), its name says the same, and its `aria-pressed` is its tap's word
+  A deliberately empty row retains only the keyboard control on a touch screen.
+- Three of the editor's **Function keys** open a panel over the bar, beside the key, instead
+  of typing (`KeyPanel`, fixed in `document.body` so the scrolling row cannot clip it): **Arrow
+  pad** (`Move`), thumb-sized arrows round Enter, with Backspace and Clear line (Ctrl+U) above
+  the sides and ^C below on the left, and **Quick replies** (`TextQuote`), Chat's saved replies sent as
+  a terminal line. A press outside the panel or its key, or Escape, closes it. **Then another key**
+  in New key's Custom combination chains up to four keys into one key that sends them in order
+  (Ctrl+B, then T), for a multiplexer's prefix.
+- A third panel key, **History** (`History`), is in both fixed layouts (a bar stored before it
+  that is exactly Lean or Basic gets it once, `withHistoryKey`; one saved without it stays so).
+  The Input line switch, Paste and Attach files are keys of the bar the same way (`type: "control"`):
+  a bar no tab of this build wrote (no `controls` mark in `ovis:key-bar`; an older tab's save drops
+  the mark with the three, which it draws itself) gets them once where that build drew them,
+  `withControls`: Lean's Paste and Attach files last and Basic's first (the switch they showed while
+  the input line was on is no key of theirs), any other bar's all three first.
+  It lists what was sent to this PC's terminals from this device, newest first (`sentHistory.ts`):
+  input-line sends (a quick reply and a text key's line too) and lines typed straight into the
+  terminal and ended with Enter, followed as they are typed and let go when an arrow, Tab, Escape
+  or a multi-line paste may have changed them. Per PC, not per pane (a pane's id goes when it
+  closes); in `localStorage` only, never sent to the server; at most 50 a PC, each line once at
+  its newest place, a line over 1,000 characters not kept. Never a password: a line is kept only
+  when the terminal shows it echoed at the end of a line (`echoed`): a typed line on the cursor's
+  line as Enter goes, an input-line send on the screen within 2 s (a password prompt does not
+  echo, recognised or not; a prompt's own words never end in what was typed at it), nothing while a masked prompt is recognised, nothing through the secret
+  field, no line shaped like a key (`looksLikeKey`). A line starting with a space is not kept (a
+  shell's ignorespace), and nothing is kept while the bar has no History key. A tap puts the line in the input line, opening it when typing goes straight to
+  the terminal, after what the line holds; nothing is sent. **Clear history** at the list's end
+  forgets the PC's lines.
+- The editor adds keys of the person's own, up to 64 keys in all: a **Text key** (text on one
+  line, no control characters, typed in, with **Press Enter after it** sending it as a line), and
+  an optional **Key name** (16 characters) for a text key, a combination or a sequence, drawn on
+  its cap (`.key-label`, ending in an ellipsis past `9rem`) while its accessible name says what it
+  sends. A key of the person's own stays in **My keys** when it leaves the bar (`keyBarOwnKeys`,
+  this device only, under its own key `ovis:key-bar-own`, which a build from before it never
+  writes) until its delete button removes it, from the bar and from a custom bar set aside too.
+  My keys hold 64; past that New key makes none and says so, and a key of the person's own that
+  they have no room to keep stays on the bar (Remove and Restore defaults say why) rather than
+  push an older one out. Restore defaults keeps the keys of the custom bar it replaces as well,
+  so none is left held nowhere. A key made while the bar is full is kept in My keys. The status
+  line speaks of the bar as storage holds it, and stops once a change from elsewhere made room.
+  On a touch screen a Custom bar adds **Bar style** under My keys: two keys, each with the bar in
+  small beside its name, **Lean** (the rounded row floating over the keyboard) and **Basic** (the
+  bar across the screen). The choice is `keyBarCustomStyle` (this device only, `ovis:key-bar-
+  custom-style`, Basic until chosen) and `keyBarFloats` reads it for the terminal, the editor and
+  the Terminal page's preview alike. A bar edited out of Lean or Basic starts in that layout's
+  style, so an edit never changes how the bar looks. The note Paste and the Input line switch speak
+  through (**Tap Input line to paste.**) follows the buttons the row starts with, where they usually
+  are, or starts the row.
+- Settings → Terminal → **Key bar layout** offers three cards, each with its keys drawn as tiny
+  caps: **Lean** (the default: a device with no bar saved starts on it, and Restore defaults brings
+  it back), **Basic** (the row above) and **Custom** (whatever the editor holds; any edit there
+  makes the bar Custom). A bar saved before Lean was the default keeps its layout. Choosing Lean or Basic keeps a custom bar aside (`keyBarCustomItems`) and Custom
+  brings it back; with none kept, Custom opens the editor.
+- **Lean** draws the bar as one rounded row floating over the keyboard (`.key-bar.is-floating`:
+  `--radius-pill`, `--bg-elevated`, `--shadow-pop`, `--space-2` from the screen's sides), its
+  keys at least `--touch-target` wide and high, growing to fill the row: Ctrl (its latch drawn as
+  on every bar), Esc and Tab as text, then Arrow pad (`Move`), Quick
+  replies (`TextQuote`), History (`History`), Paste and Attach files; the mic and the keyboard
+  control (`KeyboardOff` / `Keyboard`) are pinned at its right end. With typing going straight to
+  the terminal its Paste reads the clipboard in the tap and opens the input line with the text in
+  it, never typing into the grid and sending nothing. Its mic (`KeyBarMic`) shows only where
+  dictation is on; while typing goes straight to the terminal it holds what is said until the take
+  ends, since a dictation still revises its words and a terminal cannot take them back, then types
+  it in; text the pane cannot take then waits in the input line's draft. With the input line on,
+  the line's own mic is the one.
+- Three touch-only switches in the key bar editor, all off by default: **Keys over the keyboard
+  in Chat** (Esc, Tab, arrows and Enter under the composer while the keyboard is up, after
+  Heeler's key row under its agent view; the composer gets no button), **Double-tap the terminal
+  to paste** (the Paste key's action, off because a double tap also selects a word) and
+  **Vibrate on key press** (shown only where `navigator.vibrate` exists, i.e. Android).
+- Every layout splits the bar in two: the row (`.key-bar-row`), which scrolls sideways under a
+  finger (`touch-action: pan-x`, momentum, no page scroll, `--keybar-fade` at an end with keys
+  hidden past it), and `.key-bar-pinned` at the right end, which never scrolls: the mic (where
+  dictation can record and typing goes straight to the terminal) and the keyboard control. A touch
+  that turns into the row's scroll brings no click and cancels a held key's repeat; the mic's
+  recording pill above it is never clipped by the scroller.
+- On a touch screen the bar carries three buttons that type nothing, keys of the bar like any
+  other (Termux's extra-keys row, where Paste and the keyboard are keys of the row, is the model):
+  the **Input line** switch (`TextCursorInput`, the input line's own glyph, `aria-pressed` while
+  the input line is on), **Paste** (below) and **Attach files** (`Paperclip`, while typing goes
+  straight in and its setting is on). Each shows wherever the bar holds it; the editor moves them,
+  takes them off and adds them. Lean and Basic hold Paste and Attach files but not the switch, in
+  either input mode: it is a key a person adds in Edit key bar, and without it Settings → Terminal
+  → Terminal input mode switches between Direct typing and Input line (typing straight into the
+  terminal keeps Korean and Japanese composition). A line that a bar without the switch opens (its
+  Paste, History or a text key) is for that one use: once it is sent or put in, typing goes straight
+  to the terminal again, so no tap leaves a bar with no way back. Paste, with typing going
+  straight in, reads the clipboard in the tap and opens the input line with it (Lean's below); a
+  bar that holds the switch says to tap it instead (**Tap Input line to paste.**). Pinned at
+  the right end, **Show keyboard** / **Hide keyboard** (#1046), which moves the soft keyboard without changing the input mode. Its glyph
+  is the same on every layout and says what the tap does next (`Keyboard` to show, `KeyboardOff`
+  to hide; a keyboard glyph like the iPad's own keyboard-dismiss key), its name says the same, and its `aria-pressed` is its tap's word
   (lib/keyboardControl.ts): a tap turns the control to what it will do next the moment it lands, the
   measurement confirms that word once the keyboard, measured after the tap, has held still for the
   quiet window (a value that already agreed before it, the last animation still in flight, is no
@@ -5773,8 +6677,8 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   device setting `terminalAttachButton`, off by default and offered on a touch screen only, so the
   input line and the key bar stay as they were). On, the input line gets **Attach**
   (`.terminal-input-attach`, lucide paperclip, caption "Attach") before Insert, outlined as Insert
-  is, and direct typing gets a key (`[data-key="attach"]`, "Attach files") right after the
-  keyboard control; both live in rows that already exist, so no height is added. Each opens the
+  is, and direct typing gets a key (`[data-key="attach"]`, "Attach files") in the row that scrolls,
+  before the pinned keyboard control; both live in rows that already exist, so no height is added. Each opens the
   system picker (`<input type="file" multiple>`); the picked files take the paths a paste or a drop
   already takes: into the line at its caret under the paste's staleness rule with "Uploading
   file…" meanwhile, or pasted into the grid as a drop is, never with Enter. It follows the
@@ -5856,22 +6760,82 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   "running tasks will be interrupted" confirmation, since nothing here is.
 
 ### Setup guide (`.setup-*`)
-- Follows the Claude and Codex apps' first runs: one screen in the pane area, the sidebar left in
-  place, nothing modal. It opens by itself once, on a fresh install only (no herdr workspace, no
-  saved settings, no shared settings, no paired device); Settings opens it again. A watching device
-  never sees it.
-- The welcome is centered: the app mark, "Is this your first time using Ovis?" and two big choice rows
-  (`--radius-xl` cards on `--bg-panel`, an accent border on hover; keyboard focus is the ring alone).
-- Then one screen in a 552px column, "Set up Ovis" and "Skip setup" over it, no progress bar. It first
-  shows Ovis checking the PC (GET /api/agent-catalog): every coding agent in a two-column `--bg-panel`
-  list, each line a spinner until the answer, then "Installed · v…" in `--status-done` or "Not
-  installed" dim. The check is on screen at least 300ms, so an instant one is still seen.
-- Then every coding agent as a tile, the same whatever the check found, two to a line on `--bg-panel`
-  (two on a phone too): Claude Code and Codex first, then the others the PC has, then the rest. An
-  installed one is picked by a tap (an accent ring and a check; Claude Code, else Codex, else the
-  first); a missing one is dim, with a small Install (a download icon alone on a phone, its name kept
-  for screen readers). The heading is "You're set up" under a `--status-done` check circle when one is
-  installed, else "Pick an AI coding helper" with "Nothing is installed until you tap Install."
+- After it (`SetupProgressRow`, `FirstStartHints`): once this browser has closed a guide it began (past the
+  welcome; not I've used Ovis before, nor an older guide's record), the sidebar's foot has **Setup: N left** above
+  the other footer rows while a part is left (the agent: a workspace here; the phone: a device paired other than this
+  browser, as a relay start or this browser pairing itself closes the device gate without one; the alerts: on and
+  allowed, or nothing to set where the page can have none; a theme is always done), its ring `--status-done` over
+  `--border-strong` for the parts done. It opens the guide at the first part left, as Linear's and Notion's
+  getting-started rows at a sidebar's foot do, and its x hides it for good in this browser. A first run whose
+  agent started arms three first-start hints, shown once its workspace is up, one at a time on the popover
+  surface (`--bg-elevated`, `--shadow-menu`, 320px, a small arrow): beside the pane's Chat | Terminal switch,
+  the sidebar's Agents section, its New workspace row; one this layout does not draw is skipped. They take no
+  keyboard from the pane and are not announced (Next and the close button follow it in the Tab order, the hint
+  drawn at the end of the page), Escape inside one or its x
+  ends them for good, and a phone, whose sidebar is a closed drawer, shows none.
+- A dialog over the app, as Orca's and Linear's first runs are, not a page in the main area (the Claude
+  and Codex apps' way, which this guide followed before): `.modal` at a fixed 16:9 size, 1200x675
+  (`min(100%, …)` each way), centred, over the app's own scrim, so the app the user is about to use stays
+  visible behind it and a step never moves the card's edges. At 640px and below it is the app's bottom
+  sheet. It opens by itself once, on a fresh install only (no herdr workspace, no saved settings, no
+  shared settings, no paired device); Settings → Agents opens it again. A watching device never sees it.
+- Layout: a 56px head (the app mark and "Set up Ovis" at the left, close at the right; after the welcome
+  the steps' list sits in the middle: Agent, Theme, each a number in a `--border-strong` ring, the current
+  one filled `--primary` with `aria-current="step"`, a done one a `--status-done` check; a phone keeps the
+  numbers and gives the words to screen readers only), a body in two columns (the step at the left,
+  5fr; its result or preview at the right, 6fr, a `--bg` panel with a hairline) that is the dialog's one
+  scroll owner, and a 64px footer. Below 960px the right column goes under the left. Each step's title is
+  `--fs-title` (28px), the one size the app adds for it: the largest a screen's own title took before was
+  `--fs-display` (22px), and `--fs-h1`/`--fs-h2` are Markdown headings.
+- The footer: a ghost **Start now, finish setup later** at the left edge (the fast path: it starts the
+  agent picked at once, two clicks from the welcome), **Back** and **Continue** (the step's one primary)
+  at the right. With no agent installed the ghost is **Skip setup** and Continue waits for one. Close and
+  Escape close the guide without a question, since Settings → Agents opens it again; a phone's Back does
+  too. The keyboard starts on the welcome's first choice, then on each step's title as it opens, and Tab
+  stays inside the dialog.
+- The welcome: "Welcome to Ovis", "Is this your first time using Ovis?" and two big choice rows
+  (`--radius-xl` cards on `--bg-panel`, an accent border on hover; keyboard focus is the ring alone), the
+  account's sign-in under them where the page has an account service, and the one-time line about
+  anonymous usage counts, which the page would otherwise show under the scrim. Its right column says what
+  setup does.
+- The agent step first shows Ovis checking the PC (GET /api/agent-catalog): every coding agent in a
+  two-column `--bg-panel` list, each line a spinner until the answer, then "Installed · v…" in
+  `--status-done` or "Not installed" dim. The check is on screen at least 300ms, so an instant one is
+  still seen.
+- Then "Pick your coding agent" and the installed agents as tiles, two to a line on `--bg-panel` (two on
+  a phone too): Claude Code and Codex first, then the others the PC has; the rest wait behind **Install
+  another agent (N)**, as in Settings → Agents. One is picked for you (the one just installed here, else
+  Claude Code, else Codex, else the first: an accent ring and a check), and the right column says what
+  Start will do with it: installed and its version, its sign-in (Claude Code and Codex) when it has none,
+  and the folder it starts in. With nothing installed the step lists every agent as a tile, dim, with a
+  small Install (a download icon alone on a phone, its name kept for screen readers), under "Pick an AI
+  coding helper" and "Nothing is installed until you tap Install."
+- The theme step (after the agent, before Done): "Pick a look", the mode as Settings → Appearance has
+  it (System, Light, Dark; under it, on System, which mode this computer is in now, else that the theme
+  applies on every device of this Ovis, as it is a shared setting), then the theme of the side drawn now
+  as a grid of three `ThemeCard`s, the side's own six first and **Show all themes** for the rest (the
+  chosen one is always among those shown). A pick changes the whole app at once, the dialog and the app
+  behind it; the right column's Preview is a miniature of the app with made-up work (three agents waiting,
+  working and done, a chat turn with code, a line of terminal) in the page's own colours, so it is always
+  the theme picked. Settings keeps its one sideways row; the guide's grid shows more at once in the room
+  the step has, as Orca's and Linear's first-run theme steps do. Unlike Settings there is no Dark theme |
+  Light theme switch: the mode above already chooses which side's themes are shown, and a theme picked
+  for the side not drawn would have no preview (Settings → Appearance sets both). An imported theme drawn on the side checks no card, and
+  a pick replaces it, as in Settings. Arrow keys, Home and End pick along the cards, as a radio group's do.
+- Phone and alerts (after the theme, one step, the owner's pick over two): "Stay in touch with your agents".
+  The left column is this computer: Turn on alerts while the browser has not been asked (App's own
+  enableNotifications, which also subscribes push where there is push), the Alert me when chips of Settings →
+  Alerts (one list, `alertMeWhenChips`; Stopped on an error stays in Settings), and Send test, which shows one alert here
+  at once through the page, as an open tab's alerts come, so it also works in the desktop app, where web push
+  does not reach (Settings → Alerts' test goes through the push service). Alerts the browser refuses say so in
+  `--status-blocked` with how to allow them; a page with no notifications says it needs HTTPS. The right
+  column is the phone: the Connect your phone box that Done had (the relay, its QR code, Paired), open from
+  the start on a first run on the PC as before.
+- Done: "Ovis is ready", what Start will open, and the choices made as rows (the agent; the theme: the mode
+  and the theme drawn now; the phone: the name of a device paired here other than this browser (one paired before, or from the step's box; this browser pairing itself first is not one), or Later with Connect now, which goes back to its step; the
+  alerts chosen, or Alerts off), one column (`.setup-list`, a
+  `--status-done` check each); Start with … is the primary. Its right column holds Connect your phone
+  (below).
 - Install is the one tap: the official installer runs in a terminal tab while a spinner turns on the
   tile (a tap on it opens that tab); once the catalog lists the agent the tile is an installed one,
   picked. Several can install at once, and Start does not wait for them: an install runs on in its
@@ -5879,10 +6843,10 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   the agent asks for its own when it first starts. On a first run, plan usage turns on by itself for
   accounts already signed in; the guide opened again from Settings changes no setting (nor says it
   will).
-- "Start with …" and beside it a plain "Connect your phone", which opens a `--bg-panel` box under them.
+- The phone and alerts step's right column has a plain "Connect your phone", which opens a `--bg-panel` box under it.
   On a first run on the PC itself (the desktop app, or a browser on its loopback) the box is open from
   the start, as a phone is the next device to add; it leads with the relay only, so where the relay
-  cannot lead it stays closed instead of sending the page to Settings → Phone untapped. The relay stays
+  cannot lead it stays closed instead of sending the page to Settings → PCs & devices untapped. The relay stays
   off until "Turn on the Ovis relay", as Paseo keeps its relay off until Enable relay; unlike Paseo,
   which leaves pairing in Settings, the first run shows it.
   Where the Ovis relay can lead (offered here, nothing blocks it, not a watching device or a Portal
@@ -5895,15 +6859,13 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   it, and the whole box where the relay cannot lead, shows the other way: a QR code that opens the app on the phone with a fresh pairing code filled in, the address and the
   code. The code is asked for when the box opens and never renewed behind the user's back (it would
   replace one Settings shows); once a phone pairs ("Paired: …") or it runs out, New code asks again.
-  A browser in only because nothing is paired yet pairs itself first, as Settings → Phone's Pair this
+  A browser in only because nothing is paired yet pairs itself first, as Settings → PCs & devices' Pair this
   device now does (a paired phone turns the app's sign-in on), and a line says other browsers now need
   pairing too; one such pairing runs at a time across the guide and Settings, and none runs for a
   browser the server already lists. Where the page has no address a phone can open (the PC's
-  loopback), or the server does not say how this browser got in, it opens Settings → Phone instead. Start opens the folder this browser used last, else the server's home, without asking.
-  Alerts are not offered here: they hang on the browser's permission and, on an iPhone, on the app
-  being on the home screen first, so they stay in Settings → Alerts. A failed check says "Couldn't
-  check this PC" with its error and Look again. On a phone Start and Connect your phone take the full
-  width.
+  loopback), or the server does not say how this browser got in, it opens Settings → PCs & devices instead. Start opens the folder this browser used last, else the server's home, without asking.
+  A failed check says "Couldn't
+  check this PC" with its error and Look again.
 - The tile is `AgentTile` (`AgentTile.css`), shared with a creation dialog's Add another agent… and
   Settings → Agents, where the PC's agents that can be installed are the same tiles (an
   installed one there is only shown, never picked). Settings → Agents starts with **Open
@@ -5922,7 +6884,7 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   width (`.btn`, the one primary action `.btn-primary`). No entrance motion; the connecting
   state's `.boot-spinner` is the only thing that moves. Every screen names itself in
   `data-relay-state` on the `<main>` (`list`, `empty`, `confirm`, `connecting`, `pc-offline`,
-  `pc-unresponsive`, `relay-unreachable`, `needs-update`, `revoked`, `identity-changed`,
+  `pc-unresponsive`, `relay-unreachable`, `relay-refused`, `needs-update`, `revoked`, `identity-changed`,
   `forgotten`, `code-expired`, `bad-offer`) for the browser scripts. Which of the three silences a stalled
   connection is comes from the channel's phase (lib/relay/channel.ts): the relay that never
   assigned the connection (10 s) is unreachable, the PC that never answered once it had (15 s) is
@@ -5951,9 +6913,38 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   for the flow; the states and their words are this app's, in the token gate's own frame, so a
   phone that pairs through the relay and one that pairs with a code see the same room. Neither
   the Codex nor the Claude app has a hosted relay shell to follow.
-- Account part (components/AccountPcs.tsx, RelayDashboard.tsx, RelayOverview.tsx,
-  RelayPcTable.tsx, RelayPcDetails.tsx, RelayMap.tsx, AddPcSheet.tsx, EnrollmentStatus.tsx,
-  StatusDot.tsx, relayPcState.tsx, lib/account/, lib/relay/dashboard.ts), only on the front page
+- Pairing steps (components/RelayStepFrame.tsx, `.relay-step*`): the confirm, the comparison, the
+  connection, the ready PC and a failed pairing leave the card for one plain page on `--bg`, a
+  column `--relay-step-w` (440 px) wide, the whole width of a phone and `--relay-step-h` (720 px)
+  tall from 600 px. Top to bottom: a round **Back** (`--space-8`, `--bg-elevated`, hairline, a
+  `--touch-target` hit area; named Cancel on a connection, which it ends; gone once this phone has
+  confirmed the digits, where the comparison's own small Cancel stays), a `--relay-step-bar` (3 px)
+  progress bar (`--text-strong` on `--border`: a third at the confirm, two thirds while it compares
+  or connects, full once the PC approved and at the ready PC; none on a failure), the mascot in an
+  80 px badge, a `--fs-display` bold title, one `--text-dim` sentence, then cards on `--bg-panel`
+  with a hairline and `--radius-lg` (the PC with a 48 px `--relay-step-icon` square, or the six
+  digits); the actions sit at the column's foot, the one primary `--accent` with `--bg-input` text
+  (6.34:1), a cancel as a small dim text button. While the comparison waits on the PC, or the
+  connection runs, a small note card with a spinner floats above **Back** ("Waiting for
+  approval…", "Connecting…"); a comparison this phone has not confirmed keeps **The numbers
+  match**, since its press is part of the pairing. The PC's ID moves under **Details** on the
+  confirm. Precedent: the step pages of the Notion iOS app's sign-up (the owner's reference); no
+  coding-agent app has a phone pairing flow to follow.
+- Mascot (components/SheepMascot.tsx, lib/relay/mascot.ts, lib/relay/sheepBadges.ts): the owner's
+  own animated navy sheep (owner-made, 2026-11), eight performances on one 4.8 s loop, drawn as
+  inline SVG and moved each animation frame. The default is the logo's own calm sheep (hello: it
+  tilts and breathes, its eyes stay closed), worn where no state of its own applies: the start (a
+  112 px sheep in a 152 px badge, while the shell loads), the sign-ins (80 px, no badge) and the
+  confirm. lib/relay/sheepBadges.ts maps the other screens to their performance: the comparison
+  (approval), the connection (connecting), the ready PC (done), a failure (refused); on the step
+  frame 56 px in an 80 px badge. Every prop (plug, 123, check, lock, key, Zzz, the captain's hat)
+  is half again the kit's size about its own centre, so it overlaps the wool's edge, and under
+  96 px the props grow up to 1.8 times more with an outline of their own colour; the sheep itself
+  never changes. Reduced motion draws the loop's first
+  frame and leaves it. The engine and its paths are a chunk of their own, fetched when the first
+  sheep shows (about 13 KB gzipped), never in the page's entry.
+- Account part (components/AccountPcs.tsx, AddPcSheet.tsx, EnrollmentStatus.tsx,
+  StatusDot.tsx, relayPcState.tsx, lib/account/), only on the front page
   and only when the page names an account service
   (`<meta name="ovis-account-service">`, account.ovis.sh unless the build names another) and, in a
   browser, it is app.ovis.sh, the one page a sign-in comes back to; otherwise the front page is the
@@ -5965,112 +6956,31 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   (44 px) tall with the provider's mark at a fixed inset; then, only when this device holds
   pairings, **Continue without an account (N PCs)**; a hairline divider; **Pair with a QR or
   code**, a quiet ghost button; and last a `--fs-xs` dim line, "The account only lists your PCs.
-  Sessions stay end-to-end encrypted." Continuing without an account opens the dashboard in local
-  mode (this device's own pairings, `data-dashboard-mode="local"`, the nav's foot offering the
-  sign-in).
-- Routes: the dashboard is one page with five hash routes, `#overview` (the default), `#pcs`,
-  `#devices`, `#relay` and `#settings`. Devices shows **This device** and the **Account** controls (**Sign out** and **Remove this device from your account**, or **Sign in** in local mode); Relay holds the connection map open and lists each relay host with its PC count and regional or global; Settings is a real page (theme, density, interface
-  font size, language) built from the app's own settings rows.
-- Frame: on a desktop a left nav `--relay-sidebar-w` (240 px) wide on `--bg-panel`, the five places
-  with Overview and PCs carrying their counts, the current one on `--bg-elevated`, and the provider
-  and **Sign out** (or **Without an account** and **Sign in** in local mode) at its foot. The content column stops at `--relay-content-w` (1280 px). A top
-  bar holds the view's title and **Add a PC**, the one primary action on every view (quiet `.btn`
-  when Overview or PCs shows the empty state, which holds the primary **Add a PC**). At 768 px and
-  under the nav becomes a bottom tab bar (`--tabbar-h` over the safe area) of the same places, and
-  the brand bar turns sticky glass at the top with **Add a PC** as a 44 px icon button (`#devices`
-  carries the account controls on a phone). `html:has(.relay-dash)` sets `scroll-padding-top` and
-  `scroll-padding-bottom` so keyboard focus stays above the fixed bottom tab bar and below the
-  sticky top bar, and below 280 px (including 200% zoom on a 390 px phone, 195 CSS px) the tab bar
-  shows icons only while keeping each label as a visually hidden accessible name and 44 px targets.
-- Overview: a strip of three cells with hairlines between them, **Ready** | **Needs you** |
-  **Relays in use** (or **Paired with this device** | **Relays** in local mode), each a state dot,
-  its word and one `--fs-xl` numeral (stacking to one column below 320 px so words never split at
-  200% zoom or +40% text, with `overflow-wrap: break-word` on headings and labels and `word-break:
-  auto-phrase` in Japanese). Needs you counts every
-  PC that wants something, offline ones included, and says so on a dim line under the numeral
-  ("incl. 1 offline"), so the cells add up to the PCs listed. A pressed cell filters the table below
-  (`aria-pressed`). Under the strip, one mono chip per relay host with its PC count,
-  regional or global, and the fastest measured relay RTT when a check answered through it; a chip
-  filters the table to that relay, and once a check has run a dim line summarizes reachability
-  ("Reachable now: {direct} direct · {relay} via relay · {none} no answer"). Then the attention list: PCs that
-  need you, most urgent first, at most three rows of state dot, name, reason (or relay / last seen
-  when the reason is shared) and action, with **View all N** above when more than three need you.
-  When the rows share one reason it's said once as a caption above them ("Join · a device of your
-  account connected to it approves") rather than on every row. Then the PC table (below), and last the
-  **Connection map**, a 44 px disclosure row that opens `#relay` with "N relays · M PCs" on its right.
-  A first-time account gets one empty state instead of the strip: an icon, one title ("No PCs yet"),
-  then three numbered steps read from the start edge: install Ovis on the PC (the macOS or Linux
-  line and the Windows PowerShell line, each a mono box with its own **Copy**, which wraps under the
-  box where the row has no room for both and is described by the system its line is for), sign in
-  there with the same provider account as on this device, and choose Add this PC to my account. A
-  dim line under them says which sign-in this is and that GitHub and Google are separate Ovis
-  accounts until linked; an Apple account, which a PC's page cannot sign in with, is told to use a
-  linked GitHub or Google sign-in or to pair with a QR or code. Then **Check again**, **Add a PC**
-  (the one primary) and **Pair with a QR or code**. Check again reads the account's PCs at once,
-  and once more after a read that was already out; while it reads (1 s at least) it says
-  "Checking…" and stays a button, `aria-disabled`, so a keyboard's focus is not dropped. Under
-  the banner of a list that could not be read there is only the title and the two pairing
-  buttons, with the banner's **Try again**: an unread list is not known to be empty. Without an
-  account the empty state keeps one line ("Sign in on a PC, or scan the QR code it shows, to see it
-  here.") and the two buttons. None of the apps this design looks at has an account that lists PCs
-  to add, so the steps follow this app's own pieces instead: the command box with Copy of the
-  manual-update screen, and the Agents page's Check again.
-- PCs table (RelayPcTable.tsx), filtered by All / Ready / Needs you / Offline with **Check now**
-  beside the filters, `--table-row-h` (44 px) rows under a 36 px head, or a two-line `<ul>` list
-  on phones (768 px and under) and narrow containers. Columns: **Name** (state dot and name),
-  **State** (the specific word below, plus a separate enrollment line `data-pc-enrollment` when
-  account enrollment is pending "Adding it to your account…" or failed "Account setup is incomplete.
-  Open it to try again." on a `paired` or `unchecked` row where **Open** retries setup, or "Account
-  setup is incomplete." otherwise, and a dim subline for a fresh Add countdown "new · {n} min
-  left", "Update Ovis on it", or this device's check result after **Check now**; on a phone row a
-  closed Add window also shows "Join · a device of your account connected to it approves", which is the
-  state word's `title` in the table), **Relay** (how this device reaches a paired PC right now and
-  the measured round trip: "Same network · 4 ms", "Tailscale · 18 ms", the answering relay host as
-  a mono chip followed by " · 62 ms", or "Checking…" / "No answer" / "Not checked", or the assigned
-  host as a mono chip for a PC it isn't paired with), **Last seen**, and the one action its state
-  allows (Open, Add, Join, Update, Details; during pending or failed enrollment each row keeps its
-  own `displayState` word and action, so an `offline` row shows "Offline" or "Offline · {when}" with
-  **Details**, a `needs-update` row shows "Needs update" with **Update**, an unlisted or local `paired`
-  or `unchecked` row shows its local check word ("Paired · not checked", "Answers", or "No answer"),
-  a listed `paired` row shows "Ready" when linked or when enrollment failed and "Ready · not in the
-  account yet" when unlinked and not failed, and only `paired` and `unchecked` rows show **Open**,
-  which reopens the PC's scope at the Ready checkpoint to retry enrollment, so only they get "Open
-  it to try again."). Selecting a
-  row or **Details** opens RelayPcDetails without opening a socket to the PC: beside the list as a
-  `--relay-detail-w` (360 px) side panel at 1100 px and wider, sitting beside the two-line narrow
-  list from 1100 to 1391 px (`NARROW_SPLIT_TABLE_QUERY`) and beside the four-column table (dropping
-  **Last seen** so rows stay on one line) at 1392 px and wider; below 1100 px the details replace the list as a full view with **Back**,
-  moving focus to the details heading and returning it to the PC's row on close (including browser Back), or when an unlisted pairing's row is gone after **Forget**, to the next row, else the previous row, else the **PCs** view heading (`tabIndex={-1}`). Details holds
-  seven labelled rows (state, with an "Account setup is incomplete." subline when enrollment failed;
-  route; relay; last seen; this device; key ID; version) and the PC's
-  actions (Open or Update, Add or Join, Check now for this PC alone, Forget this PC) at its foot; pressing **Forget this PC** opens a portalled `ConfirmDialog` ("Forget this PC?", "This phone's key for it is deleted here, and the PC keeps listing this phone until it is revoked there. Pairing again takes a new QR code from the PC.", **Cancel** and **Forget**) over the `inert` dashboard (`.relay-dash`), moving initial focus to **Cancel**, returning focus to **Forget this PC** on **Cancel** or Escape, and after **Forget** returning focus to the row when the PC stays listed or to the next row, else the previous row, else the **PCs** view heading (`tabIndex={-1}`) when an unlisted pairing's row is removed.
-- Connection map (RelayMap.tsx): this device, each relay hub, the PCs behind it. A PC that answered
-  by the same network or Tailscale draws its wire straight from this device and skips the hub; a
-  PC reached through a relay hangs off that hub. Wires are still lines (`--accent` when live or seen
-  lately, `--text-dim` when unchecked or offline, `--status-working` while checking);
-  only a wire whose PC is being checked animates. On a phone, or past eight PCs, the map is an
-  ordered route list of hops.
+  Sessions stay end-to-end encrypted." Continuing without an account opens Add a PC with this device's own
+  pairings.
 - Add-a-PC sheet and Ready checkpoint (AddPcSheet.tsx, RelayShell.tsx, EnrollmentStatus.tsx,
   lib/relay/shell.tsx): a modal sheet `--relay-sheet-w` (520 px) wide with four
   segmented bars and a step list, in the mode the row picked, named in `data-add-pc-mode` and its
   phase in `data-add-pc-phase`: `start`, `confirm`, `connecting`, `compare` (six digits to type
   or match), `wrong` (a wrong number, with Try again), `approving`, `ready` and `failed`. **Add**
   types the six digits the new PC shows, then approves on that PC; **Join** asks through the
-  account, shows this device's digits, and an account member approves on another device. Pressing
+  account, shows this device's digits, and a device of the account connected to the PC, or the PC
+  itself when it shows the request, approves; a typed comparison whose PC shows no number offers
+  **Ask to join**, which carries the same request on as a join. Pressing
   **Add this PC** or **Ask to join** in the sheet records the consent once (`keepConfirmedPc`) and
   starts pairing at once on `/s/<id>/` (`start` -> `connecting` -> `compare`) without a second
   "Pair with {name}?" step; "Pair with {name}?" with **Pair** remains only for pairing links and QR
-  codes opened from outside the dashboard (or when `sessionStorage` is blocked). **Add a
-  PC** with no PC says how one is added ("On the PC, open Settings → Devices and PCs → Account, sign
-  in, then choose Add this PC to my account. It then shows here with Add.") and leads to the QR and code
-  modal sheet (`PairQrDialog`, over the scrimmed inert dashboard), whose QR and code screens name
-  only the current path ("On the PC, open Settings → Devices and PCs → Add a connection → Ovis relay
-  and scan the QR code." and "On the PC, open Settings → Devices and PCs → Add a connection → Ovis
-  relay and type the code it shows."). The sheet drives the
+  codes opened from outside Add a PC (or when `sessionStorage` is blocked). **Add a
+  PC** with no PC says how one is added ("On the PC, open Settings → PCs & devices → Add a connection →
+  Ovis relay, sign in, then choose Add this PC to my account. It then shows here.") and leads to the QR and code
+  modal sheet (`PairQrDialog`, over the scrimmed inert page), whose QR and code screens name
+  only the current path ("On the PC, open Settings → PCs & devices and scan the QR code." and "On
+  the PC, open Settings → PCs & devices and type the code it shows."). The sheet drives the
   shell's existing join, Pair, match and Cancel; failure stays in the sheet, in words of the sheet's
   own flow where the cause differs from a pairing link's (a new PC that is no longer waiting says
-  to keep its Account screen open; a join nobody approved says to open the PC on a device that
-  already uses it, or to pair with a QR or code), each with **Try again**, and in the shell's own
+  to keep its Account screen open; a join nobody approved says to approve it on a device of the
+  account connected to the PC, or on the PC itself if it shows the request, or to pair with a QR
+  or code), each with **Try again**, and in the shell's own
   words otherwise, except a new identity, which keeps the shell's screen with its ids and Forget. Ready shows
   at once when local pairing finishes ("{name} is ready to open on this device." with **Open PC**),
   without waiting on account enrollment. While account enrollment runs (`enrollment: "pending"`),
@@ -6080,8 +6990,8 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   account" alone when `state === "complete"`); if enrollment fails or times
   out (`"failed"`), the checkpoint stays on Ready and `EnrollmentStatus` shows "Account setup is
   incomplete." with **Try again** (`data-action="retry-enrollment"`). The enrolling transport stays open in the
-  background if the user opens the PC or closes the checkpoint before enrollment settles; on the
-  dashboard row, a PC whose enrollment is pending or failed keeps its own `displayState` word and
+  background if the user opens the PC or closes the checkpoint before enrollment settles; on its
+  row in Add a PC, a PC whose enrollment is pending or failed keeps its own `displayState` word and
   action (an `offline` row shows "Offline" or "Offline · {when}" with **Details**, a `needs-update`
   row shows "Needs update" with **Update**, an unlisted or local `paired` or `unchecked` row shows
   its local check word, a listed `paired` row shows "Ready" when linked or when enrollment failed
@@ -6099,39 +7009,28 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   for a paired PC in local mode or not listed in the account (`unchecked`), Paired · not checked,
   Answers, or No answer (with pending or failed account enrollment shown on its own line under the
   state: "Adding it to your account…", "Account setup is incomplete. Open it to try again." on a
-  `paired` or `unchecked` row, or "Account setup is incomplete." otherwise);
-  the strip groups them as Ready, Needs you and Offline. The summary, the filters,
-  the attention list, the table, Details and the map all read one model (`dashboardModel` and
-  `dashboardState()` in lib/relay/dashboard.ts: a live answer from this device beats a stale
-  directory Offline on every surface, while an unlisted pairing without a live answer stays
-  `unchecked` and out of Ready and Needs you). Color rule: color sits only on the state dot (StatusDot.tsx, `--dot-size`
+  `paired` or `unchecked` row, or "Account setup is incomplete." otherwise).
+  A live answer from this device beats a stale directory Offline, while an unlisted pairing
+  without a live answer stays `unchecked`. Color rule: color sits only on the state dot (StatusDot.tsx, `--dot-size`
   7 px): filled `--status-done` for ready, half `--notice` for needs you, ring with an arrow up
   `--notice` for updating, hollow `--text-dim` for offline, `--status-working` for checking and
   `--status-blocked` for failed, so the shape alone still reads in forced colors.
   The words stay `--text`, and no row, badge or cell is tinted by state; the one tinted surface is
   the error banner (`--danger-tint` with `--danger-text`) when the account read fails.
-- Motion: nothing enters. Hover and the pressed strip cell change background over `--dur-fast`.
-  The only loop is a checking wire's flow in the map (`--dur-spin`); every other wire is still.
-  Under `prefers-reduced-motion: reduce` the flow is hidden and the transitions stop; a checking
-  wire stays as a still line, and its dot and word still say Checking…. Loading skeletons never
-  shimmer.
+- Motion: nothing enters. Hover changes background over `--dur-fast`. Under
+  `prefers-reduced-motion: reduce` the transitions stop. Loading skeletons never shimmer.
 - Tokens used: `--bg`, `--bg-panel`, `--bg-elevated`, `--bg-hover`, `--border`, `--divider`,
   `--text`, `--text-strong`, `--text-dim`, `--status-done`, `--notice`, `--status-working`,
   `--status-blocked`, `--danger-tint`, `--danger-text`, `--fs-xs` to
-  `--fs-xl`, `--touch-target`, `--control-h`, `--table-row-h`, `--chip-h`, `--dot-size`,
-  `--tabbar-h`, and the relay sizes `--relay-sidebar-w`, `--relay-content-w`, `--relay-signin-w`,
-  `--relay-sheet-w`, `--relay-detail-w`, `--relay-table-head-h`, `--relay-control-icon-size`,
-  `--relay-fs-min` and `--relay-fs-body-min` (the floors that keep small text readable). No
+  `--fs-xl`, `--touch-target`, `--control-h`, `--chip-h`, `--dot-size`, and the relay sizes
+  `--relay-signin-w`, `--relay-sheet-w` and `--relay-control-icon-size`. No
   color literal lives in the relay CSS.
 - One account read on load, again when the page comes into view and every 60 s while it stays in
   view. The `<main>` adds `data-account-state` (`signed-out`, `signing-in`, `signed-in`) for
   scripts; each row `data-pc-state`.
-- Precedent: Linear for the nav, the summary strip and the rows; Geist for the table, the empty
-  state and the sign-in column; Kumo for the banner and the Add-a-PC wizard; Ryu for the status
-  pairs (dot and word) and the actions docked at the foot of Details. Tailscale's admin machine
-  list (every machine of the account, its state in words) and Signal's linked devices (trust
-  kept on devices already linked, not on the sign-in) still hold for what the table and Devices
-  say. Patterns only: no code or pixels are borrowed, so THIRD_PARTY_NOTICES gains nothing.
+- Precedent: Geist for the sign-in column; Kumo for the banner and the Add-a-PC wizard; Ryu for
+  the status pairs (dot and word). Signal's linked devices (trust kept on devices already linked,
+  not on the sign-in) still holds for what the account's device list says. Patterns only: no code or pixels are borrowed, so THIRD_PARTY_NOTICES gains nothing.
 - Relay files keep the existing file viewer and its Paseo-style file bar, rather than adding a
   separate remote-files screen. A client without a resource-capable service worker shows the
   usual file note as an alert when the 64 MiB limit is exceeded. Copy link and new-tab actions
@@ -6293,8 +7192,16 @@ until then the card's hairline is its edge in light.
   uses, saves only after Save anyway.
   Reservations vary by browser and installed-app mode; a warning is not a guarantee of delivery.
   Bindings belong to this browser, not the remote PC or pane. Hold-to-dictate remains fixed.
-  Previous/Next tab and Previous/Next workspace follow Zed's and Warp's previous/next tab actions,
-  with no default key (their ⌘⇧[ and ⌘⇧] are the browser's own tab switch): a step goes through the
+  Settings also opens with macOS's own settings chord, ⌘, (no Shift), in the Mac and desktop apps, whose
+  page gets it: a browser tab (an installed web app's window too) keeps ⌘, for the browser's settings,
+  and a ⌘ chord never reaches a shell. A key recorded on Settings' row, or Off, replaces both keys as it
+  replaces any default; Ovis for Mac's Ovis → Settings… item opens Settings whatever key it has.
+  Previous/Next tab follow Zed's and Warp's previous/next tab actions on Mod+Shift+[ and ]. On a Mac,
+  ⌘⇧[ and ⌘⇧] are Chrome's, Brave's and Safari's own tab switch: a browser tab keeps them for its browser
+  tabs, while the installed app's page (app/mac, the desktop app) gets them, as New session keeps
+  Mod+Shift+N. Off a Mac no browser switches tabs with Ctrl+Shift+[ and ] (Chrome's are Ctrl+Tab and
+  Ctrl+PgUp/PgDn), so a browser tab's page gets them too. Previous/Next workspace keep no default key, and
+  a default another binding already has shows as no key. A step goes through the
   selected pane's tabs in the strip's order, or this PC's workspace rows as the sidebar draws them
   (pins first, a folded group's worktrees and the rows a filter leaves out passed over), wraps around, and opens the pane a click there opens. A draft gives the key back at its edge, as
   for the pane steps.
@@ -6437,13 +7344,15 @@ command opens on a typed address; no code is copied.
 
 The empty composer follows Claude Code's [prompt suggestion model](https://code.claude.com/docs/en/interactive-mode): accept into an editable draft, then send separately. A phone has no Tab key: Settings → Chat → Composer buttons → Suggestion (off by default) adds a chip above the box that takes it. The grey words themselves never take a tap, with the chip on or off: that tap is how the box is focused to type one's own reply, and a suggestion of normal length covers most of the first line, so taking it there filled the box on most taps meant to start typing (#3807). An explicit action takes the suggestion, as Tab does in Claude Code's own input; focusing the box does not. Tab and the chip share the same acceptance function. A suggestion that exceeds the message limit leaves the draft unchanged and shows the limit in the existing alert. gjc's `promptSuggestions` and omp's `composer.predictions` draw their suggestion the same way, as ghost text in the theme's dim color in their empty box, and the composer offers it as it offers Claude's; one they cut short at the box's edge (ending in `…`) is not offered, since only part of it would go into the draft. Typed text there must never read as a suggestion, so omp's is offered only in the `dim` of one of its built-in themes and in no color any of them types in; the dim `Queueing` header of a queue draft is not offered either. The theme on screen is not known, so a custom omp theme whose text color is exactly one of those dim colors is a known limit: its typed text reads as a suggestion. No code or visual assets are copied.
 
+On a touch screen a swipe forward across the empty box also accepts the suggestion, with no setting: one finger, at least 48px along the line (left to right in a left-to-right box, mirrored in a right-to-left one), from a point at least 24px from either screen edge so Android's back gesture stays the system's. The stroke must be horizontal from its first move (more than 1.5 times as far sideways as up or down once it leaves a 10px rest area) and must leave that area within 400ms. A stroke that starts as a scroll, goes backward or rests first (a long press: the caret loupe, a selection, the paste menu) stays what it began as even when it later drifts sideways. While text anywhere is selected the stroke is the selection's, and a pane that may only be watched takes nothing, by swipe, Tab or chip. It acts through the same acceptance function as Tab, so the message limit and an open IME composition still apply, and it fires as soon as the stroke qualifies. Touch listeners are passive and never prevent the default, so a tap still places the caret, a vertical drag still scrolls a tall box and a long press still selects; once the box has text, or no suggestion is offered, the swipe does nothing. Like the chip, the accepted text focuses the box when its pane is active (raising the keyboard) and leaves the caret at the end. Nothing is added to the box to show the swipe: the composer stays minimal, and the opt-in chip remains the visible action (also for a screen reader). The drawer's swipe (`edgeSwipe.ts`) ignores strokes that start on a text field, so the two never both act. It is Claude Code's Tab (or Right Arrow) acceptance moved to touch, and its gesture follows Gboard's Smart Compose, where a swipe right across the grey inline suggestion accepts it, the touch counterpart of the right-arrow acceptance in Warp's Next Command and fish's autosuggestions. None of the listed coding-agent apps has a touch gesture for this: Paseo and T3 Code show no ghost-text suggestion in their composers, and the Claude and ChatGPT apps offer suggested follow-ups as tap chips, which is what the opt-in suggestion chip already does. No code is copied.
 ### Chat rewrite preview
 
 The new conversation surface follows [Happy](https://happy.engineering/) in keeping the text lane
 quiet and tool details one tap away. Ovis uses right-aligned prompt bubbles, a byline for replies,
 compact tool disclosures, and a fixed composer beneath the transcript. Board status and progress
-appear under the space name. Reconnect and read failures show a reason and a Retry action inside
-the same surface.
+appear under the space name. Chat follows the [Codex TUI's stream recovery](https://github.com/openai/codex/blob/main/codex-rs/tui/src/app/tests/disconnect_tests.rs)
+with a quiet Reconnecting status in the header. The transcript stays visible while Chat resumes
+from its last cursor. Read failures show a reason and a Retry action inside the same surface.
 
 The composer follows Claude Code for pasting or dropping files into the prompt and Codex mobile
 for choosing files on a phone. It shows removable previews, then saves the files with the pane
@@ -6451,8 +7360,38 @@ when Send is pressed. If a save fails, the draft stays in the composer. The same
 reply row appears above both composers and sends its own text without clearing the draft.
 
 Message arrivals, reply updates, and view changes use brief opacity and position transitions.
-Finished activity folds like the [Codex app activity log](https://github.com/openai/codex/issues/19891).
-Ovis keeps a row for each step so its tool name, target, outcome, and recorded duration remain
-visible. The current step starts open. User messages and final replies stay in the conversation
-lane. A manual choice survives scrolling while the conversation is open. The disclosure animates
-its height with reduced-motion support, and the virtual list anchors the reader during the change.
+The activity timeline follows Happy's quiet text lane and the compact disclosures of the
+[Codex app activity log](https://github.com/openai/codex/issues/19891). A thin rail connects
+consecutive updates in each turn, including the steps before the first update. Finished updates
+use regular-weight secondary text and fold to two lines. The latest update stays full, and the
+running update uses primary text and an accent dot. A small metadata line below gives the step
+count, recorded step time, and tool icons. A red dot and Failed label mark a block whose last
+recorded result failed. An earlier failed call stays visible in the steps after a successful retry.
+Opening an update reveals its full text and indented tool and thinking rows. The running block
+opens automatically and shows the live step. Final replies use ordinary message styling below
+the rail. Manual choices survive virtualization, reduced motion disables the transitions, and
+the virtual list anchors the reader while the live block folds.
+
+### Command calls in Chat
+
+An opened command call follows the command cells of the Codex app and Claude desktop: the command
+under a `$` prompt, its output below it. Ovis adapts them for a narrow chat lane. Lines wrap
+instead of scrolling sideways, and a heredoc body is an indented block highlighted in the language
+of the program it feeds. The description, timeout and background flag are small labels above the
+command, beside a copy button. The output uses the same terminal style, with an `exit N` chip, red
+text for a failed call, and a Show all button past the fold. Other tools keep the plain Input and
+Output view.
+
+### Inline pictures in the rewritten Chat
+
+Codex mobile's attachment thumbnails and rendered image controls are the precedent. The
+rewritten Chat puts pasted pictures in the prompt bubble, Markdown pictures in the reply,
+and tool previews below their activity summary, where they stay visible when details fold. Thumbnails fit whole pictures into fixed 16:9 boxes. A failed image keeps
+its box and names the source. The existing viewer supplies the original image, zoom,
+download, and focus return. No new control or setting is needed.
+
+The server reads local images within the pane's worktree or its allowed attachment and
+scratch folders. Public HTTP(S) destinations use the same conversation image route, which
+bounds the response and checks each redirect before connecting. The transcript carries
+references for embedded agent images and Codex's generated pictures. The UI fetches the
+bytes only near the viewport.

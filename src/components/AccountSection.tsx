@@ -1,45 +1,50 @@
 /**
- * Settings → Phone & devices → Account: sign in with GitHub, Google or Apple, see the account's PCs,
- * add or remove a sign-in method, sign out, delete the account. The desktop app signs in through the system browser
- * (lib/account/desktop.ts); a browser on the PC's own secure address, which no sign-in can be sent
- * back to, signs in with a code (lib/account/deviceSignIn.ts): one button and the Ovis link page
- * where the service has it, else the provider's device flow. Only
- * the providers the service says it offers get a button. Elsewhere, and with the account off, none
- * of this.
+ * The desktop app signs in through the system browser (lib/account/desktop.ts), and the PC's own window in a
+ * browser on the PC through the loopback redirect (lib/account/ownWindow.ts); any other browser on the PC's
+ * address, which no sign-in can be sent back to, signs in with a code (lib/account/deviceSignIn.ts): one button
+ * and the Ovis link page where the service has it, else the provider's device flow.
  */
-import { useCallback, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useEffectEvent, useRef, useState } from "react";
+import { Check } from "lucide-react";
 
 import type { AccountLimits } from "../../shared/protocol.ts";
-import { AddPcWaitOver, closeAddWindow, keepAddPcWaiting, listThisPc, onAddPcWaiting, pagePc, pcAnswers, readAddPcWaiting, reopenAddWindow, thisPcInNoAccount, thisPcMembership, type AddPcWaiting, type ListedPc } from "../lib/account/addThisPc.ts";
+import { AddPcWaitOver, addInOnePress, closeAddWindow, keepAddPcWaiting, listedInAccount, listThisPc, onAddPcWaiting, pagePc, pcAnswers, readAddPcWaiting, reopenAddWindow, thisPcInNoAccount, thisPcMembership, type AddPcWaiting, type OnePress, type ListedPc } from "../lib/account/addThisPc.ts";
 import { deleteAccount, holdingSessionStore, installSignInAgain } from "../lib/account/deleteAccount.ts";
-import { desktopAccount, desktopProviders, desktopSignIn } from "../lib/account/desktop.ts";
+import { availableFrom, settlingUntil, useSettlingDeadline } from "../lib/account/methodSettling.ts";
+import { desktopAccount, desktopProviders, desktopSignIn, type DesktopAccountBridge } from "../lib/account/desktop.ts";
 import { ApiError, fetchBridgeHealth, fetchRelay, requestRelay } from "../lib/api.ts";
 import { startDeviceSignIn, startLinkPageSignIn, type DeviceSignInProvider } from "../lib/account/deviceSignIn.ts";
 import { AccountPcError, within } from "../lib/account/join.ts";
 import { myPcs, type MyPc } from "../lib/account/myPcs.ts";
-import { AccountService, AccountServiceError, DEVICE_PROVIDERS, offeredProviders, pcAccountServiceOf, sameSignIn, SignedOutError, type AccountIdentity, type DeviceProvider, type OfferedProviders } from "../lib/account/service.ts";
-import { SignInError } from "../lib/account/signin.ts";
+import { addOwnSignInMethod, ownSignIn, ownWindowSignIn, pcServiceHere, useOwnWindowRedirect } from "../lib/account/ownWindow.ts";
+import { AccountService, AccountServiceError, DEVICE_PROVIDERS, indexedAccountService, offeredProviders, sameSignIn, SignedOutError, type AccountIdentityList, type DeviceProvider, type OfferedProviders } from "../lib/account/service.ts";
+import { SignInError, type SignInPurpose } from "../lib/account/signin.ts";
+import { trySignInKey } from "../lib/account/signInKey.ts";
 import { indexedAccountStore, type AccountProvider, type AccountSession, type AccountStore } from "../lib/account/store.ts";
+import { postKept, refusalShown, unsentBlocks, type UnsentBlocks } from "../lib/account/unsentBlocks.ts";
 import { currentLocale, useT, type Translate } from "../lib/i18n.ts";
-import { inMacApp, inNativeApp } from "../lib/nativeApp.ts";
 import { pairThisBrowser, UnconfirmedPairing } from "../lib/pairing.ts";
-import { deviceLabel, deviceOs } from "../lib/phone.ts";
-import { AccountPcList, AccountSignIn, PROVIDER_NAMES, ProviderMark } from "./AccountPcs.tsx";
+import { deviceOs, thisDeviceLabel } from "../lib/phone.ts";
+import { ExternalLink } from "../lib/externalLink.ts";
+import { AccountPcList, AccountSignIn, PROVIDER_NAMES, providerChoice } from "./AccountPcs.tsx";
+import { AccountHead, ManageAccountSheet } from "./AccountHead.tsx";
+import { AccountManageLists } from "./AccountManage.tsx";
+import { AccountMethods, InUseSteps, methodRefusalText } from "./AccountMethods.tsx";
 import { QrCode } from "./QrCode.tsx";
 import { statusText } from "./RelayPanel.tsx";
-import { SettingsGroup, SettingsRow } from "./SettingsControls.tsx";
+import { SettingsGroup, SettingsQuery, SettingsRow } from "./SettingsControls.tsx";
 
 /** A delete confirmed in this section, for the sign-in it was asked for (AccountSection's `deletion`). */
 interface Deletion { readonly session: AccountSession }
 
 type View =
   | { kind: "loading" }
-  | { kind: "signed-out"; error: string | null; /** what just ended the sign-in as asked (the account was deleted) */ notice?: string }
-  | { kind: "signing-in" }
+  | { kind: "signed-out"; error: string | null; notice?: string }
+  /** `link`: the sign-in page the browser would not open in a tab of its own, offered to open by hand */
+  | { kind: "signing-in"; link?: string }
   | { kind: "device-code"; provider: DeviceSignInProvider; userCode: string | null; verificationUri: string; verificationUriComplete: string | null }
-  | { kind: "signed-in"; provider: AccountProvider; account: string; pcs: MyPc[] | null; methods: AccountIdentity[] | null; limits: AccountLimits | null; error: string | null };
+  | { kind: "signed-in"; provider: AccountProvider; account: string; session: AccountSession; pcs: MyPc[] | null; methods: AccountIdentityList | null; limits: AccountLimits | null; error: string | null };
 
-/** Formats a byte count for an account's relay data allowance (B, KB, MB, GB). */
 export function formatRelayBytes(bytes: number): string {
   const safe = Math.max(0, bytes);
   if (safe < 1024) return `${Math.round(safe)} B`;
@@ -53,18 +58,15 @@ export function formatRelayBytes(bytes: number): string {
   return `${rounded} GB`;
 }
 
-/** The server-provided plan name, PC slots (used/max), and relay data (used/cap when present) as one line. */
-export function formatAccountLimits(t: Translate, limits: AccountLimits, listedPcs: number): { label: string; summary: string } {
+/** The plan and its use on one line: "Free · 2/20 PCs", with the relay data when the plan caps it. */
+export function formatAccountLimits(t: Translate, limits: AccountLimits, listedPcs: number): string {
   const plan = limits.plan.length > 0 ? limits.plan[0]!.toUpperCase() + limits.plan.slice(1) : limits.plan;
   const usedPcs = limits.pcs_used ?? listedPcs;
   const pcsPart = t("{used}/{max} PCs", { used: usedPcs, max: limits.pcs_max });
   const dataPart = typeof limits.data_cap_bytes === "number" && limits.data_cap_bytes > 0 && typeof limits.data_used_bytes === "number"
     ? t("{used} / {cap} relay data", { used: formatRelayBytes(limits.data_used_bytes), cap: formatRelayBytes(limits.data_cap_bytes) })
     : null;
-  return {
-    label: t("Plan · {plan}", { plan }),
-    summary: dataPart !== null ? `${pcsPart} · ${dataPart}` : pcsPart,
-  };
+  return [plan, pcsPart, ...(dataPart !== null ? [dataPart] : [])].join(" · ");
 }
 
 /** The account's limits as `session` reads them; null when the service reports none, or once another sign-in (or none) is stored. */
@@ -76,10 +78,11 @@ export async function accountLimitsOf(service: AccountService, session: AccountS
 }
 
 /**
- * The account's PCs and sign-in methods as `session` reads them; null once another sign-in (or none) is stored,
- * before the reads or while their answers were on the way: those are not this section's to show under its heading.
+ * The account's PCs and sign-in methods, with the methods' latest changes, as `session` reads them; null once another
+ * sign-in (or none) is stored, before the reads or while their answers were on the way: those are not this section's to
+ * show under its heading.
  */
-export async function accountListsOf(service: AccountService, session: AccountSession): Promise<{ pcs: Awaited<ReturnType<AccountService["listPcs"]>>; methods: Awaited<ReturnType<AccountService["identities"]>> | null } | null> {
+export async function accountListsOf(service: AccountService, session: AccountSession): Promise<{ pcs: Awaited<ReturnType<AccountService["listPcs"]>>; methods: AccountIdentityList | null } | null> {
   const shown = service.forSignIn(session);
   const replaced = async (): Promise<boolean> => {
     const current = await service.session();
@@ -89,14 +92,12 @@ export async function accountListsOf(service: AccountService, session: AccountSe
     const [pcs, methods] = await Promise.all([
       shown.listPcs(),
       shown.identities().catch((error: unknown) => {
-        // a service from before sign-in methods: the list is left out, the rest works
         if (error instanceof AccountServiceError) return null;
         throw error;
       }),
     ]);
     return await replaced() ? null : { pcs, methods };
   } catch (error) {
-    // a sign-in that ended with none in its place stays an error the section words; one replaced is read anew
     if (error instanceof SignedOutError && await service.session().catch(() => undefined) !== undefined) return null;
     throw error;
   }
@@ -104,28 +105,23 @@ export async function accountListsOf(service: AccountService, session: AccountSe
 
 const isDeviceProvider = (provider: AccountProvider): provider is DeviceProvider => (DEVICE_PROVIDERS as readonly string[]).includes(provider);
 
-/** The link page as a person reads it off the screen: account.ovis.sh/link. */
 export const linkAddress = (uri: string): string => { const url = new URL(uri); return url.host + url.pathname; };
 
 /** The directory entry this screen keeps is listed anew a minute before the account's devices stop showing it. */
 const RELIST_MS = 9 * 60_000;
 /** The pairing window is opened again this often while the screen waits: a restart of Ovis closes it for no longer. */
 export const REOPEN_MS = 30_000;
-/** How often the waiting screen asks whether a device added this PC. */
 export const ADDED_POLL_MS = 3_000;
 /** How long one press keeps this PC waiting: after it nothing is reopened until the person asks again. */
 export const WAITING_MS = 30 * 60_000;
-/** How long the waiting screen gives this PC to answer one request: one that never answers does not hold the next. */
 export const ANSWER_MS = 10_000;
 /** How long a sign-in that just finished here is still listed by itself while this PC's account cannot be read. */
 export const SIGNED_IN_RETRY_MS = 60_000;
-/** How long a listing no press began, or the relay button's start, may take: after it the screen shows a button again. */
 export const ADDING_MS = 2 * REOPEN_MS;
 
 type AddThisPcState =
   | { kind: "hidden" }
   | { kind: "offer" }
-  /** a sign-in just finished on this screen and the PC is being listed under it, without a press */
   | { kind: "adding" }
   /**
    * that listing found the relay off: one button turns it on and lists, under `account` (the sign-in that just
@@ -138,14 +134,20 @@ type AddThisPcState =
    */
   | { kind: "waiting"; name: string; until: number; mark: AddPcWaiting | null; resumed: boolean; signedIn?: boolean }
   | { kind: "expired" }
+  /** another device of the account denied the request (removed its listing): the PC is not added, and a press asks anew */
+  | { kind: "declined" }
   /** `enrolling`: the device that added the PC has not let the account's other devices in yet */
   | { kind: "done"; account: string; enrolling: boolean }
-  | { kind: "error"; message: string };
+  /**
+   * `again`: the listing was refused for the sign-in itself (an old one with no key to prove): this page's own sign-in
+   * again, offered in place for `from` (the sign-in stored then), under way (`link`: the page a browser would not open), and
+   * then the same press with the fresh one
+   */
+  | { kind: "error"; message: string; again?: { readonly from: AccountSession; readonly step: "offered" | "signing-in"; readonly link: string | null } };
 
 const pageHidden = (): boolean => typeof document !== "undefined" && document.hidden === true;
 
-/** The states that show a button to begin a wait: a copy in one of them takes up the wait another copy begins. */
-const offering = (state: AddThisPcState): boolean => state.kind === "offer" || state.kind === "expired" || state.kind === "error" || state.kind === "relay-off";
+const offering = (state: AddThisPcState): boolean => state.kind === "offer" || state.kind === "expired" || state.kind === "declined" || state.kind === "error" || state.kind === "relay-off";
 
 const warned = (what: string) => (error: unknown): void => console.warn(what, error instanceof Error ? error.name : error);
 
@@ -156,11 +158,10 @@ function resumable(kept: AddPcWaiting, now: number): boolean {
 }
 
 /**
- * Closes this PC's pairing window, so nothing more is taken through it; an older Ovis has no such route and lets it run out.
- * A wait begun right after asks for its window only once this close was answered (`closeAddWindow`).
+ * Automatic cleanup names the window this attempt opened. Only an explicit stop closes without an ID.
  */
-function closeWindow(): void {
-  closeAddWindow().catch((error: unknown) => {
+function closeWindow(windowId?: string): void {
+  closeAddWindow(windowId).catch((error: unknown) => {
     if (!(error instanceof ApiError && error.status === 404)) console.warn("Ovis: this PC's pairing window was not closed", error instanceof Error ? error.name : error);
   });
 }
@@ -174,7 +175,51 @@ const waitKept = (): boolean => { const kept = readAddPcWaiting(); return kept !
  */
 export interface SignedInHere { readonly account: string; readonly adds: boolean }
 
-/** The listing two copies of the screen that wait on one wait (`until`) share, while it is on its way: the PC is listed once for both. */
+/**
+ * Signs this device in again, fresh, with the provider `from` signed in with (called in the press itself, so no popup
+ * blocker takes its page; `blocked` is told the page to offer as a link), and stores it in `from`'s place for the same
+ * account only: the sign-in it stored, or null. Another account's sign-in, or one that finished after `signal` ended it,
+ * once `wanted` (asked inside that store's write) says no, or after a sign-out or another sign-in meanwhile, is never stored.
+ */
+export type SignInAgain = (from: AccountSession, options: { readonly signal: AbortSignal; readonly wanted: () => boolean; readonly blocked: (link: string) => void; readonly purpose?: SignInPurpose }) => Promise<AccountSession | null>;
+
+/**
+ * This page's own sign-in again: the desktop app's, or the PC's own window's. Undefined where the page signs in with a
+ * code (the account service never adds a PC in one press for such a sign-in), and while that is still asked.
+ */
+function signInAgainWith(bridge: DesktopAccountBridge | null, service: string | null, redirect: string | null | undefined): SignInAgain | undefined {
+  if (service === null || (bridge === null && !redirect)) return undefined;
+  return (from, { signal, wanted, blocked, purpose }) => ownSignIn(from.provider, { bridge, service, redirect: redirect ?? null, store: holdingSessionStore(indexedAccountStore), signal, blocked, intent: purpose })
+    .then(async (again) => again.account === from.account && await installSignInAgain(indexedAccountStore, from, again, () => !signal.aborted && wanted()) ? again : null);
+}
+
+/** `signInAgainWith` for a screen that has no sign-in of its own while signed in (the relay tab). */
+export function useSignInAgainHere(): SignInAgain | undefined {
+  const bridge = desktopAccount();
+  const service = bridge?.service ?? pcServiceHere();
+  return signInAgainWith(bridge, service, useOwnWindowRedirect(bridge === null && service !== null));
+}
+
+/**
+ * The one offer of a fresh sign-in a wait gets when the account service refused the one press for the sign-in itself,
+ * for the wait that ends `until`: offered (`from`, the sign-in stored then; `mark`, the wait), under way (`link`: the
+ * sign-in page the browser would not open in a tab of its own), pressing again with the fresh sign-in, or failed.
+ */
+type Again =
+  /** `shared`: the wait was kept for this tab's other screens when it was offered, so their Stop withdraws the offer */
+  | { readonly until: number; readonly step: "offered"; readonly from: AccountSession; readonly mark: AddPcWaiting; readonly shared: boolean }
+  | { readonly until: number; readonly step: "signing-in"; readonly link: string | null }
+  | { readonly until: number; readonly step: "adding" }
+  | { readonly until: number; readonly step: "failed"; readonly message: string };
+
+/** Why a press added nothing, and what adds this PC all the same: said under the wait, which goes on. */
+function onePressRefusal(t: Translate, pressed: Exclude<OnePress, "added">): string {
+  const otherWays = t("Add this PC from another device of your account and approve the number it shows here, or scan this PC's QR code with your phone.");
+  return pressed === "no-two-step"
+    ? `${t("This sign-in has no two-step sign-in.")} ${otherWays} ${t("To add it in one press, turn on two-step sign-in with your sign-in provider and sign in again.")}`
+    : `${t("This PC was not added in one press.")} ${otherWays}`;
+}
+
 let relistOnItsWay: { readonly until: number; readonly listed: Promise<ListedPc> } | null = null;
 
 /**
@@ -188,32 +233,45 @@ let relistOnItsWay: { readonly until: number; readonly listed: Promise<ListedPc>
  * when that gets no answer; a listing no press began is dropped when its screen goes, and the window it opened for
  * nobody is closed. A sign-in whose button said nothing of adding lists and opens nothing: it gets the offer.
  * The relay is never turned on without a press. Nothing else is listed or opened without one. A device that only
- * watches this PC can list nothing, and is shown nothing. Two copies of this screen may be mounted at once (Settings over the
- * welcome): they share the wait their tab keeps, whichever of them began it, one that stops it stops the
- * other, and the PC is listed again once for both.
+ * watches this PC can list nothing, and is shown nothing.
+ * A wait whose one press the account service refused for the sign-in itself (not two-step, not fresh) offers once to
+ * sign in again here (`signInAgain`): stored in that sign-in's place, it alone presses again, for the PC that waited.
  */
-export function AddThisPc({ relayAbove = true, service, signedInHere, onListed }: {
-  /** Settings has the relay's switch above; the welcome does not */
+export function AddThisPc({ relayAbove = true, gateNote = true, relayOn, service, signedInHere, onListed, opensAll = () => false, signInAgain }: {
   relayAbove?: boolean;
-  /** this PC was just listed in the account, or a wait for it was taken up: the account's list is no longer the one read before */
+  /**
+   * The relay's state as a switch beside this one shows it (the relay tab): once it is on, an offer to turn it on and
+   * add the PC becomes the plain offer. Only that idle offer changes; an add or a wait under way goes on as it is.
+   */
+  relayOn?: boolean;
+  /** false on the relay tab, which holds no sentence: that turning the relay on closes the device gate is then the button's tooltip */
+  gateNote?: boolean;
+  /** this PC lists account-opens-all/1 now (its step-2 switch is on): only then is a one press tried */
+  opensAll?: () => boolean;
   onListed?: () => void;
-  /** the account service the PC is listed with; the stored sign-in's when left out */
   service?: () => AccountService;
   /**
    * The sign-in that just finished on this screen, answered once (null after, and for a sign-in that was
    * already there): only that one adds the PC without another press, and only when its button said so.
    */
   signedInHere?: () => SignedInHere | null;
+  /** this page's own sign-in again (`signInAgainWith`); without it a wait offers none */
+  signInAgain?: SignInAgain | undefined;
 }) {
   const t = useT();
   const [state, setState] = useState<AddThisPcState>({ kind: "hidden" });
-  const accountService = useCallback((): AccountService => service?.() ?? new AccountService({ store: indexedAccountStore }), [service]);
+  const [again, setAgain] = useState<Again | null>(null);
+  const againRun = useRef<AbortController | null>(null);
+  const waitingUntil = state.kind === "waiting" ? state.until : null;
+  // the wait ended (stopped, added, run out, replaced) or the screen went: its sign-in again stores nothing and adds nothing
+  useEffect(() => () => { againRun.current?.abort(); againRun.current = null; }, [waitingUntil]);
+  const accountService = useCallback((): AccountService => service?.() ?? indexedAccountService, [service]);
   /** What the screen shows of a PC that has an account: "in your account" only when it is the one signed in to now, else nothing here is true of it. */
   const joinedAs = useCallback(async (account: string, enrolling: boolean): Promise<AddThisPcState> => {
     const session = await accountService().session();
-    return session?.account === account ? { kind: "done", account, enrolling } : { kind: "hidden" };
+    if (session?.account !== account) return { kind: "hidden" };
+    return { kind: "done", account, enrolling };
   }, [accountService]);
-  // the listing a sign-in begins, as the latest render words it: the read below never runs again for a change of language
   const afterSignIn = useEffectEvent((fresh: SignedInHere) => { if (fresh.adds) add(fresh.account); else offerAfterSignIn(fresh.account); });
   useEffect(() => {
     let live = true;
@@ -239,10 +297,15 @@ export function AddThisPc({ relayAbove = true, service, signedInHere, onListed }
         const signedIn = justSignedIn();
         const stored = readAddPcWaiting();
         const kept = stored !== null && resumable(stored, Date.now()) ? stored : null;
-        // a wait that is over, or another PC's, is forgotten; one still running stays kept as it is: another copy of this screen may be waiting on it
         if (kept === null) {
           keepAddPcWaiting(null);
-          if (account !== null) return;
+          if (account !== null) {
+            const page = pagePc();
+            if (stored !== null && page !== null && page !== stored.serverId) return;
+            const next = await joinedAs(account, enrolling);
+            if (live) setState(next);
+            return;
+          }
           // a device that only watches this PC lists nothing (the PC refuses it the window): no listing, and no button that could only fail
           const watching = await within(ANSWER_MS, fetchBridgeHealth()).then(({ auth }) => auth?.role === "watch", (error: unknown) => {
             warned("Ovis: what this browser may do on this PC could not be read")(error);
@@ -255,7 +318,6 @@ export function AddThisPc({ relayAbove = true, service, signedInHere, onListed }
           // the sign-in that just finished here adds the PC, when it is still the one stored: another, or none, starts from the offer
           const session = await accountService().session().catch(() => undefined);
           if (!live) return;
-          // another copy of this screen began a wait while this one read: this one goes on with it, and lists nothing itself
           const begun = readAddPcWaiting();
           if (begun !== null && resumable(begun, Date.now())) setState(session?.account === begun.account ? { kind: "waiting", name: begun.name, until: begun.until, mark: begun, resumed: false } : { kind: "offer" });
           else if (adding !== null && session?.account === adding.account) afterSignIn(adding);
@@ -273,14 +335,12 @@ export function AddThisPc({ relayAbove = true, service, signedInHere, onListed }
           if (added) setState({ kind: "done", account, enrolling });
           return;
         }
-        // read again: while the sign-in was read, another copy of this screen may have stopped the wait, or begun one in its place
         const now = readAddPcWaiting();
         const running = now !== null && resumable(now, Date.now()) ? now : null;
         if (running === null) { setState({ kind: "offer" }); return; }
         // only the account the press was made under goes on waiting: another sign-in, or none, starts from the offer
         if (session === undefined || session.account !== running.account) {
           keepAddPcWaiting(null);
-          // a wait left under another sign-in than the one that just finished here: that one adds the PC
           if (signedIn !== null && session?.account === signedIn.account) afterSignIn(signedIn);
           else setState({ kind: "offer" });
           return;
@@ -301,40 +361,32 @@ export function AddThisPc({ relayAbove = true, service, signedInHere, onListed }
           if (signedIn !== null) again = setTimeout(read, Date.now() < began + SIGNED_IN_RETRY_MS ? ADDED_POLL_MS : REOPEN_MS);
           return;
         }
-        // an Ovis that restarts under a reloaded waiting screen answers again soon: the wait is asked about until it does
         if (resumable(stored, Date.now())) { waited = true; again = setTimeout(read, ADDED_POLL_MS); }
-        // the thirty minutes ended while it did not answer: said, so the screen is not left empty
         else if (waited) { keepAddPcWaiting(null); setState({ kind: "expired" }); }
       });
     };
     read();
     return () => { live = false; if (again !== null) clearTimeout(again); };
-  }, [accountService, signedInHere]);
-  /** the wait this copy's own press keeps: it is told of it like every copy, and begins it itself */
-  const pressed = useRef<number | null>(null);
+  }, [accountService, joinedAs, signedInHere]);
+  const pressedUntil = useRef<number | null>(null);
   /** how many listings and relay starts this copy began: a window is closed late only while none began since */
   const starts = useRef(0);
-  /** how often Stop waiting was pressed in this copy */
   const stops = useRef(0);
-  // a copy that shows the button takes up the wait another copy of this screen begins (Settings over the welcome):
-  // closing that one then leaves this one waiting, and saying when the PC was added
   const idle = offering(state);
   useEffect(() => {
     if (!idle) return;
     let live = true;
     const off = onAddPcWaiting((kept) => {
-      if (kept === null || kept.until === pressed.current || !resumable(kept, Date.now())) return;
+      if (kept === null || kept.until === pressedUntil.current || !resumable(kept, Date.now())) return;
       accountService().session().then((session) => {
         const now = readAddPcWaiting();
         // only under the sign-in the wait was begun in, and only while it is still the wait the tab keeps
         if (!live || session?.account !== kept.account || now === null || now.until !== kept.until) return;
-        // the copy that began it opened the window itself
         setState((current) => offering(current) ? { kind: "waiting", name: now.name, until: now.until, mark: now, resumed: false } : current);
       }, warned("Ovis: the account's sign-in could not be read"));
     });
     return () => { live = false; off(); };
   }, [idle, accountService]);
-  // one object from the press (or the reload) until the wait ends: what it keeps for a reload changes in the effect alone
   const begun = state.kind === "waiting" ? state : null;
   const listed = useEffectEvent(() => onListed?.());
   useEffect(() => { if (begun !== null) listed(); }, [begun !== null]);
@@ -343,13 +395,10 @@ export function AddThisPc({ relayAbove = true, service, signedInHere, onListed }
     const until = begun.until;
     let live = true;
     let mark = begun.mark;
-    // the tab keeps this wait: another copy of this screen that stops it, or begins one of its own, is seen there
     const shared = mark !== null && readAddPcWaiting()?.until === until;
     /** Another copy of this screen ended this wait: nothing more is opened, listed or kept for it. */
     const withdrawn = (): boolean => shared && readAddPcWaiting()?.until !== until;
-    /** Forgets this wait, never one another copy began since. */
     const forget = (): void => { const now = readAddPcWaiting(); if (now === null || now.until === until) keepAddPcWaiting(null); };
-    /** This wait ended in another copy: the offer again, or the wait that copy began in its place, under the same account. */
     const left = (): void => {
       const now = readAddPcWaiting();
       setState(now !== null && now.until !== until && now.account === mark?.account && resumable(now, Date.now())
@@ -357,15 +406,28 @@ export function AddThisPc({ relayAbove = true, service, signedInHere, onListed }
         : { kind: "offer" });
     };
     const stopped = (): void => { forget(); left(); };
+    /**
+     * The listing this wait made, gone from the account once it was seen there: a device of the account denied the
+     * request (Deny on its join request). The wait ends rather than list the PC again, which would ask once more.
+     */
+    let seenListed = false;
+    const deniedElsewhere = async (): Promise<boolean> => {
+      if (mark === null) return false;
+      const listed = await listedInAccount(accountService(), mark.serverId, mark.account);
+      if (listed === true) seenListed = true;
+      return listed === false && seenListed;
+    };
+    const declined = (): void => { forget(); setState({ kind: "declined" }); };
     const stopsThen = stops.current;
     const startsThen = starts.current;
+    let joinedWait = false;
     /**
-     * A reopen or a listing of this wait reached the PC after Stop waiting closed its window (here, or in another
-     * copy), and opened it again for nobody: closed once more, unless the person began another wait meanwhile.
+     * A late reopen or relist can open a window after this wait stopped or found membership.
+     * Close only the window opened by that request.
      */
-    const closeLate = (): boolean => {
-      if (!((stops.current !== stopsThen || withdrawn()) && starts.current === startsThen && !waitKept())) return false;
-      closeWindow();
+    const closeLate = (windowId: string): boolean => {
+      if (!joinedWait && !((stops.current !== stopsThen || withdrawn()) && starts.current === startsThen && !waitKept())) return false;
+      closeWindow(windowId);
       return true;
     };
     const expired = (): boolean => {
@@ -382,13 +444,13 @@ export function AddThisPc({ relayAbove = true, service, signedInHere, onListed }
       // already, and of that one the screen says nothing, as on a page that kept no wait
       const next: AddThisPcState = mark === null || await pcAnswers(mark.serverId) ? await joinedAs(account, enrolling) : { kind: "hidden" };
       if (!live) return;
+      joinedWait = true;
       keepAddPcWaiting(null);
       setState(next);
     };
     let reopening = false;
     /** Opens the window again; never under a hidden page, past the thirty minutes of the press, or under another sign-in. */
     const reopen = (): void => {
-      // a wait another copy ended is left to `ask`, which first finds out whether it ended by the PC being added
       if (expired() || pageHidden() || reopening || withdrawn()) return;
       reopening = true;
       within(ANSWER_MS, (async (): Promise<void> => {
@@ -398,18 +460,18 @@ export function AddThisPc({ relayAbove = true, service, signedInHere, onListed }
         // one that waited, and no window is opened on that one
         if (mark !== null && !await pcAnswers(mark.serverId)) { if (live) stopped(); return; }
         if (!live || withdrawn()) return;
-        const pc = await reopenAddWindow();
-        const closed = closeLate();
+        if (await deniedElsewhere()) { if (live && !withdrawn()) declined(); return; }
+        if (!live || withdrawn()) return;
+        const { serverId: pc, windowId } = await reopenAddWindow();
+        const closed = windowId !== undefined && closeLate(windowId);
         // it changed PC between that question and the window: the wait is not this one's
         if (pc === null || mark === null || pc === mark.serverId) return;
         if (live) stopped();
-        // and that request opened a window on the other PC, where no screen waits for anyone: closed again, unless
-        // it was just now, or the person began another wait meanwhile (whose window a close would take)
-        if (!closed && starts.current === startsThen && !waitKept()) closeWindow();
+        // Release the window on the other PC if this tab did not start another wait meanwhile.
+        if (!closed && windowId !== undefined && starts.current === startsThen && !waitKept()) closeWindow(windowId);
       })()).catch(warned("Ovis: this PC's pairing window was not reopened")).finally(() => { reopening = false; });
     };
     let asking = false;
-    /** Asks whether a device added this PC: then the screen is done and everything here stops. */
     const ask = (): void => {
       if (pageHidden() || asking) return;
       asking = true;
@@ -421,7 +483,6 @@ export function AddThisPc({ relayAbove = true, service, signedInHere, onListed }
       })()).catch(warned("Ovis: this PC's account could not be read")).finally(() => { asking = false; });
     };
     let relisting: ReturnType<typeof setTimeout> | null = null;
-    /** How long until the PC is next due to be listed: `RELIST_MS` after it was last listed, by this copy or another. */
     const due = (): number => Math.min(RELIST_MS, Math.max(0, (mark?.listedAt ?? Date.now()) + RELIST_MS - Date.now()));
     /**
      * Lists the PC anew when its entry is about to leave the account's devices (which also opens the window),
@@ -431,12 +492,10 @@ export function AddThisPc({ relayAbove = true, service, signedInHere, onListed }
     const relist = (): void => {
       relisting = null;
       if (expired()) return;
-      /** the listing this attempt began, which the other copy on this wait joins rather than listing too */
       let mine: typeof relistOnItsWay = null;
       let over = false;
-      /** this attempt asked the PC for its window, and has not closed one it opened late yet */
-      let asked = false;
-      const closeAsked = (): void => { if (asked && closeLate()) asked = false; };
+      let windowId: string | undefined;
+      const closeAsked = (): void => { if (windowId !== undefined && closeLate(windowId)) windowId = undefined; };
       within(2 * REOPEN_MS, (async (): Promise<boolean> => {
         const { account, enrolling } = await thisPcMembership();
         if (!live) return true;
@@ -444,28 +503,39 @@ export function AddThisPc({ relayAbove = true, service, signedInHere, onListed }
         if (withdrawn()) { left(); return true; }
         // listed only under the account the press was made in: another sign-in since then ends the wait
         if (!await stillSignedIn()) { if (live) stopped(); return true; }
-        // this attempt got no answer in time and the next one is due: nothing is listed late
+        if (!live || over) return true;
+        // denied on another device since a reopen saw it listed: never listed again by itself
+        if (seenListed && await deniedElsewhere()) { if (live && !withdrawn()) declined(); return true; }
         if (!live || over) return true;
         if (withdrawn()) { left(); return true; }
-        // the other copy that waits on this wait listed the PC since: the next listing is due from then
         const kept = shared ? readAddPcWaiting() : null;
         if (mark !== null && kept !== null && kept.until === until && kept.listedAt > mark.listedAt) { mark = kept; return true; }
         // listed for this wait alone: nothing is written for another PC, under another sign-in, or once the wait
         // was stopped (here or in another copy) while the listing was on its way
         const wait = mark === null ? undefined : { serverId: mark.serverId, account: mark.account, running: (): boolean => live && !withdrawn() };
         const flying = shared && relistOnItsWay?.until === until ? relistOnItsWay : null;
-        asked = flying === null;
-        const listed = flying?.listed ?? listThisPc(accountService(), { relistMs: RELIST_MS, for: wait });
+        const listed = flying?.listed ?? listThisPc(accountService(), {
+          relistMs: RELIST_MS, for: wait, opened: (id) => { windowId = id; },
+        });
         // its request for the window may reach the PC only after this attempt was given up for getting no answer in
         // time, and after Stop waiting closed the window: closed once more when the listing itself is over, and
         // when the attempt is (a listing whose directory never answers is never over)
         if (flying === null) void listed.then(closeAsked, closeAsked);
         if (shared && flying === null) relistOnItsWay = mine = { until, listed };
-        await listed;
+        const { membership } = await listed;
+        // Only the caller that opened the window has its ID, even when another screen shares the result.
+        if (membership !== undefined && windowId !== undefined) {
+          closeWindow(windowId);
+          windowId = undefined;
+        }
         if (!live) return true;
         // another copy stopped the wait while the PC was being listed: what it forgot is not kept again
         if (withdrawn()) { left(); return true; }
-        if (mark !== null) { mark = { ...mark, listedAt: Date.now() }; keepAddPcWaiting(mark); }
+        if (membership !== undefined) { await joined(membership.account, membership.enrolling); return true; }
+        if (mark !== null) {
+          mark = { name: mark.name, until: mark.until, serverId: mark.serverId, account: mark.account, listedAt: Date.now() };
+          keepAddPcWaiting(mark);
+        }
         return true;
       })()).catch((error: unknown) => {
         if (error instanceof AddPcWaitOver) {
@@ -473,28 +543,23 @@ export function AddThisPc({ relayAbove = true, service, signedInHere, onListed }
           // the address answers for another PC now, or the tab is signed in to another account: the wait is not this one's
           if (error.why !== "ended") { stopped(); return true; }
           if (withdrawn()) { left(); return true; }
-          // the copy that was listing for both was closed on the way: this one lists with the next reopen
           return false;
         }
         console.warn("Ovis: this PC was not listed in the account again", error instanceof Error ? error.name : error);
         return false;
       }).then((ok) => {
-        // over with this attempt, also one that got no answer in time: the next attempt lists for itself
         over = true;
         closeAsked();
         if (mine !== null && relistOnItsWay === mine) relistOnItsWay = null;
-        // a wait that just ended (its effect is about to be left) has no listing due: never at once
         if (live && relisting === null) relisting = setTimeout(relist, ok ? due() || RELIST_MS : REOPEN_MS);
       });
     };
     const shown = (): void => { if (!pageHidden()) { reopen(); ask(); } };
     const timers = [setInterval(reopen, REOPEN_MS), setInterval(ask, ADDED_POLL_MS)];
-    // a reloaded tab's listing is as old as before the reload: the next one is due from then, at once when that has passed
     relisting = setTimeout(relist, due());
     // a hidden page's timers run late or not at all: the end of the thirty minutes has a timer of its own
     const end = setTimeout(expired, Math.max(0, until - Date.now()));
     document.addEventListener("visibilitychange", shown);
-    // the press opened the window itself; a reload opened none
     if (begun.resumed) reopen();
     return () => {
       live = false;
@@ -510,7 +575,8 @@ export function AddThisPc({ relayAbove = true, service, signedInHere, onListed }
     if (settling === null) return;
     let live = true;
     let asking = false;
-    const timer = setInterval(() => {
+    // also at once when the page shows again: an enrollment that ended while it was hidden is said without a tick's wait
+    const ask = (): void => {
       if (pageHidden() || asking) return;
       asking = true;
       within(ANSWER_MS, thisPcMembership()).then(({ account, enrolling }) => {
@@ -519,10 +585,11 @@ export function AddThisPc({ relayAbove = true, service, signedInHere, onListed }
         if (account !== settling) setState(account === null ? { kind: "offer" } : { kind: "hidden" });
         else if (!enrolling) setState({ kind: "done", account, enrolling: false });
       }, warned("Ovis: this PC's account could not be read")).finally(() => { asking = false; });
-    }, ADDED_POLL_MS);
-    return () => { live = false; clearInterval(timer); };
+    };
+    const timer = setInterval(ask, ADDED_POLL_MS);
+    document.addEventListener("visibilitychange", ask);
+    return () => { live = false; clearInterval(timer); document.removeEventListener("visibilitychange", ask); };
   }, [settling]);
-  /** the listing, or relay start, begun last: one the screen gave up, or that a newer one replaced, changes nothing when it answers late */
   const attempt = useRef(0);
   /**
    * What ends the attempt under way when its screen goes, for one that shows no button meanwhile (a listing no
@@ -542,41 +609,61 @@ export function AddThisPc({ relayAbove = true, service, signedInHere, onListed }
     const began = ++starts.current;
     const current = (): boolean => attempt.current === mine;
     if (as !== null) setState({ kind: "adding" });
-    /** how far a listing no press began came: its window open, its entry on the way to the directory */
-    let opened = false;
+    let windowId: string | undefined;
     let writing = false;
-    let closed = false;
     /** Closes the window this attempt opened, once: never under a wait the tab keeps, or a listing begun since. */
     const closeOpened = (): void => {
-      if (!opened || closed || starts.current !== began || waitKept()) return;
-      closed = true;
-      closeWindow();
+      if (windowId === undefined || starts.current !== began || waitKept()) return;
+      closeWindow(windowId);
+      windowId = undefined;
     };
     const drop = as === null ? null : (): void => { if (current()) attempt.current++; closeOpened(); };
     dropped.current = drop;
     const over = (): void => { if (dropped.current === drop) dropped.current = null; };
-    const reached = (step: "opened" | "writing"): void => { if (step === "opened") opened = true; else writing = true; };
     const listing = (async (): Promise<AddThisPcState | null> => {
       // the window outlives a wait that stopped by up to ten minutes: a device may have added this PC through it, and then nothing is listed again
       const { account: joined, enrolling } = await thisPcMembership();
       if (!current()) return null;
       if (joined !== null) { keepAddPcWaiting(null); return await joinedAs(joined, enrolling); }
-      const { name, serverId, account } = await listThisPc(accountService(), { relistMs: RELIST_MS, ...(as === null ? {} : { as: { account: as, running: current, reached } }) });
-      // given up meanwhile: the screen shows a button again, and no wait is kept behind it
+      const { name, serverId, account, membership } = await listThisPc(accountService(), {
+        relistMs: RELIST_MS,
+        opened: (id) => { windowId = id; },
+        ...(as === null ? {} : { as: { account: as, running: current, writing: () => { writing = true; } } }),
+      });
+      if (!current()) return null;
+      if (membership !== undefined) {
+        closeOpened();
+        keepAddPcWaiting(null);
+        return await joinedAs(membership.account, membership.enrolling);
+      }
+      // in one press when the account service admits it; the window this listing opened is then needed no more
+      const pressed = account === null ? "refused" : await addInOnePress(accountService(), serverId, account, current, opensAll());
+      if (account !== null && pressed === "added") {
+        // an attempt given up or replaced meanwhile clears nothing that a newer one owns
+        if (!current()) return null;
+        // the account lists this PC now: whoever shows the account's PCs reads them again
+        listed();
+        keepAddPcWaiting(null);
+        closeOpened();
+        return await joinedAs(account, false);
+      }
+      // refused for the sign-in itself: the wait offers one fresh sign-in here, never again after it
+      const from = pressed === "sign-in-again" && signInAgain !== undefined ? await accountService().session() : undefined;
       if (!current()) return null;
       const now = Date.now();
       const mark = account === null ? null : { name, until: now + WAITING_MS, serverId, account, listedAt: now };
-      pressed.current = mark?.until ?? null;
+      pressedUntil.current = mark?.until ?? null;
       keepAddPcWaiting(mark);
+      if (from !== undefined && mark !== null && from.account === account) setAgain({ until: mark.until, step: "offered", from, mark, shared: readAddPcWaiting()?.until === mark.until });
+      // a sign-in without two-step is refused again however often it signs in: the wait says what works
+      else if (pressed === "no-two-step" && mark !== null) setAgain({ until: mark.until, step: "failed", message: onePressRefusal(t, pressed) });
       return { kind: "waiting", name, until: now + WAITING_MS, mark, resumed: false, signedIn: as !== null };
     })();
-    // a pressed listing keeps its button on screen meanwhile; one no press began shows none, so it is bounded
     // an attempt given up, or whose screen went, while its window was still being opened: closed once it is open
     if (as !== null) listing.then(() => {}, () => {}).then(() => { if (!current()) closeOpened(); });
     (as === null ? listing : within(ADDING_MS, listing)).then((next) => { over(); if (next !== null && current()) setState(next); }, (error: unknown) => {
       over();
       if (!current()) return;
-      // what this attempt answers from now on (it got no answer in time) is dropped
       attempt.current++;
       console.warn("Ovis: this PC was not listed in the account", error instanceof Error ? error.name : error);
       // nobody waits on the window a listing no press began opened
@@ -585,10 +672,19 @@ export function AddThisPc({ relayAbove = true, service, signedInHere, onListed }
       if (as !== null && error instanceof AddPcWaitOver) { setState({ kind: "offer" }); return; }
       const relayOff = error instanceof ApiError && error.code === "relay_off";
       if (as !== null && relayOff) { setState({ kind: "relay-off", account: as, error: null }); return; }
-      setState({ kind: "error", message: relayOff
-        ? relayAbove ? t("Turn on remote access through the Ovis relay above first.") : t("Turn on remote access through the Ovis relay in Settings → Devices and PCs first.")
+      // the PC left the account (`ovis logout`) and gave no proof of its own here: only a sign-in on the PC lists it again
+      const left = error instanceof AccountServiceError && error.code === "pc_left";
+      // an old sign-in with no registered key to prove (docs/account.md, "In one press"): a new sign-in lists it
+      const stale = error instanceof AccountServiceError && error.code === "session_not_fresh";
+      const shown: AddThisPcState = { kind: "error", message: left ? t("Sign in on this PC to add it again") : stale ? t("Sign in again to add it: your sign-in is more than ten minutes old.") : relayOff
+        ? relayAbove ? t("Turn on remote access through the Ovis relay above first.") : t("Turn on remote access through the Ovis relay in Settings → PCs & devices first.")
         // its entry was already on the way to the directory when the screen gave up: it may be listed all the same
-        : writing ? t("This PC may not have been listed in your account. Try again.") : t("This PC could not be listed in your account. Try again.") });
+        : writing ? t("This PC may not have been listed in your account. Try again.") : t("This PC could not be listed in your account. Try again.") };
+      setState(shown);
+      // the same press goes on after this page's own sign-in again, offered here for the sign-in stored now
+      if (stale && signInAgain !== undefined) void accountService().session().then((from) => {
+        if (from !== undefined) setState((now) => now === shown ? { ...shown, again: { from, step: "offered", link: null } } : now);
+      }, warned("Ovis: the sign-in could not be read"));
     });
   };
   /**
@@ -608,13 +704,23 @@ export function AddThisPc({ relayAbove = true, service, signedInHere, onListed }
       if (current()) setState(off ? { kind: "relay-off", account, error: null } : { kind: "offer" });
     });
   };
-  // what the relay's own switch says before it is turned on (Settings → Devices and PCs): this button turns it on too
   const relayOff = state.kind === "relay-off";
+  useEffect(() => {
+    if (relayOn === undefined) return;
+    if (relayOn) { setState((current) => current.kind === "relay-off" ? { kind: "offer" } : current); return; }
+    // turned off again: the idle offer becomes the one press that turns it on and adds, under the sign-in stored now
+    let live = true;
+    accountService().session().then((session) => {
+      if (live && session !== undefined) setState((current) => current.kind === "offer" ? { kind: "relay-off", account: session.account, error: null } : current);
+    }, warned("Ovis: the sign-in could not be read"));
+    return () => { live = false; };
+  }, [relayOn, accountService]);
   const [closesGate, setClosesGate] = useState(false);
   useEffect(() => {
     if (!relayOff) return;
     let live = true;
-    fetchBridgeHealth().then(({ security }) => { if (live) setClosesGate(security !== undefined && security.pairing_gate === "open" && !security.token_configured); },
+    // a relay that may not start (serve-only) closes nothing: no note about turning it on
+    Promise.all([fetchBridgeHealth(), fetchRelay()]).then(([{ security }, relay]) => { if (live) setClosesGate(relay.blocked === null && security !== undefined && security.pairing_gate === "open" && !security.token_configured); },
       warned("Ovis: this PC's access facts could not be read"));
     return () => { live = false; };
   }, [relayOff]);
@@ -625,7 +731,7 @@ export function AddThisPc({ relayAbove = true, service, signedInHere, onListed }
    * the button back. Turning the relay on closes a device gate still open, which would shut out a browser in
    * only because nothing is paired yet (auth via "open"). The PC refuses such a browser its account
    * (server/dispatch.ts, owner_only), so this button is never offered to one; should how this browser is in
-   * have changed since, it pairs itself first, as the welcome's relay button does (SetupGuide), and the relay
+   * have changed since, it pairs itself first, as the setup guide's relay button does (SetupGuide), and the relay
    * is not started when that, or reading how this browser is in, fails.
    */
   const startRelayAndAdd = (account: string): void => {
@@ -645,6 +751,13 @@ export function AddThisPc({ relayAbove = true, service, signedInHere, onListed }
       if (!current()) return;
       if (auth?.via === "open") await pairThisBrowser();
       if (!current()) return;
+      const membership = await thisPcMembership();
+      if (!current()) return;
+      if (membership.account !== null) {
+        const next = await joinedAs(membership.account, membership.enrolling);
+        if (current()) setState(next);
+        return;
+      }
       const status = await requestRelay("start");
       if (!current()) return;
       if (status.blocked !== null) { setState({ kind: "relay-off", account, error: statusText(t, status) }); return; }
@@ -672,43 +785,154 @@ export function AddThisPc({ relayAbove = true, service, signedInHere, onListed }
     setState({ kind: "offer" });
     closeWindow();
   };
+  /**
+   * The wait's one sign-in again, with the provider of the sign-in it began under. It runs only while its wait does, in
+   * this copy of the screen and in every other (a Stop waiting anywhere ends it, and its sign-in is then not stored).
+   * Stored in that one's place, the fresh sign-in and no other presses again, for the PC that waited and only while
+   * this address still answers for it (it is listed already): a refusal then is the plain wait, with no offer again.
+   * Another account's sign-in stores nothing and the wait goes on; a cancelled or failed one too.
+   */
+  const signInAgainNow = ({ until, from, mark, shared }: { until: number; from: AccountSession; mark: AddPcWaiting; shared: boolean }): void => {
+    if (signInAgain === undefined) return;
+    // another copy of this screen stopped the wait, or began another, before this press: no sign-in is started
+    if (shared && readAddPcWaiting()?.until !== until) { setAgain(null); return; }
+    const controller = new AbortController();
+    againRun.current = controller;
+    const running = (): boolean => !controller.signal.aborted;
+    // and one that does so while it runs ends it at once
+    const off = onAddPcWaiting((kept) => { if (shared && kept?.until !== until) controller.abort(); });
+    const over = (next: Again | null): void => {
+      off();
+      if (againRun.current !== controller) return;
+      againRun.current = null;
+      setAgain(next);
+    };
+    setAgain({ until, step: "signing-in", link: null });
+    signInAgain(from, { signal: controller.signal, wanted: running, blocked: (link) => { if (running()) setAgain({ until, step: "signing-in", link }); } }).then(async (session) => {
+      if (session === null || !running()) { over(null); return; }
+      setAgain({ until, step: "adding" });
+      try {
+        // asked first: this address may answer for another PC now, and nothing is pressed for that one
+        const pressed = await within(ANSWER_MS, pcAnswers(mark.serverId)) && running()
+          ? await addInOnePress(accountService(), mark.serverId, mark.account, running, opensAll(), session) : "refused";
+        if (!running()) { over(null); return; }
+        // the one offer is spent: the wait goes on, and says why this press added nothing
+        if (pressed !== "added") { over({ until, step: "failed", message: onePressRefusal(t, pressed) }); return; }
+        over(null);
+        listed();
+        keepAddPcWaiting(null);
+        const next = await joinedAs(mark.account, false);
+        setState((current) => current.kind === "waiting" && current.until === until ? next : current);
+      } catch (error) {
+        warned("Ovis: this PC was not added in one press")(error);
+        over(null);
+      }
+    }, (error: unknown) => {
+      if (!running() || (error instanceof DOMException && error.name === "AbortError")) { over(null); return; }
+      console.warn("Ovis: the sign-in did not finish", error instanceof SignInError ? error.code : error instanceof Error ? error.name : error);
+      over({ until, step: "failed", message: t("The sign-in did not finish. Try again.") });
+    });
+  };
+  /**
+   * The sign-in again a refused listing offers: this page's own, stored in the place of `from` only for the same account;
+   * then the same press as that sign-in (`add` with its account, which lists nothing once another account is stored).
+   * Cancelled, failed or another account's, the offer stays.
+   */
+  const signInAgainToList = (from: AccountSession, message: string): void => {
+    if (signInAgain === undefined) return;
+    againRun.current?.abort();
+    const controller = new AbortController();
+    againRun.current = controller;
+    const running = (): boolean => !controller.signal.aborted && againRun.current === controller;
+    const offered = (shown: string): void => { if (againRun.current === controller) againRun.current = null; setState({ kind: "error", message: shown, again: { from, step: "offered", link: null } }); };
+    setState({ kind: "error", message, again: { from, step: "signing-in", link: null } });
+    signInAgain(from, { signal: controller.signal, wanted: running, blocked: (link) => {
+      if (running()) setState((now) => now.kind === "error" && now.again !== undefined ? { ...now, again: { ...now.again, link } } : now);
+    } }).then((session) => {
+      if (!running()) return;
+      if (session === null) { offered(message); return; }
+      againRun.current = null;
+      // as a sign-in that just finished here: under that account only, cancellable, and given up with the screen
+      add(session.account);
+    }, (error: unknown) => {
+      if (!running()) return;
+      if (error instanceof DOMException && error.name === "AbortError") { offered(message); return; }
+      console.warn("Ovis: the sign-in did not finish", error instanceof SignInError ? error.code : error instanceof Error ? error.name : error);
+      offered(t("The sign-in did not finish. Try again."));
+    });
+  };
+  const cancelListingAgain = (from: AccountSession, message: string): void => {
+    againRun.current?.abort();
+    againRun.current = null;
+    setState({ kind: "error", message, again: { from, step: "offered", link: null } });
+  };
+  const cancelAgain = (): void => {
+    againRun.current?.abort();
+    againRun.current = null;
+    setAgain(null);
+  };
   if (state.kind === "hidden") return null;
+  const againShown = state.kind === "waiting" && again?.until === state.until ? again : null;
   return (
     <div className="settings-item account-add-pc">
       {state.kind === "adding" ? (
         <p className="settings-description" role="status">{t("Signed in. Adding this PC to your account…")}</p>
       ) : state.kind === "relay-off" ? (
         <>
-          <p className="settings-description">{t("Add this PC to your account, so every device of your account can use it with one approval.")}</p>
-          <p className="settings-description">{t("The Ovis relay lets your devices reach this PC from anywhere.")}</p>
-          {closesGate && <p className="settings-condition">{t("Turning on the relay closes the device gate: a new browser then needs a pairing code or the access token.")}</p>}
-          <button type="button" className="btn btn-primary" onClick={() => startRelayAndAdd(state.account)}>{t("Turn on the relay and add this PC")}</button>
+          {/* the one press turns the relay on too: the button says only what it is for, and where no sentence may stand
+              (the relay tab) that turning the relay on closes the device gate is its tooltip */}
+          {closesGate && gateNote && <p className="settings-condition">{t("Turning on the relay closes the device gate: a new browser then needs a pairing code or the access token.")}</p>}
+          <button type="button" className="btn btn-primary account-add-pc-button" data-relay="off" title={closesGate && !gateNote ? t("Turning on the relay closes the device gate: a new browser then needs a pairing code or the access token.") : undefined} onClick={() => startRelayAndAdd(state.account)}>{t("Add this PC to my account")}</button>
           {state.error !== null && <p className="settings-condition" role="alert">{state.error}</p>}
         </>
       ) : state.kind === "waiting" ? (
         <>
-          {state.signedIn === true && <p className="settings-description">{t("Signed in. Adding this PC to your account…")}</p>}
-          <p className="settings-description">{t("On a device already signed in to this account (the Ovis app or app.ovis.sh), choose Add on {name}. This screen then shows a six-digit number: type it there, then press Approve here. Keep this page open.", { name: state.name })}</p>
-          <p className="settings-description">{t("Every device of your account can use this PC after that.")}</p>
-          <p className="settings-description" role="status">{t("Waiting. The window reopens by itself if Ovis restarts.")}</p>
-          <button type="button" className="btn" onClick={stop}>{t("Stop waiting")}</button>
+          <p className="settings-description" role="status">{t("On another device of your account, choose Add on {name}.", { name: state.name })}</p>
+          {againShown !== null && againShown.step !== "failed" ? (
+            <>
+              {againShown.step === "offered" ? <p className="settings-description">{t("Sign in again now to add it right away.")}</p>
+                : againShown.step === "signing-in" ? <p className="settings-description" role="status">{t("Finish signing in in your browser.")}</p>
+                : <p className="settings-description" role="status">{t("Signed in. Adding this PC to your account…")}</p>}
+              <div className="account-device-actions">
+                {againShown.step === "offered" && <button type="button" className="btn btn-primary" onClick={() => signInAgainNow(againShown)}>{t("Sign in again")}</button>}
+                {againShown.step === "signing-in" && <>
+                  {againShown.link !== null && <ExternalLink kind="sign-in" className="btn btn-primary" href={againShown.link}>{t("Open the sign-in page")}</ExternalLink>}
+                  <button type="button" className="btn" onClick={cancelAgain}>{t("Cancel")}</button>
+                </>}
+                <button type="button" className="btn" onClick={stop}>{t("Stop waiting")}</button>
+              </div>
+            </>
+          ) : <button type="button" className="btn" onClick={stop}>{t("Stop waiting")}</button>}
+          {againShown?.step === "failed" && <p className="settings-condition" role="alert">{againShown.message}</p>}
         </>
       ) : state.kind === "done" ? (
+        state.enrolling
+          ? <p className="settings-description" role="status">{t("Not finished yet: the device that added this PC is still setting it up. If it stopped, open this PC on that device and choose Try again.")}</p>
+          : <p className="account-add-pc-done" role="status"><Check aria-hidden="true" />{t("Added")}</p>
+      ) : state.kind === "declined" ? (
         <>
-          <p className="settings-description" role="status">{state.enrolling
-            ? t("This PC is in your account. The device that added it is still letting your other devices in.")
-            : t("This PC is in your account. Your other devices can open it now.")}</p>
-          <p className="settings-description" title={state.account}>{t("Account")} <code className="account-id">{state.account.length > 12 ? `${state.account.slice(0, 12)}…` : state.account}</code></p>
+          <p className="settings-description" role="status">{t("Another device of your account declined adding this PC.")}</p>
+          <button type="button" className="btn btn-primary account-add-pc-button" onClick={() => add()}>{t("Add this PC to my account")}</button>
         </>
       ) : state.kind === "expired" ? (
         <>
           <p className="settings-description" role="status">{t("This PC stopped waiting after 30 minutes.")}</p>
           <button type="button" className="btn btn-primary" onClick={() => add()}>{t("Keep waiting")}</button>
         </>
+      ) : state.kind === "error" && state.again !== undefined ? (
+        <>
+          <p className="settings-condition" role="alert">{state.message}</p>
+          {state.again.step === "signing-in" && <p className="settings-description" role="status">{t("Finish signing in in your browser.")}</p>}
+          <div className="account-device-actions">
+            {state.again.step === "offered" ? <button type="button" className="btn btn-primary" onClick={() => signInAgainToList(state.again!.from, state.message)}>{t("Sign in again")}</button> : <>
+              {state.again.link !== null && <ExternalLink kind="sign-in" className="btn btn-primary" href={state.again.link}>{t("Open the sign-in page")}</ExternalLink>}
+              <button type="button" className="btn" onClick={() => cancelListingAgain(state.again!.from, state.message)}>{t("Cancel")}</button>
+            </>}
+          </div>
+        </>
       ) : (
         <>
-          <p className="settings-description">{t("Add this PC to your account, so every device of your account can use it with one approval.")}</p>
-          <button type="button" className="btn btn-primary" onClick={() => add()}>{t("Add this PC to my account")}</button>
+          <button type="button" className="btn btn-primary account-add-pc-button" onClick={() => add()}>{t("Add this PC to my account")}</button>
           {state.kind === "error" && <p className="settings-condition" role="alert">{state.message}</p>}
         </>
       )}
@@ -716,15 +940,10 @@ export function AddThisPc({ relayAbove = true, service, signedInHere, onListed }
   );
 }
 
-/**
- * A fetch for the account service's first request that reports whether the service can be reached: an answer
- * other than a server error says it can (offeredProviders falls back quietly on any).
- */
 export function reachabilityProbe(report: (reachable: boolean) => void, fetchImpl: typeof fetch = fetch): (input: Request | string | URL, init?: RequestInit) => Promise<Response> {
   return async (input, init) => {
     try {
       const response = await fetchImpl(input, init);
-      // a server error (a 503 while it is down or restarting) is no service to sign in to
       report(response.status < 500);
       return response;
     } catch (error) {
@@ -734,16 +953,11 @@ export function reachabilityProbe(report: (reachable: boolean) => void, fetchImp
   };
 }
 
-/** the waits before asking an account service that did not answer again: soon at first, then once a minute */
 export const REPROBE_MS = [5_000, 15_000, 60_000] as const;
 
 interface ReprobeTimers { set: (run: () => void, ms: number) => unknown; clear: (handle: unknown) => void }
 const windowTimers: ReprobeTimers = { set: (run, ms) => setTimeout(run, ms), clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>) };
 
-/**
- * Asks `probe` until it says the account service can be reached, waiting REPROBE_MS between tries (the last one
- * repeats), so the sign-in comes back once a service that was down answers again. The function returned stops it.
- */
 export function probeUntilReachable(probe: (live: () => boolean) => Promise<boolean>, timers: ReprobeTimers = windowTimers): () => void {
   let live = true;
   let handle: unknown = null;
@@ -763,59 +977,61 @@ export function probeUntilReachable(probe: (live: () => boolean) => Promise<bool
   };
 }
 
-/** What Settings → Devices and PCs needs of the account: signed in or not, and the account's PCs for My devices. */
 export interface AccountState {
   signedIn: boolean; account: string | null; pcs: MyPc[] | null;
-  /** what the account signed in with; null signed out */
   provider: AccountProvider | null;
-  /** the account's list was read and holds no PC (a list that could not be read is empty too, beside its error: not this) */
   noPcs: boolean;
-  /** false once the account service did not answer: the relay tab then offers the relay's own pairing (ConnectPhoneDialog) */
   reachable: boolean;
 }
 
-/** the phone and Mac apps sign in their own way, never with a code from a PC's page */
-const pcServiceHere = (): string | null => desktopAccount() === null && !inNativeApp() && !inMacApp() ? pcAccountServiceOf(document, window.isSecureContext) : null;
-
-/** the account service this page signs in with: the desktop app's, or the one a PC's page names; null for none */
-export const accountServiceHere = (): string | null => desktopAccount()?.service ?? pcServiceHere();
-
-/**
- * The first-run welcome's sign-in (components/SetupGuide.tsx): the same sign-in in a box of its own,
- * with the guide's own line above it and its Not now below; once signed in, Add this PC.
- */
-export interface WelcomeAccount { lead: ReactNode; later: ReactNode }
-
-/** `onAccount`: the page lists the account's PCs itself (My devices), so this group does not */
-export function AccountSection({ onAccount, welcome, recheck = 0 }: {
-  onAccount?: (state: AccountState) => void; welcome?: WelcomeAccount;
-  /** bumped to ask the account service again now, and read the sign-in again (Settings bumps it when Add a connection opens, and once its relay tab signed in) */
+export function AccountSection({ onAccount, recheck = 0, opensAll, withdrawn, signInElsewhere = false, watching = false }: {
+  onAccount?: (state: AccountState) => void;
+  /** this device only watches the PC: Manage account offers no PC removal */
+  watching?: boolean;
   recheck?: number;
+  /** this PC lists account-opens-all/1 now (App, from the local socket's features) */
+  opensAll?: () => boolean;
+  /** this PC's last feature list lacked the account release (an explicit withdrawal, S32-1): no block goes to the service */
+  withdrawn?: () => boolean;
+  /**
+   * Signing in has its own place on this page (Add a connection's relay tab): signed out, the section draws no
+   * card of its own, only why a sign-in ended. The sign-in under way it began itself is still drawn.
+   */
+  signInElsewhere?: boolean;
 } = {}) {
   const t = useT();
+  // a search finds settings rows only: while one runs, the account's rows are the group's own rows, not a sheet
+  const searching = useContext(SettingsQuery).length > 0;
+  /** the account Manage account's sheet was opened for (the ways in, the plan and Delete account); null while it is shut */
+  const [managedAccount, setManagedAccount] = useState<string | null>(null);
   const bridge = desktopAccount();
   const pcService = pcServiceHere();
+  const ownRedirect = useOwnWindowRedirect(bridge === null && pcService !== null);
   const offered = bridge !== null || pcService !== null;
   const [view, setView] = useState<View>({ kind: "loading" });
   const fallback: AccountProvider[] = bridge ? desktopProviders(bridge) : ["github"];
   const [offer, setOffer] = useState<OfferedProviders | null>(null);
   const [unreachable, setUnreachable] = useState(false);
+  /** the in_use line addMethod showed: its steps link shows only while that exact line is the error */
+  const [inUseShown, setInUseShown] = useState<string | null>(null);
   /** a change to the ways in that waits for a fresh sign-in (403 reauth_required) */
-  const [reauth, setReauth] = useState<{ action: "add" | "remove"; provider: AccountProvider } | { action: "delete"; provider: AccountProvider; deletion: Deletion } | null>(null);
+  const [reauth, setReauth] = useState<{ action: "add" | "remove"; provider: AccountProvider; session: AccountSession } | { action: "delete"; provider: AccountProvider; deletion: Deletion } | null>(null);
   /**
    * Delete account was pressed once, for this sign-in: the same button now asks, says what goes, and its second press
    * deletes this sign-in's account alone. A sign-out, a sign-in or another account shown drops the question.
    */
   const [deleteAsked, setDeleteAsked] = useState<AccountSession | null>(null);
+  /** bumped when the question is dropped (Manage account closed): a press whose sign-in read is still out then asks nothing */
+  const deleteAsks = useRef(0);
   /**
    * The delete confirmed here, until it ends: a sign-out or a sign-in ends it, and every step of it after a wait (the
    * sign-in again, the delete after it, what is drawn) goes on only while it is still this one.
    */
   const deletion = useRef<Deletion | null>(null);
-  /** the delete whose request is out: Delete account is held (disabled and busy) until it answers */
   const [deleteOut, setDeleteOut] = useState<Deletion | null>(null);
-  /** the sign-in-again prompt, while it is for the account shown: a delete's prompt never carries over to another account */
-  const reauthShown = reauth !== null && (reauth.action !== "delete" || (view.kind === "signed-in" && reauth.deletion.session.account === view.account)) ? reauth : null;
+  /** why the last delete was refused, said beside Delete account wherever it is drawn, for the account it was asked for */
+  const [deleteFailed, setDeleteFailed] = useState<{ readonly account: string; readonly message: string } | null>(null);
+  const reauthShown = reauth !== null && view.kind === "signed-in" && sameSignIn(view.session, reauth.action === "delete" ? reauth.deletion.session : reauth.session) ? reauth : null;
   const deviceSignIn = useRef<AbortController | null>(null);
   /**
    * The sign-in that just finished on this screen, whether the button pressed for it said it adds this PC, and
@@ -828,7 +1044,6 @@ export function AccountSection({ onAccount, welcome, recheck = 0 }: {
     signedInHere.current = null;
     return fresh !== null && Date.now() < fresh.at + SIGNED_IN_RETRY_MS ? { account: fresh.account, adds: fresh.adds } : null;
   }, []);
-  // the sign-in a device code actually started: the link page's, or a provider's own when it fell back
   const startedProvider = useRef<DeviceSignInProvider | null>(null);
   const service = bridge?.service ?? pcService;
   const fallbackKey = fallback.join(",");
@@ -846,22 +1061,20 @@ export function AccountSection({ onAccount, welcome, recheck = 0 }: {
       return reachable;
     });
   }, [service, fallbackKey, recheck]);
-  /** the desktop app comes back over loopback with any provider; a PC's page only through a device flow */
-  const providers: AccountProvider[] = bridge !== null ? offer?.providers ?? fallback : offer?.device ?? ["github"];
-  /** a PC's page whose service has the Ovis link page: one button, GitHub or Google chosen on the link page */
-  const linkPage = bridge === null && pcService !== null && (offer?.page.length ?? 0) > 0;
+  /** the desktop app and the PC's own window come back over loopback with any provider; another window only through a device flow */
+  const providers: AccountProvider[] = bridge !== null || ownRedirect ? offer?.providers ?? fallback : offer?.device ?? ["github"];
+  const linkPage = bridge === null && pcService !== null && ownRedirect === null && (offer?.page.length ?? 0) > 0;
   // bumped by a sign-out and on unmount: a load still waiting for the account's PCs then shows nothing
   const loads = useRef(0);
 
   const load = useCallback(async function read(): Promise<void> {
     const generation = ++loads.current;
     const show = (next: View) => { if (loads.current === generation) setView(next); };
-    const service = new AccountService({ store: indexedAccountStore });
+    const service = indexedAccountService;
     const session = await service.session();
     if (session === undefined) { signedInHere.current = null; show({ kind: "signed-out", error: null }); return; }
-    const signedIn = { kind: "signed-in", provider: session.provider, account: session.account } as const;
+    const signedIn = { kind: "signed-in", provider: session.provider, account: session.account, session } as const;
     show({ ...signedIn, pcs: null, methods: null, limits: null, error: null });
-    // the limits row is optional: read from the session's own service, apart, so it never holds up the rest
     void accountLimitsOf(service, session).then((limits) => {
       if (loads.current !== generation || limits === null) return;
       setView((current) => current.kind === "signed-in" && current.account === session.account ? { ...current, limits } : current);
@@ -869,7 +1082,6 @@ export function AccountSection({ onAccount, welcome, recheck = 0 }: {
     try {
       const lists = await accountListsOf(service, session);
       if (loads.current !== generation) return;
-      // another sign-in took this one's place (another tab): the section reads that one
       if (lists === null) { void read(); return; }
       const { pcs, methods } = lists;
       setView((current) => ({ ...signedIn, pcs: myPcs(pcs, [], { now: Date.now() }), methods, limits: current.kind === "signed-in" && current.account === session.account ? current.limits : null, error: null }));
@@ -894,6 +1106,15 @@ export function AccountSection({ onAccount, welcome, recheck = 0 }: {
     }
   });
   useEffect(() => { recheckAccount(); }, [offered, load, recheck]);
+  // a sign-out or a deleted account takes Manage account's sheet with it; a sign-in again for this account (to add or
+  // remove a way in) keeps it, so the step it asks for next shows where it was asked
+  // and another account shown here (a sign-in that ended as someone else) never gets the sheet without asking
+  const shownAccount = view.kind === "signed-in" ? view.account : null;
+  useEffect(() => {
+    if (view.kind === "signed-out" || (shownAccount !== null && managedAccount !== null && shownAccount !== managedAccount)) setManagedAccount(null);
+  }, [view.kind, shownAccount, managedAccount]);
+  /** the sheet is drawn for the account it was opened for, never while a search shows the rows on the page */
+  const managing = managedAccount !== null && shownAccount === managedAccount && !searching;
   useEffect(() => {
     const signedIn = view.kind === "signed-in" ? view : null;
     onAccount?.({ signedIn: signedIn !== null, account: signedIn?.account ?? null, pcs: signedIn?.pcs ?? null, provider: signedIn?.provider ?? null,
@@ -905,11 +1126,11 @@ export function AccountSection({ onAccount, welcome, recheck = 0 }: {
   // with its relay on (the sign-in never turns it on), to a browser that drives it (a watching one lists nothing).
   // What the button says at the press is what the sign-in does (`signIn`), so words read a moment ago never add
   // the PC behind a plain "Sign in"; they follow the relay, which its switch in the same fold turns on and off:
-  // read again every few seconds while the page shows, and when Settings asks (`recheck`).
+  // read again every few seconds while the page shows, at once when it shows again, and when Settings asks (`recheck`).
   const signedOut = view.kind === "signed-out";
   const [addsPc, setAddsPc] = useState(false);
   useEffect(() => {
-    if (!linkPage || !signedOut) return;
+    if (!(linkPage || ownRedirect) || !signedOut) return;
     let live = true;
     /** whether this PC is in no account and this browser drives it; null until both were read */
     let addable: boolean | null = null;
@@ -931,20 +1152,37 @@ export function AccountSection({ onAccount, welcome, recheck = 0 }: {
     };
     read();
     const timer = setInterval(read, ADDED_POLL_MS);
-    return () => { live = false; clearInterval(timer); };
-  }, [linkPage, signedOut, recheck]);
+    document.addEventListener("visibilitychange", read);
+    return () => { live = false; clearInterval(timer); document.removeEventListener("visibilitychange", read); };
+  }, [linkPage, ownRedirect, signedOut, recheck]);
+  // the account service rings every device of the account when a way in is added by its email or taken back: the ring
+  // brings the app to the front, where the ways in are read again
+  const shownSession = view.kind === "signed-in" ? view.session : null;
+  useEffect(() => {
+    if (shownSession === null) return;
+    let live = true;
+    // focus and visibilitychange often come together: only the latest read's answer is shown
+    let latest = 0;
+    const read = (): void => {
+      if (pageHidden()) return;
+      const mine = ++latest;
+      indexedAccountService.forSignIn(shownSession).identities().then((methods) => {
+        if (live && mine === latest) setView((current) => current.kind === "signed-in" && sameSignIn(current.session, shownSession) ? { ...current, methods } : current);
+      }, (error: unknown) => console.warn("Ovis: the ways to sign in could not be read", error instanceof Error ? error.name : error));
+    };
+    window.addEventListener("focus", read);
+    document.addEventListener("visibilitychange", read);
+    return () => { live = false; window.removeEventListener("focus", read); document.removeEventListener("visibilitychange", read); };
+  }, [shownSession]);
+  useSettlingDeadline(view.kind === "signed-in" ? view.methods?.identities : undefined);
 
   if (!offered) return null;
-
-  const unlinked = bridge !== null && view.kind === "signed-in" && view.methods !== null
-    ? providers.filter((provider) => !view.methods?.some((method) => method.provider === provider)) : [];
 
   const cancelDeviceSignIn = (): void => {
     deviceSignIn.current?.abort();
     deviceSignIn.current = null;
   };
 
-  /** `provider` null: the link page, where the person picked GitHub or Google themselves, so the text names neither */
   const failureText = (error: unknown, provider: AccountProvider | null): string => {
     const name = provider === null ? null : PROVIDER_NAMES[provider];
     if (error instanceof AccountServiceError && error.code === "identity_exists" && name !== null) return t("Your account already signs in with {provider}.", { provider: name });
@@ -955,12 +1193,12 @@ export function AccountSection({ onAccount, welcome, recheck = 0 }: {
       case "unsupported": return t("This account service can't sign in a browser on this PC yet.");
       case "in_use": return name === null
         ? t("This sign-in already belongs to another Ovis account. Nothing was changed.")
-        : t("This {provider} sign-in already belongs to another Ovis account. Nothing was changed.", { provider: name });
+        : t("This {provider} account is linked to another Ovis account. Take {provider} off that account first, then you can add it here.", { provider: name });
       case "no_sign_in": return t("The sign-in did not finish. Try again.");
+      case "email_unavailable": return t("Could not check your email. Try again.");
     }
   };
 
-  /** A device sign-in on a PC's own page: shows the link page's or the provider's code until it is approved. */
   const signInWithCode = (pcServiceOrigin: string, provider: DeviceSignInProvider, store: AccountStore = indexedAccountStore): Promise<AccountSession> => {
     cancelDeviceSignIn();
     const controller = new AbortController();
@@ -968,11 +1206,10 @@ export function AccountSection({ onAccount, welcome, recheck = 0 }: {
     setView({ kind: "device-code", provider, userCode: null, verificationUri: "", verificationUriComplete: null });
     startedProvider.current = null;
     return (async () => {
-      const requester = { label: deviceLabel(navigator.userAgent, navigator.maxTouchPoints ?? 0), os: deviceOs(navigator.userAgent, navigator.maxTouchPoints ?? 0) };
+      const requester = { label: thisDeviceLabel(), os: deviceOs(navigator.userAgent, navigator.maxTouchPoints ?? 0) };
       const started = provider === "ovis"
-        // the link page busy or down: the provider's own device page instead, GitHub's where the service has it
-        ? await startLinkPageSignIn({ service: pcServiceOrigin, store, requester }, offer?.device[0] ?? "github")
-        : await startDeviceSignIn({ service: pcServiceOrigin, store, provider, requester });
+        ? await startLinkPageSignIn({ service: pcServiceOrigin, store, requester, emailLink: offer?.emailLink === true }, offer?.device[0] ?? "github")
+        : await startDeviceSignIn({ service: pcServiceOrigin, store, provider, requester, emailLink: offer?.emailLink === true });
       controller.signal.throwIfAborted();
       startedProvider.current = started.provider;
       setView({ kind: "device-code", provider: started.provider, userCode: started.userCode, verificationUri: started.verificationUri, verificationUriComplete: started.verificationUriComplete });
@@ -986,9 +1223,33 @@ export function AccountSection({ onAccount, welcome, recheck = 0 }: {
    * false, so it stays with the provider the account signed in with.
    */
   /** `store`: where the sign-in is kept; a sign-in again to delete holds it back (deleteAccount.ts, holdingSessionStore) */
-  const runSignIn = (provider: AccountProvider, viaLinkPage = linkPage, store: AccountStore = indexedAccountStore): Promise<AccountSession> | null => {
+  const runSignIn = (provider: AccountProvider, options: { readonly viaLinkPage?: boolean; readonly store?: AccountStore } = {}): Promise<AccountSession> | null => {
+    const { viaLinkPage = linkPage, store = indexedAccountStore } = options;
     if (bridge !== null) return desktopSignIn(provider, bridge, store);
     if (pcService === null) return null;
+    if (ownRedirect) {
+      cancelDeviceSignIn();
+      const controller = new AbortController();
+      deviceSignIn.current = controller;
+      setView({ kind: "signing-in" });
+      // held back until it is known not to be cancelled: a sign-in finished after Cancel is never kept
+      return ownWindowSignIn(provider, { service: pcService, redirect: ownRedirect, store: holdingSessionStore(store), signal: controller.signal,
+        blocked: (link) => setView({ kind: "signing-in", link }) })
+        .then(async (session) => {
+          if (!await AccountService.storeSignIn(store, session, { wanted: () => !controller.signal.aborted })) {
+            try {
+              await AccountService.revokeSession(session);
+            } catch (error) {
+              if (!controller.signal.aborted) throw error;
+              console.warn("Ovis: the cancelled sign-in could not be revoked");
+            }
+            controller.signal.throwIfAborted();
+            throw new SignedOutError();
+          }
+          return session;
+        })
+        .finally(() => { if (deviceSignIn.current === controller) deviceSignIn.current = null; });
+    }
     if (viaLinkPage) return signInWithCode(pcService, "ovis", store);
     return isDeviceProvider(provider) ? signInWithCode(pcService, provider, store) : null;
   };
@@ -1003,16 +1264,19 @@ export function AccountSection({ onAccount, welcome, recheck = 0 }: {
     setDeleteAsked(null);
     setReauth(null);
     if (bridge !== null) setView({ kind: "signing-in" });
-    runSignIn(provider)?.then((session) => {
+    runSignIn(provider)?.then(async (session) => {
       // this sign-in, and no other, is the one that just finished here (AddThisPc): it adds the PC without a
       // second press only when its button said it would
       signedInHere.current = { account: session.account, adds: addsPc, at: Date.now() };
+      // the desktop app's sign-in registers a key of its own, as the phone app's and a browser's do: its window opens
+      // the account's PCs with it (desktopPcs.ts). The service takes it only within ten minutes of the sign-in; a key
+      // that could not be kept (storage full) leaves the sign-in as it is, and the sidebar's next read asks again
+      if (bridge !== null) await trySignInKey(indexedAccountStore, indexedAccountService, session, thisDeviceLabel())
+        .catch((error: unknown) => { console.warn("Ovis: this sign-in's key was not registered", error instanceof Error ? error.name : error); });
       return load();
     }, (error: unknown) => {
-      // cancelled, or Settings closed: the page already moved on
       if (error instanceof DOMException && error.name === "AbortError") return;
       console.warn("Ovis: the sign-in did not finish", error instanceof SignInError ? error.code : error instanceof Error ? error.name : error);
-      // the link page named no provider (the person picked one there); its fallback to a provider's own page did
       const started = startedProvider.current;
       const named = bridge === null && pcService !== null && linkPage ? (started === null || started === "ovis" ? null : started) : provider;
       setView({ kind: "signed-out", error: failureText(error, named) });
@@ -1025,27 +1289,48 @@ export function AccountSection({ onAccount, welcome, recheck = 0 }: {
    * Adds `provider` to the signed-in account on purpose, from the desktop app only: a link goes
    * through a redirect sign-in, never a device code someone else could have typed.
    */
-  const addMethod = (provider: AccountProvider): void => {
-    if (bridge === null) return;
+  const addMethod = async (provider: AccountProvider, session = view.kind === "signed-in" ? view.session : undefined): Promise<void> => {
+    if (session === undefined || bridge === null) return;
+    cancelDeviceSignIn();
+    const controller = new AbortController();
+    deviceSignIn.current = controller;
     setView({ kind: "signing-in" });
-    new AccountService({ store: indexedAccountStore }).addMethod(provider, (linkToken, bearer) => desktopSignIn(provider, bridge, indexedAccountStore, { linkToken, bearer }))
+    await addOwnSignInMethod(provider, session, { bridge, service: session.service, redirect: ownRedirect ?? null, store: indexedAccountStore,
+      signal: controller.signal, blocked: (link) => setView({ kind: "signing-in", link }) })
       .then(() => load(), async (error: unknown) => {
         if (error instanceof DOMException && error.name === "AbortError") return;
         console.warn("Ovis: the sign-in method was not added", error instanceof SignInError || error instanceof AccountServiceError ? error.code : error instanceof Error ? error.name : error);
         await load();
-        if (needsReauth(error)) { setReauth({ action: "add", provider }); return; }
-        const message = failureText(error, provider);
-        setView((current) => current.kind === "signed-in" ? { ...current, error: message } : current);
-      });
+        if (needsReauth(error)) { setReauth({ action: "add", provider, session }); return; }
+        if (error instanceof SignedOutError) return;
+        const message = error instanceof AccountServiceError ? methodRefusalText(t, { action: "add", provider, code: error.code }) : failureText(error, provider);
+        setInUseShown(error instanceof SignInError && error.code === "in_use" ? message : null);
+        setView((current) => current.kind === "signed-in" && sameSignIn(current.session, session) ? { ...current, error: message } : current);
+      }).finally(() => { if (deviceSignIn.current === controller) deviceSignIn.current = null; });
   };
 
-  const removeMethod = (provider: AccountProvider): void => {
-    new AccountService({ store: indexedAccountStore }).removeIdentity(provider).then(() => load(), (error: unknown) => {
+  const removeMethod = (provider: AccountProvider, session = view.kind === "signed-in" ? view.session : undefined): void => {
+    if (session === undefined) return;
+    indexedAccountService.forSignIn(session).removeIdentity(provider).then(() => load(), (error: unknown) => {
       console.warn("Ovis: the sign-in method was not removed", error instanceof AccountServiceError ? error.code : error instanceof Error ? error.name : error);
-      if (needsReauth(error)) { setReauth({ action: "remove", provider }); return; }
+      if (needsReauth(error)) { setReauth({ action: "remove", provider, session }); return; }
+      if (error instanceof SignedOutError) { void load(); return; }
       const message = error instanceof AccountServiceError && error.code === "last_identity"
         ? t("Add another way to sign in before removing this one.") : t("The sign-in method could not be removed. Try again.");
-      setView((current) => current.kind === "signed-in" ? { ...current, error: message } : current);
+      setView((current) => current.kind === "signed-in" && sameSignIn(current.session, session) ? { ...current, error: message } : current);
+    });
+  };
+
+  /** Not me on a way in the service added by its email; once its 24 hours are over (409 `settled`), the ordinary removal. */
+  const notMe = (provider: AccountProvider): void => {
+    if (view.kind !== "signed-in") return;
+    const session = view.session;
+    indexedAccountService.forSignIn(session).notMe(provider).then(() => load(), (error: unknown) => {
+      if (error instanceof AccountServiceError && error.code === "settled") { removeMethod(provider, session); return; }
+      console.warn("Ovis: the sign-in method was not taken back", error instanceof AccountServiceError ? error.code : error instanceof Error ? error.name : error);
+      if (error instanceof SignedOutError) { void load(); return; }
+      const message = methodRefusalText(t, { action: "not_me", provider, code: error instanceof AccountServiceError ? error.code : "failed", until: error instanceof AccountServiceError ? error.until ?? undefined : undefined }, currentLocale());
+      setView((current) => current.kind === "signed-in" && sameSignIn(current.session, session) ? { ...current, error: message } : current);
     });
   };
 
@@ -1056,35 +1341,34 @@ export function AccountSection({ onAccount, welcome, recheck = 0 }: {
   const signInAgain = (): void => {
     if (reauthShown === null || view.kind !== "signed-in") return;
     const { action, provider } = reauthShown;
-    const { account, provider: current } = view;
+    const { session: from, provider: current } = view;
     const resumed = reauthShown.action === "delete" ? reauthShown.deletion : null;
     if (resumed !== null && deletion.current !== resumed) return;
     setReauth(null);
     // a sign-in again for the same account is none that adds the PC: one left untaken does not outlive it either
     signedInHere.current = null;
-    runSignIn(current, false, resumed === null ? indexedAccountStore : holdingSessionStore(indexedAccountStore))?.then(async (session) => {
-      if (resumed !== null) {
-        // kept only in the place of the sign-in the delete was asked for, while it is still on and still stored: a sign-out
-        // or another sign-in made meanwhile (here or in another tab) stays, and nothing is deleted
-        const goesOn = deletion.current === resumed && session.account === resumed.session.account && await installSignInAgain(indexedAccountStore, resumed.session, session, () => deletion.current === resumed);
-        if (deletion.current === resumed && !goesOn) deletion.current = null;
-        await load();
-        if (goesOn && deletion.current === resumed) runDelete(resumed, session);
-        return;
+    runSignIn(current, { viaLinkPage: false, store: holdingSessionStore(indexedAccountStore) })?.then(async (session) => {
+      const goesOn = session.account === from.account && await installSignInAgain(indexedAccountStore, from, session, () => deletion.current === resumed);
+      if (!goesOn) {
+        if (deletion.current === resumed) deletion.current = null;
+        await AccountService.revokeSession(session);
       }
       await load();
-      if (session.account !== account) return;
+      if (!goesOn || deletion.current !== resumed) return;
+      const stored = await indexedAccountService.session();
+      if (stored === undefined || !sameSignIn(stored, session) || deletion.current !== resumed) return;
       switch (action) {
-        case "add": addMethod(provider); return;
-        case "remove": removeMethod(provider); return;
-        case "delete": return;
+        case "add": addMethod(provider, session); return;
+        case "remove": removeMethod(provider, session); return;
+        case "delete": if (resumed !== null) runDelete(resumed, session); return;
         default: action satisfies never;
       }
-    }, async (error: unknown) => {
+    }).catch(async (error: unknown) => {
       if (error instanceof DOMException && error.name === "AbortError") return;
       console.warn("Ovis: the sign-in did not finish", error instanceof SignInError ? error.code : error instanceof Error ? error.name : error);
       await load();
-      setView((now) => now.kind === "signed-in" ? { ...now, error: failureText(error, current) } : now);
+      if (error instanceof SignedOutError) return;
+      setView((now) => now.kind === "signed-in" && sameSignIn(now.session, from) ? { ...now, error: failureText(error, current) } : now);
     });
   };
 
@@ -1092,7 +1376,10 @@ export function AccountSection({ onAccount, welcome, recheck = 0 }: {
   const askDelete = (): void => {
     if (deleteOut !== null) return;
     setReauth(null);
-    void new AccountService({ store: indexedAccountStore }).session().then((session) => {
+    setDeleteFailed(null);
+    const ask = ++deleteAsks.current;
+    void indexedAccountService.session().then((session) => {
+      if (ask !== deleteAsks.current) return;
       // another tab signed out, or in as someone else: the section reads what is stored now instead of asking
       if (session === undefined || view.kind !== "signed-in" || session.account !== view.account) { void load(); return; }
       setDeleteAsked(session);
@@ -1116,7 +1403,7 @@ export function AccountSection({ onAccount, welcome, recheck = 0 }: {
   const runDelete = (mine: Deletion, session: AccountSession): void => {
     setDeleteAsked(null);
     setDeleteOut(mine);
-    const service = new AccountService({ store: indexedAccountStore });
+    const service = indexedAccountService;
     void deleteAccount({ service, accountStore: indexedAccountStore, session }).finally(() => {
       setDeleteOut((out) => out === mine ? null : out);
     }).then(() => {
@@ -1140,24 +1427,90 @@ export function AccountSection({ onAccount, welcome, recheck = 0 }: {
       // the delete goes on only through the prompt to sign in again, which carries it
       if (needsReauth(error)) { setReauth({ action: "delete", provider: session.provider, deletion: mine }); return; }
       deletion.current = null;
-      // the sign-in ended meanwhile, or another took its place: the section reads what is stored now
       if (error instanceof SignedOutError) { void load(); return; }
-      const message = error instanceof AccountServiceError && error.code === "subscription_active"
-        ? t("Cancel your subscription first, then delete the account.") : t("The account could not be deleted. Try again.");
-      setView((current) => current.kind === "signed-in" ? { ...current, error: message } : current);
+      setDeleteFailed({ account: session.account, message: error instanceof AccountServiceError && error.code === "subscription_active"
+        ? t("Cancel your subscription first, then delete the account.")
+        : error instanceof AccountServiceError && error.code === "method_settling" && error.until !== null ? availableFrom(t, currentLocale(), error.until)
+        : t("The account could not be deleted. Try again.") });
     });
   };
 
+  // S32-1: a block that has not reached the account is sent only by a later sign-in to it, so a sign-out asks first while
+  // any waits, or while that cannot be read (the queue itself stays either way).
+  // The question belongs to the sign-in that asked: a switch to another one voids it.
+  // A final refusal (`refused`, by record id) is said before the sign-out, and leaves the store once said.
+  const [unsentAsked, setUnsentAsked] = useState<{ readonly session: AccountSession; readonly state: "waiting" | "unknown" | "retry" | "refused"; readonly refused?: readonly string[] } | null>(null);
+  /** Says the final refusals `entries` hold, if any; whether there were. */
+  const sayRefused = (session: AccountSession, entries: readonly UnsentBlocks[]): boolean => {
+    const refused = entries.filter((entry) => entry.refused === true).flatMap((entry) => entry.records.map((record) => record.id));
+    if (refused.length > 0) setUnsentAsked({ session, state: "refused", refused });
+    return refused.length > 0;
+  };
   const signOut = (): void => {
+    void indexedAccountStore.get("session").then(async (session) => {
+      if (session === undefined) { endSignIn(); return; }
+      let entries: UnsentBlocks[];
+      try { entries = await unsentBlocks(indexedAccountStore, session); }
+      catch (error) {
+        console.warn("Ovis: the unsent blocks could not be read", error instanceof Error ? error.name : error);
+        setUnsentAsked({ session, state: "unknown" });
+        return;
+      }
+      if (entries.some((entry) => entry.refused !== true)) setUnsentAsked({ session, state: "waiting" });
+      else if (!sayRefused(session, entries)) endSignIn(session);
+    }, () => endSignIn());
+  };
+  /** The asking sign-in, while it is still the stored one; otherwise the question goes and nothing happens. */
+  const stillAsking = async (): Promise<AccountSession | null> => {
+    const asking = unsentAsked?.session;
+    const stored = await indexedAccountStore.get("session");
+    if (asking === undefined || stored === undefined || !sameSignIn(asking, stored)) { setUnsentAsked(null); return null; }
+    return asking;
+  };
+  const sendUnsentThenSignOut = async (): Promise<void> => {
+    const session = await stillAsking();
+    if (session === null) return;
+    const service = indexedAccountService.forSignIn(session);
+    // asked right before each send, after any token refresh, as Not me's Try again asks
+    const ready = () => { if (withdrawn?.() === true) throw new RangeError("This PC does not offer account block delivery"); };
+    let entries: UnsentBlocks[];
+    try {
+      for (const entry of await unsentBlocks(indexedAccountStore, session)) {
+        if (entry.refused !== true) await postKept(indexedAccountStore, session, entry.records, (record) => service.postSafetyRecord(record, ready));
+      }
+      entries = await unsentBlocks(indexedAccountStore, session);
+    } catch (error) {
+      console.warn("Ovis: the account service did not confirm the block", error instanceof Error ? error.name : error);
+      if (await stillAsking() !== null) setUnsentAsked({ session, state: "retry" });
+      return;
+    }
+    // signed out or switched while it went: its answer is said at that account's next sign-in, not here
+    if (await stillAsking() === null) return;
+    // a final refusal, this send's or an earlier one's, is said; the person decides whether to sign out anyway
+    if (!sayRefused(session, entries)) endSignIn(session);
+  };
+  const checkAgain = async (): Promise<void> => {
+    if (await stillAsking() === null) return;
+    setUnsentAsked(null);
+    signOut();
+  };
+  const signOutAnyway = async (): Promise<void> => {
+    const session = await stillAsking();
+    if (session !== null) endSignIn(session);
+  };
+  /** Ends `asked`'s sign-in (the stored one when none is named): another sign-in that took its place stays. */
+  const endSignIn = (asked?: AccountSession): void => {
+    setUnsentAsked(null);
     deletion.current = null;
     setDeleteAsked(null);
+    setDeleteFailed(null);
     setReauth(null);
     cancelDeviceSignIn();
     // a PC that waited to be added under this sign-in waits no longer under the next one
     keepAddPcWaiting(null);
     signedInHere.current = null;
     loads.current++;
-    void new AccountService({ store: indexedAccountStore }).signOut()
+    void (asked === undefined ? indexedAccountService : indexedAccountService.forSignIn(asked)).signOut()
       .catch((error: unknown) => console.warn("Ovis: the account service did not confirm the sign-out", error instanceof Error ? error.name : error))
       .finally(() => setView({ kind: "signed-out", error: null }));
   };
@@ -1167,7 +1520,7 @@ export function AccountSection({ onAccount, welcome, recheck = 0 }: {
 
   const signInParts = (
     <>
-      {view.kind === "signed-out" && (
+      {view.kind === "signed-out" && ownRedirect !== undefined && (
         <div className="settings-item" data-offer={offer === null ? "build" : "service"}>
           {linkPage
             ? (
@@ -1177,10 +1530,24 @@ export function AccountSection({ onAccount, welcome, recheck = 0 }: {
                 {view.error !== null && <p className="account-error" role="alert">{view.error}</p>}
               </div>
             )
-            : <AccountSignIn onSignIn={(provider) => signIn(provider)} error={view.error} notice={view.notice ?? null} providers={providers} />}
+            : (
+              <>
+                {ownRedirect && addsPc && <p className="settings-description">{t("Signing in adds this PC to your account.")}</p>}
+                <AccountSignIn onSignIn={(provider) => signIn(provider, Boolean(ownRedirect) && addsPc)} error={view.error} notice={view.notice ?? null} providers={providers} />
+              </>
+            )}
         </div>
       )}
-      {view.kind === "signing-in" && <SettingsRow label={t("Signing in…")} description={t("Finish signing in in your browser.")}>{null}</SettingsRow>}
+      {view.kind === "signing-in" && (
+        <SettingsRow label={t("Signing in…")} description={t("Finish signing in in your browser.")}>
+          {ownRedirect ? (
+            <>
+              {view.link !== undefined && <ExternalLink kind="sign-in" className="btn btn-primary" href={view.link}>{t("Open the sign-in page")}</ExternalLink>}
+              <button type="button" className="btn" onClick={() => { cancelDeviceSignIn(); void load(); }}>{t("Cancel")}</button>
+            </>
+          ) : null}
+        </SettingsRow>
+      )}
       {view.kind === "device-code" && (
         <div className="settings-item account-device">
           {view.userCode === null
@@ -1188,7 +1555,7 @@ export function AccountSection({ onAccount, welcome, recheck = 0 }: {
             : view.provider === "ovis"
               ? (
                 <>
-                  <p className="settings-description">{t("On any device, open {address} and enter this code, then continue with GitHub or Google. Enter it only if you started this sign-in on this page.", { address: linkAddress(view.verificationUri) })}</p>
+                  <p className="settings-description">{t("On any device, open {address} and enter this code, then continue with {providers}. Enter it only if you started this sign-in on this page.", { address: linkAddress(view.verificationUri), providers: providerChoice(currentLocale(), offer !== null && offer.page.length > 0 ? offer.page : offer?.device ?? ["github"]) })}</p>
                   {view.verificationUriComplete !== null && <QrCode value={view.verificationUriComplete} label={t("QR code of the sign-in page with this code filled in")} />}
                   <output className="account-device-code" aria-live="polite">{view.userCode}</output>
                   <p className="settings-description" role="status">{t("Waiting for the sign-in…")}</p>
@@ -1203,9 +1570,9 @@ export function AccountSection({ onAccount, welcome, recheck = 0 }: {
               )}
           <div className="account-device-actions">
             {view.userCode !== null && (
-              <a className="btn btn-primary" href={view.verificationUri} target="_blank" rel="noopener noreferrer">
+              <ExternalLink kind="sign-in" className="btn btn-primary" href={view.verificationUri}>
                 {view.provider === "ovis" ? t("Open the sign-in page") : t("Open {provider}", { provider: PROVIDER_NAMES[view.provider] })}
-              </a>
+              </ExternalLink>
             )}
             <button type="button" className="btn" onClick={() => { cancelDeviceSignIn(); void load(); }}>{t("Cancel")}</button>
           </div>
@@ -1214,104 +1581,119 @@ export function AccountSection({ onAccount, welcome, recheck = 0 }: {
     </>
   );
 
-  if (welcome !== undefined) {
-    // signed out, the buttons wait for the service's own list: the build's fallback could offer one it lacks
-    if (view.kind === "loading" || (view.kind === "signed-out" && offer === null)) return null;
-    return (
-      <div className="setup-signin">
-        {view.kind === "signed-in"
-          ? <><p className="setup-signin-done" role="status">{t("Signed in with {provider}", { provider: PROVIDER_NAMES[view.provider] })}</p><AddThisPc relayAbove={false} signedInHere={takeSignedInHere} /></>
-          : <>{welcome.lead}{signInParts}</>}
-        {/* signed out only: a sign-in under way ends with its own Cancel, never folded away unnoticed by Not now */}
-        {view.kind === "signed-out" && welcome.later}
-      </div>
-    );
+  const whereToDelete = t("To delete your account, use the Ovis phone app, the desktop app or app.ovis.sh.");
+  const deleteSays = asked !== null
+    ? <span role="status" data-testid="delete-account-says">{t("This deletes your Ovis account for good: your sign-in methods, your list of PCs and your plan. It cannot be undone. Devices stay paired with your PCs until you revoke them on each PC. A subscription that still renews has to be cancelled first.")}</span>
+    : null;
+  const deleteActions = (
+    <>
+      <button type="button" className={asked !== null ? "btn btn-danger" : searching ? "btn" : "account-delete-link"} data-action="delete-account" data-confirm={asked !== null ? "delete-account" : undefined}
+        disabled={deleteOut !== null} aria-busy={deleteOut !== null ? "true" : undefined}
+        onClick={() => { if (asked !== null) confirmDelete(asked); else askDelete(); }}>{asked !== null ? t("Delete account for good?") : t("Delete account")}</button>
+      {asked !== null && <button type="button" className="btn btn-ghost" onClick={() => setDeleteAsked(null)}>{t("Cancel")}</button>}
+    </>
+  );
+  const plan = view.kind === "signed-in" && view.limits !== null ? formatAccountLimits(t, view.limits, view.pcs?.filter((pc) => pc.listed).length ?? 0) : null;
+  const deleteRefused = view.kind === "signed-in" && deleteFailed?.account === view.account ? deleteFailed.message : null;
+  // a way in still settling may not delete the account: the ways in say from when
+  const settling = view.kind === "signed-in" && view.methods !== null ? settlingUntil(view.methods.identities, view.provider, Date.now()) : null;
+  const deleteParts = view.kind === "signed-in" && settling === null && (
+    <>
+      {/* A PC's own page in a browser signs in with a device code or the link page, whose sign-in the service never lets
+          delete the account (web_sign_in_required): it says where to delete instead. */}
+      {searching
+        ? bridge === null
+          ? <SettingsRow label={t("Delete account")} description={whereToDelete}>{null}</SettingsRow>
+          : <SettingsRow label={t("Delete account")} description={deleteSays ?? undefined}>{deleteActions}</SettingsRow>
+        : bridge === null
+          ? (
+            <details className="settings-item account-delete">
+              <summary className="account-delete-link">{t("Delete account")}</summary>
+              <p className="settings-description">{whereToDelete}</p>
+            </details>
+          )
+          : (
+            <div className="settings-item account-delete">
+              {deleteSays !== null && <p className="settings-description">{deleteSays}</p>}
+              <div className="account-delete-actions">{deleteActions}</div>
+            </div>
+          )}
+      {deleteRefused !== null && <p className="settings-condition" role="alert">{deleteRefused}</p>}
+      {reauthShown?.action === "delete" && (
+        <div className="settings-item account-reauth" role="alert">
+          <p className="settings-description">{t("To delete your account, sign in again with {provider} first.", { provider: PROVIDER_NAMES[view.provider] })}</p>
+          <button type="button" className="btn btn-primary" onClick={signInAgain}>{t("Sign in again")}</button>
+        </div>
+      )}
+    </>
+  );
+
+  const errorLine = view.kind === "signed-in" && view.error !== null && <p className="settings-condition" role="alert">{view.error}{view.error === inUseShown && <> <InUseSteps /></>}</p>;
+  const methodsPart = view.kind === "signed-in" && view.methods !== null && (
+    <AccountMethods methods={view.methods.identities} history={view.methods.history} current={view.provider}
+      offered={bridge === null ? [] : providers} hint={bridge === null ? t("Add another way to sign in from the Ovis desktop app.") : undefined}
+      onAdd={(provider) => addMethod(provider)} onRemove={(provider) => removeMethod(provider)}
+      // a PC's own page in a browser signs in with a code there, whose Not me the service refuses (web_sign_in_required)
+      onNotMe={bridge !== null || ownRedirect ? notMe : undefined}>
+      {reauthShown !== null && reauthShown.action !== "delete" && (
+        <div className="account-reauth" role="alert">
+          <p className="settings-description">{bridge === null
+              // a sign-in again stays with this account's provider, at its own device page, never the link page's choice
+              ? t("To change how you sign in, sign in again with {provider} on its own sign-in page first.", { provider: PROVIDER_NAMES[view.provider] })
+              : t("To change how you sign in, sign in again with {provider} first.", { provider: PROVIDER_NAMES[view.provider] })}</p>
+          {(bridge !== null || isDeviceProvider(view.provider)) && <button type="button" className="btn btn-primary" onClick={signInAgain}>{t("Sign in again")}</button>}
+        </div>
+      )}
+    </AccountMethods>
+  );
+
+  // signed out where the relay tab signs in: no card here, only why the last sign-in ended
+  if (signInElsewhere && !unreachable && (view.kind === "loading" || view.kind === "signed-out")) {
+    const said = view.kind === "signed-out" ? view.error ?? view.notice ?? null : null;
+    return said === null ? null : <p className="settings-item settings-hint" role="status">{said}</p>;
   }
 
   return (
-    <SettingsGroup title={t("Account")} section="account" keepNote note={view.kind === "signed-out" ? t("Sign in to use this PC from your phone and your other PCs.|account group") : undefined}>
+    <SettingsGroup {...(view.kind === "signed-in" ? {} : { title: t("Account") })} section="account" keepNote note={view.kind === "signed-out" ? t("Sign in to use this PC from your phone and your other PCs.|account group") : undefined}>
       {signInParts}
       {view.kind === "signed-in" && (
         <>
-          {/* which account: the service keeps no login or email, so its id names it, whole in the tooltip (G-106) */}
-          <SettingsRow label={t("Signed in with {provider}", { provider: PROVIDER_NAMES[view.provider] })}
-            description={<span title={view.account}>{t("Account")} <code className="account-id">{view.account.length > 12 ? `${view.account.slice(0, 12)}…` : view.account}</code></span>}>
-            <button type="button" className="btn" onClick={signOut}>{t("Sign out of {provider}", { provider: PROVIDER_NAMES[view.provider] })}</button>
-          </SettingsRow>
-          {view.limits !== null && (() => {
-            const listed = view.pcs?.filter((pc) => pc.listed).length ?? 0;
-            const { label, summary } = formatAccountLimits(t, view.limits, listed);
-            return (
-              <div className="settings-row account-limits-row" data-testid="account-limits-row">
-                <span className="settings-label">{label}</span>
-                <span className="settings-fact account-limits-summary">{summary}</span>
-              </div>
-            );
-          })()}
-          {view.methods !== null && (
-            <div className="settings-item account-methods">
-              <p className="settings-label">{t("Ways to sign in")}</p>
-              <ul className="account-method-list">
-                {view.methods.map((method) => (
-                  <li key={method.provider} className="account-method" data-provider={method.provider}>
-                    <ProviderMark provider={method.provider} />
-                    <span className="account-method-text">
-                      <span>{PROVIDER_NAMES[method.provider]}</span>
-                      <span className="settings-description">{t("Added {date}", { date: new Date(method.added_at).toLocaleDateString(currentLocale()) })}</span>
-                    </span>
-                    {/* the method this device signed in with stays: removing it would end this sign-in. The button names
-                        what it removes (G-174) */}
-                    {view.methods !== null && view.methods.length > 1 && method.provider !== view.provider && (
-                      <button type="button" className="btn" onClick={() => removeMethod(method.provider)}>{t("Remove {provider}", { provider: PROVIDER_NAMES[method.provider] })}</button>
-                    )}
-                  </li>
-                ))}
-              </ul>
-              {reauthShown !== null && reauthShown.action !== "delete" && (
-                <div className="account-reauth" role="alert">
-                  <p className="settings-description">{bridge === null
-                      // a sign-in again stays with this account's provider, at its own device page, never the link page's choice
-                      ? t("To change how you sign in, sign in again with {provider} on its own sign-in page first.", { provider: PROVIDER_NAMES[view.provider] })
-                      : t("To change how you sign in, sign in again with {provider} first.", { provider: PROVIDER_NAMES[view.provider] })}</p>
-                  {(bridge !== null || isDeviceProvider(view.provider)) && <button type="button" className="btn btn-primary" onClick={signInAgain}>{t("Sign in again")}</button>}
-                </div>
-              )}
-              {bridge === null && <p className="settings-description">{t("Add another way to sign in from the Ovis desktop app.")}</p>}
-              {unlinked.length > 0 && (
-                <div className="account-method-add">
-                  {unlinked.map((provider) => (
-                    <button key={provider} type="button" className="btn" onClick={() => addMethod(provider)}>
-                      <ProviderMark provider={provider} />{t("Add {provider}", { provider: PROVIDER_NAMES[provider] })}
-                    </button>
-                  ))}
-                </div>
-              )}
+          {/* who is signed in, on one line: the account's id is shown nowhere (G-106) */}
+          <AccountHead provider={view.provider} plan={searching ? plan : null} onSignOut={signOut} {...(searching ? {} : { onManage: () => setManagedAccount(view.account) })} />
+          {/* the question is its own sign-in's: under another account's view it is not drawn */}
+          {unsentAsked !== null && unsentAsked.session.account === view.account && (
+            <div className="settings-item" role="status">
+              <p className="settings-hint">{unsentAsked.state === "unknown" ? t("Could not check whether a block still waits to reach the account.")
+                : unsentAsked.state === "waiting" ? t("A block has not reached the account yet.")
+                : unsentAsked.state === "refused" ? t("The account service did not take this block, so a PC that was off may still let that device in. Block it from an older device, or use Sign out every device.") : t("The block did not go through yet.")}</p>
+              {unsentAsked.state === "unknown" && <button type="button" className="btn" onClick={() => { void checkAgain(); }}>{t("Check again")}</button>}
+              {unsentAsked.state === "waiting" && <button type="button" className="btn" onClick={() => { void sendUnsentThenSignOut(); }}>{t("Send it now")}</button>}
+              {unsentAsked.state === "retry" && <button type="button" className="btn" onClick={() => { void sendUnsentThenSignOut(); }}>{t("Try again")}</button>}
+              <button type="button" className="btn" onClick={() => { void signOutAnyway(); }}>{t("Sign out anyway")}</button>
+              {/* the refused block leaves the queue only on its owner's OK (S32-1) */}
+              {unsentAsked.state === "refused" && unsentAsked.refused !== undefined && <button type="button" className="btn" onClick={() => {
+                const asked = unsentAsked;
+                void refusalShown(indexedAccountStore, asked.session.account, asked.refused ?? [])
+                  .then(() => setUnsentAsked((now) => now === asked ? null : now))
+                  .catch((error: unknown) => console.warn("Ovis: a shown refusal could not be cleared", error instanceof Error ? error.name : error));
+              }}>{t("OK")}</button>}
             </div>
           )}
-          {/* the page's "No PC in this account yet" would outlive the listing otherwise */}
-          <AddThisPc signedInHere={takeSignedInHere} onListed={() => { void load(); }} />
+          {/* while a search runs the account's rows are the group's own; otherwise they wait in Manage account's sheet */}
+          {searching && <>{methodsPart}{deleteParts}</>}
+          {managing && (
+            <ManageAccountSheet account={view.account} onClose={() => { setManagedAccount(null); deleteAsks.current++; setDeleteAsked(null); }}>
+              {methodsPart}
+              {plan !== null && <div className="settings-row account-plan-row"><span className="settings-label">{t("Plan|account plan")}</span><span className="account-plan">{plan}</span></div>}
+              <AccountManageLists key={view.account} account={view.account} watching={watching} settling={settling !== null} onSignedOut={() => void load()} />
+              {deleteParts}
+              {/* a change made in the sheet says why it failed in the sheet */}
+              {view.error !== null && errorLine}
+            </ManageAccountSheet>
+          )}
+          {!signInElsewhere && <AddThisPc signedInHere={takeSignedInHere} onListed={() => { void load(); }} signInAgain={signInAgainWith(bridge, service, ownRedirect)} {...(opensAll === undefined ? {} : { opensAll })} />}
           {view.pcs !== null && onAccount === undefined && <div className="settings-item"><AccountPcList pcs={view.pcs} /></div>}
-          {/* last, and the same button asks before it deletes: what goes and what stays is said before the second press. A
-              PC's own page in a browser signs in with a device code or the link page, whose sign-in the service never lets
-              delete the account (web_sign_in_required): it says where to delete instead. */}
-          {bridge === null
-            ? <SettingsRow label={t("Delete account")} description={t("To delete your account, use the Ovis phone app, the desktop app or app.ovis.sh.")}>{null}</SettingsRow>
-            : <SettingsRow label={t("Delete account")}
-            description={asked !== null
-              ? <span role="status" data-testid="delete-account-says">{t("This deletes your Ovis account for good: your sign-in methods, your list of PCs and your plan. It cannot be undone. Devices stay paired with your PCs until you revoke them on each PC. A subscription that still renews has to be cancelled first.")}</span>
-              : t("Delete your Ovis account and everything the account service keeps for it.")}>
-            <button type="button" className={asked !== null ? "btn btn-danger" : "btn"} data-action="delete-account" data-confirm={asked !== null ? "delete-account" : undefined}
-              disabled={deleteOut !== null} aria-busy={deleteOut !== null ? "true" : undefined}
-              onClick={() => { if (asked !== null) confirmDelete(asked); else askDelete(); }}>{asked !== null ? t("Delete account for good?") : t("Delete account")}</button>
-            {asked !== null && <button type="button" className="btn btn-ghost" onClick={() => setDeleteAsked(null)}>{t("Cancel")}</button>}
-          </SettingsRow>}
-          {reauthShown?.action === "delete" && (
-            <div className="settings-item account-reauth" role="alert">
-              <p className="settings-description">{t("To delete your account, sign in again with {provider} first.", { provider: PROVIDER_NAMES[view.provider] })}</p>
-              <button type="button" className="btn btn-primary" onClick={signInAgain}>{t("Sign in again")}</button>
-            </div>
-          )}
-          {view.error !== null && <p className="settings-condition" role="alert">{view.error}</p>}
+          {view.error !== null && !managing && errorLine}
         </>
       )}
     </SettingsGroup>

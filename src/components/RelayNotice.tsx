@@ -27,21 +27,16 @@ export function relayNoticeText(t: Translate, notice: RelayNoticeInfo, locale?: 
     case "pc-limit":
       return {
         text: t("This account has reached its PC limit on the Ovis relay. Remove a PC you no longer use, or connect over the same Wi-Fi or Tailscale."),
-        actionLabel: t("Devices and PCs"),
+        actionLabel: t("PCs & devices"),
       };
     case "data-limit":
       return {
         text: t("This account has reached its relay data limit for new connections. Existing sessions stay open, or connect over the same Wi-Fi or Tailscale."),
-        actionLabel: t("Devices and PCs"),
+        actionLabel: t("PCs & devices"),
       };
   }
 }
 
-/**
- * Over the pane when this PC uses the Ovis-hosted relay without a signed-in account, or when its
- * account's relay pass reports not_listed, limit or new_sessions: false. Dismissible like
- * LanExposureNotice's direct line (useRelayNotice).
- */
 export function RelayNotice({ notice, onOpen, onDismiss }: { notice: RelayNoticeInfo; onOpen: () => void; onDismiss: () => void }) {
   const t = useT();
   const locale = useLocale();
