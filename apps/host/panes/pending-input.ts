@@ -125,7 +125,7 @@ type Removed = { id: string; outcome: "sent" | "discarded" | "consumed" | "dismi
  * `told`: what was told since herdr was last asked something it answered, for `byEvents`: a look got no answer the queue can go
  * by (`unanswered`), so herdr's events count for this wait as they come.
  */
-interface TurnGate { by: string; committed: boolean; sawWorking: boolean; completed: boolean; deadline: number | null; joined?: number; lenient?: true; since?: number; sending?: true; marks?: true; wants?: true; looking?: { evidence: boolean; told: number }; mark?: number | null; told?: { status: AgentStatus; at: number }[]; byEvents?: true }
+interface TurnGate { by: string; committed: boolean; sawWorking: boolean; completed: boolean; deadline: number | null; joined?: number; lenient?: true; since?: number; sending?: true; marks?: true; wants?: true; looking?: { evidence: boolean; told: number }; mark?: number | null; told?: { status: AgentStatus; at: number }[]; byEvents?: true; restart?: "interruption" | "working" }
 export const PENDING_START_TIMEOUT_MS = 10_000;
 /** How long herdr may take to answer a look, which it does in about 10 ms. The wait goes by herdr's events from then on. */
 export const LOOK_TIMEOUT_MS = 1_000;
@@ -390,13 +390,24 @@ export class PendingInputs<Owner, Lease> {
     return true;
   }
 
-  /** Status cycles before the committing key belong to earlier work, never this submission. */
-  committing(item: PendingRecord<Owner, Lease>, steeringWorkingTurn = false): void {
+  /** `readMark`: `mark()` as the caller's last read before this Enter began; no status came since it when it still is */
+  committing(item: PendingRecord<Owner, Lease>, steeringWorkingTurn = false, restartingWorkingTurn = false, readMark?: number): void {
     if (this.records.get(item.message.id) !== item || !item.inFlight) return;
     const by = item.message.id, now = this.now();
-    const gate: TurnGate = steeringWorkingTurn
-      ? { by, committed: true, sawWorking: true, completed: false, deadline: null, joined: now + this.startTimeoutMs, since: now }
-      : { by, committed: true, sawWorking: false, completed: false, deadline: now + this.startTimeoutMs, since: now };
+    const earlier = this.gates.get(item.paneId);
+    // an earlier Send now's Codex restart not yet seen to start keeps its wait: a working read before it is the turn Escape ends.
+    // A steering read at work made after its ready was seen (no status came since it) is the restarted turn itself, which this
+    // Enter joins
+    const joinsRestart = steeringWorkingTurn && earlier?.restart === "working" && readMark === this.mark(item.paneId);
+    const restarting = earlier?.committed && !earlier.completed && earlier.by !== by && earlier.restart !== undefined && !joinsRestart ? earlier : undefined;
+    let gate: TurnGate;
+    if (restartingWorkingTurn) gate = { by, committed: true, sawWorking: false, completed: false, deadline: now + this.startTimeoutMs, restart: "interruption", since: now };
+    // its own start timeout: the earlier one's, maybe passed already, would end this Enter's wait before its turn could show.
+    // Read at rest before this Enter, after the earlier one's Escape: that is the ready the interruption waits for
+    else if (restarting) gate = { ...restarting, by, since: now, deadline: now + this.startTimeoutMs,
+      ...(!steeringWorkingTurn && restarting.restart === "interruption" ? { restart: "working" as const } : {}) };
+    else if (steeringWorkingTurn) gate = { by, committed: true, sawWorking: true, completed: false, deadline: null, joined: now + this.startTimeoutMs, since: now };
+    else gate = { by, committed: true, sawWorking: false, completed: false, deadline: now + this.startTimeoutMs, since: now };
     this.awaitSent(item.paneId, gate);
   }
 
@@ -691,8 +702,8 @@ export class PendingInputs<Owner, Lease> {
     // a look under way may have been answered before this reading was: it is taken again
     if (gate.looking) { gate[gate.looking.evidence ? "wants" : "marks"] = true; delete gate.looking; }
     if (status === "working") { gate.sawWorking = true; gate.deadline = null; delete gate.lenient; }
-    // the agent left the pane (herdr reads no agent): its turn's end may never be read, so the start timeout decides again
-    else if (status === "unknown" && gate.sawWorking && gate.deadline === null) gate.deadline = this.now() + this.startTimeoutMs;
+  // the agent left the pane (herdr reads no agent): its turn's end may never be read, so the start timeout decides again
+  else if (status === "unknown" && gate.sawWorking && gate.deadline === null) gate.deadline = this.now() + this.startTimeoutMs;
     if (isAgentAtRest(status) && gate.sawWorking) {
       if (gate.joined !== undefined && at < gate.joined) {
         delete gate.joined; delete gate.mark;

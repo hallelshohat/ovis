@@ -1,6 +1,6 @@
 import { useContext, useEffect, useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { CircleAlert, Clock, X } from "lucide-react";
-import type { ConversationTurn } from "../../shared/protocol.ts";
+import type { ConversationTurn } from "../../../../packages/protocol/protocol.ts";
 
 import type { ConversationPart } from "../../../../packages/protocol/protocol.ts";
 import { agentDisplayLabel } from "../lib/compose.ts";

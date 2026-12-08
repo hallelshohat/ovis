@@ -1,4 +1,5 @@
-import { chatSubscribe } from "../../shared/chat.ts";
+import { sessionSnapshot } from "../herdr/client.ts";
+import { chatSubscribe } from "../../../packages/protocol/chat.ts";
 import { authorizeChatInput, readChatPage, resolveLiveChat } from "../chat-space.ts";
 import { createChatStream } from "./chat-stream.ts";
 /**
@@ -107,13 +108,23 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
   let stopped = false;
   const nativeControl = process.platform === "win32" && capabilities().attach === "pty-cli" && options.terminalAttach === undefined
     ? (socket: string) => ping(socket).then(windowsControlBinary).catch(() => null) : undefined;
-  const { attachments, conversations, notifyConversation, notifyConversationDelta, reconcileOutput, closeAttachments, paneMoved, detachClaimed, dropClaims, releaseFit, sight, poke, drainOutput, terminalFrames } = createTerminalRegistry({ options, clients, stopped: () => stopped, terminalAttach, nativeControl, holdFor, heldRetry, retryFor, relookupFor, holdPending: (owner, paneId) => holdPending(owner, paneId), holdPendingPane: (paneId, fault) => holdPendingPane(paneId, fault), attached: (client, paneId) => attached(client, paneId), transcriptChanged: (paneId) => { void Promise.all([reconcilePiDeliveries(paneId), reconcileCodexDeliveries(paneId), reconcileAgyDeliveries(paneId)]); }, inputReady: (paneId) => drainPending(paneId), end: (client, reason) => end(client, reason) });
+  const { attachments, conversations, watchChat, notifyConversation, notifyConversationDelta, reconcileOutput, closeAttachments, paneMoved, detachClaimed, dropClaims, releaseFit, sight, poke, drainOutput, terminalFrames } = createTerminalRegistry({ options, clients, stopped: () => stopped, terminalAttach, nativeControl, holdFor, heldRetry, retryFor, relookupFor, holdPending: (owner, paneId) => holdPending(owner, paneId), holdPendingPane: (paneId, fault) => holdPendingPane(paneId, fault), attached: (client, paneId) => attached(client, paneId), transcriptChanged: (paneId) => { void Promise.all([reconcilePiDeliveries(paneId), reconcileCodexDeliveries(paneId), reconcileAgyDeliveries(paneId)]); }, inputReady: (paneId) => drainPending(paneId), end: (client, reason) => end(client, reason) });
   const stopConversationDeltas = onConversationDelta(notifyConversationDelta);
 
-  const { serialize, laneBusy, settleAfterTyping, lastTyped, typedInto, personTyped, onTyped, inputFrames } = createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight, poke, terminalAttach, terminalAttachKnown, captureLifetime: sessions.captureLifetime, mayType: (client) => mayType(client), authorizeSocket: (client) => authorizeSocket(client) });
+  const chatSnapshot = async () => {
+    const before = currentHerdrLifetime();
+    const roster = await sessionSnapshot();
+    const lifetime = currentHerdrLifetime();
+    return lifetime && lifetime === before ? { ...roster, herdr_lifetime: lifetime } : roster;
+  };
+  const chatInput = ({ guard, paneId, interrupt = false }: { guard: unknown; paneId: string; interrupt?: boolean }) =>
+    authorizeChatInput({ guard, paneId, interrupt, snapshot: chatSnapshot });
+
+  const { serialize, laneBusy, settleAfterTyping, lastTyped, typedInto, personTyped, inputFrames } = createInputLane({ chatInput: (guard, paneId, interrupt) => chatInput({ guard, paneId, interrupt }), TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight, poke, terminalAttach, terminalAttachKnown, captureLifetime: sessions.captureLifetime, mayType: (client) => mayType(client), authorizeSocket: (client) => authorizeSocket(client) });
 
   const { pending, holdPending, holdPendingPane, movePendingPane, drainPending, pendingFrames, queueFirstMessage, askFirstMessage,
     attached, resumeQueued, closeConnection, stopPending, reconcilePiDeliveries, reconcileCodexDeliveries, reconcileAgyDeliveries } = agents.delivery({
+    chatInput: (guard, paneId) => chatInput({ guard, paneId }),
     clients, devices, attachments, sight, serialize, laneBusy, lastTyped, typedInto, terminalAttach,
     authorizeSocket: client => authorizeSocket(client),
     deliverySnapshot: () => status.deliverySnapshot(),
@@ -130,7 +141,7 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
   });
 
   const { mayType, authorizeSocket, admit, setRole, watchPane, unwatchPane, killWatches, end } = createConnections({ clients, present, pending: { close: closeConnection }, devices, detachClaimed,
-    dropClaims: (client) => { dropClaims(client); promptWatch.drop(client); typingLeases.leave(client.data.connectionId); } });
+    dropClaims: (client) => { dropClaims(client); promptWatch.drop(client); chat.close(client); typingLeases.leave(client.data.connectionId); } });
   // the one Ovis on its runtime: this server holds its herdr-core's lock (S3). On herdr, or a core another Ovis holds, none
   const leaseAuthority = () => heldCoreEndpoint() !== null;
   const leaseFrames = createLeaseFrames({ authority: leaseAuthority, clients, sight, mayType: (client) => mayType(client) });
@@ -215,6 +226,12 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
   }
   const clientSnapshot = batchUntilReadStarts(namingCollies(collies, status.clientSnapshot, () => sessions.lifetime.epoch));
   const passiveSnapshot = batchUntilReadStarts(namingCollies(collies, status.passiveSnapshot, () => sessions.lifetime.epoch));
+  const chat = createChatStream({
+    resolve: (target) => resolveLiveChat({ target, snapshot: chatSnapshot }),
+    read: (request) => readChatPage({ ...request, stores: options, snapshot: chatSnapshot }),
+    watch: watchChat,
+    emit: (client: Client, event) => { send(client, { type: "chat-event", event }); },
+  });
   const socketHandlers = createSocket({
     delegations: () => delegations.list(),
     asks: () => { try { return asks.list(); } catch { return []; } },
@@ -310,6 +327,7 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
       jobs.stop();
       stopPending();
       stopConversationDeltas();
+      chat.stop();
       conversations.stop();
       promptWatch.stop();
       clearInterval(outputTimer);

@@ -1,3 +1,9 @@
+import { backgroundAgentDetail } from "../agents/claude/claude-subagent-detail.ts";
+import { paneClaudeTempFolder } from "./file-routes.ts";
+import type { OmoTask } from "../../../packages/protocol/tasks.ts";
+const PREVIEW_BYTES = 2 * 1024;
+const PREVIEW_LINES = 5;
+const MAX_PREVIEWS = 20;
 
 /**
  * GET /api/pane/omo-tasks: the background tasks and workflows of the agent in the pane,
@@ -17,7 +23,7 @@ import { isTaskAgent } from "../../../packages/protocol/task-agents.ts";
 
 import { codexTranscriptPath, paneCodexHome } from "../agents/codex/codex.ts";
 import { codexBackgroundTasks, codexSessionOutput, paneCodexBackground } from "../codex-background.ts";
-import type { OutputSlice } from "../background-output.ts";
+import { readTaskOutput, type OutputSlice } from "../background-output.ts";
 import { resolveAgent } from "../agents/common/pane-context.ts";
 
 /** The rollout of the Codex session a pane runs now, null for a pane that runs none. */

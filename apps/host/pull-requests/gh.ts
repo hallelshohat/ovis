@@ -3,6 +3,7 @@
  * `Run`, so tests answer with fixtures and never reach GitHub. `null` from a run means the program
  * is not installed.
  */
+import { z } from "zod";
 import type { GhStatus, PrCheck, PrChecks, PrReview, PrState, PullRequest } from "../../../packages/protocol/pull-requests.ts";
 
 export type Run = (argv: string[], cwd: string, timeoutMs: number) => Promise<{ code: number; stdout: string; stderr: string } | null>;

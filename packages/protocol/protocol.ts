@@ -1,4 +1,3 @@
-import type { ChatClientFrame, ChatInputGuard, ChatStreamEvent } from "./chat.ts";
 import type { HerdrKeys } from "./herdr-keys.ts";
 import type { SignInMethod } from "./account-devices-api.ts";
 export type { NativeTask, TaskAssignRequest } from "./native-task.ts";
