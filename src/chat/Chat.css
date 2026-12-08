@@ -365,9 +365,20 @@
   font: var(--fs-sm)/1.55 var(--font-mono);
 }
 .next-chat-term + .next-chat-term { margin-top: .5rem; }
+.next-chat-term.is-command { position: relative; min-height: 2.75rem; }
+/* only the first row makes room for the copy button: the lines below it keep the whole width */
+.next-chat-term.is-command > :nth-child(2) { padding-inline-end: 2.2rem; }
 .next-chat-term-head { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
-.next-chat-term-copy { margin-inline-start: auto; }
-.next-chat-term-label, .next-chat-term-exit { font-size: var(--fs-meta); color: var(--text-dim); overflow-wrap: anywhere; }
+.next-chat-term-copy { position: absolute; top: .2rem; inset-inline-end: .2rem; }
+.next-chat-term-label, .next-chat-term-exit {
+  border-radius: var(--radius-sm);
+  padding: 0 .35rem;
+  background: var(--bg-hover);
+  font-size: var(--fs-meta);
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+.next-chat-term-head + * { margin-top: .25rem; }
 .next-chat-term-exit[data-error], .next-chat-term[data-failed] .next-chat-term-out { color: var(--danger-text); }
 .next-chat-tool-body .next-chat-term pre,
 .next-chat-term .hl-code,

@@ -34,15 +34,15 @@ export function BashInput({ call }: { call: BashCall }) {
     if (ok) window.setTimeout(() => setCopied(false), 1500);
   };
   const label = t(copied ? "Command copied" : "Copy command");
-  return <div className="next-chat-term">
-    <div className="next-chat-term-head">
+  return <div className="next-chat-term is-command">
+    <button type="button" className="icon-button next-chat-term-copy" onClick={() => void copy()} aria-label={label} title={label}>
+      {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+    </button>
+    {(call.description !== null || call.timeoutMs !== null || call.background) && <div className="next-chat-term-head">
       {call.description !== null && <small className="next-chat-term-label">{call.description}</small>}
       {call.timeoutMs !== null && <small className="next-chat-term-label">{t("Timeout {time}", { time: formatWorkDurationMs(call.timeoutMs) ?? "" })}</small>}
       {call.background && <small className="next-chat-term-label">{t("Background")}</small>}
-      <button type="button" className="icon-button next-chat-term-copy" onClick={() => void copy()} aria-label={label} title={label}>
-        {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
-      </button>
-    </div>
+    </div>}
     {copyFailed && <p className="markdown-code-error" role="alert">{t("Couldn't copy. Select the text and copy it manually.")}</p>}
     {segments.map((segment, index) => <Segment key={index} segment={segment} afterHeredoc={segments[index - 1]?.kind === "heredoc"} />)}
   </div>;
