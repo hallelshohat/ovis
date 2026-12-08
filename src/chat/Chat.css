@@ -217,6 +217,10 @@
 .next-chat-run-timer[data-near] { color: var(--status-blocked); }
 .next-chat-run-timer[data-near] progress::-webkit-progress-value { background: var(--status-blocked); }
 .next-chat-run-timer[data-near] progress::-moz-progress-bar { background: var(--status-blocked); }
+@media (max-width: 480px) {
+  /* on a phone the command's summary keeps the room: the timer alone says it runs, in its warning colour too */
+  .next-chat-tool-summary:has(> .next-chat-run-timer) > .next-chat-step-status, .next-chat-run-timer progress { display: none; }
+}
 .next-chat-tool-content {
   display: grid;
   grid-template-rows: 0fr;
