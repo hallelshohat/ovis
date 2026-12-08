@@ -193,6 +193,34 @@
 .next-chat-tool-label { min-width: 0; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .next-chat-step-status, .next-chat-step-duration { flex: none; white-space: nowrap; }
 .next-chat-step-status.next-chat-error { font-weight: 650; }
+.next-chat-run-timer {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: .4rem;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.next-chat-run-timer progress {
+  width: 3rem;
+  height: 3px;
+  border: 0;
+  border-radius: 999px;
+  appearance: none;
+  overflow: hidden;
+  background: color-mix(in srgb, currentColor 18%, transparent);
+  accent-color: var(--status-working);
+}
+.next-chat-run-timer progress::-webkit-progress-bar { background: color-mix(in srgb, currentColor 18%, transparent); }
+.next-chat-run-timer progress::-webkit-progress-value { background: var(--status-working); }
+.next-chat-run-timer progress::-moz-progress-bar { background: var(--status-working); }
+.next-chat-run-timer[data-near] { color: var(--status-blocked); }
+.next-chat-run-timer[data-near] progress::-webkit-progress-value { background: var(--status-blocked); }
+.next-chat-run-timer[data-near] progress::-moz-progress-bar { background: var(--status-blocked); }
+@media (max-width: 480px) {
+  /* on a phone the command's summary keeps the room: the timer alone says it runs, in its warning colour too */
+  .next-chat-tool-summary:has(> .next-chat-run-timer) > .next-chat-step-status, .next-chat-run-timer progress { display: none; }
+}
 .next-chat-tool-content {
   display: grid;
   grid-template-rows: 0fr;
