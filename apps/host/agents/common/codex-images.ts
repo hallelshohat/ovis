@@ -1,3 +1,7 @@
+import { z } from "zod";
+import { CODEX_GENERATED_IMAGE_REF, CODEX_IMAGE_REF } from "../../../../packages/protocol/codex-image-refs.ts";
+import { readFileInFolders } from "../../services/files/file-page.ts";
+import { resolveFilePath } from "../../services/files/file-view.ts";
 import { createHash } from "node:crypto";
 import { closeSync, createReadStream, lstatSync, realpathSync, statSync } from "node:fs";
 import { extname, join } from "node:path";
@@ -289,7 +293,7 @@ export function codexOutputPicture(value: unknown): { mediaType: string; data: s
 }
 
 
-export { CODEX_TOOL_IMAGE_REF, CODEX_IMAGE_REF } from "../shared/codex-image-refs.ts";
+export { CODEX_TOOL_IMAGE_REF, CODEX_IMAGE_REF } from "../../../../packages/protocol/codex-image-refs.ts";
 
 export function codexOutputPictures(output: unknown): { mediaType: string; data: string }[] {
   return Array.isArray(output) ? output.flatMap((value) => codexOutputPicture(value) ?? []) : [];

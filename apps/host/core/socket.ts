@@ -11,7 +11,7 @@ import { type AttachmentView, validGeometry } from "./terminals.ts";
 import type { TelemetryIngress, TelemetrySurface } from "../../../packages/protocol/telemetry.ts";
 import { knownMachineActions } from "../../../packages/protocol/machines.ts";
 
-const SERVER_FEATURES: ServerFeature[] = ["submit", "pending-input", "pending-hold", "secret-input", "input-ready", "take-over", "watch", "conversation-watch", "ping", "terminal-insert", "agent-only", "session-target", "pending-target", "input-receipt", "keys-receipt", "conversation-search", "conversation-watch-detached", "prompt-watch", "secret-prompts-2", "secret-prompts-3", "input-ledger"];
+const SERVER_FEATURES: ServerFeature[] = ["chat-stream", "pending-auto-steer", "submit", "pending-input", "pending-hold", "secret-input", "input-ready", "take-over", "watch", "conversation-watch", "ping", "terminal-insert", "agent-only", "session-target", "pending-target", "input-receipt", "keys-receipt", "conversation-search", "conversation-watch-detached", "prompt-watch", "secret-prompts-2", "secret-prompts-3", "input-ledger"];
 
 type Frame<K extends ClientMessage["type"]> = Extract<ClientMessage, { type: K }>;
 
@@ -178,6 +178,7 @@ export function createSocket({ typingLease = () => false, clients, present, stop
       if (client.data.relay) { client.data.relay.bind(relayClient(client)); return; }
       clients.add(client);
       sendFeatures(client, featuresOf(client));
+      if (client.data.chatOnly) return;
       const snapshot = clientSnapshot();
       countVisit(snapshot, { surface: client.data.surface, ingress: client.data.ingress });
       try {
@@ -211,6 +212,7 @@ export function createSocket({ typingLease = () => false, clients, present, stop
         // JSON that is no object (null, a list, a number) is a frame of no known type: nothing to do
         if (typeof message !== "object" || message === null || Array.isArray(message)) return;
         // an older app's acknowledgement of a notice: this PC keeps no notices, so it decides and records nothing
+        if (client.data.chatOnly && message.type !== "chat-subscribe" && message.type !== "chat-unsubscribe" && message.type !== "ping") return;
         if (message.type === "notice-seen") return;
         if (message.type === "notice-answer") {
           // An older app may acknowledge a retired notification. Only Not me needs a final named receipt.

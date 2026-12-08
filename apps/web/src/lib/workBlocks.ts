@@ -179,7 +179,10 @@ export function workFailed(parts: readonly ConversationPart[]): number {
 
 export function formatWorkDuration(startTs: string | null, endTs: string | null): string | null {
   if (startTs === null || endTs === null) return null;
-  const ms = Date.parse(endTs) - Date.parse(startTs);
+  return formatWorkDurationMs(Date.parse(endTs) - Date.parse(startTs));
+}
+
+export function formatWorkDurationMs(ms: number): string | null {
   if (!Number.isFinite(ms) || ms < 0) return null;
   return formatWorkElapsed(Math.round(ms / 1000));
 }
