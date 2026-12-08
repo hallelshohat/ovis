@@ -1,8 +1,9 @@
+import { paneSessionKey } from "../../../../packages/protocol/live-session.ts";
 import { MessageCircle, X } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import type { BoardCoordinator } from "../../shared/mission-control.ts";
-import type { SessionSnapshot } from "../../shared/protocol.ts";
-import { fetchBoardCoordinator, paneSessionKey, startBoardCoordinator } from "../lib/api.ts";
+import type { BoardCoordinator } from "../../../../packages/protocol/mission-control.ts";
+import type { SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
+import { fetchBoardCoordinator, startBoardCoordinator } from "../lib/api.ts";
 import { useT } from "../lib/i18n.ts";
 import { MachineSessionsProvider } from "../lib/machineSessionContext.tsx";
 import { usePhoneSheetBack } from "../lib/sheetHistory.ts";

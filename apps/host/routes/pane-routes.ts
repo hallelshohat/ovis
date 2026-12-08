@@ -1,17 +1,20 @@
+import { z } from "zod";
+import { sessionSnapshot } from "../herdr/client.ts";
+import { chatImageResponse } from "../chat-images.ts";
 import type { PaneLiveOutputResponse } from "../../../packages/protocol/protocol.ts";
 import { paneTranscript } from "../panes/transcript-paths.ts";
 import { paneConversation } from "../panes/conversation.ts";
 import { paneClaudeTempFolder } from "./file-routes.ts";
 import { claudeRunningOutputs } from "../live-output.ts";
 import { ghMerge, ghView } from "../pull-requests/gh.ts";
-import { forgetPullRequest, panePullRequests, pullRequestDeps } from "../pull-requests/index.ts";
+import { gitCheckoutOf, forgetPullRequest, panePullRequests, pullRequestDeps } from "../pull-requests/index.ts";
 import { conversationSources, fileChat, PER_CHAT_FILES, type Chat } from "../pull-requests/sources.ts";
 import { canMerge, type PanePullRequests } from "../../../packages/protocol/pull-requests.ts";
 /** The dispatcher in index.ts runs the access gate first. */
 import type { AgentController, AgentStores, PaneInput } from "../core/index.ts";
 import type { AgentRenameRequest, PaneDirection, PaneMoved, PaneResized, PaneSplit, PaneSwapped, PaneZoomed, ReadFormat, ReadSource } from "../../../packages/protocol/protocol.ts";
 import { paneDocuments, paneFiles } from "../services/files/files.ts";
-import { FILE_POLICY } from "../services/files/file-view.ts";
+import { crossSiteFileRead, FILE_POLICY } from "../services/files/file-view.ts";
 import { badRequest, conflictResponse, isCount, isJsonObject, jsonResponse, readJsonObject, requestIdContext, setRequestRoute } from "../platform/http.ts";
 import { errorResponse, layoutResponse, requestFault, wordedHeaders } from "../herdr/worded-errors.ts";
 import { ConversationReadPending, ConversationUnavailable, HistoryChanged, toolOutput, type ConversationPage } from "../panes/conversation.ts";

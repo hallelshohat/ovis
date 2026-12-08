@@ -1,3 +1,4 @@
+import type { ChatInputGuard } from "../../../../packages/protocol/chat.ts";
 import type { ClientMessage, ClientRole, PendingMessage, ServerMessage } from "../../../../packages/protocol/protocol.ts";
 import { receiptResumeId } from "./receiptResume.ts";
 import { ACCOUNT_OPENS_ALL_CAPABILITY } from "../../../../packages/protocol/account-devices-api.ts";
@@ -639,7 +640,7 @@ export class HerdrSocket {
   private rawSend(message: ClientMessage): void {
     if (!this.conn.socket?.send(message)) return;
     // counted as the frame leaves, not when an async send settles (inputCount)
-    if (INPUT_FRAMES.has(message.type) && "pane_id" in message) {
+    if (INPUT_FRAMES.has(message.type) && "pane_id" in message && message.pane_id !== undefined) {
       this.inputsSent.set(message.pane_id, this.inputCount(message.pane_id) + 1);
       for (const listener of [...this.inputListeners]) listener(message.pane_id);
     }
@@ -724,9 +725,9 @@ export class HerdrSocket {
    * now. A failure keeps the grown backoff, so a caller can never turn the retries into a fast loop.
    */
   connectNow(): void {
-    if (this.reconnectTimer === null || this.stopped) return;
-    window.clearTimeout(this.reconnectTimer);
-    this.reconnectTimer = null;
+    if (this.conn.reconnectTimer === null || this.conn.stopped) return;
+    window.clearTimeout(this.conn.reconnectTimer);
+    this.conn.reconnectTimer = null;
     this.connect();
   }
 
@@ -1008,10 +1009,10 @@ export class HerdrSocket {
    * `clearDraft`: an immediate send over the draft an input_draft refusal named (ClientMessage `clear_draft`)
    * `sendAnyway`: an immediate send after a refusal that showed the box (ClientMessage `send_anyway`)
    * `holdOnly`: a hold that must never go on its own (the composer's Alt+Enter): refused, not queued, where the bridge cannot hold */
-  submit(paneId: string, text: string, payload: string, typed = false, delivery: SubmitDelivery = "immediate", clearDraft?: string, sendAnyway = false, resendId?: string, generation?: number, agentOnly = false, holdOnly = false, commandKey?: string, onSent?: () => void, selection?: SubmitSelection): Promise<SubmitResult> | null { return wsSubmit.submit(this.conn, this.ports, paneId, text, payload, typed, delivery, clearDraft, sendAnyway, resendId, generation, agentOnly, holdOnly, commandKey, onSent, selection); }
+  submit(paneId: string, text: string, payload: string, typed = false, delivery: SubmitDelivery = "immediate", clearDraft?: string, sendAnyway = false, resendId?: string, generation?: number, agentOnly = false, holdOnly = false, commandKey?: string, onSent?: () => void, selection?: SubmitSelection, chatGuard?: ChatInputGuard): Promise<SubmitResult> | null { return wsSubmit.submit(this.conn, this.ports, paneId, text, payload, typed, delivery, clearDraft, sendAnyway, resendId, generation, agentOnly, holdOnly, commandKey, onSent, selection, chatGuard); }
 
   /** Explicitly steer or discard one server-owned pending item. Never queued or replayed. */
-  pendingAction(paneId: string, pendingId: string, action: "steer" | "discard", generation?: number, withdrawalOnly = false, onSent?: () => void): Promise<SubmitResult> | null { return wsSubmit.pendingAction(this.conn, this.ports, paneId, pendingId, action, generation, withdrawalOnly, onSent); }
+  pendingAction(paneId: string, pendingId: string, action: "steer" | "discard", generation?: number, withdrawalOnly = false, autoSteer = false, onSent?: () => void, chatGuard?: ChatInputGuard): Promise<SubmitResult> | null { return wsSubmit.pendingAction(this.conn, this.ports, paneId, pendingId, action, generation, withdrawalOnly, autoSteer, onSent, chatGuard); }
 
   /**
    * Types the terminal's input line into the pane without Enter, straight to the socket, and
@@ -1041,7 +1042,7 @@ export class HerdrSocket {
   sendSecret(paneId: string, prompt: string, secret: string, shown: () => boolean): Promise<SubmitResult> | null { return wsSubmit.sendSecret(this.conn, this.ports, paneId, prompt, secret, shown); }
 
   /** `typedAt`: when the keys were captured (markTyped), for keys that waited; see takesKey */
-  sendKeys(paneId: string, keys: string[], typedAt?: number): boolean { return wsInput.sendKeys(this.conn, this.ports, paneId, keys, typedAt); }
+  sendKeys(paneId: string, keys: string[], typedAt?: number, chatGuard?: ChatInputGuard): boolean { return wsInput.sendKeys(this.conn, this.ports, paneId, keys, typedAt, chatGuard); }
 
   /** inputs this page sent to a pane over any path (keys, lines, composer sends, secrets): typing drawn ahead of its echo
    *  (terminalInput/predict.ts) stops once one it did not type left */
@@ -1075,7 +1076,7 @@ export class HerdrSocket {
       if (typeof document !== "undefined") document.removeEventListener("visibilitychange", this.onWake);
       this.conn.wakeListening = false;
     }
-    this.conn.socket?.dispose();
+    this.conn.socket?.dispose(1000);
     this.conn.socket = null;
     wsSubmit.settleSubmits(this.conn, wsSubmit.DISCONNECTED);
     this.conn.handlers.clear();

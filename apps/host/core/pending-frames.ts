@@ -26,6 +26,7 @@ import type { MessageWriter, Asked, BrowserLease, FirstMessageOwner, Frame, PI_S
 
 /** What pendingFrames reads of the delivery that made it: the same values and functions, handed over once. */
 export type PendingFramesContext = {
+  chatInput: Parameters<typeof createPendingDelivery>[0]["chatInput"];
   messageWriter: MessageWriter;
   options: Parameters<typeof createPendingDelivery>[0]["options"];
   clients: Set<Client>;
@@ -70,7 +71,7 @@ export type PendingFramesContext = {
   piTyped: Map<string, PiTypedReceipt[]>;
   discardPiReceipt: (owner: Client, paneId: string, id: string) => boolean;
   bindLaunched: (item: PendingItem) => Promise<"bound" | "wait" | "ended">;
-  dispatchPending: (item: PendingItem, automatic: boolean, arrivedAt: number, interruptWorkingCodex?: boolean, by?: Client | null) => Promise<SubmitReply>;
+  dispatchPending: (item: PendingItem, automatic: boolean, arrivedAt: number, interruptWorkingCodex?: boolean, by?: Client | null, autoSteer?: boolean) => Promise<SubmitReply>;
   takenWithPane: (item: PendingItem, since: number) => void;
   FIRST_MESSAGE_OWNER: FirstMessageOwner;
   isClient: (owner: PendingOwner) => owner is Client;
@@ -79,7 +80,7 @@ export type PendingFramesContext = {
   LAUNCH_GONE: { code: string; message: string };
 };
 
-export function createPendingFrames({ messageWriter, options, clients, attachments, serialize, authorizeSocket, submitText, queueHeld, cardWaiting, SUBMIT_DEADLINE_MS, commands, PI_RESUME_LIMIT, pending, hasGrant, elapsed, resumeKey, PI_RESUME_MS, completed, submitting, requestBook, requestFingerprint, pendingLease, pendingContext, pinPiSession, omoUnpinnedFault, typedWhileOmpStarted, dispatchPendingText, authorizePending, replayPendingOutcome, draftConfirmations, drainPending, askFirstMessage, pendingRequests, ompWaits, ompStarts, linesTyped, currentIdentity, behindCodexTurn, pushResumed, prunePi, withdrawn, piTyped, discardPiReceipt, bindLaunched, dispatchPending, takenWithPane, FIRST_MESSAGE_OWNER, isClient, agentRuns, TYPED_WHILE_WAITING, LAUNCH_GONE }: PendingFramesContext) {
+export function createPendingFrames({ chatInput, messageWriter, options, clients, attachments, serialize, authorizeSocket, submitText, queueHeld, cardWaiting, SUBMIT_DEADLINE_MS, commands, PI_RESUME_LIMIT, pending, hasGrant, elapsed, resumeKey, PI_RESUME_MS, completed, submitting, requestBook, requestFingerprint, pendingLease, pendingContext, pinPiSession, omoUnpinnedFault, typedWhileOmpStarted, dispatchPendingText, authorizePending, replayPendingOutcome, draftConfirmations, drainPending, askFirstMessage, pendingRequests, ompWaits, ompStarts, linesTyped, currentIdentity, behindCodexTurn, pushResumed, prunePi, withdrawn, piTyped, discardPiReceipt, bindLaunched, dispatchPending, takenWithPane, FIRST_MESSAGE_OWNER, isClient, agentRuns, TYPED_WHILE_WAITING, LAUNCH_GONE }: PendingFramesContext) {
   const pendingFrames = {
     async submit(client: Client, message: Frame<"submit">): Promise<void> {
       let claim: { key: string; hash: string } | undefined;
@@ -219,6 +220,7 @@ export function createPendingFrames({ messageWriter, options, clients, attachmen
           const lease = previous ? null : pendingLease(client, message.pane_id);
           const submitted = previous ? undefined : submittedPi(message.pane_id);
           const reply = previous ?? book.run(message.id, fingerprint, () => serialize(message.pane_id, async (): Promise<SubmitReply> => {
+            if (message.chat_guard !== undefined && !(await chatInput?.(message.chat_guard, message.pane_id))) throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
             const text = pendingText(message.text);
             const mark = pending.mark(message.pane_id);
             const acceptWaitingCard = capabilities().agents === "reported" || message.delivery === "hold" || cardWaiting(message.pane_id);
@@ -325,6 +327,7 @@ export function createPendingFrames({ messageWriter, options, clients, attachmen
           // a message that was queued after all (below) is answered from its record when its frame comes again, asked in
           // the frame's turn as the choice below is: listed once, and never typed again once it was sent or discarded
           if (queuable && pendingRequests.get(client)?.has(message.id)) { recorded = requestBook(client).get(message.id, fingerprint); return; }
+          if (message.chat_guard !== undefined && !(await chatInput?.(message.chat_guard, message.pane_id))) throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
           if (attachments.get(message.pane_id)?.held) throw new HerdrError("attach_held", ATTACH_HELD_MESSAGE);
           // A chat message sent at once while the pane's queue waits for its omp to take input (a new workspace's first
           // message) would wait for the same report with the pane's lane held, and be typed ahead of what waits there.
@@ -502,6 +505,9 @@ export function createPendingFrames({ messageWriter, options, clients, attachmen
       if (message.resend_generation !== undefined && (!Number.isSafeInteger(message.resend_generation) || message.resend_generation < 0)) {
         result({ ok: false, code: "invalid_pending_action", message: "A resend generation must be a nonnegative integer" }); return;
       }
+      if (message.auto_steer !== undefined && (message.auto_steer !== true || message.action !== "steer")) {
+        result({ ok: false, code: "invalid_pending_action", message: "Automatic steering applies only to steer" }); return;
+      }
       if (message.withdrawal_only !== undefined && (message.withdrawal_only !== true || message.action !== "discard")) {
         result({ ok: false, code: "invalid_pending_action", message: "Withdrawal-only applies to discarding unsent input" }); return;
       }
@@ -518,6 +524,7 @@ export function createPendingFrames({ messageWriter, options, clients, attachmen
         }
         const answer = await serialize(message.pane_id, async (): Promise<SubmitReply> => {
           if (marked) withdrawn.delete(marked);
+          if (message.chat_guard !== undefined && !(await chatInput?.(message.chat_guard, message.pane_id))) throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
           authorizeSocket(client);
           if (!clients.has(client) || connectionOf(client).closing) throw new HerdrError("disconnected", "This connection closed");
           // A typed Pi receipt is never sendable again. Once its transcript confirmation became
@@ -555,7 +562,7 @@ export function createPendingFrames({ messageWriter, options, clients, attachmen
                 if (!pending.claim(item, false)) return { ok: false, code: "pending_busy", message: "This message is already being sent" };
                 if (isClient(item.owner)) item.lease = lease!;
                 dispatched = true;
-                return await dispatchPending(item, false, arrivedAt, true, client);
+                return await dispatchPending(item, false, arrivedAt, true, client, message.auto_steer === true);
               } catch (error) { return { ok: false, ...pendingFault(error, options.herdrFailure) }; }
             }, message.resend_generation, (code) => code === "submit_changed");
           if (!dispatched && pending.get(client, item.paneId, item.message.id) === item && pending.claim(item, false))

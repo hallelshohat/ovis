@@ -188,27 +188,3 @@ export async function interruptCodexSteering(explicit: boolean, text: string, su
   if (!steer.restart) return "queued";
   throw unconfirmed();
 }
-
-=======
-  try {
-    while (now() < deadline) {
-      if (await io.accepted?.()) return;
-      // The caller rechecks live identity, lease, authority and interactive prompts in this read.
-      const current = await io.read();
-      if (current.agent !== agent) throw unconfirmed();
-      if (now() >= deadline) break;
-      // A successful Enter or Escape write is enough to keep its turn gate, not a delivery receipt.
-      if (!current.working) return steer.restart ? "unconfirmed" : undefined;
-      if (steer.pending(current.screen, text)) {
-        if (steer.restart) io.restarting();
-        // the RPC's connect is awaited: by the time herdr is written to, the deadline may have passed
-        await io.press(steer.key, () => now() < deadline);
-        return steer.restart ? "unconfirmed" : undefined;
-      }
-      // A user row in scrollback can belong to an earlier terminal send. It cannot acknowledge Enter.
-      await wait(Math.min(50, deadline - now()));
-    }
-    await wait(Math.min(50, deadline - now()));
-  }
-}
->>>>>>> .merge_file_uFobwM

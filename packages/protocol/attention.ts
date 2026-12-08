@@ -15,7 +15,8 @@ export function knownStatus(status?: AgentStatus): KnownStatus {
   return (status !== undefined && KNOWN[status]) || "unknown";
 }
 
-const ROLLUP: readonly KnownStatus[] = ["working", "blocked", "failed", "waiting", "idle", "unknown", "done"];
+const HERDR_ROLLUP: readonly KnownStatus[] = ["blocked", "failed", "done", "working", "waiting", "idle"];
+const BROWSER_ROLLUP: readonly KnownStatus[] = ["working", "blocked", "failed", "waiting", "idle", "unknown", "done"];
 
 /** Match Herdr's tab and workspace indicators in the TUI. */
 export function rollupStatus(statuses: ReadonlyArray<AgentStatus | undefined>): KnownStatus {

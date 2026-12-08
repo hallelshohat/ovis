@@ -31,11 +31,11 @@ export type ConversationPart =
    *  A later part of the same turn is a later request; nothing records whether it was an automatic retry. */
   | { kind: "text"; text: string; phase?: "commentary" | "final_answer"; failed?: true }
   /** the agent's reasoning block; the client folds it and shows it only on request */
-  | { kind: "thinking"; text: string; native?: true }
+  | { kind: "thinking"; text: string; completed?: true; duration_ms?: number; native?: true }
   | { kind: "skill"; skill: SkillActivity }
   /** `error`: the call failed (the agent recorded it so, or its output says a command exited non-zero) */
   | {
-    kind: "tool"; native?: true; native_wrapper?: true; exit_code?: number;
+    kind: "tool"; native?: true; native_wrapper?: true; started_at_ms?: number; duration_ms?: number; exit_code?: number;
     background?: { task_id: string; kind: import("./tasks.ts").BackgroundTaskKind; status?: "completed" | "failed" | "cancelled"; exit_code?: number | null };
     name: string; summary: string; input: string; output: string; error?: boolean;
     /** Hermes could not load a tool-call list whose arguments exceeded its page limit. */

@@ -31,8 +31,9 @@ export function linksFilePaths(text: string): boolean {
 
 export function FilePathLink({ path, code, open, chipRoot, label }: { path: string; code: boolean; open: (path: string) => void; chipRoot?: string | null; label?: ReactNode }) {
   const t = useT();
-  const label = code ? <code>{path}</code> : path;
-  return <button type="button" className={code ? `${MARKDOWN_FILE_CLS} ${MARKDOWN_FILE_CODE_CLS}` : MARKDOWN_FILE_CLS} title={t("Open {path}", { path })} onClick={() => open(path)}>{label}</button>;
+  if (chipRoot !== undefined && !/[\\/]$/.test(path)) return <FileChip path={path} root={chipRoot} open={open} />;
+  const text = code ? <code>{path}</code> : path;
+  return <button type="button" className={code ? `${MARKDOWN_FILE_CLS} ${MARKDOWN_FILE_CODE_CLS}` : MARKDOWN_FILE_CLS} title={t("Open {path}", { path })} onClick={() => open(path)}>{label ?? text}</button>;
 }
 
 function FileChip({ path, root, open }: { path: string; root: string | null; open: (path: string) => void }) {
