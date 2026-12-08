@@ -12,7 +12,8 @@ import type { GalleryImage } from "../lib/imageViewer.ts";
 import { ChatImage, ChatImageGallery } from "./ChatImage.tsx";
 import { chatImageReference, chatImageSource, chatPromptImages, splitImagePaths, toolImagePaths } from "./imageSources.ts";
 import { getTransport } from "../lib/transport.ts";
-import { endedOnAnswer, formatWorkDurationMs } from "../lib/workBlocks.ts";
+import { commandTimeoutMs, endedOnAnswer, formatWorkDurationMs, isCommandTool } from "../lib/workBlocks.ts";
+import { useNow } from "../lib/useNow.ts";
 import type { ChatSnapshot } from "./store.ts";
 import { toolFailed, toolRunning, transcriptRows, type ActivityRow, type DisplayRow } from "./transcriptRows.ts";
 
@@ -268,9 +269,11 @@ function Tool({ tool, resource, step, workingTurn }: { tool: Extract<Conversatio
     .with({ failed: false, phase: "ok" }, { failed: false, phase: "error" }, { failed: false, phase: undefined }, () => t("Done"))
     .exhaustive();
   const outputLabel = { problem: t("Try again"), loading: t("Reading output…"), idle: t("Show full output") };
+  const startedAtMs = !failed && tool.state === "pending" && workingTurn && isCommandTool(tool.name) ? tool.started_at_ms : undefined;
   return <Disclosure step={{ ...step, active: step.active && toolRunning(tool) }}
     icon={icon} label={tool.name} summary={tool.summary === tool.name ? undefined : firstLine(tool.summary)}
-    state={state} failed={failed} durationMs={tool.duration_ms ?? null}>
+    state={state} failed={failed} durationMs={tool.duration_ms ?? null}
+    timer={startedAtMs !== undefined ? <RunTimer startedAtMs={startedAtMs} timeoutMs={commandTimeoutMs(tool)} /> : undefined}>
     {tool.input && <div className="next-chat-tool-section"><strong>{inputDiff ? t("Diff") : t("Input")}</strong>
       {inputDiff ? <Diff text={tool.input} /> : <pre>{tool.input}</pre>}</div>}
     {output && <div className="next-chat-tool-section"><strong>{outputDiff ? t("Diff") : t("Output")}</strong>
@@ -282,8 +285,27 @@ function Tool({ tool, resource, step, workingTurn }: { tool: Extract<Conversatio
   </Disclosure>;
 }
 
-function Disclosure({ step, icon, label, summary, state, failed, durationMs, children, activity }: {
-  step: Step; icon?: ReactNode; label: string; summary?: string; state?: string; failed?: boolean; durationMs?: number | null; children: ReactNode;
+/** A running command's elapsed time, live, against the timeout it runs under; the elapsed time alone when it has none. */
+export function RunTimer({ startedAtMs, timeoutMs }: { startedAtMs: number; timeoutMs: number | null }) {
+  const t = useT();
+  const spent = Math.max(0, useNow(true) - startedAtMs);
+  const elapsed = formatWorkDurationMs(spent) ?? "";
+  if (timeoutMs === null) {
+    return <small className="next-chat-run-timer" aria-label={t("Running for {elapsed}", { elapsed })}>
+      <span aria-hidden="true">{elapsed}</span>
+    </small>;
+  }
+  const limit = formatWorkDurationMs(timeoutMs) ?? "";
+  const near = spent >= 0.8 * timeoutMs;
+  return <small className="next-chat-run-timer" data-near={near || undefined}
+    aria-label={t("Running for {elapsed} of its {limit} timeout", { elapsed, limit })}>
+    <span aria-hidden="true">{`${elapsed} / ${limit}`}</span>
+    <progress aria-hidden="true" max={timeoutMs} value={Math.min(spent, timeoutMs)} />
+  </small>;
+}
+
+function Disclosure({ step, icon, label, summary, state, failed, durationMs, timer, children, activity }: {
+  step: Step; icon?: ReactNode; label: string; summary?: string; state?: string; failed?: boolean; durationMs?: number | null; timer?: ReactNode; children: ReactNode;
   activity?: { heading?: string; full: boolean; terminal: boolean; edit: boolean };
 }) {
   const t = useT();
@@ -323,7 +345,7 @@ function Disclosure({ step, icon, label, summary, state, failed, durationMs, chi
         <strong>{label}</strong>
         {summary && <span className="next-chat-tool-label">{summary}</span>}
         {state && <small className={failed ? "next-chat-step-status next-chat-error" : "next-chat-step-status"}>{state}</small>}
-        {durationMs !== undefined && <small className="next-chat-step-duration" title={duration === null ? t("Duration unavailable") : undefined}>{duration ?? "—"}</small>}
+        {timer ?? (durationMs !== undefined && <small className="next-chat-step-duration" title={duration === null ? t("Duration unavailable") : undefined}>{duration ?? "—"}</small>)}
       </>}
       <ChevronRight className="next-chat-tool-chevron" aria-hidden="true" />
     </button>
