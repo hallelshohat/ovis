@@ -307,8 +307,15 @@ export function createCodexTranscriptParser(state: CodexParseState = { turns: []
               }
             }
             const known = state.nativeItems?.get(id);
-            if (part.kind === "tool") trimOutput(part, part.output, id);
-            if (known) Object.assign(known, part);
+            if (part.kind === "tool") {
+              trimOutput(part, part.output, id);
+              const start = started ?? state.nativeItemStarts?.get(id);
+              if (part.state === "pending" && start !== undefined && Number.isFinite(start)) part.started_at_ms = start;
+            }
+            if (known) {
+              Object.assign(known, part);
+              if (known.kind === "tool" && part.kind === "tool" && part.started_at_ms === undefined) delete known.started_at_ms;
+            }
             else if (!(part.kind === "thinking" && !part.text.trim())) {
               const turn = assistant(ts);
               const duplicate = part.kind === "thinking" ? [...turn.parts].reverse().find((other) => other.kind === "thinking" && !other.native && other.text === part.text) : undefined;
@@ -434,13 +441,17 @@ export function createCodexTranscriptParser(state: CodexParseState = { turns: []
         };
         const skill = codexReadCall(name, args);
         if (skill) part.skill = skill;
-        if (typeof payload.call_id === "string" && payload.call_id.length > 0) { part.call_id = payload.call_id; part.state = "pending"; }
+        if (typeof payload.call_id === "string" && payload.call_id.length > 0) {
+          part.call_id = payload.call_id; part.state = "pending";
+          if (Number.isFinite(Date.parse(ts))) part.started_at_ms = Date.parse(ts);
+        }
         assistant(ts).parts.push(part);
         (state.nativeCalls ??= []).push({ at: Date.parse(ts), part });
         if (typeof payload.call_id === "string") tools.set(payload.call_id, part);
       } else if (payload.type === "function_call_output" || payload.type === "custom_tool_call_output") {
         const tool = tools.get(string(payload.call_id));
         if (!tool) continue;
+        delete tool.started_at_ms;
         const call = state.nativeCalls?.find((call) => call.part === tool);
         if (call) {
           call.end = Date.parse(ts);

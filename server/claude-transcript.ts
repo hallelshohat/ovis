@@ -599,10 +599,12 @@ function claudeTranscriptParser(options: ClaudeTranscriptOptions, state: ClaudeP
     trimOutput(part, script.text, part.call_id ?? "");
     if (output.error) part.error = true;
     part.state = part.error === true ? "error" : "ok";
+    delete part.started_at_ms;
   };
   const finishTiming = ({ tool, timestamp }: { tool: Extract<ConversationPart, { kind: "tool" }>; timestamp?: string }): void => {
     const duration = transcriptDurationMs({ startMs: toolStarts.get(tool), endMs: Date.parse(timestamp ?? "") });
     toolStarts.delete(tool);
+    delete tool.started_at_ms;
     if (duration !== undefined) tool.duration_ms = duration;
   };
   /** Where a notice goes: before the turn at work it was written in, else at the end. */
@@ -662,7 +664,7 @@ function claudeTranscriptParser(options: ClaudeTranscriptOptions, state: ClaudeP
   /** A script still running when its turn ended reads as its receipt, as before Code Mode was read, not as running:
    *  its output may come only after the next prompt, on a page read apart from this one. Output that comes replaces it. */
   const turnEnded = (): void => {
-    for (const [n, { part }] of scripts) if (part.state === "pending") { trimOutput(part, `(dispatched #${n})`, part.call_id ?? ""); part.state = "ok"; }
+    for (const [n, { part }] of scripts) if (part.state === "pending") { trimOutput(part, `(dispatched #${n})`, part.call_id ?? ""); part.state = "ok"; delete part.started_at_ms; }
   };
   const pushPrompt = (turn: ConversationTurn, entry: TranscriptEntry): void => {
     turnEnded();
@@ -932,7 +934,11 @@ function claudeTranscriptParser(options: ClaudeTranscriptOptions, state: ClaudeP
           // holds something else
           if (b.name === POLL_TOOL && state.codeMode && entry.isVirtual !== true && typeof id === "string" && id.length > 0) polls.set(id, { part, turn });
           else turn.parts.push(part);
-          if (entry.timestamp) toolStarts.set(part, Date.parse(entry.timestamp));
+          if (entry.timestamp) {
+            const started = Date.parse(entry.timestamp);
+            toolStarts.set(part, started);
+            if (Number.isFinite(started)) part.started_at_ms = started;
+          }
           pending.set(String(id ?? ""), part);
           if (typeof id === "string" && id.length > 0) calls.set(id, part);
         }
