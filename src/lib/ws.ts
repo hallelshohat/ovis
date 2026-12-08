@@ -111,7 +111,7 @@ export function backoffDelay(retries: number): number {
  * - open: open, and no liveness probe in flight
  * - probing: open, a ping sent and its pong not back yet; terminal input is refused (it goes to the
  *   held draft) and submits, pending actions and secrets wait for the answer before they are sent
- * - waiting: no socket, a reconnect waits out its backoff
+ * - waiting: no socket, a reconnect waits out its backoff, which an attach ends
  * - stopped: output stopped (4008); only an attach reconnects (PaneTerminal attaches again on its
  *   own once when the stop came while the page was hidden, see stoppedWhileHidden)
  * - closed: close() was called
@@ -949,6 +949,11 @@ export class HerdrSocket {
       this.stopped = false;
       this.stoppedHidden = false;
       this.shownAt = 0;
+      this.connect();
+    } else if (this.reconnectTimer !== null) {
+      // A pane being opened is the user waiting on this connection: try now. A failure keeps the grown backoff.
+      window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
       this.connect();
     }
   }

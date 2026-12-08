@@ -1565,6 +1565,90 @@ it("backs off repeated short-lived opens, even when each receives a snapshot and
   }
 });
 
+function grownBackoff(): { client: HerdrSocket; current: FakeSocket } {
+  const { client, socket } = liveClient([]);
+  let current = socket;
+  // Short-lived opens keep the backoff growing: with Math.random = 0.5 the delays are the steps themselves.
+  for (const delay of [250, 500, 1000, 2000, 4000]) {
+    current.disconnect();
+    jest.advanceTimersByTime(delay);
+    current = FakeSocket.last;
+    current.open();
+  }
+  current.disconnect();
+  return { client, current };
+}
+
+it("connects at once when a pane attaches while a reconnect waits out its backoff", () => {
+  jest.useFakeTimers();
+  const random = jest.spyOn(Math, "random").mockReturnValue(0.5);
+  const { client, current } = grownBackoff();
+  try {
+    expect(client.state).toBe("waiting");
+    client.attach("w1:p2", 100, 30);
+    const now = FakeSocket.last;
+    expect(now).not.toBe(current);
+    now.open();
+    expect(now.sent.filter((frame) => frame.type === "attach").map((frame) => frame.pane_id)).toEqual(["w1:p1", "w1:p2"]);
+    jest.advanceTimersByTime(10_000);
+    expect(FakeSocket.last).toBe(now);
+  } finally {
+    client.close();
+    random.mockRestore();
+    jest.useRealTimers();
+  }
+});
+
+it("keeps the grown backoff for automatic retries when the attempt an attach started fails", () => {
+  jest.useFakeTimers();
+  const random = jest.spyOn(Math, "random").mockReturnValue(0.5);
+  const { client, current } = grownBackoff();
+  try {
+    client.attach("w1:p2", 100, 30);
+    const failed = FakeSocket.last;
+    expect(failed).not.toBe(current);
+    failed.disconnect();
+    expect(client.state).toBe("waiting");
+    jest.advanceTimersByTime(4_999);
+    expect(FakeSocket.last).toBe(failed);
+    jest.advanceTimersByTime(1);
+    expect(FakeSocket.last).not.toBe(failed);
+  } finally {
+    client.close();
+    random.mockRestore();
+    jest.useRealTimers();
+  }
+});
+
+it("opens nothing on an attach after close, while open, or while an attempt is still connecting", () => {
+  jest.useFakeTimers();
+  try {
+    const closed = liveClient([]);
+    closed.socket.disconnect();
+    closed.client.close();
+    const afterClose = FakeSocket.last;
+    closed.client.attach("w1:p2", 100, 30);
+    expect(FakeSocket.last).toBe(afterClose);
+
+    const open = liveClient([]);
+    open.client.attach("w1:p2", 100, 30);
+    expect(FakeSocket.last).toBe(open.socket);
+    expect(pings(open.socket)).toEqual([]);
+    open.client.close();
+
+    const connecting = liveClient([]);
+    connecting.socket.disconnect();
+    jest.advanceTimersByTime(250);
+    const attempt = FakeSocket.last;
+    expect(connecting.client.state).toBe("connecting");
+    connecting.client.attach("w1:p2", 100, 30);
+    expect(FakeSocket.last).toBe(attempt);
+    connecting.client.close();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
 it("starts the retry delay over only after an open connection has stayed up for 10s", () => {
   jest.useFakeTimers();
   const { client, socket } = liveClient([]);
