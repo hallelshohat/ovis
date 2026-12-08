@@ -15,6 +15,7 @@ import { commandExitCode, elapsedSince, isCommandTool, claudeLiveOutput, codexLi
 import { phaseRows, planRows, taskRows, todoRows, type ChecklistRow } from "../lib/checklist.ts";
 import { isTodoTool, parseTodoAnswer, todoCallSummary, todoSnapshot, type TodoItem, type TodoStatus } from "../lib/todos.ts";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
+import { useNow } from "../lib/useNow.ts";
 import { askedQuestions } from "../../shared/askQuestions.ts";
 import { OpenFileContext } from "../lib/filePaths.ts";
 import { foldToolOutput } from "../../shared/markdown.ts";
@@ -309,18 +310,6 @@ function LineImages({ paneId, images }: { paneId: string; images: readonly WorkI
     {preview !== null && previewed !== undefined && <LinePreview image={previewed.image} tool={previewed.tool} anchor={preview.anchor}
       place={t("{n} of {count}", { n: at + 1, count: usable.length })} />}
   </div>;
-}
-
-/** The time, once a second while `active`: a running head's elapsed time counts up as the terminal's does. */
-function useNow(active: boolean): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!active) return;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [active]);
-  return now;
 }
 
 /** "Working… · 12s": a live head's elapsed time, from the turn's start; nothing when it is unknown. */

@@ -198,6 +198,8 @@ export const CHAT_JA: Record<string, string> = {
   "Running": "実行中",
   "Incomplete": "未完了",
   "Duration unavailable": "所要時間は不明",
+  "Running for {elapsed}": "実行時間 {elapsed}",
+  "Running for {elapsed} of its {limit} timeout": "実行時間 {elapsed}（タイムアウト {limit}）",
   "{n} recently ended": "最近終了 {n} 件",
   "{n} more running": "ほか {n} 件実行中",
   "Nothing running right now": "現在実行中のものはありません",

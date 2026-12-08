@@ -198,6 +198,8 @@ export const CHAT_ZH: Record<string, string> = {
   "Running": "运行中",
   "Incomplete": "未完成",
   "Duration unavailable": "用时未知",
+  "Running for {elapsed}": "已运行 {elapsed}",
+  "Running for {elapsed} of its {limit} timeout": "已运行 {elapsed}（超时 {limit}）",
   "{n} recently ended": "最近结束 {n} 个",
   "{n} more running": "另有 {n} 个正在运行",
   "Nothing running right now": "当前没有正在运行的任务",
