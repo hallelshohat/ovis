@@ -9,6 +9,7 @@ import { BackgroundTasks } from "../components/BackgroundTasks.tsx";
 import { HistorySearch } from "./HistorySearch.tsx";
 import { ChatPrompt } from "./ChatPrompt.tsx";
 import { useT } from "../lib/i18n.ts";
+import { useReconnectGrace } from "../lib/reconnectGrace.ts";
 import { Composer, type ChatActions } from "./Composer.tsx";
 import type { ChatKey, ChatSnapshot } from "./store.ts";
 import { Transcript } from "./Transcript.tsx";
@@ -35,6 +36,8 @@ export function ChatSurface({ machineId, workspaceId, paneId, title, checkoutRoo
   const closeImage = useCallback(() => setViewer(null), []);
   const agent = bound?.agent === "claude" ? "Claude Code" : bound ? agentDisplayLabel(bound.agent) : t("Agent");
   const issue = messageFor({ snapshot, t });
+  const reconnectQuiet = useReconnectGrace(!snapshot.reconnecting, true, false);
+  const reconnectShown = snapshot.reconnecting && !reconnectQuiet;
   const details = [space?.board, space?.progress].filter(Boolean);
   const [search, setSearch] = useState({ request: searchRequest, shown: searchRequest > 0 });
   if (search.request !== searchRequest) setSearch({ request: searchRequest, shown: searchRequest > 0 });
@@ -52,7 +55,7 @@ export function ChatSurface({ machineId, workspaceId, paneId, title, checkoutRoo
       </div>
       <div className="next-chat-header-actions">
         {snapshot.online && !snapshot.fallback && <span className="next-chat-live"><Radio aria-hidden="true" />{t("Live")}</span>}
-        {snapshot.reconnecting && <span className="next-chat-reconnecting" role="status">{t("Reconnecting…")}</span>}
+        {reconnectShown && <span className="next-chat-reconnecting" role="status">{t("Reconnecting…")}</span>}
         {enabled && snapshot.online && bound && bound.paneId === paneId && <BackgroundTasks key={bound.binding}
           paneId={bound.paneId} count={backgroundTasks} placement="chat-header" />}
         {bound && !snapshot.fallback && <button type="button" className="next-chat-search-toggle" aria-label={t("Search conversation")}

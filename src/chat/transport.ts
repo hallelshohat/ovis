@@ -1,7 +1,8 @@
 import { machinePath } from "../../shared/machines.ts";
 import type { ClientMessage } from "../../shared/protocol.ts";
 import { getTransport } from "../lib/transport.ts";
-import type { ChatTransport } from "./store.ts";
+import type { ChatResume } from "../../shared/chat.ts";
+import type { ChatConnection, ChatTransport } from "./store.ts";
 import { chatFrame, chatRead, chatReadProblem } from "./wire.ts";
 
 const DEADLINE_MS = 3_000;
@@ -9,7 +10,7 @@ const HEARTBEAT_MS = 15_000;
 
 export const chatTransport: ChatTransport = { connect, read };
 
-function connect({ key, resume, onEvent, onClose }: Parameters<ChatTransport["connect"]>[0]): () => void {
+function connect({ key, resume, onEvent, onClose }: Parameters<ChatTransport["connect"]>[0]): ChatConnection {
   const url = new URL("/ws", location.href);
   url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
   url.searchParams.set("machine_id", key.machineId);
@@ -31,11 +32,15 @@ function connect({ key, resume, onEvent, onClose }: Parameters<ChatTransport["co
     if (message.type === "chat-event") { onEvent(message.event); return; }
     if (message.type === "pong") { pong = message.id; return; }
     if (!message.features.includes("chat-stream")) { end("unsupported"); return; }
-    send({ type: "chat-subscribe", workspace_id: key.workspaceId, ...(key.paneId ? { pane_id: key.paneId } : {}), ...(resume ? { resume } : {}) });
+    subscribe(resume);
   };
   socket.onclose = () => end("connection");
   socket.onerror = () => end("connection");
-  return close;
+  return { close, resubscribe: subscribe };
+
+  function subscribe(from: ChatResume | undefined): void {
+    if (active) send({ type: "chat-subscribe", workspace_id: key.workspaceId, ...(key.paneId ? { pane_id: key.paneId } : {}), ...(from ? { resume: from } : {}) });
+  }
 
   function send(frame: ClientMessage): void {
     if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(frame));
@@ -53,7 +58,7 @@ function connect({ key, resume, onEvent, onClose }: Parameters<ChatTransport["co
     clearInterval(heartbeat);
     send({ type: "chat-unsubscribe" });
     socket.onmessage = socket.onclose = socket.onerror = null;
-    socket.close();
+    socket.close(1000);
   }
 }
 

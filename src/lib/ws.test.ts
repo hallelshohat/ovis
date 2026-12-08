@@ -30,7 +30,8 @@ class FakeSocket {
       });
     });
   }
-  close(): void { this.readyState = 3; }
+  closedWith: number | undefined;
+  close(code?: number): void { this.readyState = 3; this.closedWith = code; }
   disconnect(): void { this.readyState = 3; this.emit("close", { code: 1006 }); }
   closing(): void { this.readyState = 2; }
   closeEvent(code: number): void { this.readyState = 3; this.emit("close", { code }); }
@@ -47,6 +48,15 @@ afterAll(() => { globals.WebSocket = before.WebSocket; globals.window = before.w
 const snapshot = (features: string[]) => ({ type: "snapshot", snapshot: { workspaces: [], panes: [], agents: [], layouts: [] }, features });
 const secrets = (socket: FakeSocket) => socket.sent.filter((frame) => frame.type === "secret");
 const submissions = (socket: FakeSocket) => socket.sent.filter((frame) => ["submit", "input", "keys"].includes(frame.type));
+
+it("closes its own connection with a normal close, so the server does not count it as a drop", () => {
+  const client = new HerdrSocket("ws://test/ws");
+  client.connect();
+  const socket = FakeSocket.last;
+  socket.open();
+  client.close();
+  expect(socket.closedWith).toBe(1000);
+});
 
 it("refuses clear-and-send on a legacy bridge without sending payload or Enter", async () => {
   const client = new HerdrSocket("ws://test/ws");
