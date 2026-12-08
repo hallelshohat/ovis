@@ -7372,6 +7372,16 @@ opens automatically and shows the live step. Final replies use ordinary message 
 the rail. Manual choices survive virtualization, reduced motion disables the transitions, and
 the virtual list anchors the reader while the live block folds.
 
+### Command calls in Chat
+
+An opened command call follows the command cells of the Codex app and Claude desktop: the command
+under a `$` prompt, its output below it. Ovis adapts them for a narrow chat lane. Lines wrap
+instead of scrolling sideways, and a heredoc body is an indented block highlighted in the language
+of the program it feeds. The description, timeout and background flag are small labels above the
+command, beside a copy button. The output uses the same terminal style, with an `exit N` chip, red
+text for a failed call, and a Show all button past the fold. Other tools keep the plain Input and
+Output view.
+
 ### Inline pictures in the rewritten Chat
 
 Codex mobile's attachment thumbnails and rendered image controls are the precedent. The
