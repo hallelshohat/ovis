@@ -130,6 +130,24 @@ describe("commandExitCode", () => {
   });
 });
 
+describe("commandTimeoutMs", () => {
+  it("reads the timeout the call asked for, else the tool's default", () => {
+    const cases: [Pick<ToolPart, "name" | "input">, number | null][] = [
+      [{ name: "Bash", input: '{"command":"ls"}' }, 120000],
+      [{ name: "Bash", input: '{"command":"x","timeout":300000}' }, 300000],
+      [{ name: "Bash", input: '{"command":"x","timeout":900000}' }, 600000],
+      [{ name: "Bash", input: '{"command":"x","timeout":0}' }, 120000],
+      [{ name: "Bash", input: '{"timeout":"5m"}' }, 120000],
+      [{ name: "Bash", input: '{"command":"x","run_in_background":true}' }, null],
+      [{ name: "Bash", input: "not json" }, 120000],
+      [{ name: "shell", input: '{"command":["ls"],"timeout_ms":5000}' }, 5000],
+      [{ name: "exec_command", input: '{"cmd":"pytest","yield_time_ms":10000}' }, null],
+      [{ name: "Read", input: '{"file_path":"a"}' }, null],
+    ];
+    for (const [part, expected] of cases) expect(commandTimeoutMs(part)).toBe(expected);
+  });
+});
+
 describe("elapsedSince", () => {
   it("counts from the turn's start, and says nothing for a time it cannot read", () => {
     expect(elapsedSince("2026-10-26T17:00:00Z", Date.parse("2026-10-26T17:00:12Z"))).toBe("12s");

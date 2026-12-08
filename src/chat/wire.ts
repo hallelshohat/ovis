@@ -14,6 +14,7 @@ const part = z.discriminatedUnion("kind", [
     completed: z.literal(true).optional(), duration_ms: z.number().nonnegative().optional() }),
   z.object({ kind: z.literal("tool"), name: z.string(), summary: z.string(), input: z.string(), output: z.string(),
     error: z.boolean().optional(), state: z.enum(["pending", "ok", "error"]).optional(), exit_code: z.number().optional(), duration_ms: z.number().nonnegative().optional(),
+    started_at_ms: z.number().nonnegative().optional(),
     output_ref: z.string().optional(), output_size: z.number().optional(), images: z.array(image).optional(), call_id: z.string().optional(),
     native: z.literal(true).optional(), native_wrapper: z.literal(true).optional() }),
   image.extend({ kind: z.literal("image") }),
