@@ -14,13 +14,20 @@ beforeEach(() => { page = openPage(); jest.useFakeTimers(); });
 afterEach(async () => { jest.useRealTimers(); await page.close(); });
 
 test("Chat says Reconnecting only for a drop that outlasts the grace", async () => {
-  const snapshot: ChatSnapshot = { status: "ready", online: false, reconnecting: true, rows: [], older: "idle" };
-  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, open: () => () => {}, setAgentWorking: () => {}, loadOlder: async () => {}, retry: () => {} };
+  let snapshot: ChatSnapshot = { status: "ready", online: true, reconnecting: false, rows: [], older: "idle" };
+  let notify = () => {};
+  const store = { subscribe: (_: unknown) => { notify = (_ as { listener: () => void }).listener; return () => {}; }, getSnapshot: () => snapshot, open: () => () => {}, setAgentWorking: () => {}, loadOlder: async () => {}, retry: () => {} };
   await page.render(<SettingsProvider><ChatSurface machineId="local" workspaceId="w1" enabled={false} store={store as never} /></SettingsProvider>);
   const label = () => page.container.querySelector(".next-chat-reconnecting");
+  const become = async (next: Partial<ChatSnapshot>) => { snapshot = { ...snapshot, ...next }; await act(async () => { notify(); }); };
+  expect(page.container.querySelector(".next-chat")).not.toBeNull();
+  await become({ online: false, reconnecting: true });
+  expect(page.container.querySelector(".next-chat")).not.toBeNull();
   expect(label()).toBeNull();
   await act(async () => { jest.advanceTimersByTime(RECONNECT_GRACE_MS - 100); });
   expect(label()).toBeNull();
   await act(async () => { jest.advanceTimersByTime(200); });
   expect(label()?.textContent).toBe("Reconnecting…");
+  await become({ online: true, reconnecting: false });
+  expect(label()).toBeNull();
 });

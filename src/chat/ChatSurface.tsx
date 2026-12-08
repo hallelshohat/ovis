@@ -36,7 +36,8 @@ export function ChatSurface({ machineId, workspaceId, paneId, title, checkoutRoo
   const closeImage = useCallback(() => setViewer(null), []);
   const agent = bound?.agent === "claude" ? "Claude Code" : bound ? agentDisplayLabel(bound.agent) : t("Agent");
   const issue = messageFor({ snapshot, t });
-  const reconnectShown = snapshot.reconnecting && !useReconnectGrace(!snapshot.reconnecting, true, false);
+  const reconnectQuiet = useReconnectGrace(!snapshot.reconnecting, true, false);
+  const reconnectShown = snapshot.reconnecting && !reconnectQuiet;
   const details = [space?.board, space?.progress].filter(Boolean);
   const [search, setSearch] = useState({ request: searchRequest, shown: searchRequest > 0 });
   if (search.request !== searchRequest) setSearch({ request: searchRequest, shown: searchRequest > 0 });
