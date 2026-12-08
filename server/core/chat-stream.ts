@@ -39,8 +39,10 @@ export function createChatStream<Socket>({ resolve, read, watch, emit }: {
   return { open, close, refresh, verify, stop };
 
   function open({ socket, target, resume }: { socket: Socket; target: ChatTarget; resume?: ChatResume }): Promise<void> {
+    // the client drops a page whose revision is not above the last one it took, so a resubscribe goes on counting
+    const revision = subscriptions.get(socket)?.revision ?? 0;
     close(socket);
-    subscriptions.set(socket, { target, resume, dirty: true, revision: 0, retries: 0 });
+    subscriptions.set(socket, { target, resume, dirty: true, revision, retries: 0 });
     if (!timer) {
       timer = setInterval(() => { for (const client of subscriptions.keys()) void refresh(client); }, REBIND_MS);
       timer.unref();

@@ -156,3 +156,28 @@ test("streams only the changed suffix and restores an existing history anchor on
   stream.close(socket);
   expect(events.at(-1)).toMatchObject({ kind: "page", replaceFrom: "start", reuse: 1, page: { turns: [{ parts: [{ text: "2" }] }] } });
 });
+
+test("a resubscribe on the same socket continues the page revision", async () => {
+  const socket = {};
+  const revisions: number[] = [];
+  const first = Promise.withResolvers<void>();
+  const second = Promise.withResolvers<void>();
+  let version = 0;
+  const stream = createChatStream({
+    resolve: async () => bound(),
+    read: async () => ({ kind: "page", version: String(++version), page: { source: "codex-transcript", history_id: "history", cursor: "start", turns: [] } }),
+    watch: () => () => {},
+    emit: (_socket: object, event) => {
+      if (event.kind !== "page") return;
+      revisions.push(event.revision);
+      (revisions.length === 1 ? first : second).resolve();
+    },
+  });
+  try {
+    await stream.open({ socket, target: { workspaceId: "w" } });
+    await first.promise;
+    await stream.open({ socket, target: { workspaceId: "w" }, resume: { binding: "binding", historyId: "history", cursor: "start" } });
+    await second.promise;
+    expect(revisions).toEqual([1, 2]);
+  } finally { stream.close(socket); }
+});
