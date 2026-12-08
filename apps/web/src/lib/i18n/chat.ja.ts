@@ -289,7 +289,6 @@ export const CHAT_JA: Record<string, string> = {
   "This message is no longer in the conversation.": "このメッセージはもう会話にありません。",
   "Couldn't load the earlier messages.": "以前のメッセージを読み込めませんでした。",
   "Waiting for the PC…": "PC の応答を待っています…",
-  "Copy command": "コマンドをコピー",
   "Turn {n}": "ターン {n}",
   "{n} file changed": "{n} 件のファイルを変更",
   "{n} files changed": "{n} 件のファイルを変更",
@@ -313,4 +312,8 @@ export const CHAT_JA: Record<string, string> = {
   "Could not cancel the task": "タスクをキャンセルできませんでした",
   "Delegated tasks": "依頼したタスク",
   "Opens the other pane": "相手のペインを開きます",
+  "Copy command": "コマンドをコピー",
+  "Command copied": "コマンドをコピーしました",
+  "Background": "バックグラウンド",
+  "Timeout {time}": "タイムアウト {time}",
 };
