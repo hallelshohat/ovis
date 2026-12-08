@@ -12,7 +12,9 @@ import type { GalleryImage } from "../lib/imageViewer.ts";
 import { ChatImage, ChatImageGallery } from "./ChatImage.tsx";
 import { chatImageReference, chatImageSource, chatPromptImages, splitImagePaths, toolImagePaths } from "./imageSources.ts";
 import { getTransport } from "../lib/transport.ts";
-import { commandTimeoutMs, endedOnAnswer, formatWorkDurationMs, isCommandTool } from "../lib/workBlocks.ts";
+import { commandExitCode, commandTimeoutMs, endedOnAnswer, formatWorkDurationMs, isCommandTool } from "../lib/workBlocks.ts";
+import { bashCall } from "./bashCall.ts";
+import { BashInput, BashOutput } from "./BashView.tsx";
 import { useNow } from "../lib/useNow.ts";
 import type { ChatSnapshot } from "./store.ts";
 import { toolFailed, toolRunning, transcriptRows, type ActivityRow, type DisplayRow } from "./transcriptRows.ts";
@@ -246,6 +248,7 @@ function Tool({ tool, resource, step, workingTurn }: { tool: Extract<Conversatio
   const output = full ?? tool.output;
   const inputDiff = isDiff(tool.input);
   const outputDiff = isDiff(output);
+  const call = useMemo(() => bashCall(tool), [tool]);
 
   async function readOutput(reference: string): Promise<void> {
     setOutputStatus("loading");
@@ -274,10 +277,15 @@ function Tool({ tool, resource, step, workingTurn }: { tool: Extract<Conversatio
     icon={icon} label={tool.name} summary={tool.summary === tool.name ? undefined : firstLine(tool.summary)}
     state={state} failed={failed} durationMs={tool.duration_ms ?? null}
     timer={startedAtMs !== undefined ? <RunTimer startedAtMs={startedAtMs} timeoutMs={commandTimeoutMs(tool)} /> : undefined}>
-    {tool.input && <div className="next-chat-tool-section"><strong>{inputDiff ? t("Diff") : t("Input")}</strong>
-      {inputDiff ? <Diff text={tool.input} /> : <pre>{tool.input}</pre>}</div>}
-    {output && <div className="next-chat-tool-section"><strong>{outputDiff ? t("Diff") : t("Output")}</strong>
-      {outputDiff ? <Diff text={output} /> : <pre>{output}</pre>}</div>}
+    {call !== null ? <>
+      <BashInput call={call} />
+      {output && <BashOutput output={output} exitCode={commandExitCode({ ...tool, output })} failed={failed} />}
+    </> : <>
+      {tool.input && <div className="next-chat-tool-section"><strong>{inputDiff ? t("Diff") : t("Input")}</strong>
+        {inputDiff ? <Diff text={tool.input} /> : <pre>{tool.input}</pre>}</div>}
+      {output && <div className="next-chat-tool-section"><strong>{outputDiff ? t("Diff") : t("Output")}</strong>
+        {outputDiff ? <Diff text={output} /> : <pre>{output}</pre>}</div>}
+    </>}
     {tool.output_ref && full === undefined && <button type="button" disabled={outputStatus === "loading"}
       onClick={() => { if (tool.output_ref) void readOutput(tool.output_ref); }}>
       {outputLabel[outputStatus]}
