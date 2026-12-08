@@ -1,3 +1,4 @@
+import { boardTaskOf, stackWorkspaces, type BoardTask, type StackChild, type StackedRow, type StackProgress } from "../../../../packages/protocol/board-tasks.ts";
 
 import { prStatus } from "../../../../packages/protocol/pr-status.ts";
 import { tally, usageCounters } from "../lib/usageCounters.ts";
@@ -298,7 +299,8 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
   const visibleGroups = useMemo(() => filtered === null ? shownGroups : { pinned: filterWorkspaceGroups(shownGroups.pinned, filtered.workspaces), rest: filterWorkspaceGroups(shownGroups.rest, filtered.workspaces) }, [shownGroups, filtered]);
   const inSight = (group: WorkspaceGroup<WorkspaceInfo>): boolean => [group.workspace, ...group.children].some((member) => member.workspace_id === viewedWorkspaceId
     || (online && rollupStatus((panesByWorkspace.get(member.workspace_id) ?? EMPTY_PANES).map((pane) => sidebarStatus(machineId, store.pane(machineId, pane)))) === "blocked"));
-  const drawnGroup = (group: WorkspaceGroup<WorkspaceInfo>): boolean => (panesByWorkspace.get(group.workspace.workspace_id)?.length ?? 0) > 0;
+  const BOARD_REFRESH_MS = 60_000;
+  const hasWorkspacePanes = (workspace: WorkspaceInfo): boolean => ( panesByWorkspace.get(workspace.workspace_id)?.length ?? 0) > 0;
   const worktreeIds = new Set(worktreeGroups.flatMap((group) => group.children.map((child) => child.workspace_id)));
   type Parts = { people: WorkspaceGroup<WorkspaceInfo>[]; background: WorkspaceGroup<WorkspaceInfo>[]; shown: WorkspaceGroup<WorkspaceInfo>[] };
   const parts = (groups: WorkspaceGroup<WorkspaceInfo>[]): Parts => {
@@ -948,7 +950,7 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
           aria-expanded={!collapsed}
           aria-controls={contentsId}
           onClick={() => toggleWorktrees(repoKey, collapsed)}
-        >{face}<span className="workspace-toggle-fold absolute inset-0 hidden items-center justify-center group-hover/wh:flex group-focus-visible/wt:flex [@media(hover:none)]:flex [@media(pointer:coarse)]:start-[calc(var(--touch-target)-var(--side-box))]" aria-hidden="true">{collapsed ? <Folder /> : <FolderOpen />}</span></button> : face}
+        >{face}<span className="workspace-toggle-fold absolute inset-0 hidden items-center justify-center group-hover/wh:flex group-focus-visible/wt:flex [@media(hover:none)]:flex [@media(pointer:coarse)]:start-[calc(var(--touch-target)-var(--side-box))]" aria-hidden="true">{collapsed ? <Folder /> : <FolderOpen />}</span></button> : face)}
         <RosterPanes machineId={machineId} panes={statusPanes}>{(live) => {
           const pane = store.pane(machineId, initialPane);
           const groupStatus = online ? rollupAgentStatus({ panes: live, agentRows, statusOf: (candidate) => sidebarStatus(machineId, candidate) }) : undefined;

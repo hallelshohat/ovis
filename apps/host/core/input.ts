@@ -28,7 +28,7 @@ function attachedReceipt(core: CoreAttachSession | null, receipt: Receipt, faile
   else void core.confirmInput().then(ok => { if (ok) receipt(true); else failed(); });
 }
 
-export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight, poke, terminalAttach, terminalAttachKnown, captureLifetime, mayType, authorizeSocket }: {
+export function createInputLane({ chatInput, TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight, poke, terminalAttach, terminalAttachKnown, captureLifetime, mayType, authorizeSocket }: {
   TYPED_SETTLE_MS: number;
   KEY_SETTLE_MS: number;
   clients: Set<Client>;
