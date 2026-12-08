@@ -34,6 +34,27 @@ it("keeps measured durations for legacy calls and completed native steps", () =>
   expect(parts?.at(-1)).toMatchObject({ kind: "thinking", completed: true });
 });
 
+it("sends a pending Codex call's start, and drops it once its output is in", () => {
+  const parser = createCodexTranscriptParser();
+  const response = ({ timestamp, payload }: { timestamp: string; payload: object }) => JSON.stringify({ type: "response_item", timestamp, payload });
+  parser.write(response({ timestamp: "2026-01-01T00:00:00Z", payload: { type: "function_call", call_id: "run", name: "exec_command", arguments: '{"cmd":"pytest"}' } }));
+  expect(parser.snapshot()[0]?.parts[0]).toMatchObject({ state: "pending", started_at_ms: Date.parse("2026-01-01T00:00:00Z") });
+  parser.write(response({ timestamp: "2026-01-01T00:00:03Z", payload: { type: "function_call_output", call_id: "run", output: "ok" } }));
+  expect(parser.snapshot()[0]?.parts[0]).toMatchObject({ duration_ms: 3000 });
+  expect(parser.snapshot()[0]?.parts[0]).not.toHaveProperty("started_at_ms");
+});
+
+it("sends a running native Codex command's start, and drops it once the command completes", () => {
+  const parser = createCodexTranscriptParser();
+  const item = { type: "CommandExecution", id: "cmd", command: ["pytest"], cwd: "/repo", parsed_cmd: [] };
+  parser.write(JSON.stringify({ type: "event_msg", timestamp: "2026-01-01T00:00:00Z", payload: { type: "item_started", started_at_ms: 1000, item: { ...item, status: "in_progress" } } }));
+  expect(parser.snapshot()[0]?.parts.find(isNativeTool)).toMatchObject({ state: "pending", started_at_ms: 1000 });
+  parser.write(JSON.stringify({ type: "event_msg", timestamp: "2026-01-01T00:00:05Z", payload: { type: "item_completed", started_at_ms: 1000, completed_at_ms: 6000, item: { ...item, status: "completed", aggregated_output: "ok", exit_code: 0 } } }));
+  const done = parser.snapshot()[0]?.parts.find(isNativeTool);
+  expect(done).toMatchObject({ state: "ok", duration_ms: 5000 });
+  expect(done).not.toHaveProperty("started_at_ms");
+});
+
 it("keeps the returned image and native action when a recorded exec also runs a command", async () => {
   const path = fixture("0.167.0-mixed-image");
   const text = readFileSync(path, "utf8");

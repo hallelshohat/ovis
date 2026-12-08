@@ -198,6 +198,8 @@ export const CHAT_KO: Record<string, string> = {
   "Running": "실행 중",
   "Incomplete": "미완료",
   "Duration unavailable": "소요 시간 알 수 없음",
+  "Running for {elapsed}": "{elapsed}째 실행 중",
+  "Running for {elapsed} of its {limit} timeout": "{elapsed}째 실행 중 (제한 시간 {limit})",
   "{n} recently ended": "최근 끝난 작업 {n}개",
   "{n} more running": "그 밖에 {n}개 실행 중",
   "Nothing running right now": "지금 실행 중인 작업이 없습니다",

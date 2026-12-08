@@ -848,6 +848,8 @@ export type ConversationPart =
     exit_code?: number;
     /** Elapsed milliseconds when the transcript records both ends of this step. */
     duration_ms?: number;
+    /** Epoch ms the call started, from the transcript; sent only while the call is pending. */
+    started_at_ms?: number;
     /** Hermes could not load a tool-call list whose arguments exceeded its page limit. */
     arguments_omitted?: true;
     /** File changes reported by ACP, separate from the call arguments and text output. */

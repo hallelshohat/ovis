@@ -706,6 +706,15 @@ describe("parseClaudeTranscript", () => {
       }
     });
 
+    it("sends a pending Claude call's start, and drops it once the result is in", () => {
+      const at = ({ line, timestamp }: { line: string; timestamp: string }) => line.replace("{", `{"timestamp":${JSON.stringify(timestamp)},`);
+      const call = at({ line: use("toolu_a"), timestamp: "2026-01-01T00:00:01Z" });
+      expect(tools(call)[0]?.started_at_ms).toBe(Date.parse("2026-01-01T00:00:01Z"));
+      const done = tools([call, at({ line: result("toolu_a", ""), timestamp: "2026-01-01T00:00:02Z" })].join("\n"))[0];
+      expect(done).toMatchObject({ state: "ok", duration_ms: 1000 });
+      expect(done).not.toHaveProperty("started_at_ms");
+    });
+
     it("empty successful result is ok", () => {
       const [part] = tools([prompt, use("toolu_a"), result("toolu_a", "")].join("\n"));
       expect(part).toMatchObject({ call_id: "toolu_a", state: "ok", output: "" });
