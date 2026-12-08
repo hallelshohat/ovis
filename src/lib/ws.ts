@@ -1547,7 +1547,7 @@ export class HerdrSocket {
       if (typeof document !== "undefined") document.removeEventListener("visibilitychange", this.onWake);
       this.wakeListening = false;
     }
-    this.socket?.close();
+    this.socket?.close(1000);
     this.socket = null;
     this.settleSubmits(DISCONNECTED);
     this.handlers.clear();
