@@ -116,6 +116,15 @@ it.each(["replaced", "recovered"] as const)("ignores a late opening snapshot che
   if (change === "recovered") expect(current.readyState).toBe(FakeSocket.OPEN);
 });
 
+it("closes its own connection with a normal close, so the server does not count it as a drop", () => {
+  const client = new HerdrSocket("ws://test/ws");
+  client.connect();
+  const socket = FakeSocket.last;
+  socket.open();
+  client.close();
+  expect(socket.closedWith).toBe(1000);
+});
+
 it("refuses clear-and-send on a legacy bridge without sending payload or Enter", async () => {
   using connection = openedClient([]);
   const { client, socket } = connection;

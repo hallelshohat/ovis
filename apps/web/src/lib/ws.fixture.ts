@@ -43,7 +43,8 @@ export class FakeSocket extends SocketListeners<any> {
   closeEvent(code: number): void { this.readyState = 3; this.emit("close", { code }); }
   receiveRaw(data: string): void { this.emit("message", { data }); }
   receiveEvent(event: unknown): void { this.emit("message", event); }
-  close(): void { this.readyState = 3; }
+  closedWith: number | undefined;
+  close(code?: number): void { this.readyState = 3; this.closedWith = code; }
   open(): void { this.readyState = 1; this.emit("open", {}); }
   receive(message: unknown): void { this.emit("message", { data: JSON.stringify(message) }); }
   private emit(type: string, event: unknown): void { for (const listener of this.listeners.get(type) ?? []) listener(event); }

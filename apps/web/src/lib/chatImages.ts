@@ -33,7 +33,7 @@ function uploadPattern(folder: string): RegExp {
 function mentionedPaths(text: string, folder: string | undefined): { at: number; path: string }[] {
   const found: { at: number; path: string }[] = [];
   const rest = folder ? text.replace(uploadPattern(folder), (whole: string, lead: string, path: string, at: number) => {
-    found.push({ start: at + lead.length, end: at + whole.length, path });
+    found.push({ at, path });
     return lead + " ".repeat(whole.length - lead.length);
   }) : text;
   for (const match of rest.matchAll(MENTION)) found.push({ at: match.index, path: match[1] ?? "" });
@@ -55,6 +55,15 @@ export interface ImageMention { start: number; end: number; path: string; n: num
  * line break, the next mention or path (a folder's " @" followed by a space is part of it), as
  * lib/tabLabels.ts reads it, and is bounded so a long line stays quick to scan.
  */
+export function splitImageMentions({ text, folder }: { text: string; folder?: string | undefined }): { text: string; paths: string[] } {
+  const found = mentionedPaths(text, folder);
+  const prose = found.reduceRight((rest, { at, path }) => {
+    const start = text.indexOf("@", at);
+    return rest.slice(0, start) + rest.slice(start + path.length + 1);
+  }, text);
+  return { text: prose, paths: [...new Set(found.map(({ path }) => path))] };
+}
+
 export function imageMentions(machineId: string, text: string, attached = 0): ImageMention[] {
   const numbers = new Map<string, number>();
   return mentionedPaths(text, pasteFolder(machineId)).map(({ at, path }) => {

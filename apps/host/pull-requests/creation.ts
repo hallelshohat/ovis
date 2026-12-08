@@ -1,10 +1,10 @@
 import { z } from "zod";
 import { match } from "ts-pattern";
-import type { ConversationPart } from "../../shared/protocol.ts";
+import type { ConversationPart } from "../../../packages/protocol/protocol.ts";
 import { codexNativeItem } from "../codex-items.ts";
-import { outputText as grokOutputText } from "../acp/updates.ts";
-import type { GrokEvent } from "../grok.ts";
-import { piMessage, piResults, resultText } from "../transcript-records.ts";
+import { outputText as grokOutputText } from "../agents/grok/grok-updates.ts";
+import type { GrokEvent } from "../agents/grok/grok.ts";
+import { piMessage, piResults, resultText } from "../agents/common/transcript-records.ts";
 
 type Tool = Extract<ConversationPart, { kind: "tool" }>;
 type CreationCall = Pick<Tool, "name" | "input"> & Partial<Pick<Tool, "output" | "exit_code" | "error">>;
