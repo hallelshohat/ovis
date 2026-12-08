@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { boardTaskOf } from "../../shared/board-tasks.ts";
+import { boardTaskOf } from "../../../packages/protocol/board-tasks.ts";
 import type { BoardRunner } from "../board-routes.ts";
 
 /** The board's record is ownership evidence even when a finished task starts another chat. */

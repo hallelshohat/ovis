@@ -1,3 +1,8 @@
+import { sameDirectory } from "../../platform/directory-key.ts";
+import { execRun } from "./codex-held-threads.ts";
+import { processCodexHome } from "./codex-home.ts";
+import { titledThread } from "./codex-titles.ts";
+import { codexComposer } from "./codex-steering.ts";
 /** Native Codex rollouts contain both display events and model context. */
 import { remember } from "../../platform/remember.ts";
 import { Database } from "bun:sqlite";
@@ -1102,9 +1107,83 @@ export type CodexTranscript = { path: string; how: "served" | "held" | "inferred
  * conversation a TUI shows: when nothing of this folder tells, the screen is matched against
  * all of them (loadedConversation). With a tip under the last reply (#5564), see retriedWithoutTip.
  */
+export async function boardCodexCandidate({ paneId, cwd, configured }: {
+  paneId: string; cwd: string; configured?: string | undefined;
+}): Promise<{ home: string; path: string; processes: string; resumed: string | null } | null> {
+  const { list, key } = await codexProcessesOf(paneId);
+  const first = list[0];
+  if (!first || key.startsWith("kiro:") || list.some(({ argv = [] }) => execRun(argv) || argv.some((arg) => arg === "--remote" || arg.startsWith("--remote=")))) return null;
+  const home = configured ?? (await processCodexHome(first.pid, first.argv)) ?? defaultCodexHome();
+  const path = latestBoardCodexRollout({ cwd, home });
+  return path === null ? null : {
+    home, path, processes: JSON.stringify(list.map(({ pid, argv }) => [pid, processStartedAt(pid), argv])),
+    resumed: resumedThread([first.argv ?? []]),
+  };
+}
+
+export function latestBoardCodexRollout({ cwd, home }: { cwd: string; home: string }): string | null {
+  try {
+    const { db, settled } = openCodexStore(home);
+    try {
+      for (const { id, rollout_path } of worktreeRollouts({ db, cwd })) {
+        const path = codexRolloutPath(rollout_path, home);
+        if (path === null || rolloutThread(path) !== id.toLowerCase()) continue;
+        const recorded = rolloutHeader(path)?.cwd;
+        if (typeof recorded !== "string" || !sameDirectory(recorded, cwd)) continue;
+        settled();
+        return path;
+      }
+      return null;
+    } finally { db.close(); }
+  } catch { return null; }
+}
+
+function worktreeRollouts({ db, cwd }: { db: Database; cwd: string }): { id: string; rollout_path: string }[] {
+  const { where, params } = storedCwdCondition(cwd);
+  return db.query<{ id: string; rollout_path: string }, string[]>(
+    `SELECT id, rollout_path FROM threads WHERE ${where} AND archived = 0 AND agent_role IS NULL${interactive(db)}
+     ORDER BY updated_at DESC, created_at DESC, id DESC LIMIT 33`,
+  ).all(...params);
+}
+
+export type BoardCodexEvidence = { terminalId: string; worktree: string; transcript: string };
+
+async function corroboratedBoardResume({ paneId, cwd, home, panes, board, verifyHome }: {
+  paneId: string; cwd: string; home: string; panes: HerdrPane[]; board: BoardCodexEvidence; verifyHome: boolean;
+}): Promise<string | null> {
+  const pane = panes.find((entry) => entry.pane_id === paneId && entry.terminal_id === board.terminalId);
+  if (!pane || resolveAgent(pane).agent !== "codex" || !sameDirectory(cwd, board.worktree) || codexPeersIn(panes, paneId, cwd).length > 0) return null;
+  try {
+    const path = codexRolloutPath(board.transcript, home);
+    if (path === null) return null;
+    const thread = rolloutThread(path);
+    if (thread === null) return null;
+    const candidateRequest = { paneId, cwd, configured: verifyHome ? undefined : home };
+    const current = await boardCodexCandidate(candidateRequest);
+    if (current?.home !== home || current.path !== path || current.resumed !== thread) return null;
+    const live = await codexAgentInfo(paneId);
+    if (live.nestedTerminal || live.unlabelled || !live.processRead) return null;
+    const title = titledThread(live.terminal_title_stripped ?? live.terminal_title);
+    if (title !== null && !thread.startsWith(title)) return null;
+    const loaded = await loadedRollouts(home);
+    if (!loaded?.get(path)?.offered || [...loaded.keys()].some((other) => {
+      if (other === path) return false;
+      const folder = rolloutHeader(other)?.cwd;
+      return typeof folder === "string" && sameDirectory(folder, cwd);
+    })) return null;
+    const { text } = await paneRead({ paneId, source: "recent", lines: 400, stripAnsi: true });
+    if (codexComposer(text) === null || shownAnswers(text).trim() !== "") return null;
+    const rechecked = await boardCodexCandidate(candidateRequest);
+    return rechecked?.path === path && rechecked.home === home && rechecked.processes === current.processes ? path : null;
+  } catch { return null; }
+}
+
 export async function codexTranscriptPath(paneId: string, cwd: string, home = defaultCodexHome(), panes?: HerdrPane[], homeUnplaced = false, homeFromEarlierRead = false,
-  proofs?: Map<string, string>): Promise<CodexTranscript | null> {
-  return retriedWithoutTip((tipless, read) => transcriptPathAs(tipless, read, paneId, cwd, home, panes, homeUnplaced, homeFromEarlierRead, proofs));
+  proofs?: Map<string, string>, board?: BoardCodexEvidence): Promise<CodexTranscript | null> {
+  const path = await retriedWithoutTip((tipless, read) => transcriptPathAs(tipless, read, paneId, cwd, home, panes, homeUnplaced, homeFromEarlierRead, proofs));
+  if (path !== null || !board || !panes) return path;
+  const boardPath = await corroboratedBoardResume({ paneId, cwd, home, panes, board, verifyHome: homeUnplaced || homeFromEarlierRead });
+  return boardPath === null ? null : { path: boardPath, how: "inferred" };
 }
 
 /** tipStrippedFor with the threads Codex has loaded here. */

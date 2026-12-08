@@ -1,13 +1,13 @@
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
-import type { ChatStreamEvent } from "../shared/chat.ts";
-import type { ConversationTurn } from "../shared/protocol.ts";
-import type { ChatActions } from "../src/chat/Composer.tsx";
-import { ChatSurface } from "../src/chat/ChatSurface.tsx";
-import { createChatStore } from "../src/chat/store.ts";
-import { OpenFileContext } from "../src/lib/filePaths.ts";
-import { SettingsProvider } from "../src/lib/settings.ts";
-import "../src/styles.css";
+import type { ChatStreamEvent } from "../packages/protocol/chat.ts";
+import type { ConversationTurn } from "../packages/protocol/protocol.ts";
+import type { ChatActions } from "../apps/web/src/chat/Composer.tsx";
+import { ChatSurface } from "../apps/web/src/chat/ChatSurface.tsx";
+import { createChatStore } from "../apps/web/src/chat/store.ts";
+import { OpenFileContext } from "../apps/web/src/lib/filePaths.ts";
+import { SettingsProvider } from "../apps/web/src/lib/settings.ts";
+import "../apps/web/src/styles.css";
 
 const FIRST_PAGE = 24;
 const params = new URLSearchParams(location.search);

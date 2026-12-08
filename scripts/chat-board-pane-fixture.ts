@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import type { Browser, BrowserContextOptions } from "playwright-core";
 import { z } from "zod";
-import { chatSubscribe } from "../shared/chat.ts";
-import type { OmoTask } from "../shared/tasks.ts";
+import { chatSubscribe } from "../packages/protocol/chat.ts";
+import type { OmoTask } from "../packages/protocol/tasks.ts";
 import demo from "../site/demo/fixtures/machines.json";
 
 const machineEvents = z.object({ type: z.literal("machine-events"), enabled: z.literal(true) });

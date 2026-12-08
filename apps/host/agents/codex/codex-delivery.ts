@@ -2,8 +2,8 @@ import { createHash } from "node:crypto";
 import { open, stat } from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
 import { z } from "zod";
-import { codexOutputText } from "./codex.ts";
-import type { CommandTranscript } from "./conversation.ts";
+import { codexOutputText } from "./codex-transcript-parser.ts";
+import type { CommandTranscript } from "../../panes/transcript-state.ts";
 
 const MAX_BYTES = 1024 * 1024;
 const MAX_ATTEMPTS = 256;

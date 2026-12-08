@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it } from "bun:test";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 
-import type { BoardActionRequest, BoardTask } from "../../shared/board-tasks.ts";
+import type { BoardActionRequest, BoardTask } from "../../../../packages/protocol/board-tasks.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import { BoardTasksDialog } from "./BoardTasks.tsx";
 

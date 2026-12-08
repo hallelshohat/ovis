@@ -1,4 +1,5 @@
 import { remember } from "../platform/remember.ts";
+import type { BoardCodexEvidence } from "../agents/codex/codex.ts";
 import { createHash } from "node:crypto";
 import { closeSync, readSync, realpathSync, statSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";

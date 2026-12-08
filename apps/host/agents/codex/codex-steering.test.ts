@@ -1,10 +1,10 @@
 import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
-import { agySteeringPending, codexComposer, codexSteeringPending, sendAgyQueuedNow } from "./codex-steering.ts";
+import { agySteeringPending, codexComposer, codexSteeringPending, interruptCodexSteering, type CodexSteeringContext } from "./codex-steering.ts";
 
 const hint = "Messages to be submitted after next tool call (press esc to interrupt and send immediately)";
 const frame = (header = hint, composer = "› Ask Codex to do anything") => `› earlier input\n• Working (2s • esc to interrupt)\n• ${header}\n  ↳ send this now\n${composer}\n  gpt-6.1 default · /workspace\n`;
-const recorded169 = readFileSync(new URL("./fixtures/codex-chat-parity/0.169.0-steering-wrapped-footer.txt", import.meta.url), "utf8");
+const recorded169 = readFileSync(new URL("../../fixtures/codex-chat-parity/0.169.0-steering-wrapped-footer.txt", import.meta.url), "utf8");
 const recordedMessage = "CONFIRM_BACKGROUND: acknowledge this marker and keep waiting.";
 
 describe("Codex's live steering buffer", () => {
@@ -20,7 +20,7 @@ describe("Codex's live steering buffer", () => {
   });
 
   it("recognizes a recorded narrow pane's wrapped hint, truncated multiline input and four-row footer", () => {
-    const screen = readFileSync(new URL("./fixtures/codex-chat-parity/0.169.0-steering-narrow.txt", import.meta.url), "utf8");
+    const screen = readFileSync(new URL("../../fixtures/codex-chat-parity/0.169.0-steering-narrow.txt", import.meta.url), "utf8");
     const text = "CONFIRM_NARROW: acknowledge both lines and continue waiting for the original command.\nThis second line includes enough words to wrap across a narrow terminal, with exact punctuation: [a] (b) and c.";
     expect(codexComposer(screen)?.empty).toBe(true);
     expect(codexSteeringPending(screen, text)).toBe(true);
@@ -114,6 +114,21 @@ describe("Codex's live steering buffer", () => {
 // agy 1.x as drawn on a 52-column pane: a queued message is cut to one row, the hint on the last one only
 const BAR = "─".repeat(52);
 const agy = (queued: string[]) => `● Running (sleep 15; echo two) (ctrl+o to expand)\n⣷  Running command...\n${queued.join("\n")}\n${BAR}\n>\n${BAR}\n  Press up to edit queued messages\n`;
+const working: CodexSteeringContext = { agent: "codex", working: true, screen: "• Working (2s • esc to interrupt)\n› send this now\n" };
+const pending = { ...working, screen: frame() };
+function fixture(contexts: CodexSteeringContext[] = [pending]) {
+  let now = 0; let reads = 0;
+  const effects: string[] = [];
+  const io = {
+    read: async () => contexts[Math.min(reads++, contexts.length - 1)]!,
+    press: async (key: string, fresh: () => boolean) => { effects.push(fresh() ? key : `${key} withheld`); },
+    restarting: () => { effects.push("restart gate"); },
+    now: () => now,
+    wait: async (ms: number) => { now += ms; },
+  };
+  return { io, effects, elapsed: () => now, reads: () => reads, advance: (ms: number) => { now += ms; } };
+}
+
 const agyWorking = { agent: "agy", working: true, screen: agy(["▸ send this now (alt+m to send immediately)"]) };
 
 describe("agy's queued messages", () => {

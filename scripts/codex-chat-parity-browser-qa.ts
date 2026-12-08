@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium, type Page } from "playwright-core";
 import { z } from "zod";
-import type { ConversationResponse } from "../shared/protocol.ts";
+import type { ConversationResponse } from "../packages/protocol/protocol.ts";
 import { parseCodexTranscript } from "../server/codex.ts";
 import { forgetTranscriptState } from "../server/conversation.ts";
 import { createServer } from "../server/index.ts";

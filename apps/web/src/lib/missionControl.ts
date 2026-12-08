@@ -1,6 +1,6 @@
-import { boardTaskOf } from "../../shared/board-tasks.ts";
-import { MISSION_LANES, type MissionControlSnapshot, type MissionControlTask, type MissionLane } from "../../shared/mission-control.ts";
-import type { HerdrPane, HerdrWorkspace, SessionSnapshot } from "../../shared/protocol.ts";
+import { boardTaskOf } from "../../../../packages/protocol/board-tasks.ts";
+import { MISSION_LANES, type MissionControlSnapshot, type MissionControlTask, type MissionLane } from "../../../../packages/protocol/mission-control.ts";
+import type { HerdrPane, HerdrWorkspace, SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
 
 const MINUTE = 60_000;
 const STUCK_MS = 10 * MINUTE;

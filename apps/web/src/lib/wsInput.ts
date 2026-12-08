@@ -1,3 +1,4 @@
+import type { ChatInputGuard } from "../../../../packages/protocol/chat.ts";
 import type { SocketPorts, SocketState } from "./wsState.ts";
 
 /**
@@ -88,11 +89,12 @@ function traceProbeRefusal(conn: SocketState, ports: SocketPorts): void {
   ports.trace.record("probe_input_blocked", {}, true);
 }
 
-export function sendKeys(conn: SocketState, ports: SocketPorts, paneId: string, keys: string[], typedAt?: number): boolean {
+export function sendKeys(conn: SocketState, ports: SocketPorts, paneId: string, keys: string[], typedAt?: number, chatGuard?: ChatInputGuard): boolean {
+  if (chatGuard && !conn.features.has("chat-stream")) return false;
   if (!ports.takesKey(paneId, typedAt)) { traceProbeRefusal(conn, ports); return false; }
   // numbered as typing is, for a bridge whose input-result answers keys too; one that lists only input-receipt ignores the id
   const id = !conn.featuresKnown || conn.features.has("keys-receipt") ? conn.nextInput++ : undefined;
-  try { ports.rawSend({ type: "keys", pane_id: paneId, keys, ...(id !== undefined ? { id } : {}) }); } catch { return false; }
+  try { ports.rawSend({ type: "keys", pane_id: paneId, keys, ...(chatGuard && { chat_guard: chatGuard }), ...(id !== undefined ? { id } : {}) }); } catch { return false; }
   awaitReceipt(conn, ports, paneId, id !== undefined ? { id } : {});
   return true;
 }

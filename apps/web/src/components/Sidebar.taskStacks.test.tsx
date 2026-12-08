@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { act } from "react";
 import { create, type ReactTestRenderer } from "react-test-renderer";
 
-import type { BoardTask } from "../../shared/board-tasks.ts";
-import type { SessionSnapshot, WorkspaceInfo } from "../../shared/protocol.ts";
+import type { BoardTask } from "../../../../packages/protocol/board-tasks.ts";
+import type { SessionSnapshot, WorkspaceInfo } from "../../../../packages/protocol/protocol.ts";
 import type { AppActions } from "../lib/actions.ts";
 import { drawnWorkspaceRows } from "../lib/adjacentTarget.ts";
 import { AppLayoutContext, appLayoutOf } from "../lib/machineContext.tsx";

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import type { Browser, BrowserContext, Page, WebSocketRoute } from "playwright-core";
 import { z } from "zod";
-import { chatFrame } from "../src/chat/wire.ts";
+import { chatFrame } from "../apps/web/src/chat/wire.ts";
 
 const FIRST_EVENT_MS = 2_000;
 const CHAT_SOCKET = /\/ws\?.*chat_stream=1/;

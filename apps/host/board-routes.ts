@@ -11,7 +11,9 @@ import { existsSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { boardApproveExpectation, boardCommand, type BoardActionResult, type BoardTask } from "../../packages/protocol/board-tasks.ts";
+import { boardApproveExpectation, boardArchiveStopsAgent, boardCommand, boardFamilyCommands, boardFamilyRequest, boardTaskRepo, isBoardTaskId, MAX_FAMILY_CHILDREN, parentRef, splitLayers, type BoardActionResult, type BoardFamilyRequest, type BoardMessage, type BoardTask, type SplitLayer } from "../../packages/protocol/board-tasks.ts";
+import type { BoardCoordinator } from "../../packages/protocol/mission-control.ts";
+import type { SessionSnapshot } from "../../packages/protocol/protocol.ts";
 import { badRequest, jsonResponse, readJsonObject, setRequestRoute } from "./platform/http.ts";
 
 export interface BoardRun { code: number; stdout: string; stderr: string }

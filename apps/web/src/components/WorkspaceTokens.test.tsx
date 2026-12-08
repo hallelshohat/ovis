@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { WorkspaceInfo } from "../../shared/protocol.ts";
+import type { WorkspaceInfo } from "../../../../packages/protocol/protocol.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import { WorkspaceTokens } from "./Sidebar.tsx";
 

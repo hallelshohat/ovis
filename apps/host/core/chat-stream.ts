@@ -1,6 +1,6 @@
-import { CHAT_PENDING_TIMEOUT_MS, type ChatPage, type ChatResume, type ChatSpaceResolution, type ChatStreamEvent, type ChatTarget } from "../../shared/chat.ts";
+import { CHAT_PENDING_TIMEOUT_MS, type ChatPage, type ChatResume, type ChatSpaceResolution, type ChatStreamEvent, type ChatTarget } from "../../../packages/protocol/chat.ts";
 import type { readChatPage } from "../chat-space.ts";
-import type { ConversationPage } from "../conversation.ts";
+import type { ConversationPage } from "../panes/conversation.ts";
 
 const MAX_CATCHUP_PAGES = 8;
 const REBIND_MS = 1_500;
@@ -39,8 +39,10 @@ export function createChatStream<Socket>({ resolve, read, watch, emit }: {
   return { open, close, refresh, verify, stop };
 
   function open({ socket, target, resume }: { socket: Socket; target: ChatTarget; resume?: ChatResume }): Promise<void> {
+    // the client drops a page whose revision is not above the last one it took, so a resubscribe goes on counting
+    const revision = subscriptions.get(socket)?.revision ?? 0;
     close(socket);
-    subscriptions.set(socket, { target, resume, dirty: true, revision: 0, retries: 0 });
+    subscriptions.set(socket, { target, resume, dirty: true, revision, retries: 0 });
     if (!timer) {
       timer = setInterval(() => { for (const client of subscriptions.keys()) void refresh(client); }, REBIND_MS);
       timer.unref();

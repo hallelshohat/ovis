@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium, type Page } from "playwright-core";
 import { forgetTranscriptState, transcriptPage } from "../server/conversation.ts";
-import { compressResponse } from "../server/compress.ts";
+import { compressResponse } from "../apps/host/routes/compress.ts";
 import panes from "../site/demo/fixtures/panes.json";
 import { buildDemoApp } from "./demo-build.ts";
 import { chromePath } from "./chrome-path.ts";

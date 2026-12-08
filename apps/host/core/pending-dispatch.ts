@@ -102,7 +102,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
   async function dispatchPendingText(owner: Client, paneId: string, text: string, lease: PendingLease, identity: PendingIdentity,
     automatic: boolean, arrivedAt: number, committing: (working: boolean, restarting?: boolean, readMark?: number) => void = () => {}, interruptWorkingCodex = false,
     requestId = 0, agentOnly = false, queue: false | "next-turn" | "native" = false,
-    row: { withdrawn?: () => boolean; waiting?: (waits: boolean) => void; uncertain?: () => void; started?: (task: HarnessTask) => void;
+    row: { autoSteer?: boolean; withdrawn?: () => boolean; waiting?: (waits: boolean) => void; uncertain?: () => void; started?: (task: HarnessTask) => void;
       agyReceipt?: (anchor: AgyDeliveryAnchor, text: string) => void } = {}, nativeItem?: PendingItem): Promise<SubmitReply> {
     let currentPane: HerdrPane | undefined;
     const writer = messageWriter("pending", owner, paneId, identity, { agentOnly, text, pane: () => currentPane });
@@ -130,6 +130,11 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
     let watch = null as OpenCodeWatch | null;
     let piReservation: PiReceiptReservation<Client> | null = null;
     let mark = pending.mark(paneId);
+    const turnEnded = () => new HerdrError("pending_wait", "The agent's turn ended before steering. Press Send now to send the message.");
+    const newerRest = (): boolean => row.autoSteer === true && pending.mark(paneId) !== mark && pending.current(paneId) !== "working";
+    const requireWorkingTurn = (context: { working: boolean; collapsed: boolean }): void => {
+      if (row.autoSteer && (!context.working || context.collapsed || newerRest())) throw turnEnded();
+    };
     try {
       const typed = Date.now() - (lastTyped.get(paneId) ?? 0);
       // fixed wait: herdr holds a lone ESC typed into the pty ~150ms, so a Stop tapped just before reaches the pane first
@@ -141,6 +146,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
       mark = pending.mark(paneId);
       let context = await pendingContext(owner, paneId, lease, identity);
       currentPane = context.pane;
+      requireWorkingTurn(context);
       let changed = false;
       const claude = localClaude(identity.agent) ? claudeWriteTarget(paneId, identity.claudeSelection) : undefined;
       const currentCodex = () => {
@@ -302,6 +308,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
           const reply = await target.send(text, clientId, async () => {
             steerMark = pending.mark(paneId);
             const current = await pendingContext(owner, paneId, lease, identity, false, true);
+            requireWorkingTurn(current);
             if (!current.working || current.collapsed || codexDisagrees(current.pane, target.threadId))
               throw targetChanged("codex-steer-target-changed");
             await noMaskedPrompt(paneId, lease.cols(), identity);
@@ -451,6 +458,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
       let enterMark = pending.mark(paneId);
       let beforeEnter = await pendingContext(owner, paneId, lease, identity, true, agentOnly).catch(enterRefused);
       currentPane = beforeEnter.pane;
+      requireWorkingTurn(beforeEnter);
       if (automatic && (beforeEnter.working || queueHeld(paneId, false))) enterRefused(new HerdrError("pending_wait", "The agent started another turn before this queued message could be committed"));
       if ((automatic || queued) && cardWaiting(paneId)) enterRefused(new HerdrError("pending_wait", "The agent is waiting for an answer in the terminal"));
       authorizePending(owner, paneId, lease);
@@ -463,6 +471,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
         enterMark = pending.mark(paneId);
         beforeEnter = await pendingContext(owner, paneId, lease, identity, true, agentOnly).catch(enterRefused);
         currentPane = beforeEnter.pane;
+        requireWorkingTurn(beforeEnter);
         if (automatic && (beforeEnter.working || queueHeld(paneId, false))) enterRefused(new HerdrError("pending_wait", "The agent started another turn before this queued message could be committed"));
         if ((automatic || queued) && cardWaiting(paneId)) enterRefused(new HerdrError("pending_wait", "The agent is waiting for an answer in the terminal"));
         await stillInFront(paneId, beforeCapturePid, identity, agentOnly, beforeEnter.pane).catch(enterRefused);
