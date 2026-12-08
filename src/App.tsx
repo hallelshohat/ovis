@@ -559,6 +559,10 @@ export function App() {
   const appLayoutOn = (machineId: string) => appLayoutOf(herdrOn(machineId));
   const shownHerdr = selectedMachineId === "local" ? shownHealth?.herdr : targetHerdr;
   const shownTerminal = machineSessions.peek(selectedMachineId)?.socket;
+  // a pane just opened is drawn once the roster lists it, and while the socket waits out a reconnect backoff only
+  // the socket brings that roster: it is tried now rather than when the backoff runs out (up to 7.5 s)
+  const selectedUnlisted = selectedPaneId !== null && machineRosterLoaded && selectedPane === null;
+  useEffect(() => { if (selectedUnlisted) shownTerminal?.connectNow(); }, [selectedUnlisted, selectedPaneId, shownTerminal]);
   const picturesByDefault = shownTerminal?.hasTerminalHistory() === true
     || (shownTerminal?.featuresListed() !== true && shownHerdr?.runtime === "herdr-core" && shownHerdr.terminal_attach !== false);
   const selectedTitle = selectedPane ? displayPaneTitle(selectedPane) : null;
