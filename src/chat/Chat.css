@@ -357,6 +357,49 @@
 .next-chat-update[data-failed=true] { border-inline-start-color: var(--danger-text); }
 .next-chat-tool-body pre { margin: .25rem 0 .5rem; overflow: auto; max-height: 25rem; font: var(--fs-sm)/1.55 var(--font-mono); }
 .next-chat-tool-section + .next-chat-tool-section { margin-top: .5rem; }
+.next-chat-term {
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-panel);
+  padding: .35rem .55rem;
+  font: var(--fs-sm)/1.55 var(--font-mono);
+}
+.next-chat-term + .next-chat-term { margin-top: .5rem; }
+.next-chat-term.is-command { position: relative; min-height: 2.75rem; }
+/* only the first row makes room for the copy button: the lines below it keep the whole width */
+.next-chat-term.is-command > :nth-child(2) { padding-inline-end: 2.2rem; }
+.next-chat-term-head { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
+.next-chat-term-copy { position: absolute; top: .2rem; inset-inline-end: .2rem; }
+.next-chat-term-label, .next-chat-term-exit {
+  border-radius: var(--radius-sm);
+  padding: 0 .35rem;
+  background: var(--bg-hover);
+  font-size: var(--fs-meta);
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+.next-chat-term-head + * { margin-top: .25rem; }
+.next-chat-term-exit[data-error], .next-chat-term[data-failed] .next-chat-term-out { color: var(--danger-text); }
+.next-chat-tool-body .next-chat-term pre,
+.next-chat-term .hl-code,
+.next-chat-term-out {
+  margin: 0;
+  max-height: 25rem;
+  overflow-x: hidden;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+}
+.next-chat-term-cmd .hl-code { padding-inline-start: 1.2em; }
+.next-chat-term-cmd .hl-code::before { content: "$"; float: inline-start; margin-inline-start: -1.2em; color: var(--text-dim); user-select: none; }
+.next-chat-term-cmd[data-after-heredoc] .hl-code::before { content: none; }
+.next-chat-term-heredoc {
+  margin: .15rem 0 .15rem 1.2em;
+  border-inline-start: var(--hairline) solid var(--border);
+  padding: .2rem .5rem;
+  background: var(--bg);
+}
 .next-chat-diff code { display: block; padding-inline: .4rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 .next-chat-diff [data-diff=add] { background: var(--next-chat-soft); color: var(--next-chat-green); }
 .next-chat-diff [data-diff=remove], .next-chat-error { background: var(--danger-tint); color: var(--danger-text); }

@@ -288,7 +288,6 @@ export const CHAT_KO: Record<string, string> = {
   "This message is no longer in the conversation.": "이 메시지는 더 이상 대화에 없습니다.",
   "Couldn't load the earlier messages.": "이전 메시지를 불러오지 못했습니다.",
   "Waiting for the PC…": "PC 응답 기다리는 중…",
-  "Copy command": "명령 복사",
   "Turn {n}": "턴 {n}",
   "{n} file changed": "파일 {n}개 변경됨",
   "{n} files changed": "파일 {n}개 변경됨",
@@ -303,4 +302,8 @@ export const CHAT_KO: Record<string, string> = {
   "Warning": "경고",
   "Caution": "주의",
   "{n} lines": "{n}줄",
+  "Copy command": "명령 복사",
+  "Command copied": "명령 복사됨",
+  "Background": "백그라운드",
+  "Timeout {time}": "제한 시간 {time}",
 };
