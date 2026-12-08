@@ -161,7 +161,9 @@ export function createChatStore(transport: ChatTransport) {
     entry.timer = setTimeout(() => {
       entry.timer = undefined;
       const problem = entry.snapshot.problem;
-      if (!isTranscriptProblem(problem) && (reconnecting || entry.rosterWorking)) { recover({ key, entry }); return; }
+      // a busy server reads a long transcript for more than the deadline; a new socket would only start that read again,
+      // and a socket that died is the heartbeat's to find
+      if (!isTranscriptProblem(problem) && (reconnecting || entry.rosterWorking)) return;
       show({ entry, next: { status: "problem", problem: problem ?? "timeout", online: false, reconnecting: false } });
     }, DEADLINE_MS);
     const resume = fresh ? undefined : resumeFrom(entry);

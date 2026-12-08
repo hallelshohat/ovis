@@ -231,3 +231,25 @@ test("an unchanged stream prefix retains its normalized rows", () => {
   expect(store.getSnapshot(key).rows).toHaveLength(2);
   close();
 });
+
+test("a working chat waits for a slow first page on the socket it has", () => {
+  jest.useFakeTimers();
+  const attempts: Parameters<ChatTransport["connect"]>[0][] = [];
+  const store = createChatStore({
+    connect: (attempt) => { attempts.push(attempt); return { close: () => {}, resubscribe: () => {} }; },
+    read: async () => ({ reason: "pending" }),
+  });
+  const close = store.open(key);
+  try {
+    store.setAgentWorking({ key, working: true });
+    attempts[0]?.onEvent({ kind: "binding", space: space("one") });
+    jest.advanceTimersByTime(10_000);
+    expect(attempts).toHaveLength(1);
+    expect(store.getSnapshot(key)).toMatchObject({ status: "opening", reconnecting: false });
+    attempts[0]?.onEvent({ kind: "page", page: page({ text: "slow" }), binding: "one", revision: 1 });
+    expect(store.getSnapshot(key)).toMatchObject({ status: "ready", online: true, reconnecting: false });
+  } finally {
+    close();
+    jest.useRealTimers();
+  }
+});
