@@ -2,7 +2,7 @@ import { codexChunks, codexInputSessions } from "../../shared/codex-chunks.ts";
 import type { ConversationPart, ConversationTurn } from "../../shared/protocol.ts";
 import { matchPart, searchPattern } from "../../shared/conversation-search.ts";
 import { turnSkills } from "./skillActivity.ts";
-import { isTodoTool, todoSnapshot, type TodoItem } from "./todos.ts";
+import { isTodoTool, toolArgs, todoSnapshot, type TodoItem } from "./todos.ts";
 import { t } from "./i18n.ts";
 
 export type ToolPart = Extract<ConversationPart, { kind: "tool" }>;
@@ -124,6 +124,20 @@ function categorize(name: string): WorkCategory {
 /** A tool that runs a command in a shell: the terminal shows its output as it comes. */
 export function isCommandTool(name: string): boolean {
   return categorize(name) === "command";
+}
+
+/** Claude Code's Bash timeout: 2 minutes unless the call asks for more, at most 10. */
+const BASH_DEFAULT_TIMEOUT_MS = 120_000;
+const BASH_MAX_TIMEOUT_MS = 600_000;
+
+/** The timeout a command call runs under, in ms, from its own input; null when it has none we know. */
+export function commandTimeoutMs(part: Pick<ToolPart, "name" | "input">): number | null {
+  if (!isCommandTool(part.name)) return null;
+  const input = toolArgs(part);
+  if (input.run_in_background === true) return null;
+  const positive = (value: unknown): number | null => typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
+  if (part.name === "Bash") return Math.min(positive(input.timeout) ?? BASH_DEFAULT_TIMEOUT_MS, BASH_MAX_TIMEOUT_MS);
+  return positive(input.timeout_ms);
 }
 
 /**
