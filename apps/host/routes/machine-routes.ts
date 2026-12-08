@@ -167,7 +167,8 @@ async function terminalSocket(route: RouteRequest, machineId: string | null): Pr
   const observed = surface === false ? undefined : requestIngress(false);
   const ingress: TelemetryIngress | undefined = observed === "direct" ? (loopback ? "local" : "lan") : observed;
   // Reuse the terminal socket for the same authorized event document as /api/machines/events.
-  const useMachineEvents = machines && !bridgeAuthorized && process.env["OVIS_MACHINE_EVENTS_WS"] !== "0";
+  const chatOnly = url.searchParams.get("chat_stream") === "1";
+  const useMachineEvents = !chatOnly && machines && !bridgeAuthorized && process.env["OVIS_MACHINE_EVENTS_WS"] !== "0";
   const events = useMachineEvents ? eventSubscription(route, true) : undefined;
   if (events?.issuedKey) headers.append("set-cookie", streamCookie(events.issuedKey, isSecureRequest(request)));
   const machineEvents = machines && events ? {
@@ -176,7 +177,7 @@ async function terminalSocket(route: RouteRequest, machineId: string | null): Pr
   } : undefined;
   const managedReceipts = options.bridgeOnly === true && ctx.peer.kind !== "relay" && bearerMatches(request, token);
   const upgraded = ctx.upgrade(request, { headers, data: auditConnection(connectionData({
-    ...permissions.terminalGrant(bridgeAuthorized), bridge: bridgeAuthorized, managedReceipts,
+    ...permissions.terminalGrant(bridgeAuthorized), chatOnly, bridge: bridgeAuthorized, managedReceipts,
     ...(machineEvents === undefined ? {} : { machineEvents }),
     ...(commandBrowser === undefined ? {} : { commandBrowser }),
     ...(ctx.peer.kind === "relay" && ctx.peer.device.id === deviceId && ctx.peer.key ? { provedKey: ctx.peer.key } : {}),

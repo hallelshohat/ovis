@@ -1,3 +1,8 @@
+import { resolveAgent } from "../agents/common/pane-context.ts";
+import { sameDirectory } from "../platform/directory-key.ts";
+import { codexPeersIn } from "../agents/codex/codex-rollout-paths.ts";
+import { boardCodexCandidate, type BoardCodexEvidence } from "../agents/codex/codex.ts";
+const CODEX_SESSION_UNVERIFIED = "Ovis could not verify which Codex session this pane is showing.";
 import { codexNativeItem } from "../codex-items.ts";
 /**
  * The recognized stores are provider-native and read-only:

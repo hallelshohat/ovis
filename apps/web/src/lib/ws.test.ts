@@ -34,7 +34,8 @@ class FakeSocket extends SocketListeners<any> {
       });
     });
   }
-  close(): void { this.readyState = 3; }
+  closedWith: number | undefined;
+  close(code?: number): void { this.readyState = 3; this.closedWith = code; }
   disconnect(): void { this.readyState = 3; this.emit("close", { code: 1006 }); }
   closing(): void { this.readyState = 2; }
   closeEvent(code: number): void { this.readyState = 3; this.emit("close", { code }); }
@@ -156,6 +157,15 @@ it.each(["replaced", "recovered"] as const)("ignores a late opening snapshot che
   await press;
   expect(FakeSocket.last).toBe(current);
   if (change === "recovered") expect(current.readyState).toBe(FakeSocket.OPEN);
+});
+
+it("closes its own connection with a normal close, so the server does not count it as a drop", () => {
+  const client = new HerdrSocket("ws://test/ws");
+  client.connect();
+  const socket = FakeSocket.last;
+  socket.open();
+  client.close();
+  expect(socket.closedWith).toBe(1000);
 });
 
 it("refuses clear-and-send on a legacy bridge without sending payload or Enter", async () => {

@@ -1,7 +1,7 @@
-import type { SessionSnapshot } from "../../shared/protocol.ts";
+import type { SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
 import { expect, test } from "bun:test";
 import { missionControlModel } from "./missionControl.ts";
-import type { MissionControlSnapshot, MissionControlTask } from "../../shared/mission-control.ts";
+import type { MissionControlSnapshot, MissionControlTask } from "../../../../packages/protocol/mission-control.ts";
 
 const now = new Date(2026, 5, 4, 10).getTime();
 const midnight = new Date(2026, 5, 4).getTime();
