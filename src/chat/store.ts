@@ -32,6 +32,7 @@ type Entry = {
   anchors: Map<string | null, number>;
   listeners: Set<() => void>;
   connection?: () => void;
+  resubscribe?: (resume: ChatResume | undefined) => void;
   olderRead?: AbortController;
   prefetch?: AbortController;
   timer?: ReturnType<typeof setTimeout>;
@@ -48,8 +49,9 @@ type ChatRead =
   | { space: ChatSpaceResolution; page?: ChatPage }
   | { reason: "changed" | "timeout" | "connection" | "unavailable" | "pending" };
 
+export type ChatConnection = { close: () => void; resubscribe: (resume: ChatResume | undefined) => void };
 export type ChatTransport = {
-  connect: (request: { key: ChatKey; resume?: ChatResume; onEvent: (event: ChatStreamEvent) => void; onClose: (reason: "connection" | "unsupported") => void }) => () => void;
+  connect: (request: { key: ChatKey; resume?: ChatResume; onEvent: (event: ChatStreamEvent) => void; onClose: (reason: "connection" | "unsupported") => void }) => ChatConnection;
   read: (request: { key: ChatKey; binding?: string; historyId?: string; before?: string; signal: AbortSignal }) => Promise<ChatRead>;
 };
 
@@ -154,17 +156,16 @@ export function createChatStore(transport: ChatTransport) {
     show({ entry, next: { problem: undefined, online: false, reconnecting, status: entry.snapshot.rows.length ? "ready" : "opening",
       older: entry.snapshot.older === "loading" ? "idle" : entry.snapshot.older } });
     let active = true;
-    let disconnect: (() => void) | undefined;
-    entry.connection = () => { active = false; disconnect?.(); };
+    let handle: ChatConnection | undefined;
+    entry.connection = () => { active = false; handle?.close(); };
     entry.timer = setTimeout(() => {
       entry.timer = undefined;
       const problem = entry.snapshot.problem;
       if (!isTranscriptProblem(problem) && (reconnecting || entry.rosterWorking)) { recover({ key, entry }); return; }
       show({ entry, next: { status: "problem", problem: problem ?? "timeout", online: false, reconnecting: false } });
     }, DEADLINE_MS);
-    const { binding, latest, snapshot: { historyId } } = entry;
-    const resume = !fresh && binding && historyId && latest !== undefined ? { binding, historyId, cursor: latest } : undefined;
-    disconnect = transport.connect({
+    const resume = fresh ? undefined : resumeFrom(entry);
+    handle = transport.connect({
       key, resume,
       onEvent: (event) => { if (active) receive({ key, entry, event }); },
       onClose: (reason) => {
@@ -174,7 +175,8 @@ export function createChatStore(transport: ChatTransport) {
         show({ entry, next: { status: "problem", problem: reason, online: false, reconnecting: false } });
       },
     });
-    if (!active) disconnect();
+    if (!active) { handle.close(); return; }
+    entry.resubscribe = handle.resubscribe;
   }
 
   function recover({ key, entry }: { key: ChatKey; entry: Entry }): void {
@@ -188,9 +190,10 @@ export function createChatStore(transport: ChatTransport) {
     if (!entry.connection) return;
     clearTimeout(entry.recovery);
     if (!workingBinding(entry) || entry.quietResumed || entry.snapshot.fallback || isTranscriptProblem(entry.snapshot.problem)) return;
+    // the server's watch can miss a transcript write: ask it again over the socket that is up, which drops nothing
     entry.recovery = setTimeout(() => {
       entry.quietResumed = true;
-      recover({ key, entry });
+      entry.resubscribe?.(resumeFrom(entry));
     }, QUIET_WORKING_MS);
   }
 
@@ -316,8 +319,13 @@ function close(entry: Entry): void {
   clearTimeout(entry.recovery);
   entry.connection?.();
   entry.connection = undefined;
+  entry.resubscribe = undefined;
   entry.olderRead?.abort();
   entry.olderRead = undefined;
+}
+
+function resumeFrom({ binding, latest, snapshot: { historyId } }: Entry): ChatResume | undefined {
+  return binding && historyId && latest !== undefined ? { binding, historyId, cursor: latest } : undefined;
 }
 
 function clearDeadline(entry: Entry): void {
