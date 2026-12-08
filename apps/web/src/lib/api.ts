@@ -1,3 +1,4 @@
+import { boardCoordinatorSchema } from "../../../../packages/protocol/mission-control.ts";
 import type { PaneLiveOutputResponse, PaneBackgroundOutput } from "../../../../packages/protocol/protocol.ts";
 import type { BoardTask, BoardActionRequest, BoardActionResult } from "../../../../packages/protocol/board-tasks.ts";
 import type { PanePullRequests } from "../../../../packages/protocol/pull-requests.ts";
@@ -372,7 +373,6 @@ export function assertAttachable(file: Blob): void {
   if (file.size > MAX_ATTACHMENT_BYTES) throw new AttachmentTooLargeError(file instanceof File && file.name ? file.name : file.type || "file", file.size);
 }
 
-const savedPaneImage = z.strictObject({ ok: z.literal(true), path: z.string().trim().min(1) });
 
 /** Any file: an image is stored as a paste, anything else under its own (sanitised) name. */
 export async function uploadPaneImage(paneId: string, file: Blob, machineId = "local"): Promise<string> {

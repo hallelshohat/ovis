@@ -8,9 +8,9 @@ import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { z } from "zod";
 import { createServer } from "../server/index.ts";
-import { hasCodexToolActivity } from "../server/codex-tool-match.ts";
-import { herdrRpc, paneRead, workspaceClose, workspaceCreate } from "../server/herdr/client.ts";
-import { shellQuote } from "../server/machine-security.ts";
+import { hasCodexToolActivity } from "../apps/host/codex-tool-match.ts";
+import { herdrRpc, paneRead, workspaceClose, workspaceCreate } from "../apps/host/herdr/client.ts";
+import { shellQuote } from "../apps/host/services/access/machine-security.ts";
 import { chromePath } from "./chrome-path.ts";
 import { appFaces } from "./app-faces.ts";
 

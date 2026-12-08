@@ -1,3 +1,4 @@
+import type { ChatClientFrame, ChatInputGuard, ChatStreamEvent } from "./chat.ts";
 import type { ACCOUNT_OPENS_ALL_CAPABILITY, BlockReceipt, DeviceNotice, NoticeAnswer, NoticeReplay, NoticeSeen } from "./account-devices-api.ts";
 import type { HopMarks } from "./hop-marks.ts";
 import type { WriteStamp } from "./input-ledger.ts";
@@ -81,6 +82,7 @@ export interface PendingMessage {
 }
 
 export type ClientMessage =
+  | ChatClientFrame
   /**
    * Subscribe to this connection server's authorized machine document; requires machine-events. `notify` (feature
    * "machine-events-notify"): each roster comes as its revision (machines-changed) for the client to read with GET
@@ -118,7 +120,7 @@ export type ClientMessage =
   | { type: "input"; pane_id: string; text: string; stop?: true; automatic?: true; id?: number }
   /** `id` (feature "keys-receipt"): numbered with `input`'s ids, and answered with an input-result the same way once
    * herdr or the attach took the keys, or they were refused. Without it no input-result comes, as on an older bridge. */
-  | { type: "keys"; pane_id: string; keys: string[]; id?: number }
+  | { type: "keys"; pane_id: string; chat_guard?: ChatInputGuard; keys: string[]; id?: number }
   /** a composer message, sent to servers whose snapshot lists "submit": the server types it and
    * its own Enter after a short gap, and answers with a submit-result of the same id. `text` is
    * the message as written (agent.prompt pastes it itself), `payload` the same shaped for the
@@ -177,13 +179,13 @@ export type ClientMessage =
    * A recent acceptance for this pane, device and browser answers `replayed`, as does one whose message still waits in
    * the queue or whose turn still runs (task-receipts); an uncertain result repeats its refusal. Neither writes again.
    * A replayed pending item is a copy, not a lease. */
-  | { type: "submit"; id: number; pane_id: string; text: string; payload: string; typed?: boolean; delivery?: "immediate" | "queue" | "hold"; queue_agent?: string; clear_draft?: string; send_anyway?: true; resend_id?: string; resend_generation?: number; agent_only?: true; command_key?: string; expected_target?: string; pending_target?: string }
+  | { type: "submit"; chat_guard?: ChatInputGuard; id: number; pane_id: string; text: string; payload: string; typed?: boolean; delivery?: "immediate" | "queue" | "hold"; queue_agent?: string; clear_draft?: string; send_anyway?: true; resend_id?: string; resend_generation?: number; agent_only?: true; command_key?: string; expected_target?: string; pending_target?: string }
   /** `withdrawal_only`: Edit's discard may withdraw only queued/held input; uncertain text stays
    * with its owner and returns pending_uncertain, rather than being dismissed. Older servers ignore
    * this optional field and retain their existing discard behaviour, without this protection.
    * `launch_ended`: the client tells first_message_launch_ended apart; an older one, which would take that
    * unknown code as maybe typed, is answered pending_target_changed for it */
-  | { type: "pending-action"; id: number; pane_id: string; pending_id: string; action: "steer" | "discard"; resend_generation?: number; launch_ended?: true; withdrawal_only?: true }
+  | { type: "pending-action"; chat_guard?: ChatInputGuard; auto_steer?: true; id: number; pane_id: string; pending_id: string; action: "steer" | "discard"; resend_generation?: number; launch_ended?: true; withdrawal_only?: true }
   /** What became of the send whose `command_key` is `request_id` (feature "task-receipts"): answered with a
    * task-receipt, and with each later one of that send while this connection lasts. It never sends input. Asked after
    * a reconnect in place of sending the message again. */
@@ -287,7 +289,7 @@ export interface ClientConnectionTrace {
  * `task-receipts`: a `task-lookup` is answered (session-turn.ts). Listed only to a connection whose sends the PC can
  * tell from another browser's: a paired device, or one behind a PC that names its browsers.
  */
-export type ServerFeature = typeof ACCOUNT_OPENS_ALL_CAPABILITY | "input-ledger" | "typing-lease" | "submit" | "pending-input" | "pending-hold" | "secret-input" | "input-ready" | "take-over" | "watch" | "conversation-watch" | "ping" | "terminal-insert" | "agent-only" | "session-target" | "pending-target" | "machine-events" | "machine-events-notify" | "terminal-history" | "terminal-modes" | "input-receipt" | "keys-receipt" | "conversation-search" | "conversation-watch-detached" | "prompt-watch" | "secret-prompts-2" | "secret-prompts-3" | "task-receipts";
+export type ServerFeature = "pending-auto-steer" | "chat-stream" | typeof ACCOUNT_OPENS_ALL_CAPABILITY | "input-ledger" | "typing-lease" | "submit" | "pending-input" | "pending-hold" | "secret-input" | "input-ready" | "take-over" | "watch" | "conversation-watch" | "ping" | "terminal-insert" | "agent-only" | "session-target" | "pending-target" | "machine-events" | "machine-events-notify" | "terminal-history" | "terminal-modes" | "input-receipt" | "keys-receipt" | "conversation-search" | "conversation-watch-detached" | "prompt-watch" | "secret-prompts-2" | "secret-prompts-3" | "task-receipts";
 
 /** Where a connection's machine events go on once the PC ends them on its socket (machine-events-ended). */
 export type MachineEventsFallback = "sse" | "poll";
@@ -302,6 +304,7 @@ interface ReplyPreview {
 }
 
 export type ServerMessage =
+  | { type: "chat-event"; event: ChatStreamEvent }
   | { type: "machine-event"; event: MachineEvent }
   /** the subscription ended because a machine event would overrun this socket's output budget: the page takes them over SSE
    * until its next connection, or, `use: "poll"`, reads GET /api/machines instead, which a PC from before account devices
