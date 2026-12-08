@@ -275,7 +275,6 @@ export const CHAT_ZH: Record<string, string> = {
   "This message is no longer in the conversation.": "此消息已不在对话中。",
   "Couldn't load the earlier messages.": "无法加载更早的消息。",
   "Waiting for the PC…": "正在等待电脑响应…",
-  "Copy command": "复制命令",
   "Turn {n}": "第 {n} 轮",
   "{n} file changed": "已更改 {n} 个文件",
   "{n} files changed": "已更改 {n} 个文件",
@@ -290,4 +289,8 @@ export const CHAT_ZH: Record<string, string> = {
   "Warning": "警告",
   "Caution": "注意",
   "{n} lines": "{n} 行",
+  "Copy command": "复制命令",
+  "Command copied": "已复制命令",
+  "Background": "后台",
+  "Timeout {time}": "超时 {time}",
 };
