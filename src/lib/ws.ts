@@ -950,12 +950,18 @@ export class HerdrSocket {
       this.stoppedHidden = false;
       this.shownAt = 0;
       this.connect();
-    } else if (this.reconnectTimer !== null) {
-      // A pane being opened is the user waiting on this connection: try now. A failure keeps the grown backoff.
-      window.clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
-      this.connect();
-    }
+    } else this.connectNow();
+  }
+
+  /**
+   * A pane being opened is the user waiting on this connection: a reconnect that waits out its backoff is tried
+   * now. A failure keeps the grown backoff, so a caller can never turn the retries into a fast loop.
+   */
+  connectNow(): void {
+    if (this.reconnectTimer === null || this.stopped) return;
+    window.clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
+    this.connect();
   }
 
   watchConversation(paneId: string, enabled: boolean): void {
