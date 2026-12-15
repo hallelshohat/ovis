@@ -5,6 +5,7 @@ import type { ConversationTurn } from "../shared/protocol.ts";
 import type { ChatActions } from "../src/chat/Composer.tsx";
 import { ChatSurface } from "../src/chat/ChatSurface.tsx";
 import { createChatStore } from "../src/chat/store.ts";
+import { OpenFileContext } from "../src/lib/filePaths.ts";
 import { SettingsProvider } from "../src/lib/settings.ts";
 import "../src/styles.css";
 
@@ -27,7 +28,7 @@ const sampleTail: ConversationTurn[] = [
     { kind: "tool", name: "Edited", summary: "server/chat-space.ts", input: "", output: "@@ -41 +41,2 @@\n-return openConversation(previousPane);\n+const pane = await verifyBoardLink(task.link);\n+return openConversation(pane);" },
     { kind: "tool", name: "Ran", summary: "bun test server/chat-space.test.ts", input: "bun test server/chat-space.test.ts", output: "Assertion failed", state: "error", duration_ms: 2000 },
     { kind: "tool", name: "Interrupted command", summary: "git status", input: "git status", output: "", state: "pending" },
-    { kind: "text", text: "The regression passes. I’m checking that the resolver also handles a relink while both panes are open." },
+    { kind: "text", text: "The regression passes in [chat-space.ts](server/chat-space.ts:42). I’m checking that the resolver also handles a relink while both panes are open." },
   ] },
   { role: "user", ts: "2026-01-02T10:44:00Z", input_kind: "steering", parts: [
     { kind: "text", text: "Also cover a Codex restart in the same pane." },
@@ -117,9 +118,13 @@ function Fixture() {
       <button type="button" onClick={() => publishLiveStep("finished")}>Finish check</button>
       <button type="button" onClick={() => publishLiveStep("native")}>Hide wrapper</button>
     </nav>
-    <ChatSurface machineId="local" workspaceId={workspace} enabled store={store} actions={actions} />
+    <OpenFileContext.Provider value={ignoreFile}>
+      <ChatSurface machineId="local" workspaceId={workspace} enabled store={store} actions={actions} />
+    </OpenFileContext.Provider>
   </div></SettingsProvider>;
 }
+
+function ignoreFile(): void {}
 
 const root = document.getElementById("root");
 if (root) createRoot(root).render(<Fixture />);
