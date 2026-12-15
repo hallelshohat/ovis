@@ -1,6 +1,7 @@
-import { PrSheet } from "./components/PullRequestPanel.tsx";
+import { Inspector } from "./components/Inspector.tsx";
+import { PrHeaderButton, PrSheet, PullRequestPanel } from "./components/PullRequestPanel.tsx";
 import { agentDisplayLabel } from "./lib/compose.ts";
-import { usePullRequestInspector, usePullRequestPrefetch } from "./lib/usePanePullRequests.ts";
+import { PullRequestsContext, usePullRequestInspector, usePullRequestPrefetch } from "./lib/usePanePullRequests.ts";
 import { RosterContext, useRosterMachines, useRosterOptionalPane } from "./lib/rosterStore.ts";
 import { cn } from "./components/ui/cn.ts";
 import { PagePcs } from "./components/PagePcs.tsx";
@@ -323,7 +324,7 @@ export function App() {
   const handleServerMessage = useServerMessageHandler(setOutputStopped, selectedMachineId);
   // the chat's pull requests: an inspector column from 1200px, a sheet below it (DESIGN.md: Pull requests)
   usePullRequestPrefetch(machines);
-  const prs = usePullRequestInspector(selectedMachineId, selectedPaneId, (viewing !== null && fileDocked) || (webPage !== null && filePanelAvailable));
+  const prs = usePullRequestInspector(selectedMachineId, selectedPaneId, filesOpen || viewing !== null || webPage !== null);
   const { pullRequests } = prs;
 
   const { enableNotifications, disableNotifications, repairNotifications } = useNotificationSwitch({ updateSettings, locked, notifications, setNotifications, alerts, alertsRef, alertsOn, setPushOn });
@@ -827,9 +828,10 @@ export function App() {
     <RosterActivity alertsRef={alertsRef} listed={machines} shown={sidebarMachines} selectedMachineId={selectedMachineId} selectedPaneId={selectedPaneId}
       presentedPaneId={presentedPaneId} panePresence={panePresence} untoldFinishes={untoldFinishes}
       onOpen={onRosterOpen}>
-    <MachineSessionsProvider sessions={machineSessions} machineIds={machineIds}><MachineContext.Provider value={selectedMachineId}><AppLayoutContext.Provider value={appLayout}><div className={cn("app flex flex-col h-[var(--app-height,100dvh)]", sidebarCollapsed ? "sidebar-collapsed [--sidebar-shown-w:0px]" : "[--sidebar-shown-w:min(var(--sidebar-user-w,var(--sidebar-w)),50vw)]", glassHeader && "has-glass-header [@media(max-width:768px)]:[--header-over:calc(var(--header-h)+env(safe-area-inset-top,0px))] [:root[data-fold-cover][data-fold-rail]_&]:[--header-over:0px]")} style={sidebarWidth === null ? undefined : { "--sidebar-user-w": `${sidebarWidth}px` } as CSSProperties}>
+    <PullRequestsContext.Provider value={true}><MachineSessionsProvider sessions={machineSessions} machineIds={machineIds}><MachineContext.Provider value={selectedMachineId}><AppLayoutContext.Provider value={appLayout}><div className={cn("app flex flex-col h-[var(--app-height,100dvh)]", sidebarCollapsed ? "sidebar-collapsed [--sidebar-shown-w:0px]" : "[--sidebar-shown-w:min(var(--sidebar-user-w,var(--sidebar-w)),50vw)]", glassHeader && "has-glass-header [@media(max-width:768px)]:[--header-over:calc(var(--header-h)+env(safe-area-inset-top,0px))] [:root[data-fold-cover][data-fold-rail]_&]:[--header-over:0px]")} style={sidebarWidth === null ? undefined : { "--sidebar-user-w": `${sidebarWidth}px` } as CSSProperties}>
       {selectedPane !== null && <h1 className="visually-hidden"><SessionSummaryContext.Consumer>{({ title }) => title}</SessionSummaryContext.Consumer></h1>}
       <AppHeader
+        prButton={selectedPane && <PrHeaderButton data={pullRequests} expanded={prs.expanded} controls="pull-requests" onToggle={prs.toggle} />}
         settings={settings} resolvedTheme={resolvedTheme} auth={auth} selectedMachineId={selectedMachineId} selectedMachine={selectedMachine} snapshot={snapshot}
         viewOnly={viewOnly} health={health} localFreshness={localFreshness} terminalPeek={terminalPeek} note={note} drawerOpen={drawerOpen} setDrawerOpen={setDrawerOpen}
         toggleDrawerByButton={toggleDrawerByButton} secondTapOfOpening={secondTapOfOpening} wideScreen={wideScreen} sidebarCollapsed={sidebarCollapsed}
@@ -944,6 +946,10 @@ export function App() {
         </WebPanelContext.Provider>
         </OpenFileContext.Provider>
         </StoppedSessionsContext.Provider>
+        {prs.docked && prs.panelOpen && prs.shown && pullRequests && selectedPaneId !== null &&
+          <Inspector id="pull-requests" title={t("Pull requests")} onClose={() => prs.setPanelOpen(false)}>
+            <PullRequestPanel data={pullRequests} machineId={selectedMachineId} paneId={selectedPaneId} agentName={agentDisplayLabel(selectedAgent)} />
+          </Inspector>}
         <BrowserPanelSlot page={webPage} covered={webDialogCover} watching={auth?.role === "watch"} live={connected}
           machines={machines} machineId={selectedMachineId} pane={selectedPane} close={closeWebPage} place={placeBrowserPanel} />
       </div>
@@ -988,7 +994,7 @@ export function App() {
             onOpenChat={(paneId) => { setMissionMachineId(null); setDrawerOpen(false); pickView(missionMachineId, paneId, "chat", null); selectTarget(missionMachineId, paneId); }} />
         </MachineContext.Provider>
       </Suspense>}
-    </div></AppLayoutContext.Provider></MachineContext.Provider></MachineSessionsProvider>
+    </div></AppLayoutContext.Provider></MachineContext.Provider></MachineSessionsProvider></PullRequestsContext.Provider>
     </RosterActivity>
     </PagePcs>
     </RosterContext.Provider>
