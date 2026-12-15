@@ -32,4 +32,5 @@ export const PALETTE_JA: Record<string, string> = {
   "Open a page on this PC…": "この PC のページを開く…",
   "Page on this PC": "この PC のページ",
   "Open {address}": "{address} を開く",
+  "Tasks": "タスク",
 };

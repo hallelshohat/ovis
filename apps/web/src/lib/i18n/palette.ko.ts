@@ -32,4 +32,5 @@ export const PALETTE_KO: Record<string, string> = {
   "Open a page on this PC…": "이 PC의 페이지 열기…",
   "Page on this PC": "이 PC의 페이지",
   "Open {address}": "{address} 열기",
+  "Tasks": "작업",
 };
