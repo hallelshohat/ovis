@@ -1,5 +1,7 @@
 import { isAgentAtRest } from "../../../../packages/protocol/agent-status.ts";
-import { Suspense, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { usesNewChat } from "../chat/runtime.ts";
+import { createChatActions } from "../chat/actions.ts";
+import { Suspense, lazy, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { fontSettled, terminalFontStack } from "../lib/fontFamily.ts";
 import type { GhosttyFit, GhosttyTerminal } from "../lib/ghostty/terminal.ts";
 import "./PaneTerminal.css";
@@ -98,6 +100,8 @@ import { useDoubleTapPaste } from "../lib/useDoubleTapPaste.ts";
 import { usePanePaging } from "../lib/usePanePaging.ts";
 import { useInputSlotLayout } from "../lib/useInputSlotLayout.ts";
 import { usePaneHostClasses } from "../lib/usePaneHostClasses.ts";
+
+const ChatSurface = lazy(() => import("../chat/ChatSurface.tsx").then((module) => ({ default: module.ChatSurface })));
 
 export interface PaneTerminalProps {
   presentationKey?: string | undefined;
@@ -266,6 +270,7 @@ export function PaneTerminal({
   const peek = peekProp !== null && peekProp.paneId === paneId && peekProp.machineId === machineId ? peekProp : null;
   const peekRef = useRef(peek); peekRef.current = peek;
   const { chatMounted, gridCovered: chatView } = paneLensFlags(view, peek);
+  const nextChat = chatMounted && !acpChild && workspaceId !== null && usesNewChat({ agent });
   const chatMountedRef = useRef(chatMounted); chatMountedRef.current = chatMounted;
   const [findOpen, setFindOpen] = useState(false);
   const [terminal, setTerminal] = useState<GhosttyTerminal | null>(null);
@@ -1017,7 +1022,12 @@ export function PaneTerminal({
           {...(!reading && { onApplicationPage: sendApplicationPage, onApplicationWheel: sendApplicationWheel })}
           enabled={presented && connected && outputReady && !chatView && !held && !ended && !released && !unsupported}
           interactive={!viewOnly && !secretActive && !viewportSearching} search={searchState} onError={setInputError} />}
-        {paneId !== null && chatMounted && (
+        {paneId !== null && workspaceId !== null && nextChat && <Suspense fallback={<p className="pane-terminal-note" role="status">{workspaceLabel ?? title}</p>}>
+          <ChatSurface machineId={machineId} workspaceId={workspaceId} paneId={paneId}
+            title={workspaceLabel ?? title} enabled={presented && shown && peek === null} actions={nextChatActions}
+            searchRequest={searchRequest} readOnly={viewOnly || secretActive} inputAvailable={!held && !ended && inputReady} />
+        </Suspense>}
+        {paneId !== null && chatMounted && !nextChat && (
           <RenderBoundary resetKey={paneId} fallback={(retry, error) => (
             <div className="chat-view"><div className="chat-empty" role="alert">
               <p>{t("The chat can't be shown. The terminal still works.")}</p>

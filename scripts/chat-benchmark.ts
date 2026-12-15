@@ -1,0 +1,126 @@
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { chromium, type Page } from "playwright-core";
+import { chromePath } from "./chrome-path.ts";
+
+const out = await mkdtemp(join(tmpdir(), "ovis-chat-benchmark-"));
+const SAMPLES = 120;
+const CACHE_BUDGET = 300;
+const COLD_BUDGET = 1_000;
+
+try {
+  const build = await Bun.build({
+    entrypoints: [join(import.meta.dir, "chat-benchmark-fixture.tsx")], outdir: out, target: "browser",
+    define: { "process.env.NODE_ENV": '"production"', __APP_VERSION__: '"benchmark"', __APP_REVISION__: 'null', __HERDR_TEST_HOOKS__: 'false' },
+  });
+  assert.ok(build.success, build.logs.map(String).join("\n"));
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(request) {
+    const path = new URL(request.url).pathname;
+    if (path === "/") return new Response('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/chat-benchmark-fixture.css"><div id="root"></div><script type="module" src="/chat-benchmark-fixture.js"></script>', { headers: { "content-type": "text/html" } });
+    if (path.startsWith("/api/")) return Response.json({});
+    if (path === "/favicon.ico") return new Response(null, { status: 204 });
+    if (path.includes("..")) return new Response(null, { status: 404 });
+    return new Response(Bun.file(join(out, path.slice(1))));
+  } });
+  try {
+    const browser = await chromium.launch({ executablePath: chromePath(), args: ["--disable-background-timer-throttling"] });
+    try {
+      for (const viewport of [{ width: 1440, height: 900 }, { width: 393, height: 852 }]) {
+        const page = await browser.newPage({ viewport, reducedMotion: "no-preference" });
+        try { await measure({ page, viewport, url: server.url.toString() }); }
+        finally { await page.close(); }
+      }
+    } finally { await browser.close(); }
+  } finally { server.stop(true); }
+} finally { await rm(out, { recursive: true, force: true }); }
+
+async function measure({ page, viewport, url }: { page: Page; viewport: { width: number }; url: string }): Promise<void> {
+  const requestedDelay = process.env["CHAT_BENCH_COLD_DELAY"];
+  if (requestedDelay) url += `?coldDelay=${encodeURIComponent(requestedDelay)}`;
+  await page.addInitScript(() => { performance.mark("chat-navigation"); });
+  await page.goto(url, { waitUntil: "domcontentloaded" });
+  const cold = await visibleChat(page);
+  const evidence = process.env["CHAT_EVIDENCE_DIR"];
+  if (evidence) {
+    await mkdir(evidence, { recursive: true });
+    const diff = page.locator(".next-chat-tool summary").filter({ hasText: "server/chat-space.ts" });
+    await diff.click();
+    await page.locator(".next-chat-diff").waitFor();
+    await page.screenshot({ path: join(evidence, `chat-${viewport.width}.png`), animations: "disabled" });
+  }
+  assert.ok(cold < COLD_BUDGET, `cold paint: ${cold.toFixed(0)} ms`);
+  await page.getByRole("button", { name: "Space two" }).click();
+  await page.getByRole("heading", { name: "Refine phone navigation" }).waitFor();
+  await page.locator('[data-chat-status="ready"] [data-chat-row]').first().waitFor();
+  await page.evaluate(() => { performance.mark("chat-navigation"); });
+  await page.getByRole("button", { name: "Space one" }).evaluate((button) => { button.click(); });
+  const warm = await visibleChat(page);
+  assert.ok(warm < CACHE_BUDGET, `warm paint: ${warm.toFixed(0)} ms`);
+  await checkLiveMotion(page);
+  await checkHeldActions(page);
+  await page.getByRole("button", { name: "Use 5,000 messages" }).click();
+  await page.waitForFunction(() => (document.querySelector(".next-chat-scroll")?.scrollHeight ?? 0) > 200_000);
+  const motion = await page.evaluate(async (samples) => {
+    const scroll = document.querySelector(".next-chat-scroll");
+    if (!(scroll instanceof HTMLElement)) throw new Error("No scroll container");
+    const frames: number[] = [];
+    let maxMounted = 0;
+    await new Promise<void>((done) => {
+      let last: number | undefined;
+      let index = 0;
+      const frame = (now: number) => {
+        if (last !== undefined) frames.push(now - last);
+        last = now;
+        scroll.scrollTop = scroll.scrollHeight - scroll.clientHeight - 70 * index;
+        maxMounted = Math.max(maxMounted, scroll.querySelectorAll("[data-chat-row]").length);
+        if (++index > samples) done();
+        else requestAnimationFrame(frame);
+      };
+      requestAnimationFrame(frame);
+    });
+    const sorted = [...frames].sort((a, b) => a - b);
+    const elapsed = frames.reduce((sum, value) => sum + value, 0);
+    return { fps: frames.length / elapsed * 1_000, p95: sorted[Math.floor(sorted.length * .95)] ?? 0, maxMounted };
+  }, SAMPLES);
+  assert.ok(motion.fps >= 58 && motion.p95 <= 20, `scroll missed the 60 Hz budget: ${JSON.stringify(motion)}`);
+  assert.ok(motion.maxMounted < 100, `too many mounted messages: ${motion.maxMounted}`);
+  console.log(JSON.stringify({ width: viewport.width, coldMs: Math.round(cold), warmMs: Math.round(warm), ...motion }));
+}
+
+async function visibleChat(page: Page): Promise<number> {
+  await page.locator('[data-chat-status="ready"] [data-chat-row]').first().waitFor({ timeout: 4_000 });
+  return page.evaluate(() => new Promise<number>((done) => requestAnimationFrame(() => requestAnimationFrame(() => {
+    const start = performance.getEntriesByName("chat-navigation").at(-1)?.startTime ?? 0;
+    done(performance.now() - start);
+  }))));
+}
+
+async function checkLiveMotion(page: Page): Promise<void> {
+  const sample = "Also test the restarted agent.";
+  await page.getByRole("textbox", { name: "Message Codex…" }).fill(sample);
+  await page.getByRole("button", { name: "Send" }).click();
+  await page.locator(".next-chat-pending").filter({ hasText: sample }).waitFor();
+  await page.getByText("The restart check passes. The conversation now opens from the current session.").waitFor();
+  assert.equal(await page.getByText(sample, { exact: true }).count(), 1, "the optimistic row should reconcile to one transcript row");
+  assert.equal(await page.locator(".next-chat-caret").count(), 1);
+}
+
+async function checkHeldActions(page: Page): Promise<void> {
+  for (const [action, sample] of [["Send now", "Held test: send"], ["Discard", "Held test: discard"]] as const) {
+    await page.getByRole("textbox", { name: "Message Codex…" }).fill(sample);
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    const pending = page.locator(".next-chat-pending").filter({ hasText: sample });
+    await pending.getByText("The turn ended.").waitFor();
+    const control = pending.getByRole("button", { name: action, exact: true });
+    await control.click();
+    if (action === "Send now") {
+      await pending.getByText("The agent is busy.").waitFor();
+      await control.click();
+      await page.locator("[data-chat-row]").getByText(sample, { exact: true }).waitFor();
+    }
+    await pending.waitFor({ state: "detached" });
+    assert.equal(await page.getByText(sample, { exact: true }).count(), action === "Send now" ? 1 : 0);
+  }
+}
