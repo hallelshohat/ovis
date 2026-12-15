@@ -131,6 +131,8 @@ export interface PaneTerminalProps {
   turnFailed?: boolean;
   cwd?: string | null;
   workspaceLabel?: string | null;
+  workspaceId?: string | null;
+  workspaceCheckout?: string | null;
   machineName?: string;
   view: PaneView;
   onOpenTerminal?: (() => void) | undefined;
@@ -208,6 +210,8 @@ export function PaneTerminal({
   turnFailed = false,
   cwd = null,
   workspaceLabel = null,
+  workspaceId = null,
+  workspaceCheckout = null,
   machineName = "",
   view,
   findRequest = 0,
@@ -1027,7 +1031,7 @@ export function PaneTerminal({
           interactive={!viewOnly && !secretActive && !viewportSearching} search={searchState} onError={setInputError} />}
         {paneId !== null && workspaceId !== null && nextChat && <Suspense fallback={<p className="pane-terminal-note" role="status">{workspaceLabel ?? title}</p>}>
           <ChatSurface machineId={machineId} workspaceId={workspaceId} paneId={paneId}
-            title={workspaceLabel ?? title} enabled={presented && shown && peek === null} actions={nextChatActions}
+            title={workspaceLabel ?? title} checkoutRoot={workspaceCheckout ?? cwd} enabled={presented && shown && peek === null} actions={nextChatActions}
             searchRequest={searchRequest} backgroundTasks={backgroundTasks} readOnly={viewOnly || secretActive} inputAvailable={!held && !ended && inputReady} />
         </Suspense>}
         {paneId !== null && chatMounted && !nextChat && (
