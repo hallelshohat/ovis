@@ -298,7 +298,9 @@ export const AppPaneSlots = memo(function AppPaneSlots({
                     backgroundWait={item?.background_wait === true}
                     turnFailed={item ? toldStatus(item).turn_failed === true : false}
                     cwd={item?.cwd ?? null}
-                    workspaceLabel={slotSnapshot?.workspaces.find((workspace) => workspace.workspace_id === item?.workspace_id)?.label ?? null}
+                    workspaceId={item?.workspace_id ?? null}
+                    workspaceLabel={workspace?.label ?? null}
+                    workspaceCheckout={workspace?.worktree?.checkout_path ?? null}
                     machineName={machine?.name ?? machineId}
                     view={item ? lensOf(item) : slotView}
                     onOpenTerminal={item ? () => { if (active && item.pane_id === selectedPaneId) setView("terminal", "pane"); else pickView(machineId, item.pane_id, "terminal", "pane"); } : undefined}
