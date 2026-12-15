@@ -1,3 +1,7 @@
+import { forgetTranscriptState } from "./panes/transcript-state.ts";
+import { transcriptPage } from "./panes/transcript-pages.ts";
+import { codexToolImage } from "./panes/transcript-images.ts";
+import { visibleWorkParts } from "../web/src/lib/workBlocks.ts";
 import { describe, expect, it } from "bun:test";
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -197,7 +201,7 @@ it("keeps identical messages on opposite sides of an interruption separate", () 
     { type: "item_completed", turn_id: "second", item: { type: "UserMessage", id: "next", content: [{ type: "text", text: "repeat" }] } },
   ];
   const turns = parseCodexTranscript(payloads.map((payload) => JSON.stringify({ type: "event_msg", timestamp: "2026-11-15T16:00:00Z", payload })).join("\n"));
-  expect(turns.filter((turn) => turn.role === "user")).toHaveLength(2);
+  expect(turns.filter((turn) => turn.role === "user" && turn.parts.some((part) => part.kind === "text" && part.text === "repeat"))).toHaveLength(2);
   expect(turns.at(-1)?.input_kind).toBe("interrupted");
 });
 

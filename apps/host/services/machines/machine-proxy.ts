@@ -43,6 +43,7 @@ function unusableAnswer(id: string, path: string, error: RemoteResponseTooLarge 
 }
 
 interface ForwardRequest {
+  readonly onRevoke?: ((end: () => void) => () => void) | undefined;
   readonly request: Request;
   readonly url: URL;
   readonly path: string;
@@ -79,8 +80,11 @@ export async function forwardMachineRequest(manager: Pick<MachineManager, "endpo
   if (ifNoneMatch) headers.set("if-none-match", ifNoneMatch);
   // The receiver's app mutation markers; this server has already checked the caller.
   if (movePath || accountPc) headers.set("x-herdr-update", "1");
-  if (accountRecords || accountPc) headers.set("x-herdr-machine", "1");
+  if (accountRecords || accountPc || path === "board/coordinator") headers.set("x-herdr-machine", "1");
   const abort = new AbortController();
+  if (path === "board/mission-control" && request.method === "GET") {
+    return proxyMissionControl({ url: `${endpoint.url}/api/${path}`, headers, request, onRevoke: input.onRevoke, id });
+  }
   if (path === "fs/file") {
     // a file (a video, say) streams through, with its ranges, never held here; it can play for longer than any
     // request timeout
@@ -198,4 +202,36 @@ export async function forwardMachineRequest(manager: Pick<MachineManager, "endpo
     return transportFailure(id, path, error);
   }
   finally { untrack(); }
+}
+
+async function proxyMissionControl({ url, headers, request, onRevoke, id }: {
+  url: string; headers: Headers; request: Request; onRevoke?: ((end: () => void) => () => void) | undefined; id: string;
+}): Promise<Response> {
+  const abort = new AbortController();
+  const signal = AbortSignal.any([request.signal, abort.signal]);
+  const unbind = onRevoke?.(() => abort.abort());
+  const timer = setTimeout(() => abort.abort(), 15_000);
+  try {
+    const upstream = await fetch(url, { headers, signal, redirect: "error" });
+    const type = upstream.headers.get("content-type");
+    if (!upstream.ok || type !== "text/event-stream" || !upstream.body) {
+      abort.abort();
+      unbind?.();
+      return fail("board_unavailable", "Mission Control is unavailable on that PC", upstream.ok ? 502 : upstream.status);
+    }
+    const reader = upstream.body.getReader();
+    const stream = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        try {
+          const next = await reader.read();
+          if (next.done) { unbind?.(); controller.close(); } else controller.enqueue(next.value);
+        } catch (error) { unbind?.(); controller.error(error); }
+      },
+      cancel() { unbind?.(); abort.abort(); return reader.cancel().catch(() => undefined); },
+    });
+    return new Response(stream, { headers: { "content-type": type, "cache-control": "no-store", "x-accel-buffering": "no", "x-content-type-options": "nosniff" } });
+  } catch (error) {
+    unbind?.();
+    return transportFailure(id, "board/mission-control", error);
+  } finally { clearTimeout(timer); }
 }

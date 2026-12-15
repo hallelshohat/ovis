@@ -1,3 +1,4 @@
+import type { CodexDisplay } from "../../../../packages/protocol/protocol.ts";
 import type { useChatTimeline } from "./chatTimelineLoader.ts";
 import type { LegendListRef } from "@legendapp/list/react";
 import type { LiveStreamOverlay } from "../lib/conversationStream.ts";
@@ -163,6 +164,7 @@ export interface ChatViewScope {
   setPollKey: Setter<number>;
   setPrompt: Setter<InteractivePrompt | null>;
   setPromptPollKey: Setter<number>;
+  setCodexDisplay: Setter<CodexDisplay | null>;
   setPromptStale: Setter<boolean>;
   setReadApprovalReflow: Setter<number>;
   setReadPresentation: Setter<string | undefined>;

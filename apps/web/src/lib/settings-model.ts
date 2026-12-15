@@ -350,7 +350,7 @@ export const DEFAULT_SETTINGS: Settings = {
   usageCount: "left",
   usageGlance: "session",
   usageSort: "manual",
-  defaultView: "auto",
+  defaultView: "chat",
   usageOrder: [],
   usageHidden: [],
   machineOrder: [],

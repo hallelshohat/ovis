@@ -112,7 +112,7 @@ export interface PaneTerminalProps {
    */
   restoreError?: string | null;
   title?: string | null;
-  agent?: string | null;
+  agent?: string | null | undefined;
   agentStatus?: AgentStatus | undefined;
   agentSession?: string | null;
   codexTarget?: string | null;
@@ -126,8 +126,9 @@ export interface PaneTerminalProps {
   cwd?: string | null;
   workspaceLabel?: string | null;
   workspaceId?: string | null;
+  chatHeader?: ComponentProps<typeof ChatSurface>["header"];
   workspaceCheckout?: string | null;
-  machineName?: string;
+  machineName?: string | undefined;
   view: PaneView;
   onOpenTerminal?: (() => void) | undefined;
   peek?: TerminalPeek | null;
@@ -213,7 +214,6 @@ export function PaneTerminal({
   active = true,
   autoSelected = false,
   terminalFontSize,
-  split = false,
   terminalWheelSpeed,
   terminalFontFamily,
   colors,
@@ -264,7 +264,7 @@ export function PaneTerminal({
   const peek = peekProp !== null && peekProp.paneId === paneId && peekProp.machineId === machineId ? peekProp : null;
   const peekRef = useRef(peek); peekRef.current = peek;
   const { chatMounted, gridCovered: chatView } = paneLensFlags(view, peek);
-  const nextChat = chatMounted && !acpChild && workspaceId !== null && usesNewChat({ agent });
+  const nextChat = chatMounted && workspaceId !== null && usesNewChat({ agent });
   const chatMountedRef = useRef(chatMounted); chatMountedRef.current = chatMounted;
   const [findOpen, setFindOpen] = useState(false);
   const [terminal, setTerminal] = useState<GhosttyTerminal | null>(null);
@@ -709,6 +709,17 @@ export function PaneTerminal({
     socketRef.current?.setMode(role);
   }, [role]);
 
+  const nextChatActions = useMemo(() => createChatActions({
+    input: (target) => {
+      const socket = socketRef.current;
+      const terminal = termRef.current;
+      if (!socket || !terminal || paneRef.current !== target || !activeRef.current || !presentedRef.current
+        || observeRef.current || endedRef.current || releasedRef.current || peekRef.current !== null
+        || secretRef.current !== null || heldRef.current || draftHeldForRef.current === target) return undefined;
+      return { socket, bracketed: terminal.modes.bracketedPasteMode };
+    },
+    notReady: () => tRef.current("Terminal input is not ready. Nothing was sent."),
+  }), []);
   const { pressKey, toggleModifier, abortTurn, dropSecondEscape } = useTypedKeys({ agent, agentStatus, barKeyRef, coarseRef, commitPendingText: commitComposing, compositionCommitPendingRef, composingRef, inputLineRef, modifiersRef, lockedRef, setLatch, consumeModifiers, paneId, reassertIfStaleRef, setInputError, socketRef, stopKeyRef, tRef, termRef });
   const { sendDraft, discardDraft, submitComposerMessage, sendComposerText, sendTerminalLine, insertTerminalText, reassertGrid, pressEnter, toggleDirect } = useTerminalSends({ activeRef, agent, cancelTouchRef, chatView, coarse, composingRef, directTyping, draft, draftHeldForRef, followCursorRef, heldRef, hostRef, inputLine, keyboardHeld, keyboardOwnerRef, keyboardToggleFocusRef, lineFocus: lineRef, lineComposingRef, machineId, modifiersRef, consumeModifiers, onChatSuggestion, onImmediateSubmit: dropSecondEscape, paneId, paneRef, pendingEpochRef, pendingSubmissionsRef, reassertIfStaleRef, redrawGreeting, releaseRef, secretRef, sessionRef, setChatRefresh, setChatSent, setChatUnsent, setDraft, socketRef, stillOpenNote, stillOpenRef, submitRetention, tRef, termRef, updateSettings });
 
