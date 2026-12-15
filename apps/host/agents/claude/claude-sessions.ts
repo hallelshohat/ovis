@@ -14,7 +14,7 @@ import { statWords } from "../../platform/linux-process.ts";
 import { type Held, heldWalkable, openHeldDirectory } from "../../platform/held-open.ts";
 import { recentProcessTable } from "../common/agent-processes.ts";
 import { exitedUnreaped } from "../../platform/process-owner.ts";
-import { processAlive, processStartIdentity, processStartUpperBoundAsync } from "../../platform/process-start.ts";
+import { processAlive, processStartIdentity, processStartedAtAsync, processStartUpperBoundAsync } from "../../platform/process-start.ts";
 import { psEnvironmentLine } from "../../platform/process-env.ts";
 import { type ProcessRow, windowsProcessStarted } from "../../platform/windows-processes.ts";
 import { userHome } from "../../../../packages/protocol/user-home.ts";
@@ -406,8 +406,9 @@ function fileTimeMs(text: string): number | null {
  * Claude's native PID record names the current session even without Herdr's hook.
  * The process's exact start (ticks on Linux, `ps` lstart text on macOS, the process table's
  * start to the millisecond on Windows) rejects leftovers after a PID is reused. Read again on
- * every request: /clear and resume can change sessions in the same process. Other platforms and
- * older records without procStart keep the hook-only path.
+ * every request: /clear and resume can change sessions in the same process. On Linux and macOS a
+ * record without procStart (Claude in a sandbox that denies `ps`) is proved by its startedAt against
+ * the kernel's start. Other platforms and records with neither keep the hook-only path.
  */
 export async function claudeProcessSession(
   home: string,
@@ -444,19 +445,18 @@ interface ProcessRecord {
 }
 
 /** The fields of a PID record of `pid`, null for any other text; whether that process still runs is sameStart's to say. */
-function processRecord(text: string, pid: number, kind: "interactive" | "bg"): ProcessRecord & { procStart: string; startedAt: number | null; unwatched: boolean } | null {
+function processRecord(text: string, pid: number, kind: "interactive" | "bg"): ProcessRecord & { procStart: string | null; startedAt: number | null; unwatched: boolean } | null {
   const record: unknown = JSON.parse(text);
   if (record === null || typeof record !== "object" ||
     !("pid" in record) || record.pid !== pid ||
     !("kind" in record) || record.kind !== kind ||
-    !("sessionId" in record) || typeof record.sessionId !== "string" || !SESSION_ID.test(record.sessionId) ||
-    !("procStart" in record) || typeof record.procStart !== "string") return null;
+    !("sessionId" in record) || typeof record.sessionId !== "string" || !SESSION_ID.test(record.sessionId)) return null;
   return {
     sessionId: record.sessionId,
     waitingFor: "status" in record && record.status === "waiting" && "waitingFor" in record && typeof record.waitingFor === "string" ? record.waitingFor : null,
     jobId: "jobId" in record && typeof record.jobId === "string" ? record.jobId : null,
     parkedJobId: "parkedJobId" in record && typeof record.parkedJobId === "string" ? record.parkedJobId : null,
-    procStart: record.procStart,
+    procStart: "procStart" in record && typeof record.procStart === "string" ? record.procStart : null,
     startedAt: "startedAt" in record && typeof record.startedAt === "number" ? record.startedAt : null,
     unwatched: "unwatched" in record && record.unwatched === true,
   };
@@ -494,8 +494,13 @@ export async function claudeProcessRecord(
     }
     if (text === null) return null;
     const record = processRecord(text, pid, kind);
-    if (record === null || !await sameStart(pid, record.procStart, platform, table)) return null;
-    pinned = { pid, kind, procStart: record.procStart, sessionId: record.sessionId };
+    if (record === null) return null;
+    if (record.procStart === null) {
+      if (platform === "win32" || record.startedAt === null) return null;
+      const started = await processStartedAtAsync(pid);
+      if (started === null || started > record.startedAt) return null;
+    } else if (!await sameStart(pid, record.procStart, platform, table)) return null;
+    pinned = { pid, kind, procStart: record.procStart, startedAt: record.startedAt, sessionId: record.sessionId };
     const { sessionId, waitingFor, jobId, parkedJobId } = record;
     return { sessionId, waitingFor, jobId, parkedJobId };
   } catch (error) {
@@ -510,7 +515,7 @@ export async function claudeProcessRecord(
 /** `writtenAt`: when the file last changed, by the file system's clock, in ms. */
 export type RecordGuard = (unchanged: () => boolean, writtenAt: number) => void;
 
-interface PinnedRecord { pid: number; kind: string; procStart: string; sessionId: string }
+interface PinnedRecord { pid: number; kind: string; procStart: string | null; startedAt: number | null; sessionId: string }
 
 /** Whether the PID record at `path` still names the process and session a validated read found; false on any error. */
 function sameRecordSession(path: string, pinned: PinnedRecord): boolean {
@@ -520,7 +525,9 @@ function sameRecordSession(path: string, pinned: PinnedRecord): boolean {
     const record: unknown = JSON.parse(readFileSync(path, "utf8"));
     return record !== null && typeof record === "object" &&
       "pid" in record && record.pid === pinned.pid && "kind" in record && record.kind === pinned.kind &&
-      "procStart" in record && record.procStart === pinned.procStart && "sessionId" in record && record.sessionId === pinned.sessionId;
+      ("procStart" in record ? record.procStart : null) === pinned.procStart &&
+      ("startedAt" in record ? record.startedAt : null) === pinned.startedAt &&
+      "sessionId" in record && record.sessionId === pinned.sessionId;
   } catch { return false; }
 }
 
@@ -858,7 +865,7 @@ async function jobWorkers(configDir: string, job: string): Promise<JobWorker[]> 
       const file = await guardedFile(join(folder, name), readPidRecord);
       if (file === null) return null;
       const record = processRecord(file.text ?? "", pid, "bg");
-      if (record === null || (record.unwatched && record.jobId !== job)) return null;
+      if (record === null || record.procStart === null || (record.unwatched && record.jobId !== job)) return null;
       const runs = await runningProcess(pid, record.procStart);
       if (runs === null) return null;
       const { jobId, sessionId, waitingFor, unwatched, startedAt } = record;
