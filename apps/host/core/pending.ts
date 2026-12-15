@@ -33,7 +33,7 @@ import { heldCandidate } from "../panes/command-sends.ts";
 import { agentPickerWaits, registry } from "../dialogs/registry.ts";
 import { claudeAskPending } from "../dialogs/claude.ts";
 import { codexOwnScreenOpen } from "../dialogs/codex.ts";
-import { PendingInputs, samePendingIdentity, sameProcessBirth, type FirstMessageAsk, type PendingIdentity, type PendingRecord } from "../panes/pending-input.ts";
+import { PendingInputs, pendingIdentityChanges, samePendingIdentity, sameProcessBirth, type FirstMessageAsk, type PendingIdentity, type PendingRecord } from "../panes/pending-input.ts";
 import { processStartedAtAsync } from "../platform/process-start.ts";
 import { agentProcessInFront } from "../panes/agent-process.ts";
 import { agentProcesses } from "../panes/transcript-paths.ts";
@@ -866,7 +866,9 @@ export function createPendingDelivery({ chatInput, options, clients, devices, at
     const omoMismatch = identity !== undefined && omoRequiresLivePin(identity.agent)
       && (!hasVerifiedOmoPin(identity) || !hasVerifiedOmoPin(current) || identity.omoSession !== current.omoSession);
     if (identity && (!samePendingIdentity(identity, current) || lost || lostSession || omoMismatch || (identity.requireProgram && !recognized))) {
-      throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
+      const changes = new Set([...pendingIdentityChanges(identity, current), ...(lost || lostSession ? ["sessionLost"] : []),
+        ...(omoMismatch ? ["omoSession"] : []), ...(identity.requireProgram && !recognized ? ["program"] : [])]);
+      throw Object.assign(new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message), { cause: [...changes] });
     }
     if (identity) {
       identity.session ??= current.session;
