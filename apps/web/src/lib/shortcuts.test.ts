@@ -16,6 +16,20 @@ describe("matchShortcut", () => {
     expect(matchShortcut(keyEvent("k", { metaKey: true }), false)).toBeNull();
   });
 
+  it("opens the palette with Mod+K too, unless the palette was rebound", () => {
+    expect(matchShortcut(keyEvent("k", { metaKey: true, shiftKey: false }), true)).toBe("palette");
+    expect(matchShortcut(keyEvent("k", { ctrlKey: true, shiftKey: false }), false)).toBe("palette");
+    expect(matchShortcut(keyEvent("k", { ctrlKey: true, shiftKey: false }), true)).toBeNull();
+    expect(matchShortcut(keyEvent("k", { metaKey: true, shiftKey: false }), false)).toBeNull();
+    expect(matchShortcut(keyEvent("k", { ctrlKey: true, altKey: true, shiftKey: false }), false)).toBeNull();
+    const overrides = sanitizeShortcutOverrides({ palette: "j" }, false);
+    expect(matchShortcut(keyEvent("k", { ctrlKey: true, shiftKey: false }), false, overrides)).toBeNull();
+    expect(shortcutConflict("find", ["ctrl+k"], {}, false)).toBe(true);
+    expect(shortcutConflict("find", ["meta+k"], {}, true)).toBe(true);
+    // the terminal must not also get it (Ctrl+K would be the shell's kill-line)
+    expect(isAppShortcut(keyEvent("k", { metaKey: isMacPlatform(), ctrlKey: !isMacPlatform(), shiftKey: false }))).toBe(true);
+  });
+
   it.each([true, false])("leaves the browser's restore-tab chord unbound by default (Apple: %s)", (apple) => {
     const browserRestore = keyEvent("t", { metaKey: apple, ctrlKey: !apple });
     expect(matchShortcut(browserRestore, apple)).toBeNull();
@@ -56,7 +70,7 @@ describe("matchShortcut", () => {
   });
 
   it("requires Shift and rejects extra or competing modifiers", () => {
-    expect(matchShortcut(keyEvent("k", { ctrlKey: true, shiftKey: false }), false)).toBeNull();
+    expect(matchShortcut(keyEvent("f", { ctrlKey: true, shiftKey: false }), false)).toBeNull();
     expect(matchShortcut(keyEvent("k", { ctrlKey: true, altKey: true }), false)).toBeNull();
     expect(matchShortcut(keyEvent("k", { ctrlKey: true, metaKey: true }), false)).toBeNull();
     expect(matchShortcut(keyEvent("x", { ctrlKey: true }), false)).toBeNull();
@@ -221,7 +235,7 @@ describe("shortcutDisplayKeys", () => {
   });
 
   it("shows the default chord, custom chord, disabled state, and uncustomizable voice chord", () => {
-    expect(shortcutDisplayKeys("palette", {})).toEqual(["Mod", "Shift", "K"]);
+    expect(shortcutDisplayKeys("palette", {})).toEqual(["Mod", "K"]);
     expect(shortcutDisplayKeys("toggle-view", { "toggle-view": "p" })).toEqual(["Mod", "Shift", "P"]);
     expect(shortcutDisplayKeys("settings", { settings: null })).toEqual([]);
     expect(shortcutDisplayKeys("voice", { voice: "p" })).toEqual(["Mod", "Shift", "Space"]);
