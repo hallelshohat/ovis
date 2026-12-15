@@ -265,6 +265,7 @@ export function PaneTerminal({
   const peekRef = useRef(peek); peekRef.current = peek;
   const { chatMounted, gridCovered: chatView } = paneLensFlags(view, peek);
   const nextChat = chatMounted && workspaceId !== null && usesNewChat({ agent });
+  const classicChat = chatMounted && !nextChat;
   const chatMountedRef = useRef(chatMounted); chatMountedRef.current = chatMounted;
   const [findOpen, setFindOpen] = useState(false);
   const [terminal, setTerminal] = useState<GhosttyTerminal | null>(null);
@@ -788,7 +789,7 @@ export function PaneTerminal({
   const folder = greetingFolder(cwd);
   const [claims, setClaims] = useState(0);
   const onSendClaim = useCallback((delta: 1 | -1) => setClaims((current) => current + delta), []);
-  const composerMounted = chatComposerMounted({ presented, paneId, chatMounted, secretActive, observing, ended });
+  const composerMounted = classicChat && chatComposerMounted({ presented, paneId, chatMounted, secretActive, observing, ended });
   const chatAgent = agent ?? (chatMetadata?.pane === paneId && chatMetadata.source === "gemini-transcript" ? "gemini" : null);
   const greetingDue = presented && chatView && paneId !== null && agent !== null && !secretActive && !observing && !ended && claims === 0
     && showsGreeting({ memory: greetingMemory(paneStorageId(machineId, paneId)), agentStatus, queued: queued.length + pending.length, folder });
@@ -943,7 +944,7 @@ export function PaneTerminal({
             agentWorking={agentStatus === undefined || agentStatus === "unknown" ? undefined : agentStatus === "working"}
             searchRequest={searchRequest} backgroundTasks={backgroundTasks} header={chatHeader} readOnly={viewOnly || secretActive} inputAvailable={!held && !ended && inputReady} />
         </Suspense>}
-        {paneId !== null && chatMounted && !nextChat && (
+        {paneId !== null && classicChat && (
           <RenderBoundary resetKey={paneId} fallback={(retry, error) => (
             <div className="chat-view"><div className="chat-empty" role="alert">
               <p>{t("The chat can't be shown. The terminal still works.")}</p>
@@ -1012,10 +1013,10 @@ export function PaneTerminal({
       </div>
       {/* the queue is the composer's, so it shows under the chat lens only: there alone is an open
           Codex question known (heldByOpenQueue), and Send now must not type into one */}
-      {presented && paneId !== null && chatMounted && !viewOnly && !ended && queueOwner !== null && queued.length > 0 && <HeldQueue queueOwner={queueOwner} queued={queued} inert={peek !== null} readyForQueue={readyForQueue}
+      {presented && paneId !== null && classicChat && !viewOnly && !ended && queueOwner !== null && queued.length > 0 && <HeldQueue queueOwner={queueOwner} queued={queued} inert={peek !== null} readyForQueue={readyForQueue}
         heldFold={heldFold} heldHidden={heldHidden} heldToggle={heldToggle} setHeldToggle={setHeldToggle} setHeldOpened={setHeldOpened} heldListRef={heldListRef} connected={connected} held={held} secretActive={secretActive}
         heldByOpenQueue={heldByOpenQueue} queueSending={queueSending} setQueueSending={setQueueSending} sendingRef={sendingRef} queueError={queueError} setQueueError={setQueueError} sendComposerText={sendComposerText} />}
-      {presented && paneId !== null && chatMounted && !viewOnly && queueOwner !== null && pending.length > 0 && <PendingMessages
+      {presented && paneId !== null && classicChat && !viewOnly && queueOwner !== null && pending.length > 0 && <PendingMessages
         key={`pending-${queueOwner}`}
         active={active}
         inert={peek !== null}
@@ -1031,7 +1032,7 @@ export function PaneTerminal({
         onEdit={(id) => actOnPending(id, "edit")}
         onDiscard={(id, displayOnly) => actOnPending(id, displayOnly ? "dismiss" : "discard")}
       />}
-      {presented && paneId !== null && chatMounted && <div className="prompt-dock" ref={setPromptDock} aria-live="polite" inert={peek !== null || undefined} />}
+      {presented && paneId !== null && classicChat && <div className="prompt-dock" ref={setPromptDock} aria-live="polite" inert={peek !== null || undefined} />}
       {composerMounted && paneId !== null && (
         <Composer
           key={paneId}
