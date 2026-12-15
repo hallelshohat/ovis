@@ -9,22 +9,22 @@ const INITIAL_RETRIES = 2;
 type BoundSpace = Extract<ChatSpaceResolution, { status: "bound" }>;
 type Read = ReturnType<typeof readChatPage>;
 type Watch = (paneId: string, changed: () => void) => () => void;
-type Reader = (request: { paneId: string; binding?: string; page?: ConversationPage; allowFallback?: boolean }) => Read;
+type Reader = (request: { paneId: string; binding?: string | undefined; page?: ConversationPage | undefined; allowFallback?: boolean | undefined }) => Read;
 
 type Subscription = {
   target: ChatTarget;
-  resume?: ChatResume;
-  space?: ChatSpaceResolution;
+  resume?: ChatResume | undefined;
+  space?: ChatSpaceResolution | undefined;
   unwatch?: () => void;
-  checking?: Promise<void>;
-  reading?: object;
-  retry?: ReturnType<typeof setTimeout>;
+  checking?: Promise<void> | undefined;
+  reading?: object | undefined;
+  retry?: ReturnType<typeof setTimeout> | undefined;
   retries: number;
-  pendingUntil?: number;
+  pendingUntil?: number | undefined;
   dirty: boolean;
   revision: number;
-  tail?: { cursor: string | null; historyId: string; version: string; turns: ChatPage["turns"]; fallback?: true };
-  problem?: string;
+  tail?: { cursor: string | null; historyId: string; version: string; turns: ChatPage["turns"]; fallback?: true | undefined } | undefined;
+  problem?: string | undefined;
 };
 
 export function createChatStream<Socket>({ resolve, read, watch, emit }: {
@@ -38,7 +38,7 @@ export function createChatStream<Socket>({ resolve, read, watch, emit }: {
 
   return { open, close, refresh, verify, stop };
 
-  function open({ socket, target, resume }: { socket: Socket; target: ChatTarget; resume?: ChatResume }): Promise<void> {
+  function open({ socket, target, resume }: { socket: Socket; target: ChatTarget; resume?: ChatResume | undefined }): Promise<void> {
     // the client drops a page whose revision is not above the last one it took, so a resubscribe goes on counting
     const revision = subscriptions.get(socket)?.revision ?? 0;
     close(socket);
@@ -99,7 +99,7 @@ export function createChatStream<Socket>({ resolve, read, watch, emit }: {
     emit(socket, { kind: "binding", space });
     if (space.status === "bound" && previous?.status === "bound" && space.binding === previous.binding) return;
     sub.unwatch?.();
-    sub.unwatch = undefined;
+    delete sub.unwatch;
     clearTimeout(sub.retry);
     sub.retry = undefined;
     sub.retries = 0;

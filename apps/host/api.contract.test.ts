@@ -1,3 +1,5 @@
+import { type PanePullRequests } from "../../packages/protocol/pull-requests.ts";
+import { setPullRequestRunner, resetPullRequestCache } from "./pull-requests/index.ts";
 import type { SystemReport } from "../../packages/protocol/system.ts";
 import type { BackgroundTaskStart, TaskAssignRequest } from "../../packages/protocol/protocol.ts";
 import { describe, expect, it, beforeAll, afterAll, afterEach, spyOn } from "bun:test";

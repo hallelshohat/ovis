@@ -1,3 +1,5 @@
+import { createMissionControlFeed } from "./mission-control/feed.ts";
+import { missionBoardDirectories } from "./mission-control/source.ts";
 import "./platform/adopt-legacy-env.ts";
 import { LAUNCHED_BY_RUST } from "./platform/launcher-channel.ts";
 import { launcherUpdates } from "./services/updates/launcher-updates.ts";
@@ -794,41 +796,87 @@ export function createServer(
     browser: id => browserControls?.forTerminal(id) ?? null,
     tasks: () => core.nativeTasks.list(),
   });
+  const missionBoard = options.missionBoard;
+  const missionControl = missionBoard ? createMissionControlFeed({ ...missionBoard, ...(options.codexHome ? { codexHome: options.codexHome } : {}), historyPath: join(stateDir, "mission-control-history.json") }) : null;
   const services: RequestServices = {
-    workerViews,
-    stoppedSessions,
-    runtimeMove: options.runtimeService ? moveService({
-      stateDir, port: server.port ?? DEFAULT_PORT, serving: runtime, facts: () => options.runtimeService?.facts(),
-      lock: { path: moveLockPath(herdrSocketPath()) },
-      herdrSocket: herdrSocketPath(),
-      stores: { codexHome: options.codexHome, opencodeDb: options.opencodeDb, hermesHome: options.hermesHome, piReader },
-      holdsPending: core.holdsPending,
-      trackers: core.readPaneServices,
-      inputEmpty: core.inputEmpty,
-      lane: core.serialize,
-      settleAfterTyping: core.settleAfterTyping,
-      accepted: () => options.launchAccepted?.() ?? true,
-      switching: () => options.runtimeService?.switching?.() ?? false,
-      switchRuntime: () => { const answer = options.runtimeService!.request("herdr-core"); return answer.ok ? null : answer.message; },
-      ...(options.herdrCoreInstaller ? { installer: options.herdrCoreInstaller } : {}),
-      ...(options.herdrImport ? { importFrom: options.herdrImport } : {}),
-    }) : null,
-    options, relay: ovisRelay, relayReceiptIds: new RelayReceiptIds(), dispatch: handleRequest, hostname, token, windowSecret, bridgeToken, bootId, devices, joins, accountMailbox, accountHolds, accountRows, preferences, herdrSidebar, identityOf, serveOnly, tailnetNodes, whoisNode: (address: string) => tailnet.node(address), portalGuards, shellAgents, agentDetector, agentOffered, agentInstaller, openCodeState, approvals, cliProxyRoutes, usageLogin, usage, usageAccounts, peerUsageSync, systemSampler, fontsDir: join(stateDir, "fonts"), voice, browserSnapshot, core, seen, piReader, orderSequence, clientConnectionLog, requestLog, auditLog, portalStartup,
-    accountMove,
-    browserPanels,
-    browserControls,
-    bridgeChannel: channelKey !== undefined,
-    get localConfirms() { return devices.accountPolicyActive() ? localConfirms : undefined; },
-    get pendingRedemptions() { return devices.accountPolicyActive() ? pendingRedemptions : undefined; },
-    get keyProofPairings() { return devices.accountPolicyActive() ? keyProofPairings : undefined; },
-    get askScreenForKey() { return devices.accountPolicyActive() ? askScreen : undefined; },
-    tailscaleBinary: options.tailscaleBinary,
-    get openConfirmPage() {
-      if (!devices.accountPolicyActive()) return undefined;
-      return async () => confirmListener !== null && await (options.openBrowser ?? openOnDesktop)(`http://127.0.0.1:${confirmListener.port}/`);
-    },
-    get portalStartupResult() { return portalStartupResult; },
-  };
+  workerViews,
+  stoppedSessions,
+  runtimeMove: options.runtimeService ? moveService({
+    stateDir, port: server.port ?? DEFAULT_PORT, serving: runtime, facts: () => options.runtimeService?.facts(),
+    lock: { path: moveLockPath(herdrSocketPath()) },
+    herdrSocket: herdrSocketPath(),
+    stores: { codexHome: options.codexHome, opencodeDb: options.opencodeDb, hermesHome: options.hermesHome, piReader },
+    holdsPending: core.holdsPending,
+    trackers: core.readPaneServices,
+    inputEmpty: core.inputEmpty,
+    lane: core.serialize,
+    settleAfterTyping: core.settleAfterTyping,
+    accepted: () => options.launchAccepted?.() ?? true,
+    switching: () => options.runtimeService?.switching?.() ?? false,
+    switchRuntime: () => { const answer = options.runtimeService!.request("herdr-core"); return answer.ok ? null : answer.message; },
+    ...(options.herdrCoreInstaller ? { installer: options.herdrCoreInstaller } : {}),
+    ...(options.herdrImport ? { importFrom: options.herdrImport } : {}),
+  }) : null,
+  options,
+relay: ovisRelay,
+relayReceiptIds: new RelayReceiptIds(),
+dispatch: handleRequest,
+hostname,
+token,
+windowSecret,
+bridgeToken,
+bootId,
+devices,
+joins,
+accountMailbox,
+accountHolds,
+accountRows,
+preferences,
+herdrSidebar,
+identityOf,
+serveOnly,
+tailnetNodes,
+whoisNode: (address: string) => tailnet.node(address),
+portalGuards,
+shellAgents,
+agentDetector,
+agentOffered,
+agentInstaller,
+openCodeState,
+approvals,
+cliProxyRoutes,
+usageLogin,
+usage,
+usageAccounts,
+peerUsageSync,
+systemSampler,
+fontsDir: join(stateDir, "fonts"),
+voice,
+browserSnapshot,
+core,
+seen,
+piReader,
+orderSequence,
+clientConnectionLog,
+requestLog,
+auditLog,
+portalStartup,
+  accountMove,
+  browserPanels,
+  browserControls,
+  bridgeChannel: channelKey !== undefined,
+  get localConfirms() { return devices.accountPolicyActive() ? localConfirms : undefined; },
+  get pendingRedemptions() { return devices.accountPolicyActive() ? pendingRedemptions : undefined; },
+  get keyProofPairings() { return devices.accountPolicyActive() ? keyProofPairings : undefined; },
+  get askScreenForKey() { return devices.accountPolicyActive() ? askScreen : undefined; },
+  tailscaleBinary: options.tailscaleBinary,
+  get openConfirmPage() {
+    if (!devices.accountPolicyActive()) return undefined;
+    return async () => confirmListener !== null && await (options.openBrowser ?? openOnDesktop)(`http://127.0.0.1:${confirmListener.port}/`);
+  },
+  get portalStartupResult() { return portalStartupResult; },
+missionControl,
+};
   ovisRelay.resume(services, server.port ?? DEFAULT_PORT);
   accountMove?.resume();
   accountMailbox.start();
@@ -937,6 +985,7 @@ export function createServer(
       });
     },
     stop() {
+      missionControl?.close();
       services.runtimeMove?.stop();
       stoppedSessions.stop();
       // here, not in stopHost: a failed listen stops the host before the panels exist
@@ -1125,7 +1174,7 @@ async function startServing(): Promise<void> {
   let instance: ReturnType<typeof createServer>;
   serverRuntime = profile ? undefined : runtimeService({ stateDir, port: Number(startEnv["PORT"] || DEFAULT_PORT), serving: choice.runtime, source: choice.source, detected: choice.detected, ...(fallback ? { fallback } : {}), env: startEnv, core: herdrCoreFacts, accepted: () => launchAccepted, restart: (id) => process.send?.({ type: "runtime-restart", id }) });
   try {
-    instance = createServer({ updates, ...(profile ? { profile: "machine", machineRefusal, port: Number(startEnv["PORT"] ?? 0) } : { herdrUpdate: new HerdrUpdater(), herdrCoreFacts, herdrCoreInstaller: herdrCoreInstaller(),
+    instance = createServer({ updates, missionBoard: missionBoardDirectories(), ...(profile ? { profile: "machine", machineRefusal, port: Number(startEnv["PORT"] ?? 0) } : { herdrUpdate: new HerdrUpdater(), herdrCoreFacts, herdrCoreInstaller: herdrCoreInstaller(),
       // the desktop app's own server brings herdr's work into its core instead of moving to it
       ...(process.env["OVIS_DESKTOP_APP"] === "1" ? { herdrImport: { source: () => herdrImportSocket(startEnv), core: heldCoreEndpoint } } : {}),
       launchAccepted: () => launchAccepted,

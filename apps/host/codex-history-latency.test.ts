@@ -5,10 +5,10 @@ import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { match } from "ts-pattern";
 import { z } from "zod";
-import * as codex from "./codex.ts";
+import * as codex from "./agents/codex/codex.ts";
 import { codexToolActivityConflict } from "./codex-tool-match.ts";
 import { resetCodexHistoryScans } from "./codex-history-scan.ts";
-import { forgetTranscriptState } from "./panes/conversation.ts";
+import { forgetTranscriptState } from "./panes/transcript-state.ts";
 import { createServer } from "./index.ts";
 
 it("keeps cold Chat and health responsive while a large competing history warms, then reuses its prefix", async () => {

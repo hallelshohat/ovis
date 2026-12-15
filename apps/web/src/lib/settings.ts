@@ -1,3 +1,5 @@
+import { z } from "zod";
+import type { DefaultView } from "./settings-model.ts";
 /**
  * The terminal (apps/web/src/lib/ghostty/) reads no CSS, so `terminalTheme()` mirrors the
  * `--term-*` tokens of each theme for PaneTerminal's theme object.
@@ -452,6 +454,7 @@ const SEPARATE_STORAGE_KEYS: readonly (readonly [keyof Settings, string])[] = [
   ["terminalSecretField", TERMINAL_SECRET_FIELD_STORAGE_KEY],
 ];
 
+const defaultViewSchema = z.enum(["auto", "chat", "terminal"]);
 const DEFAULT_VIEW_STORAGE_KEY = "ovis:default-view";
 
 function readDefaultView(record: DefaultView): DefaultView {

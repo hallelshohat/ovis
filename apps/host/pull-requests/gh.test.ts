@@ -1,3 +1,4 @@
+import { ghViewer, ghView, ghListHead } from "./gh.ts";
 import { describe, expect, it } from "bun:test";
 import listed from "../fixtures/gh/pr-list-branch.json";
 import viewed from "../fixtures/gh/pr-view-open.json";

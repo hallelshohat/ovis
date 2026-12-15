@@ -17,7 +17,7 @@ import { chatStore } from "./runtime.ts";
 import "./Chat.css";
 
 export function ChatSurface({ machineId, workspaceId, paneId, title, checkoutRoot = null, enabled, actions, readOnly = false, inputAvailable = true, searchRequest = 0, backgroundTasks = 0, agentWorking, header, store = chatStore }: ChatKey & {
-  title?: string | null; checkoutRoot?: string | null; enabled: boolean; actions?: ChatActions; readOnly?: boolean; inputAvailable?: boolean; searchRequest?: number; backgroundTasks?: number; agentWorking?: boolean; header?: { title: ReactNode; action: ReactNode }; store?: typeof chatStore;
+  title?: string | null | undefined; checkoutRoot?: string | null | undefined; enabled: boolean; actions?: ChatActions | undefined; readOnly?: boolean | undefined; inputAvailable?: boolean | undefined; searchRequest?: number | undefined; backgroundTasks?: number | undefined; agentWorking?: boolean | undefined; header?: { title: ReactNode; action: ReactNode } | undefined; store?: typeof chatStore | undefined;
 }) {
   const t = useT();
   const key = useMemo(() => ({ machineId, workspaceId, paneId }), [machineId, workspaceId, paneId]);

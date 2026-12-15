@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { dropSide, MACHINE_ORDER_MAX, orderMachines, placeMachine, stepMachine } from "./machineOrder.ts";
+import { dropSide, MACHINE_ORDER_MAX, orderMachines, machineOrderDropped, machineOrderMoved } from "./machineOrder.ts";
 
+const placeMachine = (ids: string[], id: string, target: string, side: "before" | "after") => machineOrderDropped(pcs(...ids), [], id, target, side);
+const stepMachine = (ids: string[], shown: string[], id: string, direction: -1 | 1) => machineOrderMoved(pcs(...ids), [], pcs(...shown), id, direction);
 const pcs = (...ids: string[]) => ids.map((id) => ({ id }));
 const ids = (machines: { id: string }[]) => machines.map((machine) => machine.id);
 

@@ -27,6 +27,7 @@ import type { KeyPair } from "../../../packages/crypto/vendor/paseo-e2ee/e2ee.ts
 import type { StateFolderHold } from "../platform/state-folder.ts";
 
 export type ServerOptions = {
+  missionBoard?: { dataDir: string; configDir: string } | undefined;
   profile?: "machine";
   machineEngine?: string;
   machineRefusal?: () => string | null | Promise<string | null>;

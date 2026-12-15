@@ -1,3 +1,4 @@
+import { processClaudeTmpDir } from "./claude-store.ts";
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import * as fsSync from "node:fs";

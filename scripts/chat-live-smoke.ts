@@ -88,7 +88,7 @@ async function readOnly(browser: Browser): Promise<BrowserContext> {
   return context;
 }
 
-async function measureCold({ browser, space, start }: { browser: Browser; space: Space; start?: Space }): Promise<number> {
+async function measureCold({ browser, space, start }: { browser: Browser; space: Space; start?: Space | undefined }): Promise<number> {
   const context = await readOnly(browser);
   try {
     const page = await context.newPage();

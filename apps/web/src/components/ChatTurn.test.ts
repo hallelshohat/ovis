@@ -1,3 +1,4 @@
+import { parseCodexTranscript } from "../../../host/agents/codex/codex-transcript-parser.ts";
 import { afterEach, beforeEach, describe, expect, it, jest, spyOn } from "bun:test";
 import { readFileSync } from "node:fs";
 import { act, createElement } from "react";
@@ -326,7 +327,7 @@ describe("Codex tool details", () => {
 });
 
 describe("Codex runtime notices", () => {
-  const transcript = readFileSync(new URL("../../server/fixtures/codex-chat-parity/runtime-abort.jsonl", import.meta.url), "utf8");
+  const transcript = readFileSync(new URL("../../../host/fixtures/codex-chat-parity/runtime-abort.jsonl", import.meta.url), "utf8");
   it("shows the parsed aborted turn's warnings and errors without opening its work", () => {
     for (const source of ["error", "stream_error"]) {
       const turn = parseCodexTranscript(transcript.replace('"type":"error"', `"type":"${source}"`)).find((turn) => turn.role === "assistant");

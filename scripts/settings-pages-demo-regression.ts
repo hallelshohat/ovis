@@ -1,3 +1,8 @@
+import { Globe } from "lucide-react";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { SettingsProvider } from "../apps/web/src/lib/settings.ts";
+import { SettingsRow } from "../apps/web/src/components/SettingsControls.tsx";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -287,6 +292,7 @@ try {
   try {
     checkChromeTmpdir();
     const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH ?? chromium.executablePath(), headless: true, args: ["--no-sandbox"] });
+    await rowLayouts({ browser, url });
     try {
       const part = partUnits();
       for (const [width, language] of part.own([[390, "en"], [320, "en"], [320, "ko"], [320, "ja"], [320, "zh"]] as const)) {

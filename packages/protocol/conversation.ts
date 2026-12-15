@@ -15,7 +15,7 @@ export { awaitingReply as awaitingClaudeReply, awaitingReply as awaitingCodexRep
 /** One turn of a structured agent conversation (the chat lens source). */
 export interface ConversationTurn {
   native_turn_id?: string;
-  input_kind?: "steering" | "queued";
+  input_kind?: "steering" | "queued" | "interrupted";
   turn_complete?: boolean;
   role: "user" | "assistant";
   ts: string | null;
