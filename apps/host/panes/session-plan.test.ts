@@ -373,30 +373,61 @@ describe("SessionPlans", () => {
     expect(plans.contextOf("p2")).toEqual({ used: 12_000, window: 475_000 });
   });
 
-  it("tells a pane's summary as its plan moves, reads nothing while its transcript is as it was, and clears it when the pane runs something else", async () => {
-    const s = claude();
-    const changes: [string, PlanSummary | null][] = [];
-    let codexLookups = 0;
-    const plans = new SessionPlans({ claudePath: (id) => id === "p1" ? s.path : null, codexPath: async () => { codexLookups++; return null; }, onChange: (id, summary) => changes.push([id, summary]) });
-    const a = s.create("One", 1, { activeForm: "Doing one" });
-    s.create("Two");
-    await plans.refresh([pane("p1", "claude"), pane("p2", "codex"), pane("p3", "shell")]);
-    expect(changes).toEqual([]);
+  it("counts a Codex terminal until its own completion, then clears the next count on session change", async () => {
+    const f = file("rollout.jsonl");
+    const next = file("next.jsonl");
+    const [start, answer, completed] = readFileSync(new URL("./fixtures/codex-background/0.166.0-unpolled.jsonl", import.meta.url), "utf8").trimEnd().split("\n");
+    const counts: number[] = [];
+    const plans = new SessionPlans({
+      claudePath: () => null,
+      codexPath: async (seen) => seen.agent_session?.value === "next" ? next.path : f.path,
+      onChange: () => {},
+      onBackground: (_id, count) => counts.push(count),
+    });
+    await plans.refresh([pane("p2", "codex")]);
+    appendFileSync(f.path, `${start}\n${answer}\n`);
+    f.add({ timestamp: at(1), type: "event_msg", payload: { type: "task_complete" } });
     plans.poll();
-    expect(changes).toEqual([["p1", { done: 0, total: 2, current: null }]]);
-    expect(codexLookups).toBe(1);
-    s.update({ taskId: a, status: "in_progress" }, 2);
     plans.poll();
+    expect(counts).toEqual([1]);
+    expect(plans.backgroundOf("p2")).toBe(1);
+    appendFileSync(f.path, `${completed}\n`);
     plans.poll();
-    expect(changes.at(-1)).toEqual(["p1", { done: 0, total: 2, current: "Doing one" }]);
-    expect(changes).toHaveLength(2);
-    expect(plans.planOf(pane("p1", "claude"))?.map((step) => step.status)).toEqual(["in_progress", "pending"]);
-    await plans.refresh([pane("p1", "claude"), pane("p2", "codex")]);
-    expect(codexLookups).toBe(1);
-    await plans.refresh([pane("p1", "shell"), pane("p2", "codex")]);
-    expect(changes.at(-1)).toEqual(["p1", null]);
-    expect(plans.summaryOf("p1")).toBeNull();
+    expect(counts).toEqual([1, 0]);
+
+    writeFileSync(f.path, `${start}\n${answer}\n`);
+    plans.poll();
+    expect(counts).toEqual([1, 0, 1]);
+    await plans.refresh([pane("p2", "codex", "next")]);
+    expect(plans.backgroundOf("p2")).toBe(0);
+    plans.poll();
+    expect(counts).toEqual([1, 0, 1, 0]);
   });
+
+  it("tells a pane's summary as its plan moves, reads nothing while its transcript is as it was, and clears it when the pane runs something else", async () => {
+  const s = claude();
+  const changes: [string, PlanSummary | null][] = [];
+  let codexLookups = 0;
+  const plans = new SessionPlans({ claudePath: (id) => id === "p1" ? s.path : null, codexPath: async () => { codexLookups++; return null; }, onChange: (id, summary) => changes.push([id, summary]) });
+  const a = s.create("One", 1, { activeForm: "Doing one" });
+  s.create("Two");
+  await plans.refresh([pane("p1", "claude"), pane("p2", "codex"), pane("p3", "shell")]);
+  expect(changes).toEqual([]);
+  plans.poll();
+  expect(changes).toEqual([["p1", { done: 0, total: 2, current: null }]]);
+  expect(codexLookups).toBe(1);
+  s.update({ taskId: a, status: "in_progress" }, 2);
+  plans.poll();
+  plans.poll();
+  expect(changes.at(-1)).toEqual(["p1", { done: 0, total: 2, current: "Doing one" }]);
+  expect(changes).toHaveLength(2);
+  expect(plans.planOf(pane("p1", "claude"))?.map((step) => step.status)).toEqual(["in_progress", "pending"]);
+  await plans.refresh([pane("p1", "claude"), pane("p2", "codex")]);
+  expect(codexLookups).toBe(1);
+  await plans.refresh([pane("p1", "shell"), pane("p2", "codex")]);
+  expect(changes.at(-1)).toEqual(["p1", null]);
+  expect(plans.summaryOf("p1")).toBeNull();
+});
 
   it("looks a Codex pane's rollout up again when its session changes", async () => {
     const f = file("rollout.jsonl");
