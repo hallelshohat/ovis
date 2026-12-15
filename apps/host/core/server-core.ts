@@ -1,3 +1,17 @@
+import { chatSubscribe } from "../../shared/chat.ts";
+import { authorizeChatInput, readChatPage, resolveLiveChat } from "../chat-space.ts";
+import { createChatStream } from "./chat-stream.ts";
+/**
+ * The core of the server: the terminals, input, pending messages and status of every browser connection,
+ * and the WebSocket that carries them. createServer serves HTTP around it (server/index.ts), and reaches it
+ * only through server/core/index.ts.
+ *
+ * Each part is made after the parts it uses, so the order is: the terminal registry, the input lane, the
+ * composer, the pending messages, the connections, then the status hub, which opens the collector and then
+ * starts OmO, gjc, Claude's agents and plans; last the socket that hands each frame to its owner. A part that
+ * calls one made after it gets a same-named wrapper (`end`, `holdPending`, `authorizeSocket`, …). The server
+ * listens once this returns, and calls `start` after that.
+ */
 import type { WebSocketHandler } from "bun";
 import { setImmediate } from "node:timers/promises";
 import type { PaneContext, SessionSnapshot } from "../../../packages/protocol/protocol.ts";
@@ -131,6 +145,12 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
     // each frame type by name, with the handler of the module that owns it: anything else on a frame object never
     // becomes a frame a client can send, and a type named twice fails the build instead of replacing a handler
     frames: {
+      "chat-subscribe": (client, message) => {
+        const request = chatSubscribe.safeParse(message);
+        if (!request.success) { send(client, { type: "chat-event", event: { kind: "problem", reason: "connection" } }); return; }
+        return chat.open({ socket: client, target: { workspaceId: request.data.workspace_id, paneId: request.data.pane_id }, resume: request.data.resume });
+      },
+      "chat-unsubscribe": (client) => { chat.close(client); },
       attach: terminalFrames.attach,
       "take-over": terminalFrames["take-over"],
       detach: terminalFrames.detach,
