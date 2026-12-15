@@ -983,7 +983,7 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
           const saysPane = syncedPaneTitle !== null || (shownPaneTitle !== pane.pane_id && (Boolean(pane.label?.trim()) || !isHomeTitle(shownPaneTitle)));
           const place = twoLine ? unsaidLine(rowTitle, [saysPane ? shownPaneTitle : null, secondaryBranch, pane.cwd ? folderName(pane.cwd) : null]) : null;
           return <div
-          className="pane-select workspace-select flex flex-auto items-center self-stretch min-w-0 p-0 bg-transparent border-0 rounded-md text-text text-left cursor-pointer focus-visible:[outline:var(--ring)] focus-visible:outline-offset-[var(--ring-offset)] focus-visible:scroll-my-[calc(var(--ring-offset)+var(--space-1))] [@media(hover:none)_and_(pointer:coarse)]:active:opacity-100"
+          className="pane-select workspace-select flex flex-auto items-center self-stretch min-w-0 px-0 py-[var(--space-1)] bg-transparent border-0 rounded-md text-text text-left cursor-pointer focus-visible:[outline:var(--ring)] focus-visible:outline-offset-[var(--ring-offset)] focus-visible:scroll-my-[calc(var(--ring-offset)+var(--space-1))] [@media(hover:none)_and_(pointer:coarse)]:active:opacity-100"
           role="button"
           tabIndex={0}
           draggable={!coarsePointer && !editingWorkspace && !placed}
@@ -1038,14 +1038,14 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
           /> : place !== null ? <span className="workspace-copy is-two-line flex flex-col items-stretch justify-center flex-auto gap-[var(--space-1)] min-w-0">
             <span className="workspace-line flex items-baseline gap-[var(--space-2)] min-w-0">
               {layerLabel}
-              <span className={cn("workspace-name flex-[0_1_auto] min-w-0 overflow-hidden text-md leading-[var(--lh-tight)] text-ellipsis whitespace-nowrap", selected ? "text-text-strong font-[var(--fw-selected)]" : "text-text-dim font-[var(--fw-regular)]", context && FILTER_DIM_TEXT)}>{rowTitle}</span>
+              <span className={cn("workspace-name flex-[0_1_auto] min-w-0 text-md leading-[var(--lh-tight)] wrap-anywhere", selected ? "text-text-strong font-[var(--fw-selected)]" : "text-text-dim font-[var(--fw-regular)]", context && FILTER_DIM_TEXT)}>{rowTitle}</span>
               {foldedCount > 0 && <span className="workspace-fold-count flex-none text-text-dim text-xs tabular-nums leading-[var(--lh-tight)]" aria-hidden="true">+{foldedCount}</span>}
               {filterNote}
             </span>
             {place && <span className="workspace-place min-w-0 overflow-hidden text-text-dim text-xs leading-[var(--lh-tight)] text-ellipsis whitespace-nowrap">{place}</span>}
           </span> : <span className="workspace-copy flex items-baseline flex-auto gap-[var(--space-2)] min-w-0">
             {layerLabel}
-            <span className={cn("workspace-name flex-[0_1_auto] min-w-0 overflow-hidden text-md leading-[var(--lh-tight)] text-ellipsis whitespace-nowrap", selected ? "text-text-strong font-[var(--fw-selected)]" : "text-text-dim font-[var(--fw-regular)]", context && FILTER_DIM_TEXT)}>{shownTitle}</span>
+            <span className={cn("workspace-name flex-[0_1_auto] min-w-0 text-md leading-[var(--lh-tight)] wrap-anywhere", selected ? "text-text-strong font-[var(--fw-selected)]" : "text-text-dim font-[var(--fw-regular)]", context && FILTER_DIM_TEXT)}>{shownTitle}</span>
             {!compact && secondaryBranch && <span className={cn("worktree-workspace-label flex-1 min-w-0 overflow-hidden text-text-dim text-xs leading-[var(--lh-tight)] text-ellipsis whitespace-nowrap", context && selected && "hidden")}>{secondaryBranch}</span>}
             {branchTail && <span className={cn("workspace-branch-tail flex-[0_99999_auto] min-w-0 overflow-hidden text-text-dim text-sm leading-[var(--lh-tight)] text-ellipsis whitespace-nowrap", !menuOpen && "[@media(hover:hover)_and_(pointer:fine)]:invisible [@media(hover:hover)_and_(pointer:fine)]:group-hover/wh:visible [@media(hover:hover)_and_(pointer:fine)]:group-focus-within/wh:visible")}>{branchTail}</span>}
             {foldedCount > 0 && <span className="workspace-fold-count flex-none text-text-dim text-xs tabular-nums leading-[var(--lh-tight)]" aria-hidden="true">+{foldedCount}</span>}
@@ -1135,7 +1135,7 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
             <span className="workspace-stack-task">{task.name}</span>
             {task.merged && <span className="workspace-stack-task" aria-hidden="true">{label}</span>}
           </span>
-          <span className="workspace-name truncate text-md leading-[var(--lh-tight)]" title={task.title}>{task.title}</span>
+          <span className="workspace-name wrap-anywhere text-md leading-[var(--lh-tight)]" title={task.title}>{task.title}</span>
         </span>
         <span className={PANE_META_CLASS}>
           <StatusBadge compact status={waits ? "waiting" : settledStatus} label={label} />
