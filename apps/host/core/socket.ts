@@ -158,7 +158,7 @@ export function createSocket({ typingLease = () => false, clients, present, stop
     const lifetime = herdrLifetime();
     // a folder OVIS_PASTE_DIR names lets the page read an upload's path whole through it (#2771); a
     // watch-only connection, which may list no folder, is not told where it is
-    const pasteDir = client.data.readOnly ? undefined : pasteDirectoryForAll();
+    const pasteDir = client.data.readOnly || client.data.chatOnly ? undefined : pasteDirectoryForAll();
     send(client, { type: "features", features, connection: client.data.connectionId, server_time: Date.now(), ...(lifetime === undefined ? {} : { herdr_lifetime: lifetime }), ...(pasteDir === undefined ? {} : { paste_dir: pasteDir }) });
   };
 

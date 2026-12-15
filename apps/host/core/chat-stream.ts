@@ -1,0 +1,195 @@
+import type { ChatPage, ChatResume, ChatSpaceResolution, ChatStreamEvent, ChatTarget } from "../../shared/chat.ts";
+import type { readChatPage } from "../chat-space.ts";
+import type { ConversationPage } from "../conversation.ts";
+
+const MAX_CATCHUP_PAGES = 8;
+const REBIND_MS = 1_500;
+const PENDING_RETRY_MS = 160;
+const INITIAL_RETRIES = 2;
+type BoundSpace = Extract<ChatSpaceResolution, { status: "bound" }>;
+type Read = ReturnType<typeof readChatPage>;
+type Watch = (paneId: string, changed: () => void) => () => void;
+type Reader = (request: { paneId: string; binding?: string; page?: ConversationPage }) => Read;
+
+type Subscription = {
+  target: ChatTarget;
+  resume?: ChatResume;
+  space?: ChatSpaceResolution;
+  unwatch?: () => void;
+  checking?: Promise<void>;
+  reading?: object;
+  retry?: ReturnType<typeof setTimeout>;
+  retries: number;
+  dirty: boolean;
+  revision: number;
+  tail?: { cursor: string | null; historyId: string; version: string; turns: ChatPage["turns"] };
+  problem?: string;
+};
+
+export function createChatStream<Socket>({ resolve, read, watch, emit }: {
+  resolve: (target: ChatTarget) => Promise<ChatSpaceResolution>;
+  read: Reader;
+  watch: Watch;
+  emit: (socket: Socket, event: ChatStreamEvent) => void;
+}) {
+  const subscriptions = new Map<Socket, Subscription>();
+  let timer: ReturnType<typeof setInterval> | undefined;
+
+  return { open, close, refresh, verify, stop };
+
+  function open({ socket, target, resume }: { socket: Socket; target: ChatTarget; resume?: ChatResume }): Promise<void> {
+    close(socket);
+    subscriptions.set(socket, { target, resume, dirty: true, revision: 0, retries: 0 });
+    if (!timer) {
+      timer = setInterval(() => { for (const client of subscriptions.keys()) void refresh(client); }, REBIND_MS);
+      timer.unref();
+    }
+    return refresh(socket);
+  }
+
+  function close(socket: Socket): void {
+    const sub = subscriptions.get(socket);
+    sub?.unwatch?.();
+    clearTimeout(sub?.retry);
+    subscriptions.delete(socket);
+    if (subscriptions.size > 0) return;
+    clearInterval(timer);
+    timer = undefined;
+  }
+
+  function stop(): void {
+    for (const socket of subscriptions.keys()) close(socket);
+  }
+
+  function refresh(socket: Socket): Promise<void> {
+    const sub = subscriptions.get(socket);
+    if (!sub) return Promise.resolve();
+    sub.checking ??= check({ socket, sub }).finally(() => { sub.checking = undefined; });
+    return sub.checking;
+  }
+
+  async function verify({ socket, binding }: { socket: Socket; binding: string }): Promise<BoundSpace | null> {
+    const sub = subscriptions.get(socket);
+    if (!sub || sub.space?.status !== "bound" || sub.space.binding !== binding) return null;
+    await refresh(socket);
+    const space = sub.space;
+    return subscriptions.get(socket) === sub && space?.status === "bound" && space.binding === binding ? space : null;
+  }
+
+  async function check({ socket, sub }: { socket: Socket; sub: Subscription }): Promise<void> {
+    try {
+      const space = await resolve(sub.target);
+      if (subscriptions.get(socket) !== sub) return;
+      updateBinding({ socket, sub, space });
+      if (space.status === "bound" && (!sub.tail?.version || sub.problem)) scheduleRead({ socket, sub });
+    } catch {
+      if (subscriptions.get(socket) !== sub) return;
+      if (sub.space) updateBinding({ socket, sub, space: { ...sub.space, status: "board_unavailable" } });
+      report({ socket, sub, reason: "connection" });
+    }
+  }
+
+  function updateBinding({ socket, sub, space }: { socket: Socket; sub: Subscription; space: ChatSpaceResolution }): void {
+    const previous = sub.space;
+    sub.space = space;
+    if (JSON.stringify(previous) === JSON.stringify(space)) return;
+    emit(socket, { kind: "binding", space });
+    if (space.status === "bound" && previous?.status === "bound" && space.binding === previous.binding) return;
+    sub.unwatch?.();
+    sub.unwatch = undefined;
+    clearTimeout(sub.retry);
+    sub.retry = undefined;
+    sub.retries = 0;
+    sub.reading = undefined;
+    const resume = sub.resume;
+    sub.tail = space.status === "bound" && resume?.binding === space.binding
+      ? { historyId: resume.historyId, cursor: resume.cursor, version: "", turns: [] }
+      : undefined;
+    sub.resume = undefined;
+    sub.problem = undefined;
+  }
+
+  function scheduleRead({ socket, sub }: { socket: Socket; sub: Subscription }): void {
+    sub.dirty = true;
+    const space = sub.space;
+    if (space?.status !== "bound" || sub.reading || subscriptions.get(socket) !== sub) return;
+    const token = {};
+    sub.reading = token;
+    sub.dirty = false;
+    void publishPage({ socket, sub, space, token }).finally(() => {
+      if (sub.reading !== token || subscriptions.get(socket) !== sub) return;
+      sub.reading = undefined;
+      if (sub.dirty) scheduleRead({ socket, sub });
+    });
+  }
+
+  async function publishPage({ socket, sub, space, token }: { socket: Socket; sub: Subscription; space: BoundSpace; token: object }): Promise<void> {
+    const stillCurrent = () => subscriptions.get(socket) === sub && sub.reading === token;
+    try {
+      const previous = sub.tail;
+      let response = await read({ paneId: space.paneId, binding: space.binding, page: previous ? { history_id: previous.historyId, from: previous.cursor ?? undefined } : undefined });
+      if (response.kind === "changed") response = await read({ paneId: space.paneId, binding: space.binding });
+      if (!stillCurrent()) return;
+      if (response.kind !== "page") {
+        report({ socket, sub, reason: response.kind === "pending" ? "pending" : "unavailable" });
+        if (response.kind === "pending" && !previous?.version && sub.retries < INITIAL_RETRIES && !sub.retry) {
+          sub.retries += 1;
+          sub.retry = setTimeout(() => { sub.retry = undefined; scheduleRead({ socket, sub }); }, PENDING_RETRY_MS);
+        }
+        return;
+      }
+      if (!response.page.history_id) { report({ socket, sub, reason: "unavailable" }); return; }
+      if (previous?.version === response.version && !sub.problem) return;
+      let gap: ChatPage["turns"] | null = null;
+      if (previous?.historyId === response.page.history_id) gap = await catchUp({ read, paneId: space.paneId, previous: previous.cursor, latest: response.page });
+      if (!stillCurrent()) return;
+      const cursor = response.page.cursor ?? null;
+      const reuse = previous?.cursor === cursor && previous.historyId === response.page.history_id
+        ? equalPrefix({ before: previous.turns, after: response.page.turns })
+        : 0;
+      sub.tail = { cursor, historyId: response.page.history_id, version: response.version, turns: response.page.turns };
+      sub.problem = undefined;
+      clearTimeout(sub.retry);
+      sub.retry = undefined;
+      sub.unwatch ??= watch(space.paneId, () => scheduleRead({ socket, sub }));
+      emit(socket, {
+        kind: "page", binding: space.binding, revision: ++sub.revision,
+        page: reuse > 0 ? { ...response.page, turns: response.page.turns.slice(reuse) } : response.page,
+        ...(reuse > 0 ? { reuse } : {}),
+        ...(gap && previous ? { replaceFrom: previous.cursor, gap } : {}),
+      });
+    } catch {
+      if (stillCurrent()) report({ socket, sub, reason: "connection" });
+    }
+  }
+
+  function report({ socket, sub, reason }: { socket: Socket; sub: Subscription; reason: Extract<ChatStreamEvent, { kind: "problem" }>["reason"] }): void {
+    if (sub.problem === reason) return;
+    sub.problem = reason;
+    emit(socket, { kind: "problem", reason });
+  }
+}
+
+async function catchUp({ read, paneId, previous, latest }: {
+  read: Reader; paneId: string; previous: string | null; latest: ChatPage;
+}): Promise<ChatPage["turns"] | null> {
+  let cursor = latest.cursor ?? null;
+  const historyId = latest.history_id;
+  const slices: ChatPage["turns"][] = [];
+  for (let count = 0; cursor !== previous && cursor && count < MAX_CATCHUP_PAGES; count += 1) {
+    const before = cursor;
+    const result = await read({ paneId, page: { before, since: previous ?? undefined, history_id: historyId } });
+    if (result.kind !== "page" || result.page.history_id !== historyId) return null;
+    cursor = result.page.cursor ?? null;
+    if (cursor === before) return null;
+    slices.push(result.page.turns);
+  }
+  return cursor === previous ? slices.reverse().flat() : null;
+}
+
+function equalPrefix({ before, after }: { before: ChatPage["turns"]; after: ChatPage["turns"] }): number {
+  const length = Math.min(before.length, after.length);
+  let count = 0;
+  while (count < length && JSON.stringify(before[count]) === JSON.stringify(after[count])) count += 1;
+  return count;
+}

@@ -5,6 +5,7 @@
  * with an argument list (never a shell) built from a checked request (shared/board-tasks.ts). The
  * dispatcher in index.ts runs the access gate first, and a watching device makes no POST.
  */
+import { z } from "zod";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -41,19 +42,35 @@ const refused = (run: BoardRun) => jsonResponse({ error: { code: "board_refused"
  * other machines read): one read that holds each task's checkout, step, and the pull request and
  * reviewed commit a merge's yes is checked against. A Response when the board cannot answer.
  */
-async function listTasks(run: BoardRunner): Promise<BoardTask[] | Response> {
+export async function readBoardRows(run: BoardRunner = runBoard): Promise<unknown[] | Response> {
   const answer = await run(["remote", "list"]);
   if (answer === null) return unavailable();
   if (answer.code !== 0) return refused(answer);
-  let listed: { tasks?: unknown };
-  try { listed = JSON.parse(answer.stdout) as { tasks?: unknown }; } catch { return jsonResponse({ error: { code: "board_unreadable", message: "herdr-projects printed no task list" } }, 502); }
+  const listed = boardListSchema.safeParse(parseBoardOutput(answer.stdout));
+  return listed.success ? listed.data.tasks : jsonResponse({ error: { code: "board_unreadable", message: "herdr-projects printed no task list" } }, 502);
+}
+
+const boardListSchema = z.object({ tasks: z.array(z.unknown()).default([]) });
+const visibleRow = z.object({
+  id: z.string(), title: z.string(), archivedAt: z.unknown().optional(),
+  state: z.unknown().optional(), stage: z.unknown().optional(), kind: z.unknown().optional(), worktree: z.unknown().optional(), pr: z.unknown().optional(), reviewedHead: z.unknown().optional(),
+});
+
+function parseBoardOutput(stdout: string): unknown {
+  try { return JSON.parse(stdout); } catch { return null; }
+}
+
+async function listTasks(run: BoardRunner): Promise<BoardTask[] | Response> {
+  const rows = await readBoardRows(run);
+  if (rows instanceof Response) return rows;
   const text = (value: unknown): string | null => typeof value === "string" && value !== "" ? value : null;
-  return (Array.isArray(listed.tasks) ? listed.tasks : [])
-    .filter((task: Record<string, unknown>) => typeof task?.["id"] === "string" && typeof task["title"] === "string" && !task["archivedAt"])
-    .map((task: Record<string, unknown>): BoardTask => ({
-      id: String(task["id"]), title: String(task["title"]), state: String(task["state"] ?? ""), stage: String(task["stage"] ?? ""), kind: String(task["kind"] ?? ""),
-      worktree: text(task["worktree"]), pr: text(task["pr"]), reviewedHead: text(task["reviewedHead"]),
-    }));
+  return rows.flatMap((row) => {
+    const parsed = visibleRow.safeParse(row);
+    if (!parsed.success || parsed.data.archivedAt) return [];
+    const task = parsed.data;
+    return [{ id: task.id, title: task.title, state: String(task.state ?? ""), stage: String(task.stage ?? ""), kind: String(task.kind ?? ""),
+      worktree: text(task.worktree), pr: text(task.pr), reviewedHead: text(task.reviewedHead) }];
+  });
 }
 
 /** The answer for a board route, or null when the path is not one. */
