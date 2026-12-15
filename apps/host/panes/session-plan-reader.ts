@@ -1,4 +1,5 @@
 import { remember } from "../platform/remember.ts";
+import { type CodexBackground, codexBackgroundState, feedCodexLine, codexBackgroundCount } from "../codex-background.ts";
 import type { ConversationMetadata, PlanStep } from "../../../packages/protocol/protocol.ts";
 import { parseTodoAnswer, type TodoStatus } from "../../../packages/protocol/todos.ts";
 import { withoutPictureBytes } from "../agents/claude/claude-transcript.ts";

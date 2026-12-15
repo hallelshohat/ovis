@@ -1,9 +1,10 @@
+import { defaultClaudeConfigDir } from "../agents/claude/claude-sessions.ts";
 import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import type { MissionControlSnapshot } from "../../../packages/protocol/mission-control.ts";
-import { claudeTranscriptFile, defaultClaudeConfigDir } from "../agents/claude/claude-store.ts";
+import { claudeTranscriptFile } from "../agents/claude/claude-store.ts";
 import { defaultCodexHome } from "../agents/codex/codex.ts";
 import { reportedRollout } from "../agents/codex/codex-thread-owners.ts";
 import { TRANSCRIPT_WINDOW_BYTES, transcriptReader, transcriptVersion } from "../platform/transcript-reader.ts";
@@ -40,7 +41,7 @@ type Proof = NonNullable<ReturnType<typeof authorizedTranscript>>;
 type Resolved = { kind: Kind; file: Proof };
 
 export function createMissionUsageReader({ codexHome = defaultCodexHome(), claudeHome = defaultClaudeConfigDir(homedir()) }: {
-  codexHome?: string; claudeHome?: string;
+  codexHome?: string | undefined; claudeHome?: string;
 } = {}) {
   const counts = new Map<string, Cached>();
   const resolved = new Map<string, Resolved>();
@@ -180,7 +181,7 @@ async function resolveTranscript({ ref, codexHome, claudeHome }: { ref: MissionT
   if (!ref.session || !sessionId.test(ref.session)) return null;
   try {
     const path = kind === "claude" ? await claudeTranscriptFile(homedir(), ref.session, [ref.cwd], claudeHome)
-      : reportedRollout({ session: { agent: "codex", kind: "id", source: "board", value: ref.session }, home: codexHome });
+      : reportedRollout({ agent: "codex", kind: "id", source: "board", value: ref.session }, codexHome);
     const file = path && prove(path);
     return file ? { kind, file } : null;
   } catch { return null; }

@@ -50,7 +50,7 @@ export function machineRoute(pathname: string): MachineRoute {
   const localAlias = id === LOCAL_MACHINE && parts.length > 1;
   const localPath = localAlias && (LOCAL_PATH.test(path) || LOCAL_STARTS.test(path)) ? "/api/" + path : null;
   // Hold the inbound request longer than the PC proxy waits for the response.
-  const timeoutSeconds = pathname === "/api/machines/events" ? 0
+  const timeoutSeconds = pathname === "/api/machines/events" || path === "board/mission-control" ? 0
     : INSTALL_PATH.test(path) ? 210
     : LONG_WAIT_PATH.test(path) ? 180 : 80;
   return { kind: "machines", pathname, parts, id, path, localAlias, localPath, timeoutSeconds };

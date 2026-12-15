@@ -6,7 +6,7 @@ import type { BoardRunner } from "../board-routes.ts";
 import type { Run } from "./gh.ts";
 import { OPEN_TTL_MS, panePullRequests, resetPullRequestCache, type PrDeps } from "./index.ts";
 import { fileChat, type Chat } from "./sources.ts";
-import { parseGrokTranscript } from "../grok.ts";
+import { parseGrokTranscript } from "../agents/grok/grok.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "pr-index-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));

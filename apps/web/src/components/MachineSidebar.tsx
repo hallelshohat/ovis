@@ -33,7 +33,6 @@ import { RowMenu, rowMenuAnchor, type RowMenuItem } from "./RowMenu.tsx";
 import { ConfirmDialog } from "./ConfirmDialog.tsx";
 import { sidebarAgents } from "../lib/sidebarAgents.ts";
 import { useEdgeFades } from "../lib/useEdgeFades.ts";
-import { RenamePcDialog } from "./RenamePcDialog.tsx";
 import "./Machines.css";
 import type { StatusDotState } from "./StatusDot.tsx";
 import "./SidebarSections.css";
@@ -50,7 +49,8 @@ import { leavePageFromSheet } from "../lib/sheetHistory.ts";
 import { chooseAnotherPc, inNativeApp } from "../lib/nativeApp.ts";
 import { serverIdOfPath, shellMode } from "../lib/shellMode.ts";
 import { canHideMachine, HIDDEN_MACHINES_MAX, setHiddenMachines, useHiddenMachines, withMachineHidden } from "../lib/hiddenMachines.ts";
-import { machineOrderDropped, machineOrderMoved } from "../lib/machineOrder.ts";
+import { dropSide, machineOrderDropped, machineOrderMoved } from "../lib/machineOrder.ts";
+import { RenamePcDialog } from "./RenamePcDialog.tsx";
 import { MachineOffLine, retryDeadline, SpokenBreak, useRecheck } from "./MachineOffLine.tsx";
 import { machineOnline, machineSessionEnded, pcSession } from "../lib/relay/pcSession.ts";
 import { machineStatusDot } from "./machineStatusDot.ts";
@@ -99,7 +99,7 @@ export async function openAddPc(exit: "app" | "shell"): Promise<void> {
   leavePageFromSheet("/#add");
 }
 
-interface Props { machines: Machine[]; footerStart?: ReactNode; allMachines?: Machine[]; selectedMachineId: string; selectedPaneId: string | null; activity?: SidebarActivity; actions: AppActions; watching?: boolean | undefined; appLayout?: (machineId: string) => LayoutOffer; drawerOpen?: boolean; /** folded away or behind the phone's closed drawer it is still in the document */ onScreen?: boolean; filterRequest?: number; onSelect(machineId: string, paneId: string | null, focusInput?: boolean): void; onNew(machineId: string): void; onUsageLogin(paneId: string): void;
+interface Props { onMove?: ((id: string, targetId: string, side: "before" | "after") => void) | undefined; onMission?(machineId: string): void; machines: Machine[]; footerStart?: ReactNode; allMachines?: Machine[]; selectedMachineId: string; selectedPaneId: string | null; activity?: SidebarActivity; actions: AppActions; watching?: boolean | undefined; appLayout?: (machineId: string) => LayoutOffer; drawerOpen?: boolean; /** folded away or behind the phone's closed drawer it is still in the document */ onScreen?: boolean; filterRequest?: number; onSelect(machineId: string, paneId: string | null, focusInput?: boolean): void; onNew(machineId: string): void; onUsageLogin(paneId: string): void;
   /** the roster's reads failed on a relay carrier that stayed down (useRosterError): told beside this PC's own row */
   carrierLost?: { at: number; retry(): void } | null;
   /** closes the phone's drawer, whose step off the history a page left from it waits for (sheetHistory.ts leavePageFromSheet) */
@@ -352,7 +352,7 @@ export function MachineSidebar(props: Props) {
       const side = pcDropSide(event);
       setPcDrag(null);
       const next = machineOrderDropped(roster, machineOrder, source, id, side);
-      if (next !== null) updateSettings({ machineOrder: next });
+      if (next !== null) { updateSettings({ machineOrder: next }); props.onMove?.(source, id, side); }
     },
   };
   const hideMachine = (id: string) => {
@@ -501,7 +501,7 @@ const PC_DRAG_TYPE = "application/x-ovis-pc";
 /** The upper half of a PC's group puts the dragged PC before it, the lower half after it. */
 function pcDropSide(event: DragEvent<HTMLElement>): "before" | "after" {
   const box = event.currentTarget.getBoundingClientRect();
-  return event.clientY < box.top + box.height / 2 ? "before" : "after";
+  return dropSide(event.clientY, box.top, box.height);
 }
 
 interface PcArrange {
@@ -532,11 +532,15 @@ function MachineGroup({ machine, headerless = false, offlineFolded = false, canH
   const [lostMenu, setLostMenu] = useState<HTMLElement | null>(null);
   const closeLostMenu = useCallback(() => setLostMenu(null), []);
   const titleButton = useRef<HTMLButtonElement>(null);
+  const [contextMenu, setContextMenu] = useState<{ anchor: HTMLElement; point: { x: number; y: number }; previousFocus: HTMLElement | null } | null>(null);
+  const [renameDialogOpen, setRenameDialogOpen] = useState(false);
+  const renamable = machine.kind === "address" && !props.watching;
   const [renaming, setRenaming] = useState(false);
   const [name, setName] = useState(machine.name);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const online = machineOnline(machine);
+  const boardTasks = <MachineContext.Provider value={machine.id}><BoardTasksButton machineName={machine.name} enabled={online} watching={props.watching === true} onMission={props.onMission && (() => props.onMission?.(machine.id))} /></MachineContext.Provider>;
   const session = pcSession(machine);
   // another PC the hosted app opens on its own session (relay/otherPcs.ts): folded, it has none, and that is no fault
   const otherPc = otherPcServer(machine.id) !== null;
@@ -678,6 +682,12 @@ function MachineGroup({ machine, headerless = false, offlineFolded = false, canH
     data-drop={arrange?.drop} onDragOver={arrange?.onDragOver} onDragLeave={arrange?.onDragLeave} onDrop={arrange?.onDrop}>
     {!headerless && <MachineHeader machine={machine}
       accountStatus={browserPeer && !machine.polling ? { dot: dot ?? undefined, title: quietWords } : undefined} folded={folded} onToggle={toggle} compact={compact} current={current} name={renameField} tail={tail} titleRef={titleButton}
+      onContextMenu={(event) => {
+        // the Host has no rename here: its name is the computer's
+        if (!renamable) return;
+        event.preventDefault();
+        setContextMenu({ anchor: event.currentTarget, point: { x: event.clientX, y: event.clientY }, previousFocus: document.activeElement instanceof HTMLElement ? document.activeElement : null });
+      }}
       // connected with its roster read every few seconds (relay/otherPcs.ts polling): a ring, not the live stream's nothing
       dot={online && !row.retryOpen && machine.polling ? { state: "polling", title: t("{state} · updated every {seconds} s", { state: words, seconds: ROSTER_POLL_MS / 1000 }) } : browserPeer || ((online || resting) && !row.retryOpen) || lostWords !== null || dot === null ? null : { state: machineDotState(dot, row.word), title: quiet ? quietWords : words }}
       actions={lostWords !== null ? <button type="button" className="sidebar-row-action machine-lost w-[var(--side-action)]" aria-label={lostWords.word} title={lostWords.word} aria-haspopup={sheet ? "dialog" : "menu"} aria-expanded={lostMenu !== null} onClick={(event) => setLostMenu(lostMenu === null ? event.currentTarget : null)}><span className="machine-dot is-error ml-0 size-[var(--dot-size)] flex-none rounded-pill bg-status-blocked" aria-hidden="true" /></button> : null}
@@ -694,6 +704,10 @@ function MachineGroup({ machine, headerless = false, offlineFolded = false, canH
       {!noticed && machine.error && <span className="machine-state-detail line-clamp-2 leading-[var(--lh-base)] wrap-anywhere text-text-dim select-text [-webkit-touch-callout:default]"><SpokenBreak />{machineErrorText(machine.error, t)}</span>}
       {nextStep !== null && <span className="machine-state-next text-text"><SpokenBreak />{nextStep}</span>}
     </p>}
+    {!folded && boardTasks}
+    {contextMenu && <RowMenu anchor={contextMenu.anchor} point={contextMenu.point} restoreFocusTo={contextMenu.previousFocus} title={machine.name} items={[{ id: "rename-pc", label: t("Rename PC…"), icon: Pencil, run: () => setRenameDialogOpen(true) }]} onClose={() => setContextMenu(null)} />}
+    {renameDialogOpen && <RenamePcDialog name={machine.name} herdr={false} onClose={() => setRenameDialogOpen(false)}
+      onRename={async (next) => { await machineRequest(`/${machine.id}`, "PATCH", { name: next }); setName(next); setRenameDialogOpen(false); }} />}
     {menu && <RowMenu anchor={menu.anchor} point={menu.point} restoreFocusTo={titleButton.current} title={machine.name} items={menuItems()} onClose={closeMenu} header={<span className="machine-menu-head flex min-w-0 flex-col gap-[var(--space-half)] leading-[var(--lh-tight)]">
       <span className="machine-menu-name truncate text-sm font-semibold text-text-strong [.row-sheet-head_&]:text-md">{machine.name}</span>
       <span className="machine-menu-state text-xs text-text-dim">{[stateLine, logoutWarningText(machineLogoutWarning(machine), t)].filter(Boolean).join(" · ")}</span>

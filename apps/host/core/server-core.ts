@@ -286,7 +286,7 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
 
   return {
     readPaneServices: () => { sessions.lifetime.observe(); return status; },
-    sessions, agents, delegations, workers, started, asks, nativeTasks, jobs, collies, sidecar, serialize, settleAfterTyping, personTyped, push, finishRead, inUse, usedTill, lostAt, logPushError, clientSnapshot, passiveSnapshot, machines, broadcastAll, collector, websocket, contextOf, countVisit, queueFirstMessage, askFirstMessage, hookTurn,
+    sessions, agents, delegations, workers, started, asks, nativeTasks, jobs, collies, sidecar, serialize, settleAfterTyping, personTyped, push, finishRead, inUse, usedTill, lostAt, logPushError, clientSnapshot, chatSnapshot, passiveSnapshot, machines, broadcastAll, collector, websocket, contextOf, countVisit, queueFirstMessage, askFirstMessage, hookTurn,
     /**
      * Readies an agent's input box before typing a command (such as Claude Code's `/model` switch).
      */

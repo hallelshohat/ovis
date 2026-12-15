@@ -71,7 +71,6 @@ const BASE: Record<string, string> = {
   "{name} could not be attached: {reason}": "{name} を添付できませんでした: {reason}",
   "{name} could not be attached": "{name} を添付できませんでした",
   "Attach files": "ファイルを添付",
-  "Send": "送信",
   "Sign out": "サインアウト",
 
   "Account": "アカウント",
@@ -368,7 +367,6 @@ const BASE: Record<string, string> = {
   "Files": "ファイル",
   "This image is {size}; download it to view.": "この画像は {size} です。表示するにはダウンロードしてください。",
   "Download": "ダウンロード",
-  "Attached files": "添付ファイル",
   "Saved to Downloads.": "ダウンロードに保存しました。",
   "Open {path}": "{path} を開く",
 

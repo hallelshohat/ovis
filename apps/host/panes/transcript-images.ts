@@ -57,7 +57,7 @@ export async function codexPromptImage(path: string, ref: string, cwd: string, c
   if (authorized === null) return null;
   let segments: HistorySegment[];
   try { segments = readBound([[path, authorized]], () => codexHistorySegments(path, codexHome)); } catch { return null; }
-  return codexTranscriptImage(segments.map((segment) => segment.path === path ? { ...segment, identity: authorized } : segment), ref, cwd);
+  return codexTranscriptImage({ segments: segments.map((segment) => segment.path === path ? { ...segment, identity: authorized } : segment), ref, cwd, codexHome });
 }
 
 export const IMAGE_SEARCH_WINDOW = 1024 * 1024;

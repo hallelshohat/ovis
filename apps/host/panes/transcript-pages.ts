@@ -1,4 +1,5 @@
 import { remember } from "../platform/remember.ts";
+import { createCodexTranscriptParser, parseCodexTranscript, type CodexInputState } from "../agents/codex/codex-transcript-parser.ts";
 import { createHash } from "node:crypto";
 import { fstatSync, statSync } from "node:fs";
 import type { ConversationMetadata, ConversationTurn } from "../../../packages/protocol/protocol.ts";
@@ -86,6 +87,7 @@ export interface SettledTurns {
   turns: ConversationTurn[];
   metadata: ConversationMetadata;
   tail: string;
+  codexInput: CodexInputState;
   taskTitles: Map<string, string>;
   omoAsks: Map<string, OmoAskState>;
   noticed: Set<string>;
@@ -148,7 +150,16 @@ function omoAsksBefore(path: string, stream: TranscriptStream, before: number): 
   return open;
 }
 
-function parseTurns(source: StreamSource, path: string, text: string, taskTitles?: Map<string, string>, noticed?: Set<string>, omoAskIds?: Map<string, OmoAskState>): ConversationTurn[] {
+function codexInputBefore({ stream, source, start }: { stream: TranscriptStream; source: StreamSource; start: number }): CodexInputState {
+  const input: CodexInputState = {};
+  if (source !== "codex-transcript" || start <= stream.floor) return input;
+  const previous = pageBefore(stream, source, start, { widen: true, prompts: 1 });
+  parseCodexTranscript(previous.bytes.toString("utf8"), 1, input);
+  return input;
+}
+
+function parseTurns(source: StreamSource, path: string, text: string, taskTitles?: Map<string, string>, noticed?: Set<string>, omoAskIds?: Map<string, OmoAskState>, codexInput?: CodexInputState): ConversationTurn[] {
+  if (source === "codex-transcript") return parseCodexTranscript(text, Infinity, codexInput);
   return transcriptReader(source).parse(text, { path, taskTitles, noticed, omoAskIds });
 }
 
@@ -210,7 +221,7 @@ function incrementalLiveTurn(path: string, stream: TranscriptStream, source: Str
   }
   if (!cached) {
     const subagents = source === "claude-transcript" ? { ids: new Set<string>(), details: new Map<string, SubagentDetail>() } : undefined;
-    const parser = createParser({
+    const parser = source === "codex-transcript" ? createCodexTranscriptParser({ ...before.codexInput, turns: [], tools: new Map(), messages: [] }) : createParser({
       path, subagents: subagents?.details, noticed: new Set(before.noticed), taskTitles: new Map(before.taskTitles),
       omoAskIds: source === "omo-transcript" ? new Map(before.omoAsks) : undefined,
     });
@@ -292,13 +303,13 @@ function liveTurns(path: string, stream: TranscriptStream, source: StreamSource,
       if (to > from) parseTurns(source, path, readStream(stream, from, to).toString("utf8"), inherited);
     }
     const fold: MetadataFold = { piProvider: null };
-    settled = { source, id: stream.id, start, end: start, turns: [], metadata: parseConversationMetadata(`${head}
+    settled = { source, id: stream.id, start, end: start, turns: [], codexInput: codexInputBefore({ stream, source, start }), metadata: parseConversationMetadata(`${head}
 `, source, undefined, piAgentDir, fold), tail: bytesBefore(stream, start), taskTitles: new Map(inherited), omoAsks: source === "omo-transcript" ? omoAsksBefore(path, stream, start) : new Map(), noticed: new Set(), inherited, observedEnd: stream.length, piAgentDir, catalogs, fold };
   }
   if (settled.end < last) {
     const text = readStream(stream, settled.end, last).toString("utf8");
     const fold = { ...settled.fold };
-    settled = { ...settled, end: last, turns: [...settled.turns, ...parseTurns(source, path, text, settled.taskTitles, settled.noticed, source === "omo-transcript" ? settled.omoAsks : undefined)], metadata: parseConversationMetadata(text, source, settled.metadata, piAgentDir, fold), tail: bytesBefore(stream, last), fold };
+    settled = { ...settled, end: last, turns: [...settled.turns, ...parseTurns(source, path, text, settled.taskTitles, settled.noticed, source === "omo-transcript" ? settled.omoAsks : undefined, settled.codexInput)], metadata: parseConversationMetadata(text, source, settled.metadata, piAgentDir, fold), tail: bytesBefore(stream, last), fold };
   }
   settled.observedEnd = stream.length;
   rememberPage(settledTurns, key, settled, 8);
@@ -308,7 +319,7 @@ function liveTurns(path: string, stream: TranscriptStream, source: StreamSource,
     return { turns: [...settled.turns, ...live.turns], metadata: live.metadata };
   }
   const text = readStream(stream, last, stream.length).toString("utf8");
-  return { turns: [...settled.turns, ...parseTurns(source, path, text, new Map(settled.taskTitles), new Set(settled.noticed))], metadata: parseConversationMetadata(text, source, settled.metadata, piAgentDir, { ...settled.fold }) };
+  return { turns: [...settled.turns, ...parseTurns(source, path, text, new Map(settled.taskTitles), new Set(settled.noticed), undefined, { ...settled.codexInput })], metadata: parseConversationMetadata(text, source, settled.metadata, piAgentDir, { ...settled.fold }) };
 }
 
 /** Retention diagnostics only: counts/budget adherence, never transcript contents. */
@@ -436,7 +447,7 @@ function transcriptPageRead(source: StreamSource, path: string, page: Conversati
     throw new ConversationUnavailable("transcript_missing");
   }
 
-  const parsed = live?.turns ?? parseTurns(source, path, text, undefined, undefined, source === "omo-transcript" ? omoAsksBefore(path, stream, start) : undefined);
+  const parsed = live?.turns ?? parseTurns(source, path, text, undefined, undefined, source === "omo-transcript" ? omoAsksBefore(path, stream, start) : undefined, codexInputBefore({ stream, source, start }));
   const turns = parsed.some((turn, index) => turn.parts[0]?.kind === "goal_wait" && (page.before !== undefined || index < parsed.length - 1))
     ? parsed.filter((turn, index) => turn.parts[0]?.kind !== "goal_wait" || (page.before === undefined && index === parsed.length - 1))
     : parsed;
