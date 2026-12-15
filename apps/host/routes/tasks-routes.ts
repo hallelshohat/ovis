@@ -30,7 +30,7 @@ export async function codexPaneRollout(paneId: string): Promise<string | null> {
 
 /** GET /api/pane/background-output's read of a Codex pane's exec session. */
 export async function codexPaneOutput(paneId: string, taskId: string, from: number | null): Promise<OutputSlice | null> {
-  const state = await paneCodexBackground(paneId, codexPaneRollout);
+  const state = await paneCodexBackground({ paneId, locate: codexPaneRollout });
   return state === null ? null : codexSessionOutput(state, taskId, from);
 }
 
@@ -48,6 +48,8 @@ export async function handleTasksRequest(request: Request, url: URL, pathname: s
     if (request.method !== "GET") return badRequest("method_not_allowed", "use GET");
     const paneId = url.searchParams.get("pane_id");
     if (!paneId) return badRequest("missing_pane_id", "pane_id query parameter is required");
+    const preview = url.searchParams.get("preview") === "1";
+    // server_time: the browser's clock can differ from this PC's, and the list says how long tasks ran
     const server_time = new Date().toISOString();
     // A cached task list can outlive its agent in the pane. Unless a native
     // tracker already knows the live session, ask herdr before consulting it.
@@ -83,12 +85,14 @@ export async function handleTasksRequest(request: Request, url: URL, pathname: s
       const opencode = opencodeAgents.sessionOf(paneId);
       if (opencode === null || (!opencode.live && claudeAgents.sessionOf(paneId)?.live === true)) {
         const claude = claudeAgents.sessionOf(paneId);
-        if (claude === null) {
+        if (claude === null || (preview && !claude.live)) {
           // a Codex pane's background terminals, from its rollout: it runs only while the pane runs that session
-          const codex = await paneCodexBackground(paneId, codexPaneRollout);
-          return jsonResponse({ tasks: codex === null ? [] : codexBackgroundTasks(codex, true), runs: [], server_time });
+          const codex = await paneCodexBackground({ paneId, locate: codexPaneRollout, fresh: preview });
+          const tasks = codex === null ? [] : codexBackgroundTasks(codex, true);
+          return jsonResponse({ tasks: preview && codex ? withPreviews({ tasks, read: (task) => codexSessionOutput(codex, task.id, null)?.text }) : tasks, runs: [], server_time });
         }
-        const tasks = await scanClaudeTasks(claude, request.signal);
+        const scanned = await scanClaudeTasks(claude, request.signal);
+        const tasks = preview ? await claudePreviews({ paneId, tasks: scanned, session: claude }) : scanned;
         const current = claudeAgents.sessionOf(paneId);
         const codeNow = opencodeAgents.sessionOf(paneId);
         const same = current !== null && current.path === claude.path && current.live === claude.live
@@ -109,4 +113,30 @@ export async function handleTasksRequest(request: Request, url: URL, pathname: s
     return jsonResponse({ tasks: [], runs: [], server_time });
   }
   return null;
+}
+
+async function claudePreviews({ paneId, tasks, session }: {
+  paneId: string; tasks: OmoTask[]; session: { path: string; startedAt: number | null };
+}): Promise<OmoTask[]> {
+  const hasOutput = tasks.slice(0, MAX_PREVIEWS).some((task) => task.detail_kind === "output");
+  const folder = hasOutput ? await paneClaudeTempFolder({ paneId, expected: session }) : null;
+  return withPreviews({ tasks, read: (task) => {
+    if (task.detail_kind === "output" && folder !== null) return readTaskOutput(folder, task.id, null, PREVIEW_BYTES).text;
+    if (task.detail_kind !== "claude-subagent") return undefined;
+    const result = backgroundAgentDetail(session.path, task.id);
+    if ("detail" in result) return result.detail.events.filter((event) => event.kind === "text").map((event) => event.text).join("\n");
+    return undefined;
+  } });
+}
+
+function withPreviews({ tasks, read }: { tasks: OmoTask[]; read: (task: OmoTask) => string | undefined }): OmoTask[] {
+  return tasks.map((task, index) => {
+    if (index >= MAX_PREVIEWS) return task;
+    const text = read(task)?.trimEnd();
+    if (!text) return task;
+    const bytes = Buffer.from(text, "utf8");
+    let start = Math.max(0, bytes.length - PREVIEW_BYTES);
+    while (start < bytes.length && (bytes[start]! & 0xc0) === 0x80) start++;
+    return { ...task, output_tail: bytes.toString("utf8", start).split(/\r?\n/).slice(-PREVIEW_LINES).join("\n") };
+  });
 }
