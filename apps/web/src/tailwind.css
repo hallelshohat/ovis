@@ -135,3 +135,28 @@
   --ease-spring: var(--ease-spring);
   --ease-pulse: var(--ease-pulse);
 }
+
+/* The fork's desktop sheets share the layer of the width and alignment utilities on Base UI dialogs. */
+@layer utilities {
+  @media (min-width: 641px) {
+    .modal-scrim:has(> :is(.new-session-modal, .worktree-modal, .files-dialog, .settings-dialog, .session-modal, .usage-account-dialog, .bg-agent-detail, .pr-sheet)) {
+      justify-content: flex-end;
+      align-items: stretch;
+      padding: var(--panel-inset);
+    }
+
+    .modal-scrim > :is(.new-session-modal, .worktree-modal, .files-dialog, .session-modal, .usage-account-dialog, .bg-agent-detail, .pr-sheet).modal {
+      width: min(100%, var(--side-sheet-w));
+      height: auto;
+      max-height: none;
+      border: var(--hairline) solid var(--border);
+    }
+
+    .modal-scrim > .settings-dialog.modal {
+      width: min(100%, var(--side-sheet-w-wide));
+      height: auto;
+      max-height: none;
+      border: var(--hairline) solid var(--border);
+    }
+  }
+}
