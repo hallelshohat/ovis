@@ -206,6 +206,7 @@ export interface AppHeaderProps {
   drawerHead: boolean;
   picks: ReturnType<typeof useSelectTarget>["picks"];
   selectPane: ReturnType<typeof useSelectPane>["selectPane"];
+  prButton: ReactNode;
   selectedPane: ReturnType<typeof useSelectedPane>["selectedPane"];
   selectedWorkspace: ReturnType<typeof useSelectedLayout>["selectedWorkspace"];
   targetHerdr: HerdrIdentity | undefined;
@@ -260,7 +261,7 @@ export interface AppHeaderProps {
 export function AppHeader({
   settings, resolvedTheme, auth, selectedMachineId, selectedMachine, snapshot, viewOnly, health, localFreshness, terminalPeek, note, drawerOpen, setDrawerOpen,
   toggleDrawerByButton, secondTapOfOpening, wideScreen, sidebarCollapsed, setSidebarCollapsed, peekToggleRef, peekToggleHandlers, openPalette, renameRequest,
-  clearRenameRequest, closeTabRequest, clearCloseTabRequest, addPcTo, paneActionsRef, filesDocked, guideShown, drawerHead, picks, selectPane, selectedPane,
+  clearRenameRequest, closeTabRequest, clearCloseTabRequest, addPcTo, paneActionsRef, filesDocked, guideShown, drawerHead, picks, selectPane, prButton, selectedPane,
   selectedWorkspace, targetHerdr, shownHerdr, selectedAgent, terminalAttach, view, pressPane, setView, alertsOffDot, headerConnection, chipConnected,
   connWord, session, sessionLines, sessionShort, position, actions, herdrPrefixWaiting, pcSwitch, shortcutTitle, isSheetWidth, tabsInHeader, tabSheet,
   toggleTabSheet, closeTabSheet, more, toggleMore, closeMore, moreGroup, closeMoreGroup, groupItems, moreItems, chatShown, preloadFiles, phoneTabRow,
@@ -444,6 +445,7 @@ export function AppHeader({
             <GitPullRequest aria-hidden="true" />
           </button>
         )}
+        {prButton}
         {selectedPane && wideScreen && (
           <button type="button" className={`${HEADER_UTIL_BTN_CLS} header-files-button is-icon`} aria-label={t("Browse files")} title={t("Files")} aria-pressed={filesDocked ? filesBeside : undefined} onPointerEnter={preloadFiles} onFocus={preloadFiles} onClick={toggleFiles}>
             <FolderOpen aria-hidden="true" />
