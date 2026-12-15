@@ -71,7 +71,7 @@ function parsePatchEntries(patch: string): PatchFileEntry[] {
   return entries;
 }
 
-function parseJsonObject(input: string): Record<string, unknown> | null {
+export function parseJsonObject(input: string): Record<string, unknown> | null {
   try {
     const parsed: unknown = JSON.parse(input);
     return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)

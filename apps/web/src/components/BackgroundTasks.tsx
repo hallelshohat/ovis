@@ -1,3 +1,4 @@
+import { ansiLines } from "../lib/ansi.ts";
 import { onOpenBackgroundTask } from "../lib/backgroundTaskLink.ts";
 import { Fragment, useCallback, useContext, useEffect, useId, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { ChevronDown, ChevronRight, Circle, CircleAlert, CircleCheck, CircleDot, CircleMinus, CircleSlash, CircleX, Layers, ListChecks, Workflow, type LucideProps } from "lucide-react";
@@ -157,6 +158,8 @@ export function BackgroundTasks({ paneId, count, placement = "composer", omo = f
     ]);
     const main = <span className="bg-task-main">
       <span className="bg-task-title">{task.title}<span className="sr-only"> ({words[task.status]})</span></span>
+      {inHeader && task.command && task.command !== task.title && <code className="bg-task-command">{task.command}</code>}
+      {inHeader && task.output_tail && <code className="bg-task-preview">{ansiLines(task.output_tail).lines.map((line) => line.map((span) => span.text).join("")).join("\n")}</code>}
       {meta.length > 0 && <span title={task.model ?? undefined} className="bg-task-meta">{meta}</span>}
     </span>;
     // a task opens its detail: a Claude subagent's conversation, a command's output, or why this PC cannot say
@@ -297,15 +300,15 @@ export function BackgroundTasks({ paneId, count, placement = "composer", omo = f
       <UiPopoverContent
         id={id}
         anchor={surfaceAnchor ?? undefined}
-        side="top"
-        align="start"
+        side={inHeader ? "bottom" : "top"}
+        align={inHeader ? "end" : "start"}
         sideOffset={8}
         role="dialog"
         aria-live="off"
         aria-label={planShown && tasksShown ? t("Plan and background tasks") : planShown ? t("Plan") : t("Background tasks")}
         className={cn(
           "menu bg-tasks-menu flex flex-col [&.bg-tasks-menu]:shadow-menu static inset-auto p-1 whitespace-normal overflow-y-auto max-h-[max(var(--row-h),min(calc(var(--row-h)*9),var(--available-height,100dvh)))]",
-          surfaceAnchor !== null ? "w-[var(--anchor-width)]" : "min-w-[var(--menu-w)]",
+          inHeader ? "w-[min(25rem,var(--available-width))]" : surfaceAnchor !== null ? "w-[var(--anchor-width)]" : "min-w-[var(--menu-w)]",
         )}
       >
         {planShown && <>
@@ -356,6 +359,6 @@ export function BackgroundTasks({ paneId, count, placement = "composer", omo = f
         </>}
       </UiPopoverContent>
     </UiPopover>
-    {detail !== null && <BackgroundAgentDetail key={`${machineId}\0${paneId}\0${detail.key}`} paneId={paneId} task={detail.task} onClose={closeDetail} />}
+    {detail !== null && <BackgroundAgentDetail key={`${machineId}\0${paneId}\0${detail.key}`} paneId={paneId} task={detail.task} onClose={closeDetail} clockOffset={offset} />}
   </span>;
 }

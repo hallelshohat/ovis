@@ -6,6 +6,7 @@ import { openPage, type Page } from "../lib/page.fixture.ts";
 import { PaneShownContext } from "../lib/paneSubmitContext.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import { Artifacts } from "./Artifacts.tsx";
+import { BackgroundAgentDetail } from "./BackgroundAgentDetail.tsx";
 import { BackgroundTasks } from "./BackgroundTasks.tsx";
 
 let page: Page;
@@ -73,6 +74,20 @@ it("lists each ended task of an id OmO gave twice, each row its own: none droppe
   expect([...document.querySelectorAll(".bg-task-title")].map((title) => title.firstChild?.textContent)).toEqual(tasks.map((each) => each.title));
   expect(errors.mock.calls.filter((args) => String(args[0]).includes("same key"))).toEqual([]);
 });
+it("shows a finished command’s output and exit code in its detail sheet", async () => {
+  const fetched = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async () =>
+    Response.json({ task_id: "t1", text: "done", start: 0, offset: 4, size: 4, reset: true, gone: false, server_time: "" }), globalThis.fetch));
+  try {
+    await page.render(<SettingsProvider><BackgroundAgentDetail paneId="p1" onClose={() => {}} task={{
+      id: "t1", title: "Build", status: "completed", kind: "command", detail_kind: "output", exit_code: 0,
+      category: null, model: null, started_at: null, ended_at: null, turns: null, tool_calls: null, tokens: null,
+    }} /></SettingsProvider>);
+    expect(document.querySelector(".bg-output-text")?.textContent).toContain("done");
+    expect(document.querySelector(".bg-agent-detail-meta")?.textContent).toContain("exit 0");
+  } finally {
+    fetched.mockRestore();
+  }
+});
 
 it("opens BackgroundTasks popover via UiPopover, nests BackgroundAgentDetail UiDialog, and stacks Escape cleanly", async () => {
   using _fetched = spyOn(globalThis, "fetch").mockImplementation(
@@ -137,6 +152,7 @@ it("opens BackgroundTasks popover via UiPopover, nests BackgroundAgentDetail UiD
   expect(detail).not.toBeNull();
   expect(detail?.querySelector(".bg-agent-detail-meta")?.textContent).toContain("Sonnet 5");
   expect(detail?.querySelector(".bg-agent-detail-meta")?.getAttribute("title")).toBe("claude-sonnet-5");
+  expect(detail?.querySelector("details summary")?.textContent).toContain("Read src/parser.ts");
   expect(document.querySelector(".bg-tasks-menu")).not.toBeNull();
 
   // First Escape closes only BackgroundAgentDetail, leaving the BackgroundTasks popover open
