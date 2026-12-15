@@ -110,7 +110,8 @@ it.each([
   { when: "box", to: "A", misses: 1, label: "the input-box read before the paste, unreadable for one read", writes: [] as string[], state: "held" },
   { when: "paste", to: "B", misses: 0, label: "the paste, to a readable session", writes: ["paste"] as string[], state: "uncertain" },
   { when: "paste", to: null, misses: 0, label: "the paste, to an unreadable session", writes: ["paste"] as string[], state: "uncertain" },
-  { when: "paste", to: "A", misses: 1, label: "the paste, unreadable for one read", writes: ["paste"] as string[], state: "uncertain" },
+  // the same process naming the same session after one unreadable read is the same conversation (claude-generation.ts)
+  { when: "paste", to: "A", misses: 1, label: "the paste, unreadable for one read", writes: ["paste", "Enter"] as string[], state: "removed" },
   { when: "after check", to: "B", misses: 0, label: "the process read that closes the last check before the paste", writes: [] as string[], state: "held" },
   { when: "replaced before paste", to: "A", misses: 0, label: "the last session read before the paste, to another process", writes: [] as string[], state: "held" },
   { when: "replaced before Enter", to: "A", misses: 0, label: "the last session read before Enter, to another process", writes: ["paste"] as string[], state: "uncertain" },
