@@ -11,7 +11,7 @@ import { directoryKey, withoutVerbatimPrefix } from "../../platform/directory-ke
 import { darwinProcess } from "../../platform/darwin-process.ts";
 import { type Held, heldWalkable, openHeldDirectory } from "../../platform/held-open.ts";
 import { recentProcessTable } from "../common/agent-processes.ts";
-import { processAlive, processStartUpperBoundAsync } from "../../platform/process-start.ts";
+import { processAlive, processStartedAtAsync, processStartUpperBoundAsync } from "../../platform/process-start.ts";
 import { psEnvironmentLine } from "../../platform/process-env.ts";
 import type { ProcessRow } from "../../platform/windows-processes.ts";
 import { userHome } from "../../../../packages/protocol/user-home.ts";
@@ -392,8 +392,9 @@ function fileTimeMs(text: string): number | null {
  * Claude's native PID record names the current session even without Herdr's hook.
  * The process's exact start (ticks on Linux, `ps` lstart text on macOS, the process table's
  * start to the millisecond on Windows) rejects leftovers after a PID is reused. Read again on
- * every request: /clear and resume can change sessions in the same process. Other platforms and
- * older records without procStart keep the hook-only path.
+ * every request: /clear and resume can change sessions in the same process. On Linux and macOS a
+ * record without procStart (Claude in a sandbox that denies `ps`) is proved by its startedAt against
+ * the kernel's start. Other platforms and records with neither keep the hook-only path.
  */
 export async function claudeProcessSession(
   home: string,
@@ -442,9 +443,16 @@ export async function claudeProcessRecord(
       !("pid" in record) || record.pid !== pid ||
       !("kind" in record) || record.kind !== kind ||
       !("sessionId" in record) || typeof record.sessionId !== "string" ||
-      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(record.sessionId) ||
-      !("procStart" in record) || typeof record.procStart !== "string") return null;
-    if (platform === "linux") {
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(record.sessionId)) return null;
+    const startedAt = "startedAt" in record && typeof record.startedAt === "number" ? record.startedAt : null;
+    if (!("procStart" in record) || typeof record.procStart !== "string") {
+      // A sandbox that denies `ps` leaves procStart out. A reused PID belongs to a process that started after the old
+      // Claude exited, so after the old record's startedAt.
+      if (platform === "win32" || startedAt === null) return null;
+      const started = await processStartedAtAsync(pid);
+      if (started === null || started > startedAt) return null;
+      pinned = { pid, kind, procStart: null, startedAt, sessionId: record.sessionId };
+    } else if (platform === "linux") {
       if (!/^\d+$/.test(record.procStart)) return null;
       const processStat = await readFile(`/proc/${pid}/stat`, "utf8");
       const fields = processStat.slice(processStat.lastIndexOf(") ") + 2).split(" ");
@@ -453,7 +461,7 @@ export async function claudeProcessRecord(
       const started = fileTimeMs(record.procStart);
       if (started === null || (await table()).find((row) => row.pid === pid)?.started !== started) return null;
     } else if (await darwinProcessStart(pid) !== record.procStart.replace(/\s+/g, " ").trim()) return null;
-    pinned = { pid, kind, procStart: record.procStart, sessionId: record.sessionId };
+    pinned ??= { pid, kind, procStart: typeof record.procStart === "string" ? record.procStart : null, startedAt, sessionId: record.sessionId };
     const waiting = "status" in record && record.status === "waiting" && "waitingFor" in record && typeof record.waitingFor === "string" ? record.waitingFor : null;
     return { sessionId: record.sessionId, waitingFor: waiting, jobId: "jobId" in record && typeof record.jobId === "string" ? record.jobId : null };
   } catch (error) {
@@ -467,7 +475,7 @@ export async function claudeProcessRecord(
 
 type RecordGuard = (unchanged: () => boolean) => void;
 
-interface PinnedRecord { pid: number; kind: string; procStart: string; sessionId: string }
+interface PinnedRecord { pid: number; kind: string; procStart: string | null; startedAt: number | null; sessionId: string }
 
 /** Whether the PID record at `path` still names the process and session a validated read found; false on any error. */
 function sameRecordSession(path: string, pinned: PinnedRecord): boolean {
@@ -477,7 +485,9 @@ function sameRecordSession(path: string, pinned: PinnedRecord): boolean {
     const record: unknown = JSON.parse(readFileSync(path, "utf8"));
     return record !== null && typeof record === "object" &&
       "pid" in record && record.pid === pinned.pid && "kind" in record && record.kind === pinned.kind &&
-      "procStart" in record && record.procStart === pinned.procStart && "sessionId" in record && record.sessionId === pinned.sessionId;
+      ("procStart" in record ? record.procStart : null) === pinned.procStart &&
+      ("startedAt" in record ? record.startedAt : null) === pinned.startedAt &&
+      "sessionId" in record && record.sessionId === pinned.sessionId;
   } catch { return false; }
 }
 
