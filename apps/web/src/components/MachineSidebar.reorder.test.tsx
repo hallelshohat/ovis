@@ -30,9 +30,10 @@ describe("a PC dragged by its header in the sidebar", () => {
 
   beforeEach(() => {
     coarse = false;
-    for (const key of ["window", "document", "navigator", "localStorage", "getComputedStyle", "IS_REACT_ACT_ENVIRONMENT"]) descriptors.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+    for (const key of ["window", "document", "navigator", "localStorage", "getComputedStyle", "Element", "IS_REACT_ACT_ENVIRONMENT"]) descriptors.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
     const events = new EventTarget();
     Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { configurable: true, value: true });
+    Object.defineProperty(globalThis, "Element", { configurable: true, value: class {} });
     Object.defineProperty(globalThis, "navigator", { configurable: true, value: { languages: ["en-US"] } });
     Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: () => null, setItem() {}, removeItem() {} } });
     Object.defineProperty(globalThis, "window", { configurable: true, value: {
@@ -42,12 +43,14 @@ describe("a PC dragged by its header in the sidebar", () => {
       requestAnimationFrame: () => 1,
       cancelAnimationFrame() {},
       location: { href: "http://localhost/" },
+      Element: globalThis.Element,
       localStorage: globalThis.localStorage,
     } });
     Object.defineProperty(globalThis, "document", { configurable: true, value: {
       body: { nodeType: 1, children: [] },
       documentElement: { dataset: {}, style: { setProperty() {}, removeProperty() {} } },
       querySelector: () => null,
+      querySelectorAll: () => [],
       addEventListener: events.addEventListener.bind(events),
       removeEventListener: events.removeEventListener.bind(events),
     } });
