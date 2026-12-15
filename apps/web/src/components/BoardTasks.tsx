@@ -7,6 +7,7 @@
  * The board can take a while (an archive stops the agent and cleans its checkout up): an action runs
  * in the background, its task drawn greyed with what is under way, and nothing else waits for it.
  */
+import { DIALOG_TITLE_CLASS, UiDialogBody, UiDialogFooter, UiDialogHeader } from "./ui/Dialog.tsx";
 import { Fragment, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Archive, Check, ChevronDown, ChevronRight, GitMerge, Layers, LayoutDashboard, ListChecks, ShieldCheck, Square, Trash2, X } from "lucide-react";
@@ -187,7 +188,7 @@ function boardFamilyDetails({ task, children, t, archiving = false }: {
 
 export function boardApprovalItem({ task, board, ask, t, leave = deed => deed() }: {
   task: Pick<BoardTask, "id" | "title" | "stage" | "kind" | "pr" | "reviewedHead">;
-  board: Board; ask(question: BoardQuestion): void; t: ReturnType<typeof useT>;
+  board: Board; ask: (question: BoardQuestion) => void; t: ReturnType<typeof useT>;
   leave?: (deed: () => Promise<void>) => Promise<void>;
 }): RowMenuItem | null {
   const name = `${task.id} “${task.title}”`;
@@ -237,11 +238,11 @@ export function BoardTasksDialog({ board, title, onClose }: { board: Board; titl
     <div className="modal-scrim" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <div ref={surface} className="modal board-tasks-modal" role="dialog" aria-modal="true" aria-labelledby={`${id}-title`} tabIndex={-1} inert={overlayOpen}
         onKeyDown={(event) => { if (event.key === "Escape" && !overlayOpen) { event.stopPropagation(); onClose(); } }}>
-        <header className="modal-header">
-          <h2 className="modal-title" id={`${id}-title`}>{title}</h2>
+        <UiDialogHeader>
+          <h2 className={DIALOG_TITLE_CLASS} id={`${id}-title`}>{title}</h2>
           <button type="button" className="icon-button" aria-label={t("Close")} onClick={onClose}><X aria-hidden="true" /></button>
-        </header>
-        <div className="modal-body">
+        </UiDialogHeader>
+        <UiDialogBody>
           <BoardNoteView board={board} />
           {board.tasks === null ? <p className="board-tasks-empty" role="status">{t("Loading…")}</p>
             : tasks.length === 0 ? <p className="board-tasks-empty" role="status">{t("No tasks on the board")}</p>
@@ -254,7 +255,7 @@ export function BoardTasksDialog({ board, title, onClose }: { board: Board; titl
               <BoardActionButton key={repo} label={t("Archive done tasks in {repo} ({n})", { repo, n: done.filter((task) => boardTaskRepo(task) === repo).length })} icon={Archive} run={() => board.run({ action: "archive-done", repo })} />
             ))}
           </div>}
-        </div>
+        </UiDialogBody>
       </div>
       {split && <SplitDialog task={split} board={board} onClose={() => setSplit(null)} />}
       {question && <ConfirmDialog title={question.title} body={question.body} confirmLabel={question.action}
@@ -377,10 +378,10 @@ function SplitDialog({ task, board, onClose }: { task: BoardTask; board: Board; 
   };
   return createPortal(
     <div className="modal-scrim" onMouseDown={(event) => { if (event.target === event.currentTarget && !pending) onClose(); }}>
-      <form ref={surface} className="modal board-split-modal" role="dialog" aria-modal="true" aria-labelledby={id} aria-busy={pending} tabIndex={-1} onSubmit={submit}
+      <form ref={surface} className="modal board-split-modal" role="dialog" aria-modal="true" aria-labelledby={id} aria-busy={pending} tabIndex={-1} onSubmit={(event) => void submit(event)}
         onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); if (!pending) onClose(); } }}>
-        <header className="modal-header"><h2 className="modal-title" id={id}>{t("Split into stacked PRs…")}</h2></header>
-        <div className="modal-body">
+        <UiDialogHeader><h2 className={DIALOG_TITLE_CLASS} id={id}>{t("Split into stacked PRs…")}</h2></UiDialogHeader>
+        <UiDialogBody>
           <p className="board-task-meta">{task.name} · {task.title}</p>
           {rows.map(({ key, title, scope }, index) => (
             <div key={key} className="board-split-layer">
@@ -398,11 +399,11 @@ function SplitDialog({ task, board, onClose }: { task: BoardTask; board: Board; 
           ))}
           <button type="button" className="btn board-split-add" disabled={pending || rows.length >= 10} onClick={add}>{t("Add layer")}</button>
           {error && <p className="board-note is-failed" role="alert">{error}</p>}
-        </div>
-        <footer className="modal-footer">
+        </UiDialogBody>
+        <UiDialogFooter>
           <button type="button" className="btn" disabled={pending} onClick={onClose}>{t("Cancel")}</button>
           <button type="submit" className="btn btn-primary" disabled={pending || !layers}>{t("Create {n} tasks", { n: rows.length })}</button>
-        </footer>
+        </UiDialogFooter>
       </form>
     </div>,
     document.body,
