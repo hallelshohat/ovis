@@ -10,7 +10,7 @@ import { tally } from "./usageCounters.ts";
 import { closePickedAgents } from "./agentPicks.ts";
 
 export const SHORTCUTS = [
-  { id: "palette", label: "Command palette", keys: ["Mod", "Shift", "K"] },
+  { id: "palette", label: "Command palette", keys: ["Mod", "K"] },
   { id: "find", label: "Find in terminal", keys: ["Mod", "Shift", "F"] },
   { id: "toggle-view", label: "Switch chat / terminal", keys: ["Mod", "Shift", "J"] },
   { id: "focus-input", label: "Focus pane input", keys: ["Mod", "Shift", "E"] },
@@ -85,10 +85,11 @@ export function settingsCommaHere(platformIsMac = isMacPlatform()): boolean {
   return platformIsMac && (inMacApp() || inDesktopApp());
 }
 
-export function shortcutKeys(id: ShortcutId, overrides: ShortcutOverrides, settingsComma = settingsCommaHere()): string[] {
+export function shortcutKeys(id: ShortcutId, overrides: ShortcutOverrides, settingsComma = settingsCommaHere(), platformIsMac = isMacPlatform()): string[] {
   if (fixedShortcut(id)) return [];
   if (Object.hasOwn(overrides, id)) return overrides[id] ? [overrides[id]!] : [];
   const keys = Object.entries(KEY_TO_ID).filter(([, action]) => action === id).map(([key]) => key);
+  if (id === "palette") return [...keys, platformIsMac ? "meta+k" : "ctrl+k"];
   return id === "settings" && settingsComma ? [...keys, "meta+,"] : keys;
 }
 
@@ -115,7 +116,7 @@ export function bindingDisplayKeys(value: string): string[] {
 
 export function shortcutConflict(id: ShortcutId, keys: string[], overrides: ShortcutOverrides, platformIsMac = isMacPlatform()): boolean {
   const wanted = new Set(keys.map((key) => formatExactChord(bindingChord(key, platformIsMac))));
-  return SHORTCUTS.some((other) => other.id !== id && shortcutKeys(other.id, overrides, settingsCommaHere(platformIsMac)).some((key) => wanted.has(formatExactChord(bindingChord(key, platformIsMac)))));
+  return SHORTCUTS.some((other) => other.id !== id && shortcutKeys(other.id, overrides, settingsCommaHere(platformIsMac), platformIsMac).some((key) => wanted.has(formatExactChord(bindingChord(key, platformIsMac)))));
 }
 
 export function shortcutEventKey(event: ShortcutEventLike): string {
@@ -172,6 +173,8 @@ export function matchShortcut(event: ShortcutEventLike, platformIsMac: boolean, 
   }
   const hasMod = platformIsMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
   if (settingsComma && hasMod && !event.shiftKey && !event.altKey && shortcutEventKey(event) === "," && !Object.hasOwn(overrides, "settings")) return "settings";
+  // Mod+K is the palette's second default, beside Mod+Shift+K
+  if (hasMod && !event.shiftKey && !event.altKey && shortcutEventKey(event) === "k" && !Object.hasOwn(overrides, "palette")) return "palette";
   if (!hasMod || !event.shiftKey || event.altKey) return null;
   const key = shortcutEventKey(event);
   for (const shortcut of SHORTCUTS) {
