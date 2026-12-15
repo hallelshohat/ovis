@@ -80,10 +80,10 @@ export function ConfirmDialog({ title, body, confirmLabel, onConfirm, choices, e
         <UiDialogDescription className="confirm-body">{body}</UiDialogDescription>
         {children}
           {choice?.details}
-          {choices && <fieldset className="confirm-choices" aria-labelledby={`${id}-title`} disabled={pending}>
+          {choices && <fieldset className="confirm-choices grid gap-1 min-w-0 mt-3 mx-0 p-0 border-0 text-sm" aria-labelledby={`${id}-title`} disabled={pending}>
             {choices.map(({ label }, index) => (
-              <label key={label}>
-                <input type="radio" name={`${id}-choice`} checked={index === choiceIndex} onChange={() => setChoiceIndex(index)} />
+              <label key={label} className="flex items-center gap-2 min-h-[var(--control-h)] cursor-pointer">
+                <input className="flex-none m-0 accent-accent" type="radio" name={`${id}-choice`} checked={index === choiceIndex} onChange={() => setChoiceIndex(index)} />
                 {label}
               </label>
             ))}

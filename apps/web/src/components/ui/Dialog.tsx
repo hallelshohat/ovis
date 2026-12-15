@@ -388,6 +388,8 @@ export function UiDialogHeader({ className, ...props }: ComponentPropsWithRef<"h
   );
 }
 
+export const DIALOG_TITLE_CLASS = "modal-title m-0 flex-1 text-lg font-semibold text-text-strong";
+
 export interface UiDialogTitleProps extends Omit<Dialog.Title.Props, "className"> {
   className?: string | undefined;
 }
@@ -395,7 +397,7 @@ export interface UiDialogTitleProps extends Omit<Dialog.Title.Props, "className"
 export function UiDialogTitle({ className, ...props }: UiDialogTitleProps) {
   return (
     <Dialog.Title
-      className={cn("modal-title m-0 flex-1 text-lg font-semibold text-text-strong", className)}
+      className={cn(DIALOG_TITLE_CLASS, className)}
       {...props}
     />
   );

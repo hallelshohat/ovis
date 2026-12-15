@@ -501,8 +501,8 @@ export function RepoDiffViewer({ target, onClose, onOpenFile, keyboardActive = t
       zIndex={keyboardActive ? "calc(var(--z-modal) + 1)" : "var(--z-modal)"}
       surfaceRef={surface}
       aria-label={t("Changes to {name}", { name: `${stem}${extension}` })}
-      scrimClassName="repo-diff-scrim [@media(pointer:coarse)]:[&.repo-diff-scrim]:p-0 [@media(pointer:coarse)]:[&.repo-diff-scrim]:bottom-auto [@media(pointer:coarse)]:[&.repo-diff-scrim]:h-[var(--app-height,100dvh)] [@media(pointer:coarse)]:[&.repo-diff-scrim]:items-stretch"
-      className="repo-diff-viewer w-[min(96vw,var(--dialog-w-xl))] max-w-full min-w-0 h-[min(92dvh,100%)] [@media(pointer:coarse)]:[&.repo-diff-viewer]:w-full [@media(pointer:coarse)]:[&.repo-diff-viewer]:max-h-full [@media(pointer:coarse)]:[&.repo-diff-viewer]:h-full [@media(pointer:coarse)]:[&.repo-diff-viewer]:rounded-none [@media(pointer:coarse)]:[&.repo-diff-viewer]:pt-[env(safe-area-inset-top,0px)] [@media(pointer:coarse)]:[&.repo-diff-viewer]:pr-[env(safe-area-inset-right,0px)] [@media(pointer:coarse)]:[&.repo-diff-viewer]:pb-[env(safe-area-inset-bottom,0px)] [@media(pointer:coarse)]:[&.repo-diff-viewer]:pl-[env(safe-area-inset-left,0px)]"
+      scrimClassName="repo-diff-scrim [@media(min-width:769px)_and_(pointer:fine)]:left-[anchor(--workspace-drawer_right,0px)] [@media(min-width:769px)_and_(pointer:fine)]:p-[var(--panel-inset)] [@media(min-width:769px)_and_(pointer:fine)]:pl-0 [@media(min-width:769px)_and_(pointer:fine)]:bg-panel [@media(pointer:coarse)]:[&.repo-diff-scrim]:p-0 [@media(pointer:coarse)]:[&.repo-diff-scrim]:bottom-auto [@media(pointer:coarse)]:[&.repo-diff-scrim]:h-[var(--app-height,100dvh)] [@media(pointer:coarse)]:[&.repo-diff-scrim]:items-stretch"
+      className="repo-diff-viewer w-full max-w-full min-w-0 h-full max-h-full rounded-[var(--panel-radius)] shadow-card [@media(max-width:768px)]:w-[min(96vw,var(--dialog-w-xl))] [@media(max-width:768px)]:h-[min(92dvh,100%)] [@media(pointer:coarse)]:[&.repo-diff-viewer]:w-full [@media(pointer:coarse)]:[&.repo-diff-viewer]:max-h-full [@media(pointer:coarse)]:[&.repo-diff-viewer]:h-full [@media(pointer:coarse)]:[&.repo-diff-viewer]:rounded-none [@media(pointer:coarse)]:[&.repo-diff-viewer]:pt-[env(safe-area-inset-top,0px)] [@media(pointer:coarse)]:[&.repo-diff-viewer]:pr-[env(safe-area-inset-right,0px)] [@media(pointer:coarse)]:[&.repo-diff-viewer]:pb-[env(safe-area-inset-bottom,0px)] [@media(pointer:coarse)]:[&.repo-diff-viewer]:pl-[env(safe-area-inset-left,0px)]"
     >
       <header className="modal-header repo-diff-header flex-none flex items-center min-w-0 gap-4 px-5 py-4 border-b border-border [@media(max-width:600px)]:grid [@media(max-width:600px)]:grid-cols-[minmax(0,1fr)_auto_auto] [@media(max-width:600px)]:[grid-template-areas:'title_viewed_close'_'actions_actions_actions'] [@media(max-width:600px)]:gap-2 [@media(max-width:380px)]:[&.repo-diff-header]:px-1">
         <div className="repo-diff-title flex-auto min-w-0 [@media(max-width:600px)]:[grid-area:title]">
@@ -613,23 +613,24 @@ export function RepoDiffViewer({ target, onClose, onOpenFile, keyboardActive = t
                 const current = file.path === path;
                 return <li key={file.path}>
                   <button type="button" className="repo-diff-pick" aria-current={current ? "page" : undefined} tabIndex={current || (fileIndex < 0 && file === siblings[0]) ? 0 : -1} title={file.old_path === null ? file.path : t("Renamed from {path}", { path: file.old_path })} onClick={() => { if (!current) onSwitchFile(file); }}>
-                    <span className="repo-change-mark" data-status={file.status} aria-hidden="true">{STATUS_MARK[file.status]}</span>
+                    <span className={cn("repo-change-mark inline-flex items-center justify-center min-w-[var(--chip-h)] h-[var(--chip-h)] border rounded-sm text-2xs font-bold", statusBadgeClass(file.status))} data-status={file.status} aria-hidden="true">{STATUS_MARK[file.status]}</span>
                     <span className="visually-hidden">{statusWord(t, file.status)}</span>
                     <span className="repo-diff-pick-name">{parts.stem}{parts.extension}</span>
                     {parts.folder !== "" && <span className="repo-diff-pick-folder" dir="ltr">{parts.folder}</span>}
                     {file.binary === true
                       ? <span className="repo-diff-pick-counts">{t("Binary")}</span>
                       : file.additions !== null && file.deletions !== null && <span className="repo-diff-pick-counts">
-                        <span className="repo-diff-added">+{file.additions.toLocaleString()}</span>
-                        <span className="repo-diff-deleted">−{file.deletions.toLocaleString()}</span>
+                        <span className="repo-diff-added text-[var(--syntax-inserted)]">+{file.additions.toLocaleString()}</span>
+                        <span className="repo-diff-deleted text-[var(--syntax-deleted)]">−{file.deletions.toLocaleString()}</span>
                       </span>}
                   </button>
                 </li>;
               })}
             </ul>
           </nav>}
-      <div className="repo-diff-body flex-auto min-w-0 min-h-0 flex flex-col overflow-hidden p-3 bg-bg focus-visible:[outline:var(--ring)] focus-visible:outline-offset-[calc(var(--ring-offset)*-1)]" ref={bodyRef} onKeyDown={moveCursor}
-        {...(note !== undefined && patch !== null && shown === null ? { tabIndex: 0, "aria-label": t("Diff lines: the arrow keys pick a line, Enter adds a note on it") } : {})}>{body}</div>
+          <div className="repo-diff-body flex-auto min-w-0 min-h-0 flex flex-col overflow-hidden p-3 bg-bg focus-visible:[outline:var(--ring)] focus-visible:outline-offset-[calc(var(--ring-offset)*-1)]" ref={bodyRef} onKeyDown={moveCursor}
+            {...(note !== undefined && patch !== null && shown === null ? { tabIndex: 0, "aria-label": t("Diff lines: the arrow keys pick a line, Enter adds a note on it") } : {})}>{body}</div>
+        </div>
       {note !== undefined && patch !== null && shown === null && writing === null && <div className="repo-diff-line-bar flex-none flex items-center gap-3 min-w-0 py-2 px-3 border-t border-border bg-elevated">
         <p className="repo-diff-line-place flex-auto min-w-0 m-0 text-text-dim text-sm" role="status">
           {noteAdded ? t("Note added. It goes first in the next message you send from this pane's Chat (not with a slash command, a ! line or an answer to a question).")
@@ -644,7 +645,6 @@ export function RepoDiffViewer({ target, onClose, onOpenFile, keyboardActive = t
       </div>}
       {writing !== null && <DiffNoteForm writing={writing} path={path} text={noteText} error={noteError ?? blocked} disabled={blocked !== null}
         onText={updateNoteText} onSave={saveNote} onCancel={closeNote} />}
-      </div>
     </UiDialog>
   );
 }

@@ -5,6 +5,11 @@ import { ApiError, routeMissing } from "@ovis/sdk/host";
 import { useT } from "../lib/i18n.ts";
 import { useMachineApi } from "../lib/machineContext.tsx";
 import type { OmoTask, PaneBackgroundAgentDetail } from "../../../../packages/protocol/protocol.ts";
+import { toolSummary } from "../../../../packages/protocol/tool-summary.ts";
+import { parseJsonObject } from "../lib/toolMeta.ts";
+import { formatElapsed, spanMs } from "../lib/omoTasks.ts";
+import { BackgroundTaskOutput } from "./BackgroundTaskOutput.tsx";
+import { Markdown } from "./Markdown.tsx";
 import { Button } from "./ui/Button.tsx";
 import { UiDialog, UiDialogBody, UiDialogHeader, UiDialogTitle } from "./ui/Dialog.tsx";
 
@@ -88,7 +93,12 @@ export function BackgroundAgentDetail({ paneId, task, onClose, clockOffset = 0 }
       {lines.map((line) => <span key={line} className="bg-agent-note-line">{line}</span>)}
     </p>
   );
-  const meta = [detail?.agent ?? task.category, task.model].filter((part) => part !== null).join(" · ");
+  const elapsed = spanMs(task.started_at, task.ended_at, running, now + clockOffset);
+  const statusWords = { running: t("running"), completed: t("done"), failed: t("failed"), cancelled: t("stopped"), lost: t("lost") };
+  const meta = [
+    statusWords[task.status], task.exit_code != null ? t("exit {n}", { n: task.exit_code }) : null,
+    detail?.agent ?? task.category, task.model, elapsed === null ? null : formatElapsed(elapsed),
+  ].filter(Boolean).join(" · ");
   const empty = detail !== null && detail.prompt === null && detail.events.length === 0;
   return (
     <UiDialog
@@ -104,38 +114,37 @@ export function BackgroundAgentDetail({ paneId, task, onClose, clockOffset = 0 }
         <CircleDot className="bg-agent-detail-icon w-4 h-4 flex-none mt-[3px] text-status-working" aria-hidden="true" />
         <div className="bg-agent-detail-heading flex flex-auto flex-col gap-1 min-w-0 [@media(pointer:coarse)]:select-text [@media(pointer:coarse)]:[-webkit-touch-callout:default]">
           <UiDialogTitle className="bg-agent-detail-title [overflow-wrap:anywhere] [@media(max-width:640px)]:[&.bg-agent-detail-title]:text-xl" id={`${id}-title`}>{detail?.title ?? task.title}</UiDialogTitle>
-          {running && task.started_at && Number.isFinite(Date.parse(task.started_at)) && <time dateTime={task.started_at}>{Math.max(0, Math.floor((now + clockOffset - Date.parse(task.started_at)) / 1000))}s</time>}
           {meta.length > 0 && <p className="bg-agent-detail-meta m-0 text-text-dim text-md [overflow-wrap:anywhere] [@media(max-width:640px)]:text-chat">{meta}</p>}
+          {task.command && task.command !== task.title && <code className="bg-task-command">{task.command}</code>}
         </div>
         {supported && <Button variant="icon" aria-label={t("Refresh")} title={t("Refresh")} disabled={loading} onClick={load}><RefreshCw aria-hidden="true" /></Button>}
         <Button variant="icon" aria-label={t("Close details")} title={t("Close details")} onClick={onClose}><X aria-hidden="true" /></Button>
       </UiDialogHeader>
       <UiDialogBody className="bg-agent-detail-body flex flex-col gap-3 focus-visible:outline-offset-[calc(-1*var(--ring-offset))]" role="region" aria-labelledby={`${id}-title`} tabIndex={0}>
+        {output && <BackgroundTaskOutput paneId={paneId} taskId={task.id} running={running} />}
         {loading && detail === null && note([t("Loading…")])}
         {failure !== null && note(notes[failure], true, "status")}
         {failure !== null && detail !== null && note([t("Couldn't refresh: this is what it last read")])}
         {empty && note([t("Nothing recorded yet"), t("The agent may still be starting. Try Refresh in a moment.")])}
         {detail?.truncated === true && note([t("The agent wrote more than this view reads."), t("The middle part is left out.")])}
         {detail?.incomplete === true && note([t("Some records couldn't be read and are left out")])}
-        {detail?.prompt !== null && detail?.prompt !== undefined && <section className="bg-agent-section flex flex-col gap-2 min-w-0">
-          <h3 className="bg-agent-heading m-0 text-md font-semibold tracking-[var(--tracking-caps)] uppercase text-text-dim [@media(max-width:640px)]:text-chat">{t("Prompt")}</h3>
-          <p className="bg-agent-text max-w-[52ch] m-0 text-text text-chat leading-[var(--lh-base)] whitespace-pre-wrap [overflow-wrap:anywhere] [@media(max-width:640px)]:text-xl">{detail.prompt}</p>
-        </section>}
-        {detail !== null && detail.events.length > 0 && <section className="bg-agent-section flex flex-col gap-2 min-w-0">
-          <h3 className="bg-agent-heading m-0 text-md font-semibold tracking-[var(--tracking-caps)] uppercase text-text-dim [@media(max-width:640px)]:text-chat">{t("Work so far")}</h3>
-          <ol className="bg-agent-events flex flex-col gap-2 m-0 p-0 list-none">
-            {detail.events.map((event, index) => {
-              if (event.kind === "text") return <li key={index} className="bg-agent-event is-text"><p className="bg-agent-text max-w-[52ch] m-0 text-text text-chat leading-[var(--lh-base)] whitespace-pre-wrap [overflow-wrap:anywhere] [@media(max-width:640px)]:text-xl">{event.text}</p></li>;
-              const space = event.text.indexOf(" ");
-              const name = space === -1 ? event.text : event.text.slice(0, space);
-              const args = space === -1 ? "" : event.text.slice(space + 1);
-              return <li key={index} className="bg-agent-event is-tool flex flex-wrap items-baseline gap-2 min-w-0">
-                <span className="bg-agent-tool-name flex-none px-2 min-h-[var(--chip-h)] border border-border rounded-pill text-text font-mono text-md leading-[var(--chip-h)] [@media(max-width:640px)]:text-chat">{name}</span>
-                {args.length > 0 && args !== "{}" && <code className="bg-agent-tool-args flex-[1_1_0] min-w-0 text-text-dim font-mono text-md leading-[var(--lh-code)] whitespace-pre-wrap [overflow-wrap:anywhere] [@media(max-width:640px)]:text-chat">{args}</code>}
-              </li>;
-            })}
-          </ol>
-        </section>}
+        {detail?.prompt && <div className="self-end max-w-[88%] rounded-lg bg-accent-tint px-3 py-2 [overflow-wrap:anywhere]"><Markdown>{detail.prompt}</Markdown></div>}
+        {detail !== null && detail.events.length > 0 && <div className="flex flex-col gap-2 text-chat [overflow-wrap:anywhere]" role="group" aria-label={t("Work so far")}>
+          {detail.events.map((event, index) => {
+            if (event.kind === "text") return <Markdown key={index}>{event.text}</Markdown>;
+            const space = event.text.indexOf(" ");
+            if (space === -1) return <code key={index}>{event.text}</code>;
+            const name = event.text.slice(0, space);
+            const args = event.text.slice(space + 1);
+            if (!args || args === "{}") return <code key={index}>{name}</code>;
+            const fields = parseJsonObject(args);
+            return <details key={index} className="text-md">
+              <summary className="cursor-pointer text-text-dim">{name} {fields ? toolSummary(name, fields) : args}</summary>
+              <pre className="overflow-auto whitespace-pre-wrap">{fields ? JSON.stringify(fields, null, 2) : args}</pre>
+            </details>;
+          })}
+          {running && <p className="m-0 text-status-working text-md">{t("Working…")}</p>}
+        </div>}
       </UiDialogBody>
     </UiDialog>
   );
