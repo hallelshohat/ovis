@@ -56,6 +56,8 @@ const NODE_ICONS: Record<OmoRunNode["state"], ComponentType<LucideProps>> = {
  */
 export function BackgroundTasks({ paneId, count, omo, subagents = false, plan = null, agentStatus, backgroundWait = false }: { paneId: string; count: number; omo: boolean; subagents?: boolean; plan?: PlanSummary | null; agentStatus?: AgentStatus | undefined; backgroundWait?: boolean }) {
   const t = useT();
+  const locale = useLocale();
+  const inHeader = placement === "chat-header";
   const { fetchPaneOmoActivity, fetchPanePlan } = useMachineApi();
   const machineId = useMachineId();
   const [open, setOpen] = useState(false);
@@ -81,7 +83,7 @@ export function BackgroundTasks({ paneId, count, omo, subagents = false, plan = 
     // ended before that are told by nothing else, as the count changes only for running ones.
     const ask = (left: number): void => {
       const again = (): void => { if (alive && left > 0) timer = setTimeout(() => ask(left - 1), POLL_MS); };
-      fetchPaneOmoActivity(paneId).then((found) => { if (!alive) return; if (found.tasks.length > 0) setSeen(true); else again(); }, again);
+      fetchPaneOmoActivity({ paneId }).then((found) => { if (!alive) return; if (found.tasks.length > 0) setSeen(true); else again(); }, again);
     };
     ask(3);
     return () => { alive = false; clearTimeout(timer); };
@@ -105,7 +107,7 @@ export function BackgroundTasks({ paneId, count, omo, subagents = false, plan = 
     let timer: ReturnType<typeof setTimeout> | undefined;
     const load = async (): Promise<void> => {
       try {
-        const next = await fetchPaneOmoActivity(paneId);
+        const next = await fetchPaneOmoActivity({ paneId, preview: inHeader });
         if (!alive) return;
         const received = Date.now();
         setTasks(next.tasks); setRuns(next.runs); setMoreRunning(next.moreRunning); setFailed(false); setOffset(clockOffsetMs(next.serverTime, received));
@@ -117,7 +119,7 @@ export function BackgroundTasks({ paneId, count, omo, subagents = false, plan = 
     };
     void load();
     return () => { alive = false; clearTimeout(timer); };
-  }, [open, tasksShown, paneId, fetchPaneOmoActivity]);
+  }, [open, tasksShown, paneId, fetchPaneOmoActivity, inHeader]);
 
   const [steps, setSteps] = useState<PlanStep[] | null | undefined>(undefined);
   const [planFailed, setPlanFailed] = useState(false);
