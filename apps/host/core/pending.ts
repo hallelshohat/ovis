@@ -39,7 +39,7 @@ import { heldCandidate } from "../panes/command-sends.ts";
 import { agentPickerWaits, registry } from "../dialogs/registry.ts";
 import { claudeAskPending } from "../dialogs/claude.ts";
 import { codexOwnScreenOpen } from "../dialogs/codex.ts";
-import { PendingInputs, samePendingIdentity, type FirstMessageAsk, type PendingIdentity, type PendingRecord } from "../panes/pending-input.ts";
+import { PendingInputs, pendingIdentityChanges, samePendingIdentity, type FirstMessageAsk, type PendingIdentity, type PendingRecord } from "../panes/pending-input.ts";
 import { processStartedAtAsync } from "../platform/process-start.ts";
 import { agentProcessInFront } from "../panes/agent-process.ts";
 import { agentProcesses } from "../panes/transcript-paths.ts";
@@ -882,7 +882,9 @@ export function createPendingDelivery({ chatInput, options, clients, devices, at
     // a read of herdr's report too, kept before any rule refuses it: a Pi pin judges it, an unpinned Pi message keeps it for the pin a Send now makes
     const reportLost = identity !== undefined && piSnapshotHolds(identity, current);
     if (identity && (reportLost || !samePendingIdentity(identity, current) || lost || lostSession || omoMismatch || (identity.requireProgram && !recognized))) {
-      throw targetChanged("pending-identity-changed");
+      const changes = new Set([...pendingIdentityChanges(identity, current), ...(lost || lostSession ? ["sessionLost"] : []),
+        ...(omoMismatch ? ["omoSession"] : []), ...(identity.requireProgram && !recognized ? ["program"] : [])]);
+      throw Object.assign(targetChanged("pending-identity-changed"), { cause: [...changes] });
     }
     if (identity) {
       identity.session ??= current.session;

@@ -503,7 +503,7 @@ describe.skipIf(process.platform !== "linux")("foreground Claude selection", () 
     });
     try {
       await other.stdout.getReader().read();
-      select(session === "same" ? original : next, other.pid);
+      select(session === "same" ? original : next, {}, other.pid);
       let switched = false;
       const writes = await screenPermission(pane, { duringLastScreen: () => {
         switched = true;
