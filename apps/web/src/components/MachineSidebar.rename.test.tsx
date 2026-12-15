@@ -23,10 +23,11 @@ describe("a remote PC renamed from its header's right-click menu", () => {
   beforeEach(() => {
     requests = [];
     answer = () => new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } });
-    for (const key of ["window", "document", "navigator", "localStorage", "getComputedStyle", "fetch", "HTMLElement", "IS_REACT_ACT_ENVIRONMENT"]) descriptors.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+    for (const key of ["window", "document", "navigator", "localStorage", "getComputedStyle", "fetch", "HTMLElement", "Element", "IS_REACT_ACT_ENVIRONMENT"]) descriptors.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
     const events = new EventTarget();
     Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { configurable: true, value: true });
     Object.defineProperty(globalThis, "HTMLElement", { configurable: true, value: class {} });
+    Object.defineProperty(globalThis, "Element", { configurable: true, value: class {} });
     Object.defineProperty(globalThis, "navigator", { configurable: true, value: { languages: ["en-US"] } });
     Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: () => null, setItem() {}, removeItem() {} } });
     Object.defineProperty(globalThis, "fetch", { configurable: true, value: async (url: string, init: RequestInit = {}) => {
@@ -40,6 +41,7 @@ describe("a remote PC renamed from its header's right-click menu", () => {
       requestAnimationFrame: () => 1,
       cancelAnimationFrame() {},
       innerWidth: 1440, innerHeight: 900,
+      Element: globalThis.Element,
       location: { href: "http://localhost/", origin: "http://localhost", pathname: "/" },
       history: { state: null, pushState() {}, replaceState() {}, back() {} },
       localStorage: globalThis.localStorage,

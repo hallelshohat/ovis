@@ -5,7 +5,7 @@ import type { BoardActionRequest, BoardTask } from "../../../../packages/protoco
 import { SettingsProvider } from "../lib/settings.ts";
 import { BoardTasksDialog } from "./BoardTasks.tsx";
 
-const globals = new Map(["window", "document", "navigator", "HTMLElement", "getComputedStyle", "IS_REACT_ACT_ENVIRONMENT"].map(
+const globals = new Map(["window", "document", "navigator", "HTMLElement", "Element", "getComputedStyle", "IS_REACT_ACT_ENVIRONMENT"].map(
   (key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)],
 ));
 let renderer: ReactTestRenderer | undefined;
@@ -17,9 +17,10 @@ beforeEach(() => {
   const page = {
     IS_REACT_ACT_ENVIRONMENT: true,
     HTMLElement: class {},
+    Element: class {},
     navigator: { languages: ["en"] },
-    window: { ...listen, matchMedia: () => ({ ...listen, matches: false }) },
-    document: { ...listen, activeElement: null, body: { nodeType: 1, children: [], createNodeMock: () => null }, documentElement: { dataset: {}, style }, querySelector: () => null },
+    window: { ...listen, Element: class {}, matchMedia: () => ({ ...listen, matches: false }) },
+    document: { ...listen, activeElement: null, body: { nodeType: 1, children: [], createNodeMock: () => null }, documentElement: { dataset: {}, style }, querySelector: () => null, querySelectorAll: () => [] },
     getComputedStyle: () => style,
   };
   for (const [key, value] of Object.entries(page)) Object.defineProperty(globalThis, key, { configurable: true, value });
