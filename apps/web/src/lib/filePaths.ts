@@ -92,6 +92,29 @@ export function fileLineTarget(target: string): { path: string; line: number | n
   return { path: target.slice(0, suffix.index), line: Number.isSafeInteger(line) && line >= 1 ? line : null };
 }
 
+const HERDR_CHECKOUT = /^(?:~|(?:\/[^/]+)*)\/\.herdr\/worktrees\/[^/]+\/[^/]+\//;
+const DIRECTORY_LABEL_LIMIT = 24;
+
+/** A label may omit its checkout root. The viewer still receives the original reference. */
+export function filePathLabel({ path, root }: { path: string; root: string | null }): string {
+  const normalized = path.replaceAll("\\", "/");
+  if (normalized.split("/").some((segment) => segment === "." || segment === "..")) return path.replace(/^\.\//, "");
+  const checkout = root?.replaceAll("\\", "/").replace(/\/+$/, "");
+  if (checkout && normalized.startsWith(`${checkout}/`)) return normalized.slice(checkout.length + 1);
+  return path.replace(HERDR_CHECKOUT, "");
+}
+
+export function shortFileDirectory(folder: string): string {
+  if (folder.length <= DIRECTORY_LABEL_LIMIT) return folder;
+  const head = Math.floor(DIRECTORY_LABEL_LIMIT / 2);
+  const tail = DIRECTORY_LABEL_LIMIT - head - 1;
+  const first = folder.indexOf("/", folder.startsWith("/") ? 1 : 0);
+  const last = folder.lastIndexOf("/");
+  const start = first > 0 && first <= head ? folder.slice(0, first + 1) : folder.slice(0, head);
+  const end = last >= first && last > folder.length - tail ? folder.slice(last) : folder.slice(-tail);
+  return `${start}…${end}`;
+}
+
 export const OpenFileContext = createContext<((path: string) => void) | null>(null);
 
 export function pathParts(path: string): { folder: string; stem: string; extension: string } {
