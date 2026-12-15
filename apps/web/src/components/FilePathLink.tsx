@@ -1,8 +1,14 @@
-import { useContext, useEffect, useState, type ReactNode } from "react";
+import { Check, Copy } from "lucide-react";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 
-import { splitFilePaths } from "../lib/filePaths.ts";
+import { copyText } from "../lib/clipboard.ts";
+import { fileLineTarget, filePathLabel, pathParts, shortFileDirectory, splitFilePaths } from "../lib/filePaths.ts";
 import { FileNameLookupContext } from "../lib/fileNameLookup.ts";
 import { useT } from "../lib/i18n.ts";
+import { FileGlyph } from "./FileGlyph.tsx";
+
+/** Undefined uses plain Markdown links. Null enables chips without a checkout root. */
+export const FileChipRootContext = createContext<string | null | undefined>(undefined);
 
 export const MARKDOWN_FILE_CLS =
   "markdown-file inline select-text [-webkit-touch-callout:default] p-0 border-0 bg-transparent text-text-strong [text-align:inherit] underline decoration-dotted decoration-text-dim underline-offset-[var(--space-1)] [overflow-wrap:inherit] cursor-pointer focus-visible:text-accent focus-visible:decoration-solid focus-visible:decoration-current hover:text-accent hover:decoration-solid hover:decoration-current [@media(pointer:coarse)]:py-[calc((var(--touch-target)-1lh)/2)] [@media(pointer:coarse)]:my-[calc((1lh-var(--touch-target))/2)] [@media(pointer:coarse)]:touch-manipulation";
@@ -22,13 +28,41 @@ export function linksFilePaths(text: string): boolean {
   return text.length <= FILE_LINK_LIMIT && splitFilePaths(text).filter((part) => typeof part !== "string").length <= FILE_LINK_COUNT;
 }
 
-export function FilePathLink({ path, code, open }: { path: string; code: boolean; open: (path: string) => void }) {
+
+export function FilePathLink({ path, code, open, chipRoot, label }: { path: string; code: boolean; open: (path: string) => void; chipRoot?: string | null; label?: ReactNode }) {
   const t = useT();
   const label = code ? <code>{path}</code> : path;
   return <button type="button" className={code ? `${MARKDOWN_FILE_CLS} ${MARKDOWN_FILE_CODE_CLS}` : MARKDOWN_FILE_CLS} title={t("Open {path}", { path })} onClick={() => open(path)}>{label}</button>;
 }
 
-export function CodeFileName({ name, open }: { name: string; open: (path: string) => void }) {
+function FileChip({ path, root, open }: { path: string; root: string | null; open: (path: string) => void }) {
+  const t = useT();
+  const source = fileLineTarget(path);
+  const { folder, stem, extension } = pathParts(filePathLabel({ path: source.path, root }));
+  const name = stem + extension;
+  const [copied, setCopied] = useState<string>();
+  useEffect(() => {
+    if (copied === undefined) return;
+    const timer = window.setTimeout(() => setCopied(undefined), 1500);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+  const done = copied === path;
+  return <span className="next-chat-file-chip">
+    <button type="button" className="next-chat-file-open" title={path} aria-label={t("Open {path}", { path })} onClick={() => open(path)}>
+      <FileGlyph name={name} /><strong className="next-chat-file-name">{name}</strong>
+      {folder !== "" && <span className="next-chat-file-folder">{shortFileDirectory(folder)}</span>}
+      {source.line !== null && <span className="next-chat-file-line">{source.line}</span>}
+    </button>
+    <button type="button" className="next-chat-file-copy" title={t("Copy path")} aria-label={t("Copy path")}
+      onClick={() => { void copyText(path).then((ok) => setCopied(ok ? path : undefined)); }}>
+      {done ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+    </button>
+    <span className="visually-hidden" role="status">{done ? t("Path copied") : ""}</span>
+  </span>;
+}
+
+
+export function CodeFileName({ name, open, chipRoot }: { name: string; open: (path: string) => void; chipRoot?: string | null }) {
   const lookup = useContext(FileNameLookupContext);
   const [missing, setMissing] = useState(() => lookup?.known(name) === false);
   useEffect(() => {
@@ -37,7 +71,7 @@ export function CodeFileName({ name, open }: { name: string; open: (path: string
     void lookup.ask(name).then((found) => { if (live) setMissing(!found); });
     return () => { live = false; };
   }, [lookup, name]);
-  return missing && lookup !== null ? <code>{name}</code> : <FilePathLink path={name} code open={open} />;
+  return missing && lookup !== null ? <code>{name}</code> : <FilePathLink path={name} code open={open} chipRoot={chipRoot} />;
 }
 
 export function linkFilePaths(text: string, open: ((path: string) => void) | null, end = text.length): ReactNode {
