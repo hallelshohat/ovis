@@ -861,7 +861,7 @@ export async function readCommandTranscript(paneId: string, codexHome?: string, 
   }
   const cleared = current.reduce((last, { entry }, index) => isContextClear(entry, source) ? index : last, 0);
   const answer = branch === "unresolved" ? null
-    : { identity: `${identity}\0${branch}${selection ? `\0${selection.generation}` : ""}`, records: cleared > 0 ? current.slice(cleared) : current };
+    : { end: stat.size, identity: `${identity}\0${branch}${selection ? `\0${selection.generation}` : ""}`, records: cleared > 0 ? current.slice(cleared) : current };
   remember(commandTranscripts, path, { signature, file, start, end: stat.size, digests, partialStart, records, identity, branch, leaf, answer, branches }, 4);
   return answer;
 }

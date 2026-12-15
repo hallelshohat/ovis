@@ -7,7 +7,7 @@ import { pasteFolder } from "../lib/pasteFolders.ts";
 import { fileLineTarget } from "../lib/filePaths.ts";
 import { attachmentFileName, mentionFileName, type GalleryImage } from "../lib/imageViewer.ts";
 
-export type ChatPicture = GalleryImage & { sourceLabel?: string };
+export type ChatPicture = GalleryImage & { sourceLabel?: string | undefined };
 
 type Resource = { machineId: string; paneId: string };
 type Tool = Extract<ConversationPart, { kind: "tool" }>;
@@ -29,7 +29,7 @@ export function chatImageReference({ resource, image, name, index }: {
 }
 
 export function chatImageSource({ resource, src, alt, destination = false, explicit = false }: {
-  resource: Resource; src: string; alt?: string | undefined; destination?: boolean; explicit?: boolean;
+  resource: Resource; src: string; alt?: string | undefined; destination?: boolean | undefined; explicit?: boolean | undefined;
 }): ChatPicture | null {
   if (/^https?:\/\//i.test(src)) {
     try {

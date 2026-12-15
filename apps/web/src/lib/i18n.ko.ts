@@ -73,7 +73,6 @@ const BASE: Record<string, string> = {
   "{name} could not be attached: {reason}": "{name} 파일을 첨부하지 못했습니다: {reason}",
   "{name} could not be attached": "{name} 파일을 첨부하지 못했습니다",
   "Attach files": "파일 첨부",
-  "Send": "보내기",
   "Sign out": "로그아웃",
 
   "Account": "계정",
@@ -434,7 +433,6 @@ const BASE: Record<string, string> = {
   "Files": "파일",
   "This image is {size}; download it to view.": "이 이미지는 {size}입니다. 보려면 다운로드하세요.",
   "Download": "내려받기",
-  "Attached files": "첨부한 파일",
   "Saved to Downloads.": "다운로드 폴더에 저장했습니다.",
   "Open {path}": "{path} 열기",
 

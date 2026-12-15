@@ -25,7 +25,7 @@ import { useSettings } from "../lib/settings.ts";
 import { usePaneLocked } from "../lib/paneLocks.ts";
 import { tabsToBulkClose, type TabCloseScope } from "../lib/tabBulkClose.ts";
 import { AgentMark } from "./AgentMark.tsx";
-import { PrBadge } from "./Sidebar.tsx";
+import { PrBadge } from "./PrBadge.tsx";
 import { displayPaneTitle, StatusBadge } from "./SidebarParts.tsx";
 import { useSettingsPages } from "../lib/settingsPages.ts";
 import { folderName, taskTitle, unsaidLine } from "../lib/paneName.ts";

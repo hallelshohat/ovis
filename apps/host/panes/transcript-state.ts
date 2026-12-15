@@ -239,6 +239,7 @@ export function forgetPaneTranscriptState(paneId: string): void {
 }
 
 export interface CommandTranscript {
+  readonly end: number;
   readonly identity: string;
   readonly records: readonly CommandTranscriptRecord[];
 }

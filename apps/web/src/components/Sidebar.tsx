@@ -1,9 +1,11 @@
+import type { ReactNode } from "react";
+import { workspaceTokenParts } from "../../../../packages/protocol/pane-tokens.ts";
 import { boardTaskOf, stackWorkspaces, type BoardTask, type StackChild, type StackedRow, type StackProgress } from "../../../../packages/protocol/board-tasks.ts";
 
-import { prStatus } from "../../../../packages/protocol/pr-status.ts";
+import { PrBadge } from "./PrBadge.tsx";
 import { tally, usageCounters } from "../lib/usageCounters.ts";
-import { Fragment, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type DragEvent, type KeyboardEvent } from "react";
-import { Bot, ChevronDown, ChevronRight, Ellipsis, Folder, FolderOpen, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, History, Pencil, Pin, PinOff, Plus, Terminal, Trash2, X } from "lucide-react";
+import { Fragment, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type KeyboardEvent } from "react";
+import { Bot, ChevronDown, ChevronRight, Ellipsis, Folder, FolderOpen, GitBranch, History, Pencil, Pin, PinOff, Plus, Terminal, Trash2, X } from "lucide-react";
 
 import "./Sidebar.css";
 
@@ -104,6 +106,7 @@ function closeScope(shown: SessionSnapshot | null, workspaceId: string, group: b
 }
 
 interface ConfirmState { title: string; body: string; action?: string; run: () => void | Promise<void>;
+  choices?: ConfirmChoice[] | undefined; details?: ReactNode;
   closes?: CloseScope | undefined; escalation?: { label: string; code: string; run: () => void | Promise<void> } }
 
 export interface SidebarProps {
@@ -397,7 +400,7 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
   const noteError = (message: string, workspaceId?: string, detail: string | null = null): void => setInlineError({ message, workspaceId, detail });
 
   /** the pane a workspace's row shows and opens, among the panes the row stands for */
-  const currentPane = ({ workspace, panes }: { workspace: WorkspaceInfo; panes: HerdrPane[] }): HerdrPane => {
+  const currentPane = ({ workspace, panes }: { workspace: WorkspaceInfo; panes: PaneInfo[] }): PaneInfo => {
     const pick = (id: string | null | undefined) => (id ? panes.find((pane) => pane.pane_id === id) : undefined);
     return pick(selectedPaneId)
       ?? pick(lastViewedPane("workspace", machineId, workspace.workspace_id))
@@ -588,6 +591,8 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
     const rowWorktrees = [...visibleGroups.pinned, ...visibleGroups.rest].find((group) => group.workspace.workspace_id === workspace.workspace_id)?.children ?? [];
     const repoFold = repoKey !== undefined && rowWorktrees.length > 0;
     const folded = repoFold && worktreesFolded(repoKey, rowWorktrees);
+    const task = board.tasks && !watching ? boardTaskOf(workspace, board.tasks.filter((task) => !task.archived)) : null;
+    const boardItems = task ? boardTaskItems({ task, board, ask: setConfirm, t, leave }) : [];
     const ownWorkers = workspaceWorkers(workspace, panesByWorkspace.get(workspace.workspace_id) ?? EMPTY_PANES);
     const agentsAway = ownWorkers.length > 0 && agentsFolded(workspace.workspace_id, ownWorkers);
     const pinned = pinnedIds.includes(workspace.workspace_id);
@@ -607,6 +612,7 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
       ...(!renameOffered || !renamesWorkspace(workspace.workspace_id) ? [] : [{ id: "rename-workspace", label: t("Rename workspace"), icon: Pencil, run: () => beginWorkspaceRename(workspace) }]),
       // the folder's earlier sessions, listed for the agent of the pane the row opens
       ...(historyOffered && !watching ? [{ id: "session-history", label: t("Earlier sessions…"), icon: History, run: () => actions.openSessionHistory({ machineId, workspaceId: workspace.workspace_id, agent: (panes.length > 0 ? currentPane({ workspace, panes }) : null)?.agent ?? null }) }] : []),
+      ...boardItems,
       ...(holdsLock(closes) ? [] : [{ ...closeItem, label: t(sameRepo.length > 0 ? "Close group" : "Close workspace"), divider: false }]),
       ...worktreeItems, ...deleteItems,
       ...(repoFold ? [{ id: "fold", label: t(folded ? "Expand" : "Collapse"), icon: folded ? ChevronRight : ChevronDown, run: () => toggleWorktrees(repoKey, folded) }] : []),
@@ -852,7 +858,7 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
     stack: StackedRow<WorkspaceInfo>["stack"] = null, layer: StackChild<WorkspaceInfo> | null = null) => {
     const panes = panesByWorkspace.get(workspace.workspace_id) ?? EMPTY_PANES;
     if (panes.length === 0) return null;
-    const initialPane = currentPane(workspace, panes);
+    const initialPane = currentPane({ workspace, panes });
     const allWorkers = workspaceWorkers(workspace, panes);
     const selected = panes.some((candidate) => candidate.pane_id === selectedPaneId);
     const repoKey = workspace.worktree?.repo_key;
@@ -884,9 +890,14 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
     const toggleFold = (): void => { if (repoFold) toggleWorktrees(repoKey, collapsed); else toggleAgents(workspace.workspace_id, agentsAway); };
     // a folded group's parent stands for its worktrees too, as herdr's collapsed parent does:
     // a checkout that waits or has finished must not hide behind the fold
-    const statusPanes = collapsed ? [...panes, ...children.flatMap((child) => panesByWorkspace.get(child.workspace_id) ?? EMPTY_PANES)] : panes;
+    const stackFolded = stack !== null && isStackFolded(stack);
+    const foldedChildren = stackFolded ? stack.children : [];
+    const foldedWorkspaces = collapsed ? children : foldedChildren.flatMap((child) => child.workspace ?? []);
+    const statusPanes = [...panes, ...foldedWorkspaces.flatMap((child) => panesByWorkspace.get(child.workspace_id) ?? EMPTY_PANES)];
+    const layerNote = layer ? waitsText(layer.task) : null;
+    const stackNote = stack ? stackProgressText(stack.progress) : layerNote;
     const foldedCount = (collapsed ? children.filter((child) => child.workspace_id !== viewedWorkspaceId).length : 0)
-      + (agentsAway ? allWorkers.length : 0);
+      + (agentsAway ? allWorkers.length : 0) + foldedChildren.length;
     const editingWorkspace = editingWorkspaceId === workspace.workspace_id;
     // a row that cannot move still drags its pane into half of the pane area; on herdr-core only the move is off
     const placed = fixedIds.has(workspace.workspace_id) || stillIds.has(workspace.workspace_id) || filtered !== null;
@@ -901,209 +912,205 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
     const draggingRow = dragWorkspaceId === workspace.workspace_id;
     const liftedRow = touchDrag?.source === workspace.workspace_id;
     const workspacePrs = prByWorkspace.get(workspace.workspace_id) ?? [];
-    const hasPrBadge = workspacePrs.length > 0 && !editingWorkspace && Boolean(prContext);
-    return <li
-      className={cn(
-        "workspace workspace-group pane-item relative flex flex-col rounded-md transition-opacity duration-[var(--dur-fast)] ease-out motion-reduce:transition-none",
-        selected && "is-selected",
-        workerSelected && "has-selected-agent",
-        collapsed && "is-collapsed",
-        context && "is-filter-context",
-        draggingRow && "is-dragging opacity-55",
-        liftedRow && "is-lifted z-[2] bg-elevated shadow-card",
-        tabDrop && "is-tab-drop",
-        drop === "before" && DROP_BEFORE_CLASS,
-        drop === "after" && DROP_AFTER_CLASS,
-      )}
-      key={workspace.workspace_id}
-      data-workspace={workspace.workspace_id}
-      data-branch={branchTitle ?? undefined}
-      data-drop={drop}
-      onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = "move"; }}
-      onDrop={(event) => onDrop(event, workspace.workspace_id)}
-    >
-      <div className={cn(
-        "workspace-header group/wh relative flex items-center min-w-0 pr-[var(--space-6)] rounded-md transition-[background-color] duration-[var(--dur-fast)] ease-out motion-reduce:transition-none",
-        twoLine ? "min-h-[var(--side-row-2)]" : "min-h-[var(--side-row)]",
-        nested && "pl-[var(--side-box)]",
-        selected && "[&_.sidebar-mark]:text-text",
-        context && "[.machine-group:not(.is-offline)_&_.sidebar-mark]:text-text-dim [.machine-group:not(.is-offline)_&_.sidebar-mark_.agent-mark]:text-text-dim",
-        tabDrop && "bg-accent-tint [box-shadow:inset_0_0_0_calc(2*var(--hairline))_var(--accent)] forced-colors:[outline:calc(2*var(--hairline))_solid_Highlight] forced-colors:outline-offset-[calc(-2*var(--hairline))]",
-      )}
-        onMouseDownCapture={(event) => { if ((event.button === 2 || (event.button === 0 && event.ctrlKey)) && !(event.target as HTMLElement).closest("input")) event.preventDefault(); }}
-        onContextMenu={(event) => onRowContextMenu(event, toggleMenu)}>
-        {/* a workspace leads with its own face, the project's icon or else a folder; when linked
-            worktrees sit under it, that face is also the fold, and turns to an open or closed folder under a pointer */}
-        {stack && stack.children.length > 0 && <button
-          type="button"
-          className="sidebar-row-action task-stack-toggle"
-          aria-label={t("Child tasks for {name}", { name: stack.task.name })}
-          aria-expanded={!stackFolded}
-          aria-controls={stackId(workspace)}
-          onClick={() => toggleStack(stack)}
-        >{stackFolded ? <ChevronRight aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}</button>}
-        {!nested && (repoFold ? <button
-          type="button"
-          className="sidebar-row-action workspace-toggle group/wt relative flex-[0_0_var(--side-box)] w-[var(--side-box)] self-stretch h-auto rounded-md text-text hover:text-text-strong [&_.sidebar-mark]:basis-auto [&_.sidebar-mark]:w-auto [&_svg]:w-[var(--icon-size)] [&_svg]:h-[var(--icon-size)] group-hover/wh:[&_.sidebar-mark]:invisible focus-visible:[&_.sidebar-mark]:invisible [@media(hover:none)]:[&_.sidebar-mark]:invisible [@media(pointer:coarse)]:z-[1] [@media(pointer:coarse)]:basis-[var(--touch-target)] [@media(pointer:coarse)]:w-[var(--touch-target)] [@media(pointer:coarse)]:ms-[calc(var(--side-box)-var(--touch-target))] [@media(pointer:coarse)]:me-0 [@media(pointer:coarse)]:ps-[calc(var(--touch-target)-var(--side-box))]"
-          aria-label={collapsed ? t("Expand worktrees of {name}", { name: workspace.label }) : t("Collapse worktrees of {name}", { name: workspace.label })}
-          title={collapsed ? t("Expand worktrees of {name}", { name: workspace.label }) : t("Collapse worktrees of {name}", { name: workspace.label })}
-          aria-expanded={!collapsed}
-          aria-controls={contentsId}
-          onClick={() => toggleWorktrees(repoKey, collapsed)}
-        >{face}<span className="workspace-toggle-fold absolute inset-0 hidden items-center justify-center group-hover/wh:flex group-focus-visible/wt:flex [@media(hover:none)]:flex [@media(pointer:coarse)]:start-[calc(var(--touch-target)-var(--side-box))]" aria-hidden="true">{collapsed ? <Folder /> : <FolderOpen />}</span></button> : face)}
-        <RosterPanes machineId={machineId} panes={statusPanes}>{(live) => {
-          const pane = store.pane(machineId, initialPane);
-          const groupStatus = online ? rollupAgentStatus({ panes: live, agentRows, statusOf: (candidate) => sidebarStatus(machineId, candidate) }) : undefined;
-          const foldedChildDone = collapsed && live.some((candidate) => candidate.workspace_id !== workspace.workspace_id && sidebarStatus(machineId, candidate) === "done");
-          // A sibling's unread completion must not mask work in the pane named on this row.
-          // Keep blocked, failed, and folded child worktree finishes, as well as normal rollups for other rows.
-          const rowStatus = groupStatus === "done" && !foldedChildDone && sidebarStatus(machineId, pane) === "working"
-            ? "working" : groupStatus;
-          // Two lines lead with the workspace's name, as herdr's sidebar does, and say under it what the pane it opens is on;
-          // a shell's "~" (its home folder) names nothing, nor does the pane id a pane without a title falls back to
-          const rawPaneTitle = displayPaneTitle(pane);
-          const paneEntry = agentByPane.get(pane.pane_id);
-          const activeTab = tabById.get(pane.tab_id);
-          const workspaceTabs = tabsByWorkspace.get(workspace.workspace_id) ?? EMPTY_TABS;
-          const activeTabPlace = activeTab ? workspaceTabs.findIndex((candidate) => candidate.tab_id === activeTab.tab_id) + 1 || activeTab.number : undefined;
-          const activeCustomTab = activeTab ? customTabLabel(activeTab, activeTabPlace) : null;
-          const activeSinglePaneTab = (paneCountByTab.get(pane.tab_id) ?? 1) === 1;
-          const tabPaneOverride = paneEntry && !pane.label?.trim() && activeSinglePaneTab && activeCustomTab !== null && activeCustomTab !== workspace.label ? activeCustomTab : null;
-          const learnedPaneTitle = paneEntry && autoTabNames
-            ? learnedAgentTitle(pane, pane.title?.trim() || paneTitle(pane), machineId, firstLines, paneEntry.canonicalAgent)
-            : null;
-          const syncedPaneTitle = tabPaneOverride ?? learnedPaneTitle;
-          const shownPaneTitle = syncedPaneTitle ?? rawPaneTitle;
-          const saysPane = syncedPaneTitle !== null || (shownPaneTitle !== pane.pane_id && (Boolean(pane.label?.trim()) || !isHomeTitle(shownPaneTitle)));
-          const place = twoLine ? unsaidLine(rowTitle, [saysPane ? shownPaneTitle : null, secondaryBranch, pane.cwd ? folderName(pane.cwd) : null]) : null;
-          return <div
-          className="pane-select workspace-select flex flex-auto items-center self-stretch min-w-0 p-0 bg-transparent border-0 rounded-md text-text text-left cursor-pointer focus-visible:[outline:var(--ring)] focus-visible:outline-offset-[var(--ring-offset)] focus-visible:scroll-my-[calc(var(--ring-offset)+var(--space-1))] [@media(hover:none)_and_(pointer:coarse)]:active:opacity-100"
-          role="button"
-          tabIndex={0}
-          draggable={!coarsePointer && !editingWorkspace && !placed}
-          onDragStart={(event) => { if (!editingWorkspace) onDragStart(event, workspace.workspace_id, pane.pane_id); }}
-          onDragEnd={() => setDragWorkspaceId(null)}
-          aria-keyshortcuts={fixed ? undefined : "Alt+ArrowUp Alt+ArrowDown"}
-          aria-description={fixed ? undefined : `${t("Reorder workspace {name}", { name: workspace.label })} · ${t("Drag to reorder · Alt+↑/↓")}`}
-          data-pane={pane.pane_id}
-          aria-current={selected ? "true" : undefined}
-          aria-expanded={foldable ? !agentsAway : undefined}
-          title={[`${pane.pane_id} — ${rowTitle}`, branchNote, ...paths, paneTitle(pane), agentsTitle(workspace)].filter(Boolean).join(" — ")}
-          onPointerEnter={() => { if (online && !selected && pane.agent != null) scheduleHoverPrefetch(`sidebar-ws:${machineId}:${pane.pane_id}`, () => warmPaneSwitch(pressPane, machineId, pane.pane_id)); }}
-          onPointerLeave={() => cancelHoverPrefetch()}
-          onFocus={() => { if (online && !selected && pane.agent != null) scheduleHoverPrefetch(`sidebar-ws:${machineId}:${pane.pane_id}`, () => warmPaneSwitch(pressPane, machineId, pane.pane_id)); }}
-          onBlur={() => cancelHoverPrefetch()}
-          onPointerDown={(event) => { if (event.button === 0 && !event.ctrlKey && !selected && pane.agent != null) immediatePanePrefetch(pressPane, machineId, pane.pane_id); }}
-          onClick={() => { if (foldable) toggleFold(); else actions.selectPane(pane.pane_id); }}
+    const boardPending = workspace.worktree?.is_linked_worktree ? [...board.pendingAll.entries()].find(([key, entry]) => key.startsWith(`${machineId}\n`) && entry.worktree === workspace.worktree!.checkout_path)?.[1] : undefined;
+    return <li aria-busy={boardPending ? true : undefined}
+    className={cn(
+      boardPending && "is-board-pending",
+      "workspace workspace-group pane-item relative flex flex-col rounded-md transition-opacity duration-[var(--dur-fast)] ease-out motion-reduce:transition-none",
+      selected && "is-selected",
+      workerSelected && "has-selected-agent",
+      collapsed && "is-collapsed",
+      context && "is-filter-context",
+      draggingRow && "is-dragging opacity-55",
+      liftedRow && "is-lifted z-[2] bg-elevated shadow-card",
+      tabDrop && "is-tab-drop",
+      drop === "before" && DROP_BEFORE_CLASS,
+      drop === "after" && DROP_AFTER_CLASS,
+    )}
+    key={workspace.workspace_id}
+    data-workspace={workspace.workspace_id}
+    data-branch={branchTitle ?? undefined}
+    data-drop={drop}
+    onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = "move"; }}
+    onDrop={(event) => onDrop(event, workspace.workspace_id)}
+  >
+    <div inert={boardPending !== undefined} className={cn(
+      "workspace-header group/wh relative flex items-center min-w-0 pr-[var(--space-6)] rounded-md transition-[background-color] duration-[var(--dur-fast)] ease-out motion-reduce:transition-none",
+      twoLine ? "min-h-[var(--side-row-2)]" : "min-h-[var(--side-row)]",
+      nested && "pl-[var(--side-box)]",
+      selected && "[&_.sidebar-mark]:text-text",
+      context && "[.machine-group:not(.is-offline)_&_.sidebar-mark]:text-text-dim [.machine-group:not(.is-offline)_&_.sidebar-mark_.agent-mark]:text-text-dim",
+      tabDrop && "bg-accent-tint [box-shadow:inset_0_0_0_calc(2*var(--hairline))_var(--accent)] forced-colors:[outline:calc(2*var(--hairline))_solid_Highlight] forced-colors:outline-offset-[calc(-2*var(--hairline))]",
+    )}
+      onMouseDownCapture={(event) => { if ((event.button === 2 || (event.button === 0 && event.ctrlKey)) && !(event.target as HTMLElement).closest("input")) event.preventDefault(); }}
+      onContextMenu={(event) => onRowContextMenu(event, toggleMenu)}>
+      {/* a workspace leads with its own face, the project's icon or else a folder; when linked
+          worktrees sit under it, that face is also the fold, and turns to an open or closed folder under a pointer */}
+      {stack && stack.children.length > 0 && <button
+        type="button"
+        className="sidebar-row-action task-stack-toggle"
+        aria-label={t("Child tasks for {name}", { name: stack.task.name })}
+        aria-expanded={!stackFolded}
+        aria-controls={stackId(workspace)}
+        onClick={() => toggleStack(stack)}
+      >{stackFolded ? <ChevronRight aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}</button>}
+      {!nested && (repoFold ? <button
+        type="button"
+        className="sidebar-row-action workspace-toggle group/wt relative flex-[0_0_var(--side-box)] w-[var(--side-box)] self-stretch h-auto rounded-md text-text hover:text-text-strong [&_.sidebar-mark]:basis-auto [&_.sidebar-mark]:w-auto [&_svg]:w-[var(--icon-size)] [&_svg]:h-[var(--icon-size)] group-hover/wh:[&_.sidebar-mark]:invisible focus-visible:[&_.sidebar-mark]:invisible [@media(hover:none)]:[&_.sidebar-mark]:invisible [@media(pointer:coarse)]:z-[1] [@media(pointer:coarse)]:basis-[var(--touch-target)] [@media(pointer:coarse)]:w-[var(--touch-target)] [@media(pointer:coarse)]:ms-[calc(var(--side-box)-var(--touch-target))] [@media(pointer:coarse)]:me-0 [@media(pointer:coarse)]:ps-[calc(var(--touch-target)-var(--side-box))]"
+        aria-label={collapsed ? t("Expand worktrees of {name}", { name: workspace.label }) : t("Collapse worktrees of {name}", { name: workspace.label })}
+        title={collapsed ? t("Expand worktrees of {name}", { name: workspace.label }) : t("Collapse worktrees of {name}", { name: workspace.label })}
+        aria-expanded={!collapsed}
+        aria-controls={contentsId}
+        onClick={() => toggleWorktrees(repoKey, collapsed)}
+      >{face}<span className="workspace-toggle-fold absolute inset-0 hidden items-center justify-center group-hover/wh:flex group-focus-visible/wt:flex [@media(hover:none)]:flex [@media(pointer:coarse)]:start-[calc(var(--touch-target)-var(--side-box))]" aria-hidden="true">{collapsed ? <Folder /> : <FolderOpen />}</span></button> : face)}
+      <RosterPanes machineId={machineId} panes={statusPanes}>{(live) => {
+        const pane = store.pane(machineId, initialPane);
+        // Two lines lead with the workspace's name, as herdr's sidebar does, and say under it what the pane it opens is on;
+        // a shell's "~" (its home folder) names nothing, nor does the pane id a pane without a title falls back to
+        const rawPaneTitle = displayPaneTitle(pane);
+        const paneEntry = agentByPane.get(pane.pane_id);
+        const activeTab = tabById.get(pane.tab_id);
+        const workspaceTabs = tabsByWorkspace.get(workspace.workspace_id) ?? EMPTY_TABS;
+        const activeTabPlace = activeTab ? workspaceTabs.findIndex((candidate) => candidate.tab_id === activeTab.tab_id) + 1 || activeTab.number : undefined;
+        const activeCustomTab = activeTab ? customTabLabel(activeTab, activeTabPlace) : null;
+        const activeSinglePaneTab = (paneCountByTab.get(pane.tab_id) ?? 1) === 1;
+        const tabPaneOverride = paneEntry && !pane.label?.trim() && activeSinglePaneTab && activeCustomTab !== null && activeCustomTab !== workspace.label ? activeCustomTab : null;
+        const learnedPaneTitle = paneEntry && settings.autoTabNames
+          ? learnedAgentTitle(pane, pane.title?.trim() || paneTitle(pane), machineId, firstLines, paneEntry.canonicalAgent)
+          : null;
+        const syncedPaneTitle = tabPaneOverride ?? learnedPaneTitle;
+        const shownPaneTitle = syncedPaneTitle ?? rawPaneTitle;
+        const saysPane = syncedPaneTitle !== null || (shownPaneTitle !== pane.pane_id && (Boolean(pane.label?.trim()) || !isHomeTitle(shownPaneTitle)));
+        const place = twoLine ? unsaidLine(rowTitle, [saysPane ? shownPaneTitle : null, secondaryBranch, pane.cwd ? folderName(pane.cwd) : null]) : null;
+        return <div
+        className="pane-select workspace-select flex flex-auto items-center self-stretch min-w-0 p-0 bg-transparent border-0 rounded-md text-text text-left cursor-pointer focus-visible:[outline:var(--ring)] focus-visible:outline-offset-[var(--ring-offset)] focus-visible:scroll-my-[calc(var(--ring-offset)+var(--space-1))] [@media(hover:none)_and_(pointer:coarse)]:active:opacity-100"
+        role="button"
+        tabIndex={0}
+        draggable={!coarsePointer && !editingWorkspace && !placed}
+        onDragStart={(event) => { if (!editingWorkspace) onDragStart(event, workspace.workspace_id, pane.pane_id); }}
+        onDragEnd={() => setDragWorkspaceId(null)}
+        aria-keyshortcuts={fixed ? undefined : "Alt+ArrowUp Alt+ArrowDown"}
+        aria-description={fixed ? undefined : `${t("Reorder workspace {name}", { name: workspace.label })} · ${t("Drag to reorder · Alt+↑/↓")}`}
+        data-pane={pane.pane_id}
+        aria-current={selected ? "true" : undefined}
+        aria-expanded={foldable ? !agentsAway : undefined}
+        title={[`${pane.pane_id} — ${rowTitle}`, branchNote, ...paths, paneTitle(pane), agentsTitle(workspace)].filter(Boolean).join(" — ")}
+        onPointerEnter={() => { if (online && !selected && pane.agent != null) scheduleHoverPrefetch(`sidebar-ws:${machineId}:${pane.pane_id}`, () => warmPaneSwitch(pressPane, machineId, pane.pane_id)); }}
+        onPointerLeave={() => cancelHoverPrefetch()}
+        onFocus={() => { if (online && !selected && pane.agent != null) scheduleHoverPrefetch(`sidebar-ws:${machineId}:${pane.pane_id}`, () => warmPaneSwitch(pressPane, machineId, pane.pane_id)); }}
+        onBlur={() => cancelHoverPrefetch()}
+        onPointerDown={(event) => { if (event.button === 0 && !event.ctrlKey && !selected && pane.agent != null) immediatePanePrefetch(pressPane, machineId, pane.pane_id); }}
+        onClick={() => { if (foldable) toggleFold(); else actions.selectPane(pane.pane_id); }}
+        onKeyDown={(event) => {
+          onRowKeyDown(event, workspace.workspace_id);
+          if (event.defaultPrevented) return;
+          if (foldable && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+            event.preventDefault();
+            // judged by what the row says (its agents shown or not): under a filter a folded repository can show its
+            // agents, and then ArrowLeft folds them away again rather than opening the worktrees
+            if ((event.key === "ArrowLeft") === agentsAway) return;
+            if (repoFold) toggleWorktrees(repoKey, event.key === "ArrowRight");
+            else toggleFold();
+            return;
+          }
+          if (event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault();
+        if (foldable) toggleFold(); else actions.selectPane(pane.pane_id);
+      }}
+      >
+        {/* a compact top-level row keeps its face alone; a worktree, which has none, keeps its mark */}
+        {(!compact || nested) && rowMark(pane, workspace.worktree?.is_linked_worktree === true)}
+        {editingWorkspace ? <input
+          className="input workspace-rename-input flex-auto min-w-0 h-[calc(var(--control-h)-var(--space-2))] ml-[calc(-1*var(--space-1))] py-0 pr-[var(--space-2)] pl-[calc(var(--space-1)-var(--hairline))] focus-visible:outline-offset-[var(--ring-inset-offset)]"
+          aria-label={t("Workspace name")}
+          autoFocus
+          maxLength={MAX_LABEL_CHARS}
+          value={workspaceLabel}
+          onClick={(event) => event.stopPropagation()}
+          onChange={(event) => setWorkspaceLabel(event.target.value)}
+          onBlur={() => setEditingWorkspaceId(null)}
           onKeyDown={(event) => {
-            onRowKeyDown(event, workspace.workspace_id);
-            if (event.defaultPrevented) return;
-            if (foldable && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
-              event.preventDefault();
-              // judged by what the row says (its agents shown or not): under a filter a folded repository can show its
-              // agents, and then ArrowLeft folds them away again rather than opening the worktrees
-              if ((event.key === "ArrowLeft") === agentsAway) return;
-              if (repoFold) toggleWorktrees(repoKey, event.key === "ArrowRight");
-              else toggleFold();
-              return;
-            }
-            if (event.key !== "Enter" && event.key !== " ") return;
-          event.preventDefault();
-          if (foldable) toggleFold(); else actions.selectPane(pane.pane_id);
-        }}
-        >
-          {/* a compact top-level row keeps its face alone; a worktree, which has none, keeps its mark */}
-          {(!compact || nested) && rowMark(pane, workspace.worktree?.is_linked_worktree === true)}
-          {editingWorkspace ? <input
-            className="input workspace-rename-input flex-auto min-w-0 h-[calc(var(--control-h)-var(--space-2))] ml-[calc(-1*var(--space-1))] py-0 pr-[var(--space-2)] pl-[calc(var(--space-1)-var(--hairline))] focus-visible:outline-offset-[var(--ring-inset-offset)]"
-            aria-label={t("Workspace name")}
-            autoFocus
-            maxLength={MAX_LABEL_CHARS}
-            value={workspaceLabel}
-            onClick={(event) => event.stopPropagation()}
-            onChange={(event) => setWorkspaceLabel(event.target.value)}
-            onBlur={() => setEditingWorkspaceId(null)}
-            onKeyDown={(event) => {
-              event.stopPropagation();
-              if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-              if (event.key === "Enter") saveWorkspaceRename(workspace.workspace_id);
-              if (event.key === "Escape") setEditingWorkspaceId(null);
-            }}
-          /> : place !== null ? <span className="workspace-copy is-two-line flex flex-col items-stretch justify-center flex-auto gap-[var(--space-1)] min-w-0">
-            <span className="workspace-line flex items-baseline gap-[var(--space-2)] min-w-0">
-              <span className={cn("workspace-name flex-[0_1_auto] min-w-0 overflow-hidden text-md leading-[var(--lh-tight)] text-ellipsis whitespace-nowrap", selected ? "text-text-strong font-[var(--fw-selected)]" : "text-text-dim font-[var(--fw-regular)]", context && FILTER_DIM_TEXT)}>{rowTitle}</span>
-              {foldedCount > 0 && <span className="workspace-fold-count flex-none text-text-dim text-xs tabular-nums leading-[var(--lh-tight)]" aria-hidden="true">+{foldedCount}</span>}
-              {filterNote}
-            </span>
-            {place && <span className="workspace-place min-w-0 overflow-hidden text-text-dim text-xs leading-[var(--lh-tight)] text-ellipsis whitespace-nowrap">{place}</span>}
-          </span> : <span className="workspace-copy flex items-baseline flex-auto gap-[var(--space-2)] min-w-0">
-            <span className={cn("workspace-name flex-[0_1_auto] min-w-0 overflow-hidden text-md leading-[var(--lh-tight)] text-ellipsis whitespace-nowrap", selected ? "text-text-strong font-[var(--fw-selected)]" : "text-text-dim font-[var(--fw-regular)]", context && FILTER_DIM_TEXT)}>{shownTitle}</span>
-            {!compact && secondaryBranch && <span className={cn("worktree-workspace-label flex-1 min-w-0 overflow-hidden text-text-dim text-xs leading-[var(--lh-tight)] text-ellipsis whitespace-nowrap", context && selected && "hidden")}>{secondaryBranch}</span>}
-            {branchTail && <span className={cn("workspace-branch-tail flex-[0_99999_auto] min-w-0 overflow-hidden text-text-dim text-sm leading-[var(--lh-tight)] text-ellipsis whitespace-nowrap", !menuOpen && "[@media(hover:hover)_and_(pointer:fine)]:invisible [@media(hover:hover)_and_(pointer:fine)]:group-hover/wh:visible [@media(hover:hover)_and_(pointer:fine)]:group-focus-within/wh:visible")}>{branchTail}</span>}
+            event.stopPropagation();
+            if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+            if (event.key === "Enter") saveWorkspaceRename(workspace.workspace_id);
+            if (event.key === "Escape") setEditingWorkspaceId(null);
+          }}
+        /> : place !== null ? <span className="workspace-copy is-two-line flex flex-col items-stretch justify-center flex-auto gap-[var(--space-1)] min-w-0">
+          <span className="workspace-line flex items-baseline gap-[var(--space-2)] min-w-0">
+            <span className={cn("workspace-name flex-[0_1_auto] min-w-0 overflow-hidden text-md leading-[var(--lh-tight)] text-ellipsis whitespace-nowrap", selected ? "text-text-strong font-[var(--fw-selected)]" : "text-text-dim font-[var(--fw-regular)]", context && FILTER_DIM_TEXT)}>{rowTitle}</span>
             {foldedCount > 0 && <span className="workspace-fold-count flex-none text-text-dim text-xs tabular-nums leading-[var(--lh-tight)]" aria-hidden="true">+{foldedCount}</span>}
             {filterNote}
-          </span>}
-          <span className={PANE_META_CLASS}>
-            <span className="visually-hidden">{markName(pane)}</span>
-            {online && pane.restore_error ? <RestoreErrorBadge reason={pane.restore_error} /> : <StatusBadge compact status={rowStatus} />}
           </span>
-        </div>;
-        }}</RosterPanes>
-        <div className={cn(
-          "workspace-actions items-center flex-none",
-          editingWorkspace ? "hidden" : "flex",
-          !editingWorkspace && !twoLine && (hasPrBadge
-            ? "[@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:relative [@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:z-[1] [@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:self-stretch [@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:w-[var(--space-6)] [@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:-ml-[var(--space-6)] [@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:[&_.sidebar-row-action]:w-full"
-            : "[@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:absolute [@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:inset-y-0 [@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:right-[var(--space-6)] [@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:w-[var(--space-6)] [@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:[&_.sidebar-row-action]:w-full"),
-          !editingWorkspace && (menuOpen
-            ? cn("overflow-visible opacity-100 visible", twoLine ? "w-auto" : "w-auto [@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:w-[var(--space-6)]")
-            : cn(
-                "w-0 overflow-hidden opacity-0 invisible group-focus-within/wh:w-auto group-focus-within/wh:overflow-visible group-focus-within/wh:opacity-100 group-focus-within/wh:visible group-hover/wh:w-auto group-hover/wh:overflow-visible group-hover/wh:opacity-100 group-hover/wh:visible [@media(pointer:coarse)]:w-auto [@media(pointer:coarse)]:overflow-visible [@media(pointer:coarse)]:opacity-100 [@media(pointer:coarse)]:visible",
-                !twoLine && "group-focus-within/wh:[@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:w-[var(--space-6)] group-hover/wh:[@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:w-[var(--space-6)]",
-                !twoLine && hasPrBadge && "[@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:pointer-events-none group-focus-within/wh:[@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:pointer-events-auto group-hover/wh:[@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:pointer-events-auto",
-                selected && "[@media(max-width:768px)]:w-auto [@media(max-width:768px)]:overflow-visible [@media(max-width:768px)]:opacity-100 [@media(max-width:768px)]:visible",
-              )),
-        )}>
-          <button type="button" className="sidebar-row-action row-menu-toggle" aria-label={t("More for {title}", { title: rowTitle })} aria-haspopup={sheet ? "dialog" : "menu"} aria-expanded={menuOpen}
-            onPointerEnter={() => {
-              if (!online || watching) return;
-              prefetchAgentKinds(machineId, fetchAgentKinds);
-              if (worktreesOffered && !linked && (workspace.worktree || repositoryWorkspaces.has(workspace.workspace_id))) {
-                prefetchWorktreeListing(machineId, workspace.workspace_id, listWorktrees, { repoKey, lifetime: snapshot?.herdr_lifetime });
-              }
-            }}
-            onFocus={() => {
-              if (!online || watching) return;
-              prefetchAgentKinds(machineId, fetchAgentKinds);
-              if (worktreesOffered && !linked && (workspace.worktree || repositoryWorkspaces.has(workspace.workspace_id))) {
-                prefetchWorktreeListing(machineId, workspace.workspace_id, listWorktrees, { repoKey, lifetime: snapshot?.herdr_lifetime });
-              }
-            }}
-            onClick={(event) => toggleMenu(event.currentTarget)}>
-            <Ellipsis aria-hidden="true" />
-          </button>
-        </div>
-        {hasPrBadge && prContext && (
-          <WorkspacePrBadge
-            prs={workspacePrs}
-            onOpenPanel={(pr) => prContext.onOpenWorkspacePr({
-              machineId,
-              paneId: initialPane.pane_id,
-              workspaceTitle: rowTitle,
-              branch: workspacePrs[0]?.head_ref,
-              checkoutPath: workspace.worktree?.checkout_path ?? initialPane.cwd ?? "",
-              prs: workspacePrs,
-              initialPr: pr,
-            })}
-          />
-        )}
+          {place && <span className="workspace-place min-w-0 overflow-hidden text-text-dim text-xs leading-[var(--lh-tight)] text-ellipsis whitespace-nowrap">{place}</span>}
+        </span> : <span className="workspace-copy flex items-baseline flex-auto gap-[var(--space-2)] min-w-0">
+          <span className={cn("workspace-name flex-[0_1_auto] min-w-0 overflow-hidden text-md leading-[var(--lh-tight)] text-ellipsis whitespace-nowrap", selected ? "text-text-strong font-[var(--fw-selected)]" : "text-text-dim font-[var(--fw-regular)]", context && FILTER_DIM_TEXT)}>{shownTitle}</span>
+          {!compact && secondaryBranch && <span className={cn("worktree-workspace-label flex-1 min-w-0 overflow-hidden text-text-dim text-xs leading-[var(--lh-tight)] text-ellipsis whitespace-nowrap", context && selected && "hidden")}>{secondaryBranch}</span>}
+          {branchTail && <span className={cn("workspace-branch-tail flex-[0_99999_auto] min-w-0 overflow-hidden text-text-dim text-sm leading-[var(--lh-tight)] text-ellipsis whitespace-nowrap", !menuOpen && "[@media(hover:hover)_and_(pointer:fine)]:invisible [@media(hover:hover)_and_(pointer:fine)]:group-hover/wh:visible [@media(hover:hover)_and_(pointer:fine)]:group-focus-within/wh:visible")}>{branchTail}</span>}
+          {foldedCount > 0 && <span className="workspace-fold-count flex-none text-text-dim text-xs tabular-nums leading-[var(--lh-tight)]" aria-hidden="true">+{foldedCount}</span>}
+          {filterNote}
+        </span>}
+        <span className={PANE_META_CLASS}>
+          <span className="visually-hidden">{markName(pane)}</span>
+          {online && pane.restore_error ? <RestoreErrorBadge reason={pane.restore_error} /> : <StatusBadge compact status={online ? rollupAgentStatus({ panes: live, agentRows, statusOf: (candidate) => sidebarStatus(machineId, candidate) }) : undefined} />}
+        </span>
+      </div>;
+      }}</RosterPanes>
+      {workspacePrs.length > 0 && !editingWorkspace && prContext && (
+        <WorkspacePrBadge
+          prs={workspacePrs}
+          twoLine={twoLine}
+          menuOpen={menuOpen}
+          onOpenPanel={(pr) => prContext.onOpenWorkspacePr({
+            machineId,
+            paneId: initialPane.pane_id,
+            workspaceTitle: rowTitle,
+            branch: workspacePrs[0]?.head_ref,
+            checkoutPath: workspace.worktree?.checkout_path ?? initialPane.cwd ?? "",
+            prs: workspacePrs,
+            initialPr: pr,
+          })}
+        />
+      )}
+      <div className={cn(
+        "workspace-actions items-center flex-none",
+        editingWorkspace ? "hidden" : "flex",
+        !editingWorkspace && !twoLine && "[@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:absolute [@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:inset-y-0 [@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:right-[var(--space-6)] [@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:w-[var(--space-6)] [@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:[&_.sidebar-row-action]:w-full",
+        !editingWorkspace && (menuOpen
+          ? cn("overflow-visible opacity-100 visible", twoLine ? "w-auto" : "w-auto [@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:w-[var(--space-6)]")
+          : cn(
+              "w-0 overflow-hidden opacity-0 invisible group-focus-within/wh:w-auto group-focus-within/wh:overflow-visible group-focus-within/wh:opacity-100 group-focus-within/wh:visible group-hover/wh:w-auto group-hover/wh:overflow-visible group-hover/wh:opacity-100 group-hover/wh:visible [@media(pointer:coarse)]:w-auto [@media(pointer:coarse)]:overflow-visible [@media(pointer:coarse)]:opacity-100 [@media(pointer:coarse)]:visible",
+              !twoLine && "group-focus-within/wh:[@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:w-[var(--space-6)] group-hover/wh:[@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:w-[var(--space-6)]",
+              selected && "[@media(max-width:768px)]:w-auto [@media(max-width:768px)]:overflow-visible [@media(max-width:768px)]:opacity-100 [@media(max-width:768px)]:visible",
+            )),
+      )}>
+        <button type="button" className="sidebar-row-action row-menu-toggle" aria-label={t("More for {title}", { title: rowTitle })} aria-haspopup={sheet ? "dialog" : "menu"} aria-expanded={menuOpen}
+          onPointerEnter={() => {
+            if (!online || watching) return;
+            prefetchAgentKinds(machineId, fetchAgentKinds);
+            if (worktreesOffered && !linked && (workspace.worktree || repositoryWorkspaces.has(workspace.workspace_id))) {
+              prefetchWorktreeListing(machineId, workspace.workspace_id, listWorktrees, { repoKey, lifetime: snapshot?.herdr_lifetime });
+            }
+          }}
+          onFocus={() => {
+            if (!online || watching) return;
+            prefetchAgentKinds(machineId, fetchAgentKinds);
+            if (worktreesOffered && !linked && (workspace.worktree || repositoryWorkspaces.has(workspace.workspace_id))) {
+              prefetchWorktreeListing(machineId, workspace.workspace_id, listWorktrees, { repoKey, lifetime: snapshot?.herdr_lifetime });
+            }
+          }}
+          onClick={(event) => toggleMenu(event.currentTarget)}>
+          <Ellipsis aria-hidden="true" />
+        </button>
       </div>
-      <WorkspaceTokens workspace={workspace} />
-      <PrBadge workspace={workspace} />
-      {inlineError?.workspaceId === workspace.workspace_id && <p className={INLINE_ERROR_CLASS} role="alert">{inlineError.message}{inlineError.detail !== null && <><br /><code>{inlineError.detail}</code></>}</p>}
-      {/* the worktrees drawn under it go on from the same branch: the last agent is a tee, not an elbow */}
-      {workers.length > 0 && <ul className={cn("workspace-agents m-0 p-0 list-none", nested ? "[--agent-indent:calc(2*var(--side-box))]" : "[--agent-indent:var(--side-box)]")} aria-label={hasShellWorkers ? t("Panes in {name}", { name: rowTitle }) : t("Agents in {name}", { name: rowTitle })} data-more={children.some((child) => !collapsed || child.workspace_id === viewedWorkspaceId) ? "" : undefined}>{workers.map(renderAgentRow)}</ul>}
-    </li>;
+    </div>
+    <WorkspaceTokens workspace={workspace} />
+    <PrBadge workspace={workspace} />
+    {boardPending && <p className="workspace-board-pending" role="status">{boardPending.word}</p>}
+    {stackNote && <p className="workspace-stack-note">{stackNote}</p>}
+    {inlineError?.workspaceId === workspace.workspace_id && <p className={INLINE_ERROR_CLASS} role="alert">{inlineError.message}{inlineError.detail !== null && <><br /><code>{inlineError.detail}</code></>}</p>}
+    {/* the worktrees drawn under it go on from the same branch: the last agent is a tee, not an elbow */}
+    {workers.length > 0 && <ul className={cn("workspace-agents m-0 p-0 list-none", nested ? "[--agent-indent:calc(2*var(--side-box))]" : "[--agent-indent:var(--side-box)]")} aria-label={hasShellWorkers ? t("Panes in {name}", { name: rowTitle }) : t("Agents in {name}", { name: rowTitle })} data-more={children.some((child) => !collapsed || child.workspace_id === viewedWorkspaceId) ? "" : undefined}>{workers.map(renderAgentRow)}</ul>}
+  </li>;
   };
 
   const renderQueuedChild = ({ task, layer }: StackChild<WorkspaceInfo>) => {
@@ -1143,7 +1150,14 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
         hidden={childrenHidden}
         data-drop={afterChildren && !childrenHidden ? "after" : undefined}
       ><ul className={WORKSPACE_LIST_CLASS}>
-        {shownChildren.map((child) => renderWorkspaceRow(child, [], true, dropMark?.id === child.workspace_id ? dropMark.side : undefined))}
+        {rows.map(({ workspace: row, stack }) => <Fragment key={row.workspace_id}>
+          {renderWorkspaceRow(row, [], true, dropMark?.id === row.workspace_id ? dropMark.side : undefined, stack)}
+          {stack && stack.children.length > 0 && <li className="task-stack-children" id={stackId(row)} hidden={isStackFolded(stack)}>
+            <ul className={WORKSPACE_LIST_CLASS}>{stack.children.map((child) => child.workspace
+              ? renderWorkspaceRow(child.workspace, [], true, dropMark?.id === child.workspace.workspace_id ? dropMark.side : undefined, null, child)
+              : renderQueuedChild(child))}</ul>
+          </li>}
+        </Fragment>)}
       </ul></li>}
     </Fragment>;
   };
@@ -1204,74 +1218,13 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
   );
 });
 
-const PR_ICONS = { open: GitPullRequest, draft: GitPullRequestDraft, merged: GitMerge, closed: GitPullRequestClosed } as const;
-/** each PC's repositories' web pages, asked once per page load; a failed ask is asked again by the next badge */
-const repoPages = new Map<string, Promise<string | null>>();
-
-/** The web page of the workspace's repository, once its PC has said it; null until then, and when it has none. */
-function useRepoPage(workspace: WorkspaceInfo | undefined, wanted: boolean): string | null {
-  const machineId = useMachineId();
-  const { worktreeRemote } = useMachineApi();
-  const workspaceId = workspace?.workspace_id ?? "";
-  const key = `${machineId}\n${workspace?.worktree?.repo_key ?? workspaceId}`;
-  const [known, setKnown] = useState<{ key: string; url: string | null } | null>(null);
-  useEffect(() => {
-    if (!wanted || workspaceId === "") return;
-    let live = true;
-    let page = repoPages.get(key);
-    if (page === undefined) {
-      page = worktreeRemote(workspaceId).then((answer) => answer.url, () => { repoPages.delete(key); return null; });
-      repoPages.set(key, page);
-    }
-    void page.then((url) => { if (live) setKnown({ key, url }); });
-    return () => { live = false; };
-  }, [key, wanted, worktreeRemote, workspaceId]);
-  return known?.key === key ? known.url : null;
+export function WorkspaceTokens({ workspace }: { workspace: WorkspaceInfo | undefined }) {
+  const parts = workspaceTokenParts(workspace?.tokens);
+  if (!parts.length) return null;
+  return <p className="workspace-tokens" data-testid="workspace-tokens">
+    {parts.map(({ name, value, tone }, index) => <Fragment key={name}>
+      {index > 0 && " · "}
+      <span className="workspace-token" data-token={name} data-tone={tone}>{value}</span>
+    </Fragment>)}
+  </p>;
 }
-
-/**
- * The workspace's pull request, as the PR plugin reports it in the workspace's tokens
- * (shared/pr-status.ts), linked to its page on GitHub; nothing without one. Compact is the state's
- * mark and the number, for an agent row; else the checks, the review and the diff follow. `nested`
- * is for a row that is itself a control (a command palette option), which can hold no link: a
- * `<span>` that opens the page itself and keeps the click from the row.
- */
-export function PrBadge({ workspace, compact = false, nested = false }: { workspace: WorkspaceInfo | undefined; compact?: boolean; nested?: boolean }) {
-  const t = useT();
-  const pr = prStatus(workspace?.tokens);
-  const repo = useRepoPage(workspace, pr !== null);
-  if (pr === null) return null;
-  const Icon = PR_ICONS[pr.state];
-  const number = { number: pr.number };
-  const [label, word] = pr.state === "merged" ? [t("Pull request #{number}, merged", number), t("Merged")]
-    : pr.state === "closed" ? [t("Pull request #{number}, closed", number), t("Closed")]
-    : pr.state === "draft" ? [t("Pull request #{number}, draft", number), t("Draft")]
-    : [t("Pull request #{number}, open", number), null];
-  const title = [label, pr.checks, pr.review?.text, pr.diff].filter(Boolean).join(" · ");
-  const parts = <>
-    <span className="pr-badge-mark"><Icon aria-hidden="true" />#{pr.number}</span>
-    {!compact && <>
-      {word !== null && <span className="pr-badge-state">{word}</span>}
-      {pr.checks !== null && <span className="pr-badge-part" data-tone={pr.checksTone}>{pr.checks}</span>}
-      {pr.review !== null && <span className="pr-badge-part" data-tone={pr.review.tone}>{pr.review.text}</span>}
-      {pr.diff !== null && <span className="pr-badge-part">{pr.diff}</span>}
-    </>}
-  </>;
-  const className = `pr-badge${compact ? " is-compact" : ""}`;
-  const href = repo === null ? undefined : `${repo}/pull/${pr.number}`;
-  if (nested) {
-    const open = (event: MouseEvent): void => {
-      if (href === undefined) return;
-      event.stopPropagation();
-      window.open(href, "_blank", "noopener,noreferrer");
-    };
-    return <span className={className} data-state={pr.state} data-checks={pr.checksTone} data-testid="pr-badge" data-href={href} title={title} onClick={open}>{parts}<span className="visually-hidden">{title}</span></span>;
-  }
-  return (
-    <a className={className} data-state={pr.state} data-checks={pr.checksTone} data-testid="pr-badge"
-      href={href} target="_blank" rel="noreferrer" title={title} aria-label={title}>
-      {parts}
-    </a>
-  );
-}
-

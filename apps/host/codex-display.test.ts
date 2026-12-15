@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { readCodexDisplay } from "./codex-display.ts";
 import { codexSteeringPending } from "./agents/codex/codex-steering.ts";
-import { answerKeys, parseInteractivePrompt } from "./panes/prompt.ts";
+import { answerKeys } from "./panes/prompt-answer-keys.ts";
+import { parseInteractivePrompt } from "./panes/prompt-read.ts";
 
 const recording = (name: string) => readFileSync(join(import.meta.dir, "fixtures/codex-chat-parity", name), "utf8");
 

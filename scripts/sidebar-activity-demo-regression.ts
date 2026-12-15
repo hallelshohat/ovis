@@ -1,3 +1,19 @@
+async function closeDrawer(page: Page): Promise<void> {
+  const scrim = page.locator(".scrim.is-open");
+  const outside = await scrim.evaluate((node) => {
+    const rect = node.getBoundingClientRect();
+    return { x: rect.right - 8, y: rect.top + rect.height / 2 };
+  });
+  await page.waitForFunction(({ x, y }) => document.elementFromPoint(x, y)?.matches(".scrim.is-open"), outside);
+  await page.touchscreen.tap(outside.x, outside.y);
+  await page.locator("#workspace-drawer.is-open").waitFor({ state: "detached" });
+}
+async function tabStatuses(page: Page): Promise<Array<{ active: boolean; status: string | null }>> {
+  return await page.locator(".tab-strip-item").evaluateAll((items) => items.map((item) => ({
+    active: item.classList.contains("is-active") || item.getAttribute("aria-current") === "true",
+    status: item.querySelector(".tab-strip-dot")?.getAttribute("data-status") ?? null,
+  })));
+}
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { z } from "zod";
-import { createServer } from "../server/index.ts";
+import { createServer } from "../apps/host/index.ts";
 import { hasCodexToolActivity } from "../apps/host/codex-tool-match.ts";
 import { herdrRpc, paneRead, workspaceClose, workspaceCreate } from "../apps/host/herdr/client.ts";
 import { shellQuote } from "../apps/host/services/access/machine-security.ts";

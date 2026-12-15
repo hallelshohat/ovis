@@ -4,7 +4,7 @@ import { usePullRequestInspector, usePullRequestPrefetch } from "./lib/usePanePu
 import { RosterContext, useRosterMachines, useRosterOptionalPane } from "./lib/rosterStore.ts";
 import { cn } from "./components/ui/cn.ts";
 import { PagePcs } from "./components/PagePcs.tsx";
-import { Activity, type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Activity, lazy, Suspense, type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Bell, CircleHelp, FolderOpen, GitPullRequest, Link, MessagesSquare, PanelsTopLeft, Search, TextSearch } from "lucide-react";
 
 import type { HerdrPane, PaneDirection } from "../../../packages/protocol/protocol.ts";
@@ -856,7 +856,7 @@ export function App() {
           {listError && <div className="error-state m-[var(--space-2)] p-[var(--space-3)] border [border-width:var(--hairline)] border-status-blocked rounded-md bg-danger-tint" role="alert"><p>{listError}</p><button className="btn" onClick={() => void load()}>{t("Retry")}</button></div>}
           <RenderBoundary resetKey={null} fallback={(retry) => <RegionCrash message={t("The sidebar can't be shown.")} retry={retry} />}>
             <CrashProbe region="sidebar" />
-            <ReorderContext.Provider value={reorderCoordinator}><MachineSidebar machines={sidebarMachines} allMachines={machines} watching={auth?.role === "watch"} appLayout={appLayoutOn} drawerOpen={drawerOpen} filterRequest={sidebarFilterRequest} selectedMachineId={selectedMachineId} selectedPaneId={selectedPaneId} actions={actions} onSelect={onRosterOpen} closeDrawer={closeDrawer} onUsageLogin={onSidebarUsageLogin} onSetup={onSidebarSetup} onNew={openNewOn}
+            <ReorderContext.Provider value={reorderCoordinator}><MachineSidebar onMission={setMissionMachineId} machines={sidebarMachines} allMachines={machines} watching={auth?.role === "watch"} appLayout={appLayoutOn} drawerOpen={drawerOpen} filterRequest={sidebarFilterRequest} selectedMachineId={selectedMachineId} selectedPaneId={selectedPaneId} actions={actions} onSelect={onRosterOpen} closeDrawer={closeDrawer} onUsageLogin={onSidebarUsageLogin} onSetup={onSidebarSetup} onNew={openNewOn}
               onOpenWorkspacePr={settings.showPullRequests ? openWorkspacePr : undefined}
               carrierLost={carrierLostProp}
               footerStart={setupRow} /></ReorderContext.Provider>
@@ -988,6 +988,19 @@ export function App() {
         onCloseWorkspacePr={() => setWorkspacePrDialog(null)}
         onOpenGitUrl={openNewGitUrl}
         onOpenNewWorkspace={() => openNewOn(selectedMachineId)} />
+      {missionMachineId !== null && !locked && <Suspense fallback={null}>
+        <MachineContext.Provider value={missionMachineId}>
+          <MissionControl key={missionMachineId} machineId={missionMachineId}
+            roster={machines.find(machine => machine.id === missionMachineId)?.snapshot ?? null}
+            terminal={{
+              mirrored: herdrOn(missionMachineId)?.terminal_attach === false || herdrOn(missionMachineId)?.terminal_mirror === true,
+              terminalFontSize: settings.terminalFontSize, terminalWheelSpeed: settings.terminalWheelSpeed,
+              terminalFontFamily: settings.terminalFontFamily, colors: resolvedEntry.terminal,
+            }}
+            watching={viewOnly(missionMachineId)} onClose={() => setMissionMachineId(null)}
+            onOpenChat={(paneId) => { setMissionMachineId(null); setDrawerOpen(false); pickView(missionMachineId, paneId, "chat", null); selectTarget(missionMachineId, paneId); }} />
+        </MachineContext.Provider>
+      </Suspense>}
     </div></AppLayoutContext.Provider></MachineContext.Provider></MachineSessionsProvider>
     </RosterActivity>
     </PagePcs>

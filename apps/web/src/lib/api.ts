@@ -372,8 +372,8 @@ export async function fetchPaneCommands(paneId: string, machineId = "local"): Pr
   return withChatReadDeadline((signal) => host.panes.fetchPaneCommands(paneId, machineId, signal), 4 * chatReadDeadlineMs(machineId));
 }
 
-export async function fetchPanePrompt(paneId: string, machineId = "local"): Promise<InteractivePrompt | null> {
-  return (await fetchPanePromptState(paneId, machineId)).prompt;
+export async function fetchPanePrompt(paneId: string, machineId = "local", signal?: AbortSignal): Promise<InteractivePrompt | null> {
+  return (await fetchPanePromptState(paneId, machineId, signal)).prompt;
 }
 
 export function fetchPanePromptState(paneId: string, machineId = "local", signal?: AbortSignal) {
