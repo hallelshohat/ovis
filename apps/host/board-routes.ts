@@ -438,7 +438,7 @@ async function plainFamilyStep({ action, id, stop, run }: {
 
 function needsStopForArchive(row: LinkedRow): boolean {
   // Leave active merges to the board's own archive guard.
-  return boardArchiveStopsAgent(row) && !row.autoMerge && !row.mergeIntent;
+  return boardArchiveStopsAgent({ state: row.state ?? null, stage: row.stage ?? null }) && !row.autoMerge && !row.mergeIntent;
 }
 
 function changedFamilyTasks({ family, rows, completed }: { family: BoardFamilyRequest; rows: LinkedRow[]; completed: ReadonlySet<string> }): string[] {

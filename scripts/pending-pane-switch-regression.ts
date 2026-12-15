@@ -1,3 +1,6 @@
+let legacyQueue = false;
+let delayAutoSteer = false, delayedAutoSteer: (() => void) | undefined;
+import { legacyQueuedSubmit } from "./legacy-queue-fixture.ts";
 /** Automatic follow-ups survive navigation and disconnect. Held copies need proof before Send now. */
 import { CLAUDE_RECORDER } from "./claude-recorder.ts";
 import assert from "node:assert/strict";
@@ -7,7 +10,7 @@ import { join } from "node:path";
 import { chromium, type Browser, type WebSocket as BrowserSocket, type WebSocketRoute } from "playwright-core";
 import { createServer } from "../apps/host/index.ts";
 import { UsageService } from "../apps/host/services/usage/usage.ts";
-import { herdrRpc, paneSplit, tabCreate, tabRename, workspaceClose, workspaceCreate } from "../apps/host/herdr/client.ts";
+import { herdrRpc, paneRead, paneSplit, tabCreate, tabRename, workspaceClose, workspaceCreate } from "../apps/host/herdr/client.ts";
 import type { ClientMessage, PendingMessage, ServerMessage } from "../packages/protocol/protocol.ts";
 import { openSettingsPage } from "./settings-page.ts";
 import { chromePath } from "./chrome-path.ts";
@@ -412,7 +415,7 @@ try {
     assert.equal(await row.locator(".pending-message-send").count(), 0, "the unconfirmed copy cannot be sent again");
     assert.equal(bytes(), delivered, "the host waits for the end of the turn");
     await herdrRpc("pane.report_agent", { pane_id: pane, source: "manual", agent: "claude", state: "idle" });
-    delivered += paste(pending.text);
+    delivered += paste({ text: pending.text });
     await until(() => bytes() === delivered && !server!.context.services.core.holdsPending(pane), "the host finishes delivery before reconnect");
     assert.equal(await row.getAttribute("data-state"), "uncertain", "the browser still lacks a receipt");
     await reconnect();

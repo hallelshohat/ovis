@@ -94,7 +94,7 @@ export function useChatRestore({
       scrollToBottom("layout");
       return;
     }
-    const index = chatRestoreIndex(saved, history.current ?? null, timelineRows.map((row) => row.turn === null ? `outcome|${row.outcome.id}` : chatTurnAnchor(row.turn)));
+    const index = chatRestoreIndex(saved, history.current ?? null, timelineRows.map((row) => row.pr ? row.key : row.turn === null ? `outcome|${row.outcome.id}` : chatTurnAnchor(row.turn)));
     if (index !== null) {
       restoring.current = null;
       placeRow(list, node, { index, offset: saved.offset, layoutScroll: true });
