@@ -1,0 +1,94 @@
+import { MessageSquare, Radio, Search } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { match } from "ts-pattern";
+import { agentDisplayLabel } from "../lib/compose.ts";
+import { HistorySearch } from "./HistorySearch.tsx";
+import { ChatPrompt } from "./ChatPrompt.tsx";
+import { useT } from "../lib/i18n.ts";
+import { Composer, type ChatActions } from "./Composer.tsx";
+import type { ChatKey, ChatSnapshot } from "./store.ts";
+import { Transcript } from "./Transcript.tsx";
+import { chatStore } from "./runtime.ts";
+import "./Chat.css";
+
+export function ChatSurface({ machineId, workspaceId, paneId, title, enabled, actions, readOnly = false, inputAvailable = true, searchRequest = 0, store = chatStore }: ChatKey & {
+  title?: string | null; enabled: boolean; actions?: ChatActions; readOnly?: boolean; inputAvailable?: boolean; searchRequest?: number; store?: typeof chatStore;
+}) {
+  const t = useT();
+  const key = useMemo(() => ({ machineId, workspaceId, paneId }), [machineId, workspaceId, paneId]);
+  const subscribe = useCallback((listener: () => void) => store.subscribe({ key, listener }), [key, store]);
+  const getSnapshot = useCallback(() => store.getSnapshot(key), [key, store]);
+  const snapshot = useSyncExternalStore(subscribe, getSnapshot);
+  useEffect(() => enabled ? store.open(key) : undefined, [enabled, key, store]);
+  const loadOlder = useCallback(() => { void store.loadOlder(key); }, [key, store]);
+  const space = snapshot.space;
+  const bound = space?.status === "bound" ? space : undefined;
+  const currentPane = bound?.paneId ?? paneId ?? "";
+  const resource = useMemo(() => ({ machineId, paneId: currentPane }), [machineId, currentPane]);
+  const agent = bound?.agent === "claude" ? "Claude Code" : bound ? agentDisplayLabel(bound.agent) : t("Agent");
+  const issue = messageFor({ snapshot, t });
+  const details = [space?.board, space?.progress].filter(Boolean);
+  const [search, setSearch] = useState({ request: searchRequest, shown: searchRequest > 0 });
+  if (search.request !== searchRequest) setSearch({ request: searchRequest, shown: searchRequest > 0 });
+  const showSearch = (shown: boolean) => setSearch({ request: searchRequest, shown });
+  const composerScope = JSON.stringify(key);
+  const guard = bound && { workspaceId, paneId, binding: bound.binding };
+  const canAct = enabled && snapshot.online && inputAvailable && !readOnly && !!actions;
+
+  return <section className="next-chat" data-chat-workspace={workspaceId} data-chat-status={snapshot.status} data-chat-pane={currentPane} data-chat-source={snapshot.source} aria-label={t("Chat")}>
+    <header className="next-chat-header">
+      <div className="next-chat-heading">
+        <h2>{space?.title || title || t("Chat")}</h2>
+        {details.length > 0 && <p>{details.join(" · ")}</p>}
+      </div>
+      <div className="next-chat-header-actions">
+        {snapshot.online && <span className="next-chat-live"><Radio aria-hidden="true" />{t("Live")}</span>}
+        {bound && <button type="button" className="next-chat-search-toggle" aria-label={t("Search conversation")}
+          aria-expanded={search.shown} onClick={() => showSearch(!search.shown)}><Search aria-hidden="true" /></button>}
+      </div>
+    </header>
+    {issue && <div className="next-chat-notice" role="status">
+      <span>{issue}</span>
+      {snapshot.status !== "opening" && <button type="button" onClick={() => store.retry(key)}>{t("Try again")}</button>}
+    </div>}
+    <div className="next-chat-body" key={snapshot.historyId ?? workspaceId}>
+      {search.shown && bound && <HistorySearch key={bound.binding} paneId={bound.paneId} machineId={machineId}
+        historyId={snapshot.historyId} close={() => showSearch(false)} />}
+      {snapshot.rows.length ? <Transcript snapshot={snapshot} agent={agent} resource={resource} loadOlder={loadOlder} /> :
+        <div className="next-chat-empty"><span className="next-chat-avatar"><MessageSquare aria-hidden="true" /></span>
+          <strong>{snapshot.status === "empty" ? t("No agent in this space") : t("Conversation")}</strong>
+          <p>{match(snapshot.status)
+            .with("ready", () => t("Your messages and replies will appear here."))
+            .with("empty", () => t("Open an agent to start a conversation."))
+            .with("opening", "problem", "unavailable", () => title)
+            .exhaustive()}</p>
+        </div>}
+    </div>
+    <div className="next-chat-input">
+      {bound?.blocked && enabled && <ChatPrompt key={bound.binding} machineId={machineId} paneId={bound.paneId} readOnly={readOnly || !snapshot.online} />}
+      <Composer key={composerScope} scope={composerScope} guard={guard} paneId={currentPane} agent={agent} rows={snapshot.rows}
+      working={bound?.working ?? false} canSend={canAct && !bound?.blocked} canDiscard={canAct} readOnly={readOnly}
+      actions={actions} />
+    </div>
+  </section>;
+}
+
+function messageFor({ snapshot, t }: { snapshot: ChatSnapshot; t: ReturnType<typeof useT> }): string | null {
+  const status = snapshot.space?.status;
+  return match(snapshot.status)
+    .with("ready", "empty", () => null)
+    .with("opening", () => snapshot.problem === "pending" ? t("The agent session is changing…") : t("Opening conversation…"))
+    .with("unavailable", () => {
+      if (status === "link_changed") return t("The board’s agent link changed.");
+      if (status === "board_unavailable") return t("The board link could not be read.");
+      return t("This conversation is unavailable.");
+    })
+    .with("problem", () => match(snapshot.problem)
+      .with("timeout", () => t("Opening the conversation took too long."))
+      .with("pending", () => t("The agent session is changing."))
+      .with("unavailable", () => t("This conversation is unavailable."))
+      .with("unsupported", () => t("Update the server to use Chat."))
+      .with("connection", undefined, () => t("The connection was lost. Your draft is still here."))
+      .exhaustive())
+    .exhaustive();
+}
