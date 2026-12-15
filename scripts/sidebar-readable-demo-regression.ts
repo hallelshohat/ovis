@@ -1,4 +1,4 @@
-/** Workspace titles keep their width beside long PR labels, in both row settings and themes. */
+/** Long workspace titles wrap in full, in both row settings, both themes, desktop widths and the phone drawer. */
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -14,8 +14,8 @@ const app = mkdtempSync(join(tmpdir(), "ovis-sidebar-readable-"));
 const evidence = process.env["UI_EVIDENCE_DIR"];
 const labels = {
   w1C: "main",
-  w1D: "MAIN-103 Add an MFA column to the Human access users table",
-  w1H: "MAIN-103 Add an MFA column to the Human access users table",
+  w1D: "MAIN-348 RD-15244 W4: MCP ticket tools on the generic API",
+  w1H: "MAIN-348 RD-15244 W4: MCP ticket tools on the generic API",
   w1J: "MAIN-12 MAIN-12 RD-130 Shorten slow analysis stages",
   w1K: "InvestigateAnUnbrokenWorkspaceTitleThatMustWrapInsideTheSidebar",
   w1L: "Cut integration test time in CI by five times",
@@ -67,36 +67,32 @@ const patch = `(() => {
 
 const row = ({ page, id }: { page: Page; id: string }) => page.locator(`.workspace-group[data-workspace="${id}"] > .workspace-header`);
 
-async function checkLayout(page: Page): Promise<void> {
-  const wideBadge = row({ page, id: "w1D" });
-  const shortBadge = row({ page, id: "w1H" });
-  assert.equal(await wideBadge.locator(".pull-badge-number").innerText(), "infrastructure#1754");
-  assert.equal(await shortBadge.locator(".pull-badge-number").innerText(), "#1754");
-  assert.equal(await wideBadge.locator(".pull-badge-more").innerText(), "+15");
+async function checkLayout({ page, phone }: { page: Page; phone: boolean }): Promise<void> {
   const width = async (id: string) => row({ page, id }).locator(".workspace-name").evaluate((el) => el.getBoundingClientRect().width);
-  assert.equal(await width("w1D"), await width("w1H"), "PR labels cannot consume the title's width");
+  assert.equal(await width("w1D"), await width("w1H"), "equal titles get equal width");
   assert.ok(await width("w1D") >= 100, "even the narrowest sidebar leaves readable title space");
   for (const [id, label] of Object.entries(labels)) {
     const header = row({ page, id });
-    const title = header.locator(".workspace-name");
-    assert.equal(await title.getAttribute("title"), label, "the title's own tooltip keeps the full original text");
+    assert.equal(await header.locator(".workspace-name").innerText(), label, `${id} shows its label`);
     const metrics = await header.evaluate((el) => {
       const name = el.querySelector<HTMLElement>(".workspace-name")!;
-      const meta = el.querySelector<HTMLElement>(".workspace-details");
-      const box = name.getBoundingClientRect();
-      return { overflow: el.scrollWidth > el.clientWidth + 1, height: box.height, line: parseFloat(getComputedStyle(name).lineHeight),
-        below: !meta || meta.getBoundingClientRect().height === 0 || meta.getBoundingClientRect().top >= box.bottom - 1 };
+      const inside = (selector: string) => {
+        const outer = el.getBoundingClientRect(), box = el.querySelector(selector)?.getBoundingClientRect();
+        return !box || box.width === 0 || (box.left >= outer.left - 0.5 && box.right <= outer.right + 0.5 && box.top >= outer.top - 0.5 && box.bottom <= outer.bottom + 0.5);
+      };
+      return { overflow: el.scrollWidth > el.clientWidth + 1, nowrap: getComputedStyle(name).whiteSpace === "nowrap",
+        clipped: name.scrollHeight > name.clientHeight + 1 || name.scrollWidth > name.clientWidth + 1,
+        lines: name.getBoundingClientRect().height / parseFloat(getComputedStyle(name).lineHeight),
+        height: el.getBoundingClientRect().height, minHeight: parseFloat(getComputedStyle(el).minHeight),
+        status: inside(":scope > .workspace-select > .sidebar-pane-meta"), menu: inside(":scope > .workspace-actions") };
     });
     assert.equal(metrics.overflow, false, `${id} has no horizontal overflow`);
-    assert.ok(metrics.height <= metrics.line * 2 + 1, `${id} uses at most two title lines`);
-    assert.ok(metrics.below, `${id} metadata stays below its title`);
-  }
-  const duplicate = row({ page, id: "w1J" });
-  assert.equal((await duplicate.innerText()).match(/MAIN-12/g)?.length, 1, "a repeated key appears once visibly");
-  assert.match(await duplicate.locator(".workspace-name").innerText(), /^RD-130/);
-  assert.equal(await row({ page, id: "w1L" }).locator(".sidebar-pr").innerText(), "", "no PR leaves no badge");
-  if (await page.locator(".machine-workspaces.is-two-line").count() === 0) {
-    assert.equal(await row({ page, id: "w1C" }).locator(".workspace-details").isVisible(), false, "no key, PR or branch reserves no empty metadata line");
+    assert.ok(!metrics.nowrap && !metrics.clipped, `${id} shows its whole title`);
+    assert.ok(metrics.status && metrics.menu, `${id} keeps its status and menu inside the row`);
+    if (id === "w1C") assert.ok(Math.abs(metrics.height - metrics.minHeight) < 0.5, `a short title keeps the row height (${metrics.height} vs ${metrics.minHeight})`);
+    if (id === "w1D" && (phone || await page.locator(".sidebar").evaluate((el) => el.getBoundingClientRect().width) === 240)) {
+      assert.ok(metrics.lines >= 1.95, `the long title wraps onto more lines (${metrics.lines})`);
+    }
   }
   assert.equal(await page.locator('.worktree-children .workspace-group[data-workspace="w1D"]').count(), 1, "worktree nesting survives");
   assert.equal(await page.locator('.sidebar-pinned .workspace-group[data-workspace="w1J"]').count(), 1, "pinned rows use the same layout");
@@ -128,7 +124,7 @@ try {
           page.on("pageerror", (error) => errors.push(error.message));
           await page.goto(`http://127.0.0.1:${server.port}/?pane=${encodeURIComponent(panes.api)}`);
           if (phone) await page.getByRole("button", { name: "Open workspace list", exact: true }).click();
-          await row({ page, id: "w1D" }).locator(".pull-badge-more").waitFor();
+          await row({ page, id: "w1D" }).locator(".workspace-name").waitFor();
           await page.evaluate(() => document.fonts.ready);
           await page.mouse.move(-20, -20);
           if (!phone) assert.equal(await page.locator(".sidebar").evaluate((el) => el.getBoundingClientRect().width), size);
@@ -136,11 +132,19 @@ try {
             mkdirSync(evidence, { recursive: true });
             await page.locator(".sidebar").screenshot({ path: join(evidence, `sidebar-${theme}-${rows}-${size}.png`), animations: "disabled" });
           }
-          await checkLayout(page);
+          await checkLayout({ page, phone });
+          if (phone) {
+            await row({ page, id: "w1D" }).getByRole("button", { name: /^More for/ }).click();
+            const head = page.locator(".row-menu-target-name").first();
+            assert.equal(await head.innerText(), labels.w1D, "the row menu header names the row");
+            assert.ok(await head.evaluate((el) => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1 && getComputedStyle(el).whiteSpace !== "nowrap"), "the row menu header shows the whole title");
+            if (evidence) await page.screenshot({ path: join(evidence, `menu-${theme}-${rows}-phone.png`), animations: "disabled" });
+          }
           if (!phone) {
             const target = row({ page, id: "w1D" });
             await target.hover();
             assert.ok(await target.getByRole("button", { name: /^More for/ }).isVisible(), "hover keeps the menu reachable");
+            if (evidence && size === 320) await page.locator(".sidebar").screenshot({ path: join(evidence, `sidebar-${theme}-${rows}-${size}-hover.png`), animations: "disabled" });
             await target.locator(".workspace-select").focus();
             await page.keyboard.press("Enter");
             assert.equal(await target.locator(".workspace-select").getAttribute("aria-current"), "true", "keyboard selection still works");
@@ -150,7 +154,7 @@ try {
             await page.keyboard.press("ArrowRight");
             assert.equal(await page.evaluate(() => localStorage.getItem("ovis:sidebar-width")), "256");
             await page.reload();
-            await row({ page, id: "w1D" }).locator(".pull-badge-more").waitFor();
+            await row({ page, id: "w1D" }).locator(".workspace-name").waitFor();
             assert.equal(await edge.getAttribute("aria-valuenow"), "256", "width survives reload");
           }
           assert.deepEqual(errors, []);
@@ -158,5 +162,5 @@ try {
         } finally { await context.close(); }
       }
     } finally { await browser.close(); }
-  } finally { server.stop(true); }
+  } finally { await server.stop(true); }
 } finally { rmSync(app, { recursive: true, force: true }); }
