@@ -210,6 +210,7 @@ export interface AppHeaderProps {
   drawerHead: boolean;
   picks: ReturnType<typeof useSelectTarget>["picks"];
   selectPane: ReturnType<typeof useSelectPane>["selectPane"];
+  prButton: ReactNode;
   selectedPane: ReturnType<typeof useSelectedPane>["selectedPane"];
   selectedWorkspace: ReturnType<typeof useSelectedLayout>["selectedWorkspace"];
   targetHerdr: HerdrIdentity | undefined;
@@ -261,7 +262,7 @@ export interface AppHeaderProps {
 export function AppHeader({
   settings, resolvedTheme, auth, selectedMachineId, selectedMachine, snapshot, viewOnly, health, localFreshness, terminalPeek, note, drawerOpen, setDrawerOpen,
   toggleDrawerByButton, secondTapOfOpening, wideScreen, sidebarCollapsed, setSidebarCollapsed, peekToggleRef, peekToggleHandlers, openPalette, renameRequest,
-  clearRenameRequest, closeTabRequest, clearCloseTabRequest, addPcTo, paneActionsRef, guideAlone, setupParts, drawerHead, picks, selectPane, selectedPane,
+  clearRenameRequest, closeTabRequest, clearCloseTabRequest, addPcTo, paneActionsRef, guideAlone, setupParts, drawerHead, prButton, picks, selectPane, selectedPane,
   selectedWorkspace, targetHerdr, shownHerdr, selectedAgent, terminalAttach, view, pressPane, setView, alertsOffDot, headerConnection, chipConnected,
   connWord, session, sessionLines, sessionShort, position, actions, herdrPrefixWaiting, pcSwitch, shortcutTitle, isSheetWidth, tabsInHeader, tabSheet,
   toggleTabSheet, closeTabSheet, more, toggleMore, closeMore, moreGroup, closeMoreGroup, groupItems, moreItems, chatShown, preloadFiles, phoneTabRow,
@@ -427,6 +428,7 @@ export function AppHeader({
             <span className={cn("lens-thumb absolute top-[var(--space-half)] bottom-[var(--space-half)] left-[var(--space-half)] w-[calc(50%-var(--space-px-3))] bg-[var(--tab-open-bg)] rounded-sm shadow-[var(--shadow-thumb),var(--surface-highlight),inset_0_0_0_var(--hairline)_var(--tab-open-border)] [transition:transform_var(--dur-base)_var(--ease-spring)] motion-reduce:transition-none [:root[data-fold-rail=right]_&,:root[data-fold-rail=left]_&]:right-[var(--space-half)] [:root[data-fold-rail=right]_&,:root[data-fold-rail=left]_&]:w-auto [:root[data-fold-rail=right]_&,:root[data-fold-rail=left]_&]:h-[calc(50%-var(--space-px-3))] [:root[data-fold-rail=right]_&,:root[data-fold-rail=left]_&]:bottom-auto", view === "terminal" && "[transform:translateX(calc(100%+var(--space-half)))] [:root[data-fold-rail=right]_&,:root[data-fold-rail=left]_&]:[transform:translateY(calc(100%+var(--space-half)))]")} aria-hidden="true" />
           </div>
         )}
+        {prButton}
         {selectedPane && wideScreen && (
           <button type="button" className={`${HEADER_UTIL_BTN_CLS} header-files-button is-icon [:root:not([data-fold-rail])_&]:w-auto [:root:not([data-fold-rail])_&]:px-[var(--space-2)] gap-[var(--space-1-5)] text-xs`} data-list-of={filesBeside ? paneStorageId(selectedMachineId, selectedPane.pane_id) : undefined} aria-label={t("Browse files")} title={t("Files")} aria-pressed={filesBeside} onPointerEnter={preloadFiles} onFocus={preloadFiles} onClick={toggleFiles}>
             <FolderOpen aria-hidden="true" />
