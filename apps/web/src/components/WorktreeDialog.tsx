@@ -18,7 +18,7 @@ import {
   UiDialogHeader,
   UiDialogTitle,
 } from "./ui/Dialog.tsx";
-import { PrBadge } from "./Sidebar.tsx";
+import { PrBadge } from "./PrBadge.tsx";
 import { MachineContext, useMachineApi, useMachineId } from "../lib/machineContext.tsx";
 import { useT } from "../lib/i18n.ts";
 import { homeRelative } from "../lib/paletteFolders.ts";

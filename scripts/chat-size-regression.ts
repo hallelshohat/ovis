@@ -1,3 +1,4 @@
+import { legacyQueuedSubmit } from "./legacy-queue-fixture.ts";
 import assert from "node:assert/strict";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

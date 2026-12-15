@@ -66,17 +66,12 @@ const BASE: Record<string, string> = {
   "Open PC": "打开 PC",
   "View only": "仅查看",
   "Not pasted: the file's path holds a line break, which the terminal would take as Enter.": "未粘贴：文件路径中含有换行，终端会将其当作 Enter。",
-<<<<<<< HEAD
-  "Send": "发送",
-||||||| parent of 7bc87d5d8 (Replay Merge Ovis Chat attachments and quick replies into hallel/custom)
-=======
   "Only the first {count} of {total} files were taken.": "{total} 个文件中只取了前 {count} 个。",
   "Uploading file…": "正在上传文件…",
   "Attached files": "已附加的文件",
   "Remove {file}": "移除 {file}",
   "{name} could not be attached: {reason}": "无法附加 {name}：{reason}",
   "{name} could not be attached": "无法附加 {name}",
->>>>>>> 7bc87d5d8 (Replay Merge Ovis Chat attachments and quick replies into hallel/custom)
   "Attach files": "附加文件",
   "Sign out": "退出登录",
 
@@ -384,7 +379,6 @@ const BASE: Record<string, string> = {
   "Files": "文件",
   "This image is {size}; download it to view.": "此图片大小为 {size}；请下载后查看。",
   "Download": "下载",
-  "Attached files": "已附加的文件",
   "Saved to Downloads.": "已保存到“下载”。",
   "Open {path}": "打开 {path}",
 

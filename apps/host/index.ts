@@ -1,3 +1,5 @@
+import { createMissionControlFeed } from "./mission-control/feed.ts";
+import { missionBoardDirectories } from "./mission-control/source.ts";
 import "./platform/adopt-legacy-env.ts";
 import { LAUNCHED_BY_RUST } from "./platform/launcher-channel.ts";
 import { launcherUpdates } from "./services/updates/launcher-updates.ts";
@@ -710,7 +712,10 @@ export function createServer(
       accountRows?.store()?.commitList(snapshot);
     },
   });
+  const missionBoard = options.missionBoard;
+  const missionControl = missionBoard ? createMissionControlFeed({ ...missionBoard, ...(options.codexHome ? { codexHome: options.codexHome } : {}), historyPath: join(stateDir, "mission-control-history.json") }) : null;
   const services: RequestServices = {
+    missionControl,
     runtimeMove: options.runtimeService ? moveService({
       stateDir, port: server.port ?? DEFAULT_PORT, serving: runtime, facts: () => options.runtimeService?.facts(),
       lock: { path: moveLockPath(herdrSocketPath()) },
@@ -849,6 +854,7 @@ export function createServer(
       });
     },
     stop() {
+      missionControl?.close();
       services.runtimeMove?.stop();
       const stopped = stopHost(() => {
         void options.portal?.shutdown();
@@ -1021,7 +1027,7 @@ async function startServing(): Promise<void> {
   let instance: ReturnType<typeof createServer>;
   serverRuntime = profile ? undefined : runtimeService({ stateDir, port: Number(startEnv["PORT"] || DEFAULT_PORT), serving: choice.runtime, source: choice.source, detected: choice.detected, ...(fallback ? { fallback } : {}), env: startEnv, core: herdrCoreFacts, accepted: () => launchAccepted, restart: (id) => process.send?.({ type: "runtime-restart", id }) });
   try {
-    instance = createServer({ updates, ...(profile ? { profile: "machine", machineRefusal, port: Number(startEnv["PORT"] ?? 0) } : { herdrUpdate: new HerdrUpdater(), herdrCoreFacts, herdrCoreInstaller: herdrCoreInstaller(),
+    instance = createServer({ updates, missionBoard: missionBoardDirectories(), ...(profile ? { profile: "machine", machineRefusal, port: Number(startEnv["PORT"] ?? 0) } : { herdrUpdate: new HerdrUpdater(), herdrCoreFacts, herdrCoreInstaller: herdrCoreInstaller(),
       // the desktop app's own server brings herdr's work into its core instead of moving to it
       ...(process.env["OVIS_DESKTOP_APP"] === "1" ? { herdrImport: { source: () => herdrImportSocket(startEnv), core: heldCoreEndpoint } } : {}),
       launchAccepted: () => launchAccepted,

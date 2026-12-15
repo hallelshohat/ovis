@@ -1,16 +1,20 @@
+import { BACKGROUND_OUTPUT_PATH, handleBackgroundOutputRequest } from "../background-output.ts";
+import { handleChatSpace, listChatSpaces } from "../chat-space.ts";
+import { handleBoardCoordinator, handleBoardRequest } from "../board-routes.ts";
+import { sameOrigin } from "../services/access/machine-security.ts";
 import { createAgentModelsHandler } from "../panes/agent-models.ts";
 import type { AgentDetector } from "../panes/agent-catalog-detect.ts";
 import { AGENT_CATALOG, catalogPlatform } from "../../../packages/protocol/agent-catalog.ts";
 import { handleAgentsRequest } from "./agents-routes.ts";
 import { handleAgentCatalogRequest } from "./agent-catalog-routes.ts";
 import { handleIntegrationsRequest } from "./integrations-routes.ts";
-import { handleFileRequest } from "./file-routes.ts";
+import { paneClaudeTempFolder, handleFileRequest } from "./file-routes.ts";
 import { handleWorkspaceRequest } from "./workspace-routes.ts";
 import { handlePluginRequest } from "./plugin-routes.ts";
 import { handlePaneRequest } from "./pane-routes.ts";
-import { handleTasksRequest } from "./tasks-routes.ts";
+import { codexPaneOutput, handleTasksRequest } from "./tasks-routes.ts";
 import { BACKGROUND_AGENT_PATH, handleBackgroundAgentRequest } from "../panes/background-agent.ts";
-import { paneGet } from "../herdr/client.ts";
+import { herdrSocketPath, paneGet } from "../herdr/client.ts";
 import { handlePlanRequest } from "./plan-routes.ts";
 import { handleArtifactsRequest } from "../agents/claude/claude-artifacts.ts";
 import { handleBtwRequest } from "../agents/omp/omp-btw.ts";
@@ -18,7 +22,7 @@ import { ConversationNotStarted, ConversationUnavailable } from "../agents/commo
 import { catalogLocate, handleSideQuestionRequest } from "../panes/side-question.ts";
 import { paneContext } from "../agents/common/pane-context.ts";
 import { handleSessionHistoryRequest, handleSessionResumeRequest, SESSION_HISTORY_PATH, SESSION_RESUME_PATH } from "./session-history-routes.ts";
-import { setRequestRoute } from "../platform/http.ts";
+import { badRequest, jsonResponse, setRequestRoute } from "../platform/http.ts";
 import { errorResponse } from "../herdr/worded-errors.ts";
 import { handlePaneModelRequest } from "../panes/pane-model.ts";
 import { AGENT_MODELS_PATH } from "../../../packages/protocol/agent-models.ts";
@@ -51,6 +55,31 @@ export async function askedRoutes(route: RouteRequest): Promise<RouteAnswer> {
 
   const integrationsResponse = await handleIntegrationsRequest(request, pathname);
   if (integrationsResponse) return integrationsResponse;
+
+  const { chatSnapshot, clientSnapshot } = ctx.services.core;
+  if (pathname === "/api/chat/spaces" && request.method === "GET") return listChatSpaces({ snapshot: chatSnapshot });
+  if (pathname === "/api/chat/space") return handleChatSpace({ request, url, snapshot: chatSnapshot, stores: options });
+
+  if (pathname === "/api/board/mission-control") {
+    setRequestRoute(pathname);
+    if (request.method !== "GET") return badRequest("method_not_allowed", "use GET");
+    if (!sameOrigin(request)) return jsonResponse({ error: { code: "invalid_origin", message: "Use Mission Control from this app" } }, 403);
+    ctx.timeout(request, 0);
+    const lifetime = route.permissions.streamLifetime(ctx.services.devices);
+    return ctx.services.missionControl?.respond(request, (close) => {
+      return lifetime?.(close) ?? (() => {});
+    }) ?? jsonResponse({ error: { code: "board_unavailable", message: "the board is unavailable on this PC" } }, 404);
+  }
+
+  if (pathname === "/api/board/coordinator") {
+    return handleBoardCoordinator({ request, socket: herdrSocketPath(), snapshot: clientSnapshot });
+  }
+  const boardResponse = await handleBoardRequest(request, pathname);
+  if (boardResponse) return boardResponse;
+
+  if (pathname === BACKGROUND_OUTPUT_PATH) {
+    return handleBackgroundOutputRequest(request, url, { claudeFolder: (paneId) => paneClaudeTempFolder({ paneId }), codexOutput: codexPaneOutput });
+  }
 
   const filesResponse = await handleFileRequest(request, url, pathname, { bridgeAuthorized, requestHost, forwarded, client, access });
   if (filesResponse) return filesResponse;

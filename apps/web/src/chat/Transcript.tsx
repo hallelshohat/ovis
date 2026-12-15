@@ -25,14 +25,14 @@ type Part = { part: ConversationPart; resource: Resource; live: boolean; working
 const STEP_SUMMARY_LIMIT = 120;
 
 export function Transcript({ snapshot, agent, resource, checkoutRoot, loadOlder, tail }: {
-  snapshot: ChatSnapshot; agent: string; resource: Resource; checkoutRoot: string | null; loadOlder: () => void; tail?: ReactNode;
+  snapshot: ChatSnapshot; agent: string; resource: Resource; checkoutRoot: string | null; loadOlder: () => void; tail?: ReactNode | undefined;
 }) {
   const t = useT();
   const list = useRef<LegendListRef>(null);
   const choices = useRef(new Map<string, boolean>());
   const [away, setAway] = useState(false);
   const markdownImages = useMemo(() => ({
-    render: ({ interactive, ...source }: { src: string; alt?: string; destination?: boolean; explicit?: boolean; interactive: boolean }) => {
+    render: ({ interactive, ...source }: { src: string; alt?: string | undefined; destination?: boolean | undefined; explicit?: boolean | undefined; interactive: boolean }) => {
       const image = chatImageSource({ resource, ...source });
       return image === null ? null : <ChatImage image={image} interactive={interactive} />;
     },
@@ -265,11 +265,11 @@ function Tool({ tool, resource, step, workingTurn }: { tool: Extract<Conversatio
     .with({ failed: false, diff: true }, () => <FileCode />)
     .with({ failed: false, diff: false }, () => <Terminal />)
     .exhaustive();
-  const state = match({ failed, phase: tool.state, workingTurn })
+  const state = match({ failed, phase: tool.state ?? "ok", workingTurn })
     .with({ failed: true }, () => t("Failed"))
     .with({ failed: false, phase: "pending", workingTurn: true }, () => t("Running"))
     .with({ failed: false, phase: "pending", workingTurn: false }, () => t("Incomplete"))
-    .with({ failed: false, phase: "ok" }, { failed: false, phase: "error" }, { failed: false, phase: undefined }, () => t("Done"))
+    .with({ failed: false, phase: "ok" }, { failed: false, phase: "error" }, () => t("Done"))
     .exhaustive();
   const outputLabel = { problem: t("Try again"), loading: t("Reading output…"), idle: t("Show full output") };
   const startedAtMs = !failed && tool.state === "pending" && workingTurn && isCommandTool(tool.name) ? tool.started_at_ms : undefined;
@@ -313,8 +313,8 @@ export function RunTimer({ startedAtMs, timeoutMs }: { startedAtMs: number; time
 }
 
 function Disclosure({ step, icon, label, summary, state, failed, durationMs, timer, children, activity }: {
-  step: Step; icon?: ReactNode; label: string; summary?: string; state?: string; failed?: boolean; durationMs?: number | null; timer?: ReactNode; children: ReactNode;
-  activity?: { heading?: string; full: boolean; terminal: boolean; edit: boolean };
+  step: Step; icon?: ReactNode | undefined; label: string; summary?: string | undefined; state?: string | undefined; failed?: boolean | undefined; durationMs?: number | null | undefined; timer?: ReactNode | undefined; children: ReactNode;
+  activity?: { heading?: string | undefined; full: boolean; terminal: boolean; edit: boolean } | undefined;
 }) {
   const t = useT();
   const bodyId = useId();
@@ -371,7 +371,7 @@ function Disclosure({ step, icon, label, summary, state, failed, durationMs, tim
 }
 
 function ActivitySummary({ heading, label, duration, state, open, full, terminal, edit }: {
-  heading?: string; label: string; duration: string | null; state?: string; open: boolean; full: boolean; terminal: boolean; edit: boolean;
+  heading?: string | undefined; label: string; duration: string | null; state?: string | undefined; open: boolean; full: boolean; terminal: boolean; edit: boolean;
 }) {
   return <span className="next-chat-activity-title">
     {heading && <span className="next-chat-activity-heading" title={full || open ? undefined : heading}>

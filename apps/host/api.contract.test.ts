@@ -1,3 +1,5 @@
+import { type PanePullRequests } from "../../packages/protocol/pull-requests.ts";
+import { setPullRequestRunner, resetPullRequestCache } from "./pull-requests/index.ts";
 import type { SystemReport } from "../../packages/protocol/system.ts";
 import { describe, expect, it, beforeAll, afterAll, afterEach, spyOn } from "bun:test";
 import { DEVICE_COOKIE_CLEARED } from "./services/access/auth.ts";

@@ -21,7 +21,7 @@ export const slowMachinePath = (path: string): boolean => path === "worktree/cre
 export const nonCanonicalPath = (pathname: string): boolean => pathname.includes("//") || (pathname.length > 1 && pathname.endsWith("/")) || /%2f|%5c/i.test(pathname);
 // account/status: a Disconnect here has that PC read its account now (removeDevice.ts refreshConnectedPcs), as the hosted
 // list does over its own session; read-only, and refused to a watching device below as that PC refuses one (account/routes.ts)
-export const MACHINE_PROXY_PATH = /^(?:session(?:\/passive)?|account\/status|sessions\/(?:history|resume)|agents(?:\/models)?|agent-catalog(?:\/(?:install|sign-in))?|integrations|system|usage\/statusline|pane\/(?:read|scroll|find|selection|conversation(?:\/image|\/tool-output)?|summary|commands|files|docs|omo-tasks|background-agent|plan|artifacts|btw|side-question(?:\/close)?|model|prompt|prompt\/answer|input|keys|close|rename|image|split|zoom|swap|move|resize|clear|focus)|workspace\/(?:create|rename|move|close|directories|diff\/files|diff\/file|diff\/refs|git\/log|git\/branches|git\/show|pr|pr\/log|pr\/merge)|worktree\/(?:create|list|inventory|open|remove)|tab\/(?:create|rename|close|move|move-to-workspace)|layout\/ratio|agent\/(?:rename|commands)|plugins\/actions|plugin\/action|fs\/(?:stat|file|favicon|text))$/;
+export const MACHINE_PROXY_PATH = /^(?:chat\/space|board\/(?:tasks|action|mission-control|coordinator)|session(?:\/passive)?|account\/status|sessions\/(?:history|resume)|agents(?:\/models)?|agent-catalog(?:\/(?:install|sign-in))?|integrations|system|usage\/statusline|pane\/(?:pull-requests(?:\/merge)?|background-output|live-output|read|scroll|find|selection|conversation(?:\/image|\/tool-output)?|summary|commands|files|docs|omo-tasks|background-agent|plan|artifacts|btw|side-question(?:\/close)?|model|prompt|prompt\/answer|input|keys|close|rename|image|split|zoom|swap|move|resize|clear|focus)|workspace\/(?:create|rename|move|close|directories|diff\/files|diff\/file|diff\/refs|git\/log|git\/branches|git\/show|pr|pr\/log|pr\/merge)|worktree\/(?:create|list|remote|inventory|open|remove)|tab\/(?:create|rename|close|move|move-to-workspace)|layout\/ratio|agent\/(?:rename|commands)|plugins\/actions|plugin\/action|fs\/(?:stat|file|favicon|text))$/;
 
 const LOCAL_API = /^\/api\/(session|agents|agent-catalog$|agent-catalog\/(?:install|sign-in)$|integrations|pane\/|workspace\/|worktree\/|tab\/|layout\/ratio$|agent\/(?:rename|commands)$|plugins\/actions$|plugin\/action$|sessions\/(?:history|resume)$)/;
 
@@ -59,7 +59,7 @@ export function machineRoute(pathname: string): MachineRoute {
   const localAlias = id === LOCAL_MACHINE && parts.length > 1;
   const localPath = localAlias && LOCAL_API.test("/api/" + path) ? "/api/" + path : null;
   // Hold the inbound request longer than the PC proxy waits for the response.
-  const timeoutSeconds = pathname === "/api/machines/events" || windowAction === "signs" ? 0
+  const timeoutSeconds = pathname === "/api/machines/events" || windowAction === "signs" || path === "board/mission-control" ? 0
     : path === "runtime/move/install" || path === "machines/relay/account/pair" ? 210
     : slowMachinePath(path) || pathname === "/api/machines/relay/account/pair" ? 180 : 80;
   return { kind: "machines", pathname, parts, id, path, windowAction, localAlias, localPath, timeoutSeconds };

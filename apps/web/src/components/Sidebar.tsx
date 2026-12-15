@@ -1,9 +1,11 @@
+import type { ReactNode } from "react";
+import { workspaceTokenParts } from "../../../../packages/protocol/pane-tokens.ts";
 import { boardTaskOf, stackWorkspaces, type BoardTask, type StackChild, type StackedRow, type StackProgress } from "../../../../packages/protocol/board-tasks.ts";
 
-import { prStatus } from "../../../../packages/protocol/pr-status.ts";
+import { PrBadge } from "./PrBadge.tsx";
 import { tally, usageCounters } from "../lib/usageCounters.ts";
-import { Fragment, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type DragEvent, type KeyboardEvent } from "react";
-import { Bot, ChevronDown, ChevronRight, Ellipsis, Folder, FolderOpen, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, History, Pencil, Pin, PinOff, Plus, Terminal, Trash2, X } from "lucide-react";
+import { Fragment, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type KeyboardEvent } from "react";
+import { Bot, ChevronDown, ChevronRight, Ellipsis, Folder, FolderOpen, GitBranch, History, Pencil, Pin, PinOff, Plus, Terminal, Trash2, X } from "lucide-react";
 
 import "./Sidebar.css";
 
@@ -95,6 +97,7 @@ function closeScope(shown: SessionSnapshot | null, workspaceId: string, group: b
 }
 
 interface ConfirmState { title: string; body: string; action?: string; run: () => Promise<void>;
+  choices?: ConfirmChoice[] | undefined; details?: ReactNode;
   closes?: CloseScope | undefined; escalation?: { label: string; code: string; run: () => Promise<void> } }
 
 export interface SidebarProps {
@@ -372,7 +375,7 @@ export function Sidebar({ snapshot, online, selectedPaneId, actions, watching = 
   const noteError = (message: string, workspaceId?: string, detail: string | null = null): void => setInlineError({ message, workspaceId, detail });
 
   /** the pane a workspace's row shows and opens, among the panes the row stands for */
-  const currentPane = ({ workspace, panes }: { workspace: WorkspaceInfo; panes: HerdrPane[] }): HerdrPane => {
+  const currentPane = ({ workspace, panes }: { workspace: WorkspaceInfo; panes: PaneInfo[] }): PaneInfo => {
     const pick = (id: string | null | undefined) => (id ? panes.find((pane) => pane.pane_id === id) : undefined);
     return pick(selectedPaneId)
       ?? pick(lastViewedPane("workspace", machineId, workspace.workspace_id))
@@ -530,6 +533,8 @@ export function Sidebar({ snapshot, online, selectedPaneId, actions, watching = 
     const rowWorktrees = [...visibleGroups.pinned, ...visibleGroups.rest].find((group) => group.workspace.workspace_id === workspace.workspace_id)?.children ?? [];
     const repoFold = repoKey !== undefined && rowWorktrees.length > 0;
     const folded = repoFold && worktreesFolded(repoKey, rowWorktrees);
+    const task = board.tasks && !watching ? boardTaskOf(workspace, board.tasks.filter((task) => !task.archived)) : null;
+    const boardItems = task ? boardTaskItems({ task, board, ask: setConfirm, t, leave }) : [];
     const ownWorkers = workspaceWorkers(workspace, roster.filter((candidate) => candidate.workspace_id === workspace.workspace_id));
     const agentsAway = ownWorkers.length > 0 && agentsFolded(workspace.workspace_id, ownWorkers);
     const pinned = pinnedIds.includes(workspace.workspace_id);
@@ -549,6 +554,7 @@ export function Sidebar({ snapshot, online, selectedPaneId, actions, watching = 
       ...(!renameOffered || !renamesWorkspace(workspace.workspace_id) ? [] : [{ id: "rename-workspace", label: t("Rename workspace"), icon: Pencil, run: () => beginWorkspaceRename(workspace) }]),
       // the folder's earlier sessions, listed for the agent of the pane the row opens
       ...(historyOffered && !watching ? [{ id: "session-history", label: t("Earlier sessions…"), icon: History, run: () => actions.openSessionHistory({ machineId, workspaceId: workspace.workspace_id, agent: (panes.length > 0 ? currentPane({ workspace, panes }) : null)?.agent ?? null }) }] : []),
+      ...boardItems,
       ...(holdsLock(closes) ? [] : [{ ...closeItem, label: t(sameRepo.length > 0 ? "Close group" : "Close workspace"), divider: false }]),
       ...worktreeItems, ...deleteItems,
       ...(repoFold ? [{ id: "fold", label: t(folded ? "Expand" : "Collapse"), icon: folded ? ChevronRight : ChevronDown, run: () => toggleWorktrees(repoKey, folded) }] : []),
@@ -790,7 +796,7 @@ export function Sidebar({ snapshot, online, selectedPaneId, actions, watching = 
     stack: StackedRow<WorkspaceInfo>["stack"] = null, layer: StackChild<WorkspaceInfo> | null = null) => {
     const panes = roster.filter((pane) => pane.workspace_id === workspace.workspace_id);
     if (panes.length === 0) return null;
-    const initialPane = currentPane(workspace, panes);
+    const initialPane = currentPane({ workspace, panes });
     const allWorkers = workspaceWorkers(workspace, panes);
     const selected = panes.some((candidate) => candidate.pane_id === selectedPaneId);
     const repoKey = workspace.worktree?.repo_key;
@@ -822,9 +828,14 @@ export function Sidebar({ snapshot, online, selectedPaneId, actions, watching = 
     const toggleFold = (): void => { if (repoFold) toggleWorktrees(repoKey, collapsed); else toggleAgents(workspace.workspace_id, agentsAway); };
     // a folded group's parent stands for its worktrees too, as herdr's collapsed parent does:
     // a checkout that waits or has finished must not hide behind the fold
-    const statusPanes = collapsed ? [...panes, ...children.flatMap((child) => roster.filter((candidate) => candidate.workspace_id === child.workspace_id))] : panes;
+    const stackFolded = stack !== null && isStackFolded(stack);
+    const foldedChildren = stackFolded ? stack.children : [];
+    const foldedWorkspaces = collapsed ? children : foldedChildren.flatMap((child) => child.workspace ?? []);
+    const statusPanes = [...panes, ...foldedWorkspaces.flatMap((child) => roster.filter((candidate) => candidate.workspace_id === child.workspace_id))];
+    const layerNote = layer ? waitsText(layer.task) : null;
+    const stackNote = stack ? stackProgressText(stack.progress) : layerNote;
     const foldedCount = (collapsed ? children.filter((child) => !roster.some((candidate) => candidate.workspace_id === child.workspace_id && candidate.pane_id === selectedPaneId)).length : 0)
-      + (agentsAway ? allWorkers.length : 0);
+      + (agentsAway ? allWorkers.length : 0) + foldedChildren.length;
     const editingWorkspace = editingWorkspaceId === workspace.workspace_id;
     // a row that cannot move still drags its pane into half of the pane area; on herdr-core only the move is off
     const placed = fixedIds.has(workspace.workspace_id) || stillIds.has(workspace.workspace_id) || filtered !== null;
@@ -838,8 +849,10 @@ export function Sidebar({ snapshot, online, selectedPaneId, actions, watching = 
     const tabDrop = online && !watching && tabDropWorkspaceId === workspace.workspace_id;
     const draggingRow = dragWorkspaceId === workspace.workspace_id;
     const liftedRow = touchDrag?.source === workspace.workspace_id;
-    return <li
+    const boardPending = workspace.worktree?.is_linked_worktree ? [...board.pendingAll.entries()].find(([key, entry]) => key.startsWith(`${machineId}\n`) && entry.worktree === workspace.worktree!.checkout_path)?.[1] : undefined;
+    return <li aria-busy={boardPending ? true : undefined}
       className={cn(
+        boardPending && "is-board-pending",
         "workspace workspace-group pane-item relative flex flex-col rounded-md transition-opacity duration-[var(--dur-fast)] ease-out motion-reduce:transition-none",
         selected && "is-selected",
         workerSelected && "has-selected-agent",
@@ -858,7 +871,7 @@ export function Sidebar({ snapshot, online, selectedPaneId, actions, watching = 
       onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = "move"; }}
       onDrop={(event) => onDrop(event, workspace.workspace_id)}
     >
-      <div className={cn(
+      <div inert={boardPending !== undefined} className={cn(
         "workspace-header group/wh relative flex items-center min-w-0 pr-[var(--space-6)] rounded-md transition-[background-color] duration-[var(--dur-fast)] ease-out motion-reduce:transition-none",
         twoLine ? "min-h-[var(--side-row-2)]" : "min-h-[var(--side-row)]",
         nested && "pl-[var(--side-box)]",
@@ -994,6 +1007,8 @@ export function Sidebar({ snapshot, online, selectedPaneId, actions, watching = 
       </div>
       <WorkspaceTokens workspace={workspace} />
       <PrBadge workspace={workspace} />
+      {boardPending && <p className="workspace-board-pending" role="status">{boardPending.word}</p>}
+      {stackNote && <p className="workspace-stack-note">{stackNote}</p>}
       {inlineError?.workspaceId === workspace.workspace_id && <p className={INLINE_ERROR_CLASS} role="alert">{inlineError.message}{inlineError.detail !== null && <><br /><code>{inlineError.detail}</code></>}</p>}
       {/* the worktrees drawn under it go on from the same branch: the last agent is a tee, not an elbow */}
       {workers.length > 0 && <ul className={cn("workspace-agents m-0 p-0 list-none", nested ? "[--agent-indent:calc(2*var(--side-box))]" : "[--agent-indent:var(--side-box)]")} aria-label={hasShellWorkers ? t("Panes in {name}", { name: rowTitle }) : t("Agents in {name}", { name: rowTitle })} data-more={children.some((child) => !collapsed || roster.some((candidate) => candidate.workspace_id === child.workspace_id && candidate.pane_id === selectedPaneId)) ? "" : undefined}>{workers.map(renderAgentRow)}</ul>}
@@ -1037,7 +1052,14 @@ export function Sidebar({ snapshot, online, selectedPaneId, actions, watching = 
         hidden={childrenHidden}
         data-drop={afterChildren && !childrenHidden ? "after" : undefined}
       ><ul className={WORKSPACE_LIST_CLASS}>
-        {shownChildren.map((child) => renderWorkspaceRow(child, [], true, dropMark?.id === child.workspace_id ? dropMark.side : undefined))}
+        {rows.map(({ workspace: row, stack }) => <Fragment key={row.workspace_id}>
+          {renderWorkspaceRow(row, [], true, dropMark?.id === row.workspace_id ? dropMark.side : undefined, stack)}
+          {stack && stack.children.length > 0 && <li className="task-stack-children" id={stackId(row)} hidden={isStackFolded(stack)}>
+            <ul className={WORKSPACE_LIST_CLASS}>{stack.children.map((child) => child.workspace
+              ? renderWorkspaceRow(child.workspace, [], true, dropMark?.id === child.workspace.workspace_id ? dropMark.side : undefined, null, child)
+              : renderQueuedChild(child))}</ul>
+          </li>}
+        </Fragment>)}
       </ul></li>}
     </Fragment>;
   };
@@ -1095,74 +1117,13 @@ export function Sidebar({ snapshot, online, selectedPaneId, actions, watching = 
   );
 }
 
-const PR_ICONS = { open: GitPullRequest, draft: GitPullRequestDraft, merged: GitMerge, closed: GitPullRequestClosed } as const;
-/** each PC's repositories' web pages, asked once per page load; a failed ask is asked again by the next badge */
-const repoPages = new Map<string, Promise<string | null>>();
-
-/** The web page of the workspace's repository, once its PC has said it; null until then, and when it has none. */
-function useRepoPage(workspace: WorkspaceInfo | undefined, wanted: boolean): string | null {
-  const machineId = useMachineId();
-  const { worktreeRemote } = useMachineApi();
-  const workspaceId = workspace?.workspace_id ?? "";
-  const key = `${machineId}\n${workspace?.worktree?.repo_key ?? workspaceId}`;
-  const [known, setKnown] = useState<{ key: string; url: string | null } | null>(null);
-  useEffect(() => {
-    if (!wanted || workspaceId === "") return;
-    let live = true;
-    let page = repoPages.get(key);
-    if (page === undefined) {
-      page = worktreeRemote(workspaceId).then((answer) => answer.url, () => { repoPages.delete(key); return null; });
-      repoPages.set(key, page);
-    }
-    void page.then((url) => { if (live) setKnown({ key, url }); });
-    return () => { live = false; };
-  }, [key, wanted, worktreeRemote, workspaceId]);
-  return known?.key === key ? known.url : null;
+export function WorkspaceTokens({ workspace }: { workspace: WorkspaceInfo | undefined }) {
+  const parts = workspaceTokenParts(workspace?.tokens);
+  if (!parts.length) return null;
+  return <p className="workspace-tokens" data-testid="workspace-tokens">
+    {parts.map(({ name, value, tone }, index) => <Fragment key={name}>
+      {index > 0 && " · "}
+      <span className="workspace-token" data-token={name} data-tone={tone}>{value}</span>
+    </Fragment>)}
+  </p>;
 }
-
-/**
- * The workspace's pull request, as the PR plugin reports it in the workspace's tokens
- * (shared/pr-status.ts), linked to its page on GitHub; nothing without one. Compact is the state's
- * mark and the number, for an agent row; else the checks, the review and the diff follow. `nested`
- * is for a row that is itself a control (a command palette option), which can hold no link: a
- * `<span>` that opens the page itself and keeps the click from the row.
- */
-export function PrBadge({ workspace, compact = false, nested = false }: { workspace: WorkspaceInfo | undefined; compact?: boolean; nested?: boolean }) {
-  const t = useT();
-  const pr = prStatus(workspace?.tokens);
-  const repo = useRepoPage(workspace, pr !== null);
-  if (pr === null) return null;
-  const Icon = PR_ICONS[pr.state];
-  const number = { number: pr.number };
-  const [label, word] = pr.state === "merged" ? [t("Pull request #{number}, merged", number), t("Merged")]
-    : pr.state === "closed" ? [t("Pull request #{number}, closed", number), t("Closed")]
-    : pr.state === "draft" ? [t("Pull request #{number}, draft", number), t("Draft")]
-    : [t("Pull request #{number}, open", number), null];
-  const title = [label, pr.checks, pr.review?.text, pr.diff].filter(Boolean).join(" · ");
-  const parts = <>
-    <span className="pr-badge-mark"><Icon aria-hidden="true" />#{pr.number}</span>
-    {!compact && <>
-      {word !== null && <span className="pr-badge-state">{word}</span>}
-      {pr.checks !== null && <span className="pr-badge-part" data-tone={pr.checksTone}>{pr.checks}</span>}
-      {pr.review !== null && <span className="pr-badge-part" data-tone={pr.review.tone}>{pr.review.text}</span>}
-      {pr.diff !== null && <span className="pr-badge-part">{pr.diff}</span>}
-    </>}
-  </>;
-  const className = `pr-badge${compact ? " is-compact" : ""}`;
-  const href = repo === null ? undefined : `${repo}/pull/${pr.number}`;
-  if (nested) {
-    const open = (event: MouseEvent): void => {
-      if (href === undefined) return;
-      event.stopPropagation();
-      window.open(href, "_blank", "noopener,noreferrer");
-    };
-    return <span className={className} data-state={pr.state} data-checks={pr.checksTone} data-testid="pr-badge" data-href={href} title={title} onClick={open}>{parts}<span className="visually-hidden">{title}</span></span>;
-  }
-  return (
-    <a className={className} data-state={pr.state} data-checks={pr.checksTone} data-testid="pr-badge"
-      href={href} target="_blank" rel="noreferrer" title={title} aria-label={title}>
-      {parts}
-    </a>
-  );
-}
-

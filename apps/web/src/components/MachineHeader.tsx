@@ -60,7 +60,7 @@ export interface MachineHeaderProps extends Pick<HTMLAttributes<HTMLElement>, "d
   onNew?: (() => void) | undefined;
 }
 
-export function MachineHeader({ machine, folded, onToggle, compact, dot, current = false, name, tail, titleRef, actions, menu, arrange, onNew }: MachineHeaderProps) {
+export function MachineHeader({ onContextMenu, machine, folded, onToggle, compact, dot, current = false, name, tail, titleRef, actions, menu, arrange, onNew }: MachineHeaderProps) {
   const t = useT();
   const wayWord = usePcWayWord();
   const way = pcWay(machine);
@@ -98,7 +98,7 @@ export function MachineHeader({ machine, folded, onToggle, compact, dot, current
     arrange.onMove(event.key === "ArrowUp" ? -1 : 1);
   };
   const titleBase = `machine-title m-0 flex min-h-[var(--side-row)] min-w-0 flex-auto cursor-pointer items-center rounded-sm border-0 p-0 text-left font-[inherit] leading-[var(--lh-tight)] [.machine-group.is-offline>.machine-header_&]:opacity-50 ${menu?.open ? "bg-[var(--side-hover)]" : "bg-transparent"} ${compact ? `text-xs font-normal text-text-dim${current ? " [.machine-list:has(.machine-group:nth-of-type(2))_&]:font-[var(--fw-selected)] [.machine-list:has(.machine-group:nth-of-type(2))_&]:text-text" : ""}` : `text-sm font-semibold text-text-strong${current ? "" : " [.machine-list:has(.machine-group:nth-of-type(2))_&]:font-medium [.machine-list:has(.machine-group:nth-of-type(2))_&]:text-text"}`}`;
-  return <header className={`machine-header${compact ? " is-compact" : ""}${menu?.open ? " is-menu-open" : ""}${onNew ? " group/mh [@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:focus-within:pr-[calc(var(--side-gutter)+var(--side-action))] [@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:hover:pr-[calc(var(--side-gutter)+var(--side-action))]" : ""} relative flex items-center px-[var(--side-gutter)] select-none [-webkit-touch-callout:none]`} {...menu?.handlers}
+  return <header className={`machine-header${compact ? " is-compact" : ""}${menu?.open ? " is-menu-open" : ""}${onNew ? " group/mh [@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:focus-within:pr-[calc(var(--side-gutter)+var(--side-action))] [@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:hover:pr-[calc(var(--side-gutter)+var(--side-action))]" : ""} relative flex items-center px-[var(--side-gutter)] select-none [-webkit-touch-callout:none]`} {...menu?.handlers} onContextMenu={onContextMenu ?? menu?.handlers.onContextMenu}
     draggable={draggable || undefined} onDragStart={draggable ? arrange.onDragStart : undefined} onDragEnd={draggable ? arrange.onDragEnd : undefined}>
     {name !== undefined
       ? <div className={titleBase}>{body}</div>

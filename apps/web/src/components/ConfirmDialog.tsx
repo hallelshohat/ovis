@@ -3,7 +3,7 @@
  * answers no; Escape and the scrim answer no as well, and Tab stays between the two buttons. Without a deed
  * (`onConfirm`) it only tells what cannot be done here, with Close alone.
  */
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useId, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { ApiError } from "@ovis/sdk/host";
 import { useT } from "../lib/i18n.ts";
@@ -23,6 +23,7 @@ export interface ConfirmChoice { label: string; action: string; run: () => Promi
 interface Props {
   title: string;
   body: string;
+  choices?: ConfirmChoice[] | undefined;
   confirmLabel?: string;
   onConfirm?: () => Promise<void>;
   escalation?: { label: string; code: string; run: () => Promise<void> } | undefined;
@@ -33,6 +34,7 @@ interface Props {
 
 export function ConfirmDialog({ title, body, confirmLabel, onConfirm, choices, escalation, onClose, children }: Props) {
   const t = useT();
+  const id = useId();
   const surface = useRef<HTMLDivElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
   const done = useRef(false);
@@ -49,7 +51,7 @@ export function ConfirmDialog({ title, body, confirmLabel, onConfirm, choices, e
   const confirm = async (): Promise<void> => {
     setPending(true);
     setError(null);
-    const deed = escalated && escalation ? escalation.run : onConfirm;
+    const deed = escalated && escalation ? escalation.run : choice?.run ?? onConfirm;
     if (deed === undefined) return;
     try { await deed(); done.current = true; }
     catch (reason: unknown) {
@@ -72,11 +74,21 @@ export function ConfirmDialog({ title, body, confirmLabel, onConfirm, choices, e
       finalFocus={() => !done.current}
     >
       <UiDialogHeader>
-        <UiDialogTitle>{title}</UiDialogTitle>
+        <UiDialogTitle id={`${id}-title`}>{title}</UiDialogTitle>
       </UiDialogHeader>
       <UiDialogBody>
         <UiDialogDescription className="confirm-body">{body}</UiDialogDescription>
         {children}
+          {choice?.details}
+          {choices && <fieldset className="confirm-choices" aria-labelledby={`${id}-title`} disabled={pending}>
+            {choices.map(({ label }, index) => (
+              <label key={label}>
+                <input type="radio" name={`${id}-choice`} checked={index === choiceIndex} onChange={() => setChoiceIndex(index)} />
+                {label}
+              </label>
+            ))}
+          </fieldset>}
+
         {error && <p className="confirm-error m-0 mt-2 text-xs text-status-blocked [overflow-wrap:anywhere]" role="alert">{error}</p>}
       </UiDialogBody>
       <UiDialogFooter>
@@ -85,7 +97,7 @@ export function ConfirmDialog({ title, body, confirmLabel, onConfirm, choices, e
         </UiDialogClose>
         {onConfirm !== undefined && (
           <Button variant="danger" disabled={pending} onClick={() => void confirm()}>
-            {escalated && escalation ? escalation.label : confirmLabel}
+            {escalated && escalation ? escalation.label : choice?.action ?? confirmLabel}
           </Button>
         )}
       </UiDialogFooter>

@@ -104,6 +104,7 @@ export function BackgroundAgentDetail({ paneId, task, onClose, clockOffset = 0 }
         <CircleDot className="bg-agent-detail-icon w-4 h-4 flex-none mt-[3px] text-status-working" aria-hidden="true" />
         <div className="bg-agent-detail-heading flex flex-auto flex-col gap-1 min-w-0 [@media(pointer:coarse)]:select-text [@media(pointer:coarse)]:[-webkit-touch-callout:default]">
           <UiDialogTitle className="bg-agent-detail-title [overflow-wrap:anywhere] [@media(max-width:640px)]:[&.bg-agent-detail-title]:text-xl" id={`${id}-title`}>{detail?.title ?? task.title}</UiDialogTitle>
+          {running && task.started_at && Number.isFinite(Date.parse(task.started_at)) && <time dateTime={task.started_at}>{Math.max(0, Math.floor((now + clockOffset - Date.parse(task.started_at)) / 1000))}s</time>}
           {meta.length > 0 && <p className="bg-agent-detail-meta m-0 text-text-dim text-md [overflow-wrap:anywhere] [@media(max-width:640px)]:text-chat">{meta}</p>}
         </div>
         {supported && <Button variant="icon" aria-label={t("Refresh")} title={t("Refresh")} disabled={loading} onClick={load}><RefreshCw aria-hidden="true" /></Button>}

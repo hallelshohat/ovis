@@ -1,3 +1,5 @@
+import { resolveLiveChat, readChatPage } from "../../chat-space.ts";
+import { sessionSnapshot } from "../../herdr/client.ts";
 import { afterAll, beforeAll, expect, it } from "bun:test";
 import { Database } from "bun:sqlite";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";

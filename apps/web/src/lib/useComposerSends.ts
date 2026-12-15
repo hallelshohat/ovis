@@ -133,8 +133,9 @@ export function useComposerSends(deps: ComposerSendsDeps) {
       const listening = socketRef.current;
       const cardWaits = listening?.featuresListed?.() === true ? listening.typesArrows() : true;
       const settled = composerDelivery(agent, agentStatus, cardWaits);
-      const queued = settled === "queue" && agentStatus === "working" && inputAtRest?.() === true ? "immediate" : settled;
-      const delivery: SubmitDelivery = hold ? "hold" : queued === "queue" && !settings.autoSendQueued ? "hold" : queued;
+      const working = settled === "queue" && inputAtRest?.() !== true;
+      const autoSteer = working && agentStatus === "working" && settings.autoSendQueued && !hold;
+      const delivery: SubmitDelivery = hold || working ? "hold" : "immediate";
       // Send anyway answered a box seen at once: an agent that started working since would queue it unchecked.
       // Send it too: queued, the draft's text could go again after the draft itself was sent in the terminal
       if ((sendAnyway || asDraft) && delivery !== "immediate") return t("Not sent: the agent started working since. Check the terminal, then send again.");
@@ -153,7 +154,7 @@ export function useComposerSends(deps: ComposerSendsDeps) {
         }
       }
       const selection = selected ? { expectedTarget, current } : undefined;
-      const result = submitComposerMessage(text, delivery, delivery === "immediate" ? clearDraft : undefined, sendAnyway, undefined, undefined, agentOnly, hold, command, selection);
+      const result = submitComposerMessage(text, delivery, delivery === "immediate" ? clearDraft : undefined, sendAnyway, undefined, undefined, agentOnly, hold || autoSteer, command, selection);
       return result === null ? false : result.then((answer) => {
         // Neither a dropped connection nor a cleared old draft proves this message was typed.
         // Without a receipt, leave the retryable composer text and report the uncertainty.
@@ -175,7 +176,11 @@ export function useComposerSends(deps: ComposerSendsDeps) {
           if (pane !== null) rememberWaitingSend(waitingKey(machineId, pane), text, sentAt, stampedBaseline(sentAfter, answer.sendingAt, sentAt), timingPaint("send", started));
         }
         if (pane !== null && typedNow) noteSent(pane, text);
-        if (now && !answer.replayed && answer.pending !== undefined) void sendNowRef.current(answer.pending.id);
+        const pending = answer.pending;
+        const canAutoSteer = autoSteer && pending?.state === "held" && !pending.error && !pending.waiting;
+        if (!hold && !answer.replayed && pending && (now || canAutoSteer) && paneRef.current === pane && socketRef.current === socket && sessionRef.current === session) {
+          void sendNowRef.current({ id: pending.id, autoSteer: !now });
+        }
         return true;
       });
     },
