@@ -54,6 +54,9 @@ import { recentDirectories } from "../lib/recent-directories.ts";
 
 import { availableTarget, groupMachinePanes, loadRecentTargets, rankMachinePanes, recentTargets, rememberTarget, targetKey, RECENT_KEY, RECENT_SHOWN, type MachineBranches, type MachinePane, type RecentPane } from "../lib/machinePalette.ts";
 import { worktreeWorkspaceSignature, type WorkspaceBranch } from "../lib/worktreeBranches.ts";
+import { rankBoardTasks, taskPanes } from "../lib/taskSearch.ts";
+import type { BoardTask } from "../../../../packages/protocol/board-tasks.ts";
+import { useBoard } from "./BoardTasks.tsx";
 const FOLDERS_SHOWN = 5;
 
 interface CommandPaletteProps {
@@ -86,10 +89,12 @@ interface PaletteAction {
 }
 
 interface PaneRow extends MachinePane { kind: "pane" }
+/** a board task, jumped to through its workspace's agent pane */
+interface TaskRow extends MachinePane { kind: "task"; task: BoardTask }
 interface ActionRow { kind: "action"; action: PaletteAction }
 interface PluginRow { kind: "plugin"; offered: OfferedPluginAction }
 interface FolderRow { kind: "folder"; id: string; label: string; path: string; detail: string | null; icon: ComponentType }
-type PaletteRow = PaneRow | ActionRow | PluginRow | FolderRow;
+type PaletteRow = PaneRow | TaskRow | ActionRow | PluginRow | FolderRow;
 
 type BrowseError = "invalid" | "failed";
 interface FolderBrowse { directory: string; listing: DirectoryListing | null; error: BrowseError | null }
@@ -117,7 +122,7 @@ function pluginActionKey({ plugin, action }: OfferedPluginAction): string {
 }
 
 function rowKey(sectionId: string, row: PaletteRow): string {
-  return `${sectionId}:${row.kind === "pane" ? targetKey(row) : row.kind === "action" ? row.action.id : row.kind === "folder" ? row.id : pluginActionKey(row.offered)}`;
+  return `${sectionId}:${row.kind === "pane" ? targetKey(row) : row.kind === "task" ? `task:${row.task.id}` : row.kind === "action" ? row.action.id : row.kind === "folder" ? row.id : pluginActionKey(row.offered)}`;
 }
 
 function lastSegment(path: string): string {
@@ -436,6 +441,9 @@ export function CommandPalette({ open, initialQuery = "", onClose, machines: lis
     return total;
   }, [machines, statusOf]);
   const { actionsOnly, text } = parseQuery(query);
+  const board = useBoard();
+  const refreshBoard = board.refresh;
+  useEffect(() => { if (open && !watching) void refreshBoard(); }, [open, watching, refreshBoard]);
 
   // herdr's Goto picker: a row per pane under its workspace; `>` keeps the actions alone (T3 Code's
   // palette); a status filter is about panes, so it leaves the actions out, the plugins' with them;
@@ -470,6 +478,15 @@ export function CommandPalette({ open, initialQuery = "", onClose, machines: lis
       const rest = `${pathname}${search}${hash}`;
       list.push({ id: "local-page", heading: t("Page on this PC"), branch: null, placeNamesWorkspace: false, rows: [{ kind: "action", action: { id: "open-local-page", label: t("Open {address}", { address: `${host}${rest === "/" ? "" : rest}` }), icon: Globe, run: () => openLocalPage(page) } }] });
     }
+    const machine = machines.find((candidate) => candidate.id === machineId);
+    if (!actionsOnly && filter === "all" && text !== "" && !watching && board.tasks && machine) {
+      const panes = taskPanes(board.tasks, snapshot);
+      const rows = rankBoardTasks(text, board.tasks.filter((task) => panes.has(task.id))).flatMap((task): TaskRow[] => {
+        const pane = snapshot?.panes.find((candidate) => candidate.pane_id === panes.get(task.id));
+        return pane ? [{ kind: "task", task, machine, machineId, paneId: pane.pane_id, pane }] : [];
+      });
+      if (rows.length > 0) list.push({ id: "tasks", heading: t("Tasks"), branch: null, placeNamesWorkspace: false, rows });
+    }
     if (!actionsOnly) {
       const panes = rankMachinePanes(text, machines, filter, branches, t, statusOf);
       if (text === "" && filter === "all") {
@@ -490,7 +507,7 @@ export function CommandPalette({ open, initialQuery = "", onClose, machines: lis
       if (offered.length > 0) list.push({ id: "plugins", heading: t("Plugin actions"), machineName: multiMachine ? selectedMachineName : undefined, branch: null, placeNamesWorkspace: false, rows: offered.map((item) => ({ kind: "plugin", offered: item })) });
     }
     return list;
-  }, [actionsOnly, text, filter, statusOf, machines, multiMachine, selectedMachineName, machineId, branches, recentPaneIds, selectedPaneId, paletteActions, moveActions, aliasesByAction, settingsActions, plugins, t, folder?.directory, folder?.filter, query, browse, home, pins, recentFolders, snapshot, actions]);
+  }, [actionsOnly, text, filter, statusOf, machines, multiMachine, selectedMachineName, machineId, branches, recentPaneIds, selectedPaneId, paletteActions, moveActions, aliasesByAction, settingsActions, plugins, t, folder?.directory, folder?.filter, query, browse, home, pins, recentFolders, snapshot, actions, watching, board.tasks]);
 
   const rows = useMemo(() => sections.flatMap((section) => section.rows), [sections]);
   const rowKeys = useMemo(() => sections.flatMap((section) => section.rows.map((row) => rowKey(section.id, row))), [sections]);
@@ -609,7 +626,7 @@ export function CommandPalette({ open, initialQuery = "", onClose, machines: lis
   const activate = (index: number): void => {
     const row = rows[index];
     if (!row) return;
-    if (row.kind === "pane") runPane(row);
+    if (row.kind === "pane" || row.kind === "task") runPane(row);
     else if (row.kind === "action") runAction(row.action);
     else if (row.kind === "folder") browseTo(row.path);
     else void runPluginAction(row.offered);
@@ -706,14 +723,15 @@ export function CommandPalette({ open, initialQuery = "", onClose, machines: lis
     return customTabLabel(tab, place) ?? (settings.autoTabNames ? autoTabLabel(tab, row.machine.snapshot?.panes.filter((pane) => pane.tab_id === tab.tab_id) ?? [], row.machine.id, firstLines, place) : null);
   };
   const activeRow = rows[activeIndex];
-  const activeWorkspace = activeRow?.kind === "pane" ? activeRow.machine.snapshot?.workspaces.find((workspace) => workspace.workspace_id === activeRow.pane.workspace_id) : undefined;
-  const activeTab = activeRow?.kind === "pane" ? tabOf(activeRow) : undefined;
-  const footerPlace = activeRow?.kind === "pane"
+  const activePane = activeRow?.kind === "pane" || activeRow?.kind === "task" ? activeRow : undefined;
+  const activeWorkspace = activePane?.machine.snapshot?.workspaces.find((workspace) => workspace.workspace_id === activePane.pane.workspace_id);
+  const activeTab = activePane ? tabOf(activePane) : undefined;
+  const footerPlace = activeRow?.kind === "pane" || activeRow?.kind === "task"
     ? [multiMachine ? activeRow.machine.name : null, activeWorkspace?.label ?? t("Unknown workspace"), activeTab?.tab ? placeTabName(activeRow, activeTab.tab, activeTab.place) : null].filter(Boolean).join(" › ")
     : activeRow?.kind === "action" ? activeRow.action.label
     : activeRow?.kind === "folder" ? activeRow.label
     : activeRow?.offered.action.title ?? "";
-  const footerPath = activeRow?.kind === "pane" ? panePath(activeRow.pane) : activeRow?.kind === "folder" ? activeRow.path : "";
+  const footerPath = activePane ? panePath(activePane.pane) : activeRow?.kind === "folder" ? activeRow.path : "";
   const browseListing = folder !== null && browse.directory === folder.directory ? browse : null;
   const listingFailed = online && browseListing?.error === "failed";
   const emptyText = folder === null ? t("No matching panes or actions")
@@ -826,6 +844,18 @@ export function CommandPalette({ open, initialQuery = "", onClose, machines: lis
                 if (row.kind === "action") {
                   const Icon = row.action.icon;
                   return <button key={row.action.id} id={`palette-item-${index}`} type="button" role="option" className={menuItemClasses()} aria-selected={activeIndex === index} onFocus={() => select(index)} onMouseMove={() => select(index)} onClick={() => runAction(row.action)}><Icon />{row.action.detail === undefined ? <span className="menu-item-main">{row.action.label}</span> : <span className="menu-item-main"><span className="palette-row-title flex items-center gap-2 min-w-0 truncate text-text-strong font-medium">{row.action.label}</span><span className="palette-row-subtitle flex items-center min-w-0 truncate mt-1 text-text-dim text-meta">{row.action.detail}</span></span>}<ShortcutHint shortcutId={row.action.shortcut} /></button>;
+                }
+                if (row.kind === "task") {
+                  const { task, pane } = row;
+                  const status = knownStatus(task.state);
+                  const state = status === "unknown" ? task.state : t(STATUS_WORD[status]);
+                  return (
+                    <button key={`task:${task.id}`} data-machine={row.machineId} data-pane={pane.pane_id} data-task={task.id} id={`palette-item-${index}`} type="button" role="option" className={menuItemClasses("palette-task min-h-[var(--row-h)]", { minHeight: "custom" })} aria-selected={activeIndex === index} title={`${task.name} ${task.title}`} onFocus={() => select(index)} onMouseMove={() => select(index)} onClick={() => runPane(row)}>
+                      <span className="palette-mark inline-flex flex-none items-center justify-center w-[var(--avatar-size)] h-[var(--avatar-size)] text-text-dim bg-transparent rounded-md"><AgentMark agent={pane.agent ?? "shell"} /></span>
+                      <span className="menu-item-main"><span className="palette-row-title flex items-center gap-2 min-w-0 truncate text-text-strong font-medium"><span className="palette-task-id flex-none font-mono font-normal text-text-dim">{task.name}</span><span className="palette-row-name flex-[0_1_auto] min-w-0 truncate">{task.title}</span></span></span>
+                      <span className="palette-task-state flex-none ml-auto text-text-dim text-meta">{state}</span>
+                    </button>
+                  );
                 }
                 const { pane } = row;
                 const workspace = row.machine.snapshot?.workspaces.find((item) => item.workspace_id === pane.workspace_id);
