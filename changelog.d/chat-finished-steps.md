@@ -1,0 +1,1 @@
+- Chat folds finished Claude Code and Codex steps by default, with one-line tool summaries and clear failure markers.
