@@ -28,6 +28,8 @@ export interface OmoTask {
   exit_code?: number | null;
   /** the agent's id for the call that started it (Claude `tool_use.id`): the chat card it links to */
   tool_use_id?: string | null;
+  /** Recent output for the activity list, when requested and available. */
+  output_tail?: string;
 }
 
 export type BackgroundTaskKind = "subagent" | "command" | "monitor" | "workflow" | "exec";

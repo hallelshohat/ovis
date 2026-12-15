@@ -499,6 +499,28 @@ it.skipIf(process.platform !== "linux")("drops a cached Copilot idle sample when
   }
 });
 
+it("publishes Codex background counts without changing the pane's turn or sending alerts", async () => {
+  const h = hub();
+  const pane: HerdrPane = { ...claude, agent: "codex", agent_status: "idle", agent_session: null, focused: false, revision: 0, terminal_id: "codex-background" };
+  const path = join(root, "codex-background.jsonl");
+  const [start, answer, completed] = readFileSync(new URL("../fixtures/codex-background/0.166.0-unpolled.jsonl", import.meta.url), "utf8").trimEnd().split("\n");
+  writeFileSync(path, `${start}\n${answer}\n`);
+  const lookup = spyOn(codex, "codexOpenRollout").mockResolvedValue(path);
+  try {
+    h.herdrSays(pane);
+    handlers.onStatus(pane.pane_id, "idle", "codex");
+    await h.status.plans.ensure(pane);
+    const alerts = [...h.alerts];
+    h.status.plans.poll();
+    expect(h.last()).toEqual({ status: "idle", tasks: 1, bg: false });
+    expect((await h.snapshot()).panes[0]?.background_tasks).toBe(1);
+    appendFileSync(path, `${completed}\n`);
+    h.status.plans.poll();
+    expect(h.last()).toEqual({ status: "idle", tasks: 0, bg: false });
+    expect(h.alerts).toEqual(alerts);
+  } finally { lookup.mockRestore(); }
+});
+
 describe.each(["baseline", "gap", "resync", "newer-event"] as const)("native OpenCode ownership reconciliation (%s)", (mode) => {
   it.each([
     { proof: "known shell status", agent: null, status: "idle", front: "unreadable" },

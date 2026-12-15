@@ -702,6 +702,19 @@ describe("parseClaudeTranscript", () => {
       expect(tools([prompt, use("toolu_a")].join("\n"))).toMatchObject([{ call_id: "toolu_a", state: "pending", output: "" }]);
     });
 
+    it("measures a tool until its result, only with ordered timestamps", () => {
+      const at = ({ line, timestamp }: { line: string; timestamp: string }) => line.replace("{", `{"timestamp":${JSON.stringify(timestamp)},`);
+      const call = at({ line: use("toolu_a"), timestamp: "2026-01-01T00:00:01Z" });
+      const answer = result("toolu_a", "", true);
+      expect(tools(call)[0]?.duration_ms).toBeUndefined();
+      expect(tools([call, at({ line: answer, timestamp: "2026-01-01T00:00:02.250Z" })].join("\n"))[0]).toMatchObject({
+        state: "error", duration_ms: 1250,
+      });
+      for (const line of [answer, at({ line: answer, timestamp: "invalid" }), at({ line: answer, timestamp: "2026-01-01T00:00:00Z" })]) {
+        expect(tools([call, line].join("\n"))[0]?.duration_ms).toBeUndefined();
+      }
+    });
+
     it("empty successful result is ok", () => {
       const [part] = tools([prompt, use("toolu_a"), result("toolu_a", "")].join("\n"));
       expect(part).toMatchObject({ call_id: "toolu_a", state: "ok", output: "" });

@@ -580,6 +580,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     if (isTaskAgent(agent)) return taskAgents.countOf(paneId, agent);
     if (agent === "claude") return claudeAgents.countOf(paneId);
     if (agent === "opencode") return opencodeAgents.countOf(paneId);
+    if (agent === "codex") return plans.backgroundOf(paneId);
     return 0;
   };
   const { clientSnapshot, passiveSnapshot, deliverySnapshot } = sessions.snapshots({
