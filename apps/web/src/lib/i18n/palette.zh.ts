@@ -32,4 +32,5 @@ export const PALETTE_ZH: Record<string, string> = {
   "Open a page on this PC…": "打开这台 PC 上的页面…",
   "Page on this PC": "这台 PC 上的页面",
   "Open {address}": "打开 {address}",
+  "Tasks": "任务",
 };
