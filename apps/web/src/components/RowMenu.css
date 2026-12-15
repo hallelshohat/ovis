@@ -45,7 +45,6 @@
   min-width: 0;
 }
 
-.row-menu-target-name,
 .row-menu-target-place {
   overflow: hidden;
   font-size: var(--fs-meta);
@@ -54,6 +53,9 @@
 }
 
 .row-menu-target-name {
+  font-size: var(--fs-meta);
+  overflow-wrap: anywhere;
+  white-space: normal;
   color: var(--text);
   font-weight: var(--fw-medium);
 }

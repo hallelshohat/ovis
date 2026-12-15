@@ -114,6 +114,17 @@ describe("task stacks in the sidebar", () => {
     expect(drawnWorkspaceRows("local")).toEqual(["repo", "ws300", "ws256", "ws261"]);
   });
 
+  it("wraps workspace and task titles instead of cutting them", async () => {
+    await draw();
+    expect(stack().querySelector(".task-stack-queued .workspace-name")).not.toBeNull();
+    const names = [...page.container.querySelectorAll<HTMLElement>(".workspace-name")];
+    expect(names.length).toBeGreaterThan(1);
+    for (const name of names) {
+      expect(name.className).not.toMatch(/\b(truncate|whitespace-nowrap|text-ellipsis)\b/);
+      expect(name.className).toContain("wrap-anywhere");
+    }
+  });
+
   it("opens the parent confirmation and marks the children pending", async () => {
     const action = Promise.withResolvers<Response>();
     heldAction = action.promise;
