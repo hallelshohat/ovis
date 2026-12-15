@@ -11,7 +11,7 @@ import { tally, usageCounters } from "./usageCounters.ts";
 import { closePickedAgents } from "./agentPicks.ts";
 
 export const SHORTCUTS = [
-  { id: "palette", label: "Command palette", keys: ["Mod", "Shift", "K"] },
+  { id: "palette", label: "Command palette", keys: ["Mod", "K"] },
   { id: "find", label: "Find in terminal", keys: ["Mod", "Shift", "F"] },
   { id: "toggle-view", label: "Switch chat / terminal", keys: ["Mod", "Shift", "J"] },
   { id: "focus-input", label: "Focus pane input", keys: ["Mod", "Shift", "E"] },
@@ -96,10 +96,11 @@ export function browserTabKeysHere(platformIsMac = isMacPlatform()): boolean {
   return platformIsMac && !inMacApp() && !inNativeApp();
 }
 
-export function shortcutKeys(id: ShortcutId, overrides: ShortcutOverrides, settingsComma = settingsCommaHere(), browserTabs = browserTabKeysHere()): string[] {
+export function shortcutKeys(id: ShortcutId, overrides: ShortcutOverrides, settingsComma = settingsCommaHere(), browserTabs = browserTabKeysHere(), platformIsMac = isMacPlatform()): string[] {
   if (fixedShortcut(id)) return [];
   if (Object.hasOwn(overrides, id)) return overrides[id] ? [overrides[id]!] : [];
   const keys = Object.entries(KEY_TO_ID).filter(([, action]) => action === id).map(([key]) => key);
+  if (id === "palette") return [...keys, platformIsMac ? "meta+k" : "ctrl+k"];
   const tab = browserTabs ? BROWSER_TAB_KEYS[id] : undefined;
   return id === "settings" && settingsComma ? [...keys, "meta+,"] : tab ? [...keys, tab] : keys;
 }
@@ -133,7 +134,7 @@ export function defaultShortcutTaken(id: ShortcutId, overrides: ShortcutOverride
 
 export function shortcutConflict(id: ShortcutId, keys: string[], overrides: ShortcutOverrides, platformIsMac = isMacPlatform()): boolean {
   const wanted = new Set(keys.map((key) => formatExactChord(bindingChord(key, platformIsMac))));
-  return SHORTCUTS.some((other) => other.id !== id && shortcutKeys(other.id, overrides, settingsCommaHere(platformIsMac), browserTabKeysHere(platformIsMac)).some((key) => wanted.has(formatExactChord(bindingChord(key, platformIsMac)))));
+  return SHORTCUTS.some((other) => other.id !== id && shortcutKeys(other.id, overrides, settingsCommaHere(platformIsMac), browserTabKeysHere(platformIsMac), platformIsMac).some((key) => wanted.has(formatExactChord(bindingChord(key, platformIsMac)))));
 }
 
 export function shortcutEventKey(event: ShortcutEventLike): string {
@@ -190,6 +191,8 @@ export function matchShortcut(event: ShortcutEventLike, platformIsMac: boolean, 
   }
   const hasMod = platformIsMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
   if (settingsComma && hasMod && !event.shiftKey && !event.altKey && shortcutEventKey(event) === "," && !Object.hasOwn(overrides, "settings")) return "settings";
+  // Mod+K is the palette's second default, beside Mod+Shift+K
+  if (hasMod && !event.shiftKey && !event.altKey && shortcutEventKey(event) === "k" && !Object.hasOwn(overrides, "palette")) return "palette";
   if (browserTabs && event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey) {
     const pressed = formatExactChord(exactChordFromEvent(event));
     return SHORTCUTS.find(({ id }) => BROWSER_TAB_KEYS[id] === pressed && !Object.hasOwn(overrides, id))?.id ?? null;
