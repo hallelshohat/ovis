@@ -4,6 +4,7 @@
  * so a refusal (herdr's, or the server's own checks) shows in the dialog and the name stays to fix.
  * A PC saved in herdr is renamed in herdr (herdr machine rename): the server says so by doing it.
  */
+import { DIALOG_TITLE_CLASS, UiDialogBody, UiDialogFooter, UiDialogHeader } from "./ui/Dialog.tsx";
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
@@ -67,22 +68,22 @@ export function RenamePcDialog({ name, herdr, onRename, onClose }: Props) {
 
   return createPortal(
     <div className="modal-scrim" onMouseDown={(event) => { if (event.target === event.currentTarget && !pending) onClose(); }}>
-      <div ref={surface} className="modal confirm-dialog" role="dialog" aria-modal="true" aria-labelledby={`${id}-title`} tabIndex={-1}>
-        <form onSubmit={(event) => { event.preventDefault(); void submit(); }}>
-          <header className="modal-header"><h2 className="modal-title" id={`${id}-title`}>{t("Rename PC")}</h2></header>
-          <div className="modal-body">
+      <div ref={surface} className="modal confirm-dialog w-[min(100%,420px)] focus:outline-none" role="dialog" aria-modal="true" aria-labelledby={`${id}-title`} tabIndex={-1}>
+        <form className="flex min-h-0 flex-col" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
+          <UiDialogHeader><h2 className={DIALOG_TITLE_CLASS} id={`${id}-title`}>{t("Rename PC")}</h2></UiDialogHeader>
+          <UiDialogBody>
             <label className="field">
               <span className="field-label">{t("PC name")}</span>
               <input ref={field} className="input" value={value} maxLength={PC_NAME_MAX} disabled={pending} autoComplete="off" spellCheck={false}
                 aria-invalid={error !== null || undefined} aria-describedby={herdr ? `${id}-hint` : undefined} onChange={(event) => { setValue(event.target.value); setError(null); }} />
             </label>
             {herdr && <p className="field-hint" id={`${id}-hint`}>{t("Saved in herdr: herdr gets the new name too.")}</p>}
-            {error && <p className="confirm-error" role="alert">{error}</p>}
-          </div>
-          <footer className="modal-footer">
+            {error && <p className="confirm-error m-0 mt-2 text-xs text-status-blocked [overflow-wrap:anywhere]" role="alert">{error}</p>}
+          </UiDialogBody>
+          <UiDialogFooter>
             <button type="button" className="btn" disabled={pending} onClick={onClose}>{t("Cancel")}</button>
             <button type="submit" className="btn btn-primary" disabled={pending || next === ""} aria-busy={pending || undefined}>{t("Rename")}</button>
-          </footer>
+          </UiDialogFooter>
         </form>
       </div>
     </div>,
