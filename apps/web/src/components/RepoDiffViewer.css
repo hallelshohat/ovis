@@ -1,3 +1,6 @@
+/* The diff portal sits outside .app, where the resized sidebar width is defined. */
+#workspace-drawer { anchor-name: --workspace-drawer; }
+
 .repo-diff-changes, .repo-diff-stepper { display: flex; align-items: center; gap: var(--space-1); }
 /* the change and file steppers' counts: quiet mono beside their buttons, and room kept so the buttons do not move */
 .repo-diff-change-count,
