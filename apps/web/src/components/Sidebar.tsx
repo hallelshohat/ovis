@@ -879,6 +879,7 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
     const foldedChildren = stackFolded ? stack.children : [];
     const foldedWorkspaces = collapsed ? children : foldedChildren.flatMap((child) => child.workspace ?? []);
     const statusPanes = [...panes, ...foldedWorkspaces.flatMap((child) => panesByWorkspace.get(child.workspace_id) ?? EMPTY_PANES)];
+    const layerLabel = layer && <span className="workspace-stack-layer">{layer.layer}</span>;
     const layerNote = layer ? waitsText(layer.task) : null;
     const stackNote = stack ? stackProgressText(stack.progress) : layerNote;
     const foldedCount = (collapsed ? children.filter((child) => child.workspace_id !== viewedWorkspaceId).length : 0)
@@ -921,7 +922,7 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
       <div inert={boardPending !== undefined} className={cn(
         "workspace-header group/wh relative flex items-center min-w-0 pr-[var(--space-6)] rounded-md transition-[background-color] duration-[var(--dur-fast)] ease-out motion-reduce:transition-none",
         twoLine ? "min-h-[var(--side-row-2)]" : "min-h-[var(--side-row)]",
-        nested && "pl-[var(--side-box)]",
+        nested && "pl-[var(--worktree-indent)]",
         selected && "[&_.sidebar-mark]:text-text",
         context && "[.machine-group:not(.is-offline)_&_.sidebar-mark]:text-text-dim [.machine-group:not(.is-offline)_&_.sidebar-mark_.agent-mark]:text-text-dim",
         tabDrop && "bg-accent-tint [box-shadow:inset_0_0_0_calc(2*var(--hairline))_var(--accent)] forced-colors:[outline:calc(2*var(--hairline))_solid_Highlight] forced-colors:outline-offset-[calc(-2*var(--hairline))]",
@@ -1021,12 +1022,14 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
             }}
           /> : place !== null ? <span className="workspace-copy is-two-line flex flex-col items-stretch justify-center flex-auto gap-[var(--space-1)] min-w-0">
             <span className="workspace-line flex items-baseline gap-[var(--space-2)] min-w-0">
+              {layerLabel}
               <span className={cn("workspace-name flex-[0_1_auto] min-w-0 overflow-hidden text-md leading-[var(--lh-tight)] text-ellipsis whitespace-nowrap", selected ? "text-text-strong font-[var(--fw-selected)]" : "text-text-dim font-[var(--fw-regular)]", context && FILTER_DIM_TEXT)}>{rowTitle}</span>
               {foldedCount > 0 && <span className="workspace-fold-count flex-none text-text-dim text-xs tabular-nums leading-[var(--lh-tight)]" aria-hidden="true">+{foldedCount}</span>}
               {filterNote}
             </span>
             {place && <span className="workspace-place min-w-0 overflow-hidden text-text-dim text-xs leading-[var(--lh-tight)] text-ellipsis whitespace-nowrap">{place}</span>}
           </span> : <span className="workspace-copy flex items-baseline flex-auto gap-[var(--space-2)] min-w-0">
+            {layerLabel}
             <span className={cn("workspace-name flex-[0_1_auto] min-w-0 overflow-hidden text-md leading-[var(--lh-tight)] text-ellipsis whitespace-nowrap", selected ? "text-text-strong font-[var(--fw-selected)]" : "text-text-dim font-[var(--fw-regular)]", context && FILTER_DIM_TEXT)}>{shownTitle}</span>
             {!compact && secondaryBranch && <span className={cn("worktree-workspace-label flex-1 min-w-0 overflow-hidden text-text-dim text-xs leading-[var(--lh-tight)] text-ellipsis whitespace-nowrap", context && selected && "hidden")}>{secondaryBranch}</span>}
             {branchTail && <span className={cn("workspace-branch-tail flex-[0_99999_auto] min-w-0 overflow-hidden text-text-dim text-sm leading-[var(--lh-tight)] text-ellipsis whitespace-nowrap", !menuOpen && "[@media(hover:hover)_and_(pointer:fine)]:invisible [@media(hover:hover)_and_(pointer:fine)]:group-hover/wh:visible [@media(hover:hover)_and_(pointer:fine)]:group-focus-within/wh:visible")}>{branchTail}</span>}
@@ -1077,7 +1080,7 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
       {stackNote && <p className="workspace-stack-note">{stackNote}</p>}
       {inlineError?.workspaceId === workspace.workspace_id && <p className={INLINE_ERROR_CLASS} role="alert">{inlineError.message}{inlineError.detail !== null && <><br /><code>{inlineError.detail}</code></>}</p>}
       {/* the worktrees drawn under it go on from the same branch: the last agent is a tee, not an elbow */}
-      {workers.length > 0 && <ul className={cn("workspace-agents m-0 p-0 list-none", nested ? "[--agent-indent:calc(2*var(--side-box))]" : "[--agent-indent:var(--side-box)]")} aria-label={hasShellWorkers ? t("Panes in {name}", { name: rowTitle }) : t("Agents in {name}", { name: rowTitle })} data-more={children.some((child) => !collapsed || child.workspace_id === viewedWorkspaceId) ? "" : undefined}>{workers.map(renderAgentRow)}</ul>}
+      {workers.length > 0 && <ul className={cn("workspace-agents m-0 p-0 list-none", nested ? "[--agent-indent:calc(var(--worktree-indent)+var(--side-box))]" : "[--agent-indent:var(--side-box)]")} aria-label={hasShellWorkers ? t("Panes in {name}", { name: rowTitle }) : t("Agents in {name}", { name: rowTitle })} data-more={children.some((child) => !collapsed || roster.some((candidate) => candidate.workspace_id === child.workspace_id && candidate.pane_id === selectedPaneId)) ? "" : undefined}>{workers.map(renderAgentRow)}</ul>}
     </li>;
   };
 
@@ -1087,16 +1090,16 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
     const label = task.merged ? t("Merged") : waits ?? task.state;
     const pending = board.pending(task.id);
     return <li key={task.id} className={`workspace task-stack-queued${pending ? " is-board-pending" : ""}`} data-task={task.id} aria-busy={pending ? true : undefined}>
-      <div className="workspace-header">
-        <span className="workspace-copy">
-          <span className="workspace-line">
+      <div className="workspace-header relative flex items-center min-w-0 min-h-[var(--side-row-2)] pl-[var(--worktree-indent)] pr-[var(--space-6)]">
+        <span className="workspace-copy flex flex-auto flex-col gap-1 min-w-0 text-text-dim">
+          <span className="workspace-line flex items-baseline gap-2 min-w-0">
             <span className="workspace-stack-layer">{layer}</span>
             <span className="workspace-stack-task">{task.name}</span>
             {task.merged && <span className="workspace-stack-task" aria-hidden="true">{label}</span>}
           </span>
-          <span className="workspace-name" title={task.title}>{task.title}</span>
+          <span className="workspace-name truncate text-md leading-[var(--lh-tight)]" title={task.title}>{task.title}</span>
         </span>
-        <span className="sidebar-pane-meta">
+        <span className={PANE_META_CLASS}>
           <StatusBadge compact status={waits ? "waiting" : settledStatus} label={label} />
         </span>
       </div>
