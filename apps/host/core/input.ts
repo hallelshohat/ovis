@@ -32,6 +32,7 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
   TYPED_SETTLE_MS: number;
   KEY_SETTLE_MS: number;
   clients: Set<Client>;
+  chatInput?: (guard: unknown, paneId: string, interrupt: boolean) => Promise<boolean>;
   sight: (client: Client, paneId: string) => TerminalSighting;
   poke: (paneId: string) => void;
   terminalAttach: () => Promise<boolean>;
@@ -339,7 +340,7 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
         return;
       }
       const waiting = waitingKeys.get(message.pane_id);
-      if (waiting && !waiting.sent && waiting.client === client && waiting.origin === sighting.origin && waiting.pty === sighting.pty && waiting.claim === sighting.claim
+      if (message.chat_guard === undefined && waiting && !waiting.sent && waiting.client === client && waiting.origin === sighting.origin && waiting.pty === sighting.pty && waiting.claim === sighting.claim
         && waiting.roles === roles
         && waiting.run !== null && paneQueues.get(message.pane_id) === waiting.run) {
         if (waiting.keys.length + message.keys.length > MAX_WAITING_KEYS) {
@@ -368,6 +369,11 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
         // waits for that typing as a composer message does, or it overtakes it (a lone ESC is
         // held there ~150ms). The checks below run after the wait. Keys typed into the attach need none.
         if (seen.origin && !seen.mirror && typedKeys() === null) await settleAfterTyping(message.pane_id);
+        if (message.chat_guard !== undefined && (!seen.member || message.keys.length !== 1 || message.keys[0] !== "Escape"
+          || !(await chatInput?.(message.chat_guard, message.pane_id, true)))) {
+          send(client, { type: "error", code: "pending_target_changed", message: "The conversation changed. No interrupt was sent.", pane_id: message.pane_id });
+          return;
+        }
         if (keysRefused(client, message.pane_id, sighting.facts(), settle)) return;
         // a key pressed by a connection that has gone since is not pressed
         if (!clients.has(client)) return;
@@ -405,7 +411,7 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight
         if (waitingKeys.get(message.pane_id) === batch) waitingKeys.delete(message.pane_id);
       } }));
       batch.run = run;
-      waitingKeys.set(message.pane_id, batch);
+      if (message.chat_guard === undefined) waitingKeys.set(message.pane_id, batch);
       await run;
       return;
     },
