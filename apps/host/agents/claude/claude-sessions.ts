@@ -445,23 +445,23 @@ export async function claudeProcessRecord(
       !("sessionId" in record) || typeof record.sessionId !== "string" ||
       !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(record.sessionId)) return null;
     const startedAt = "startedAt" in record && typeof record.startedAt === "number" ? record.startedAt : null;
-    if (!("procStart" in record) || typeof record.procStart !== "string") {
+    const procStart = "procStart" in record && typeof record.procStart === "string" ? record.procStart : null;
+    if (procStart === null) {
       // A sandbox that denies `ps` leaves procStart out. A reused PID belongs to a process that started after the old
       // Claude exited, so after the old record's startedAt.
       if (platform === "win32" || startedAt === null) return null;
       const started = await processStartedAtAsync(pid);
       if (started === null || started > startedAt) return null;
-      pinned = { pid, kind, procStart: null, startedAt, sessionId: record.sessionId };
     } else if (platform === "linux") {
-      if (!/^\d+$/.test(record.procStart)) return null;
+      if (!/^\d+$/.test(procStart)) return null;
       const processStat = await readFile(`/proc/${pid}/stat`, "utf8");
       const fields = processStat.slice(processStat.lastIndexOf(") ") + 2).split(" ");
-      if (fields[19] !== record.procStart) return null;
+      if (fields[19] !== procStart) return null;
     } else if (platform === "win32") {
-      const started = fileTimeMs(record.procStart);
+      const started = fileTimeMs(procStart);
       if (started === null || (await table()).find((row) => row.pid === pid)?.started !== started) return null;
-    } else if (await darwinProcessStart(pid) !== record.procStart.replace(/\s+/g, " ").trim()) return null;
-    pinned ??= { pid, kind, procStart: typeof record.procStart === "string" ? record.procStart : null, startedAt, sessionId: record.sessionId };
+    } else if (await darwinProcessStart(pid) !== procStart.replace(/\s+/g, " ").trim()) return null;
+    pinned = { pid, kind, procStart, startedAt, sessionId: record.sessionId };
     const waiting = "status" in record && record.status === "waiting" && "waitingFor" in record && typeof record.waitingFor === "string" ? record.waitingFor : null;
     return { sessionId: record.sessionId, waitingFor: waiting, jobId: "jobId" in record && typeof record.jobId === "string" ? record.jobId : null };
   } catch (error) {
