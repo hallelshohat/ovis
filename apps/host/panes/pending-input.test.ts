@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { MAX_PENDING_PER_OWNER, MAX_PENDING_PER_PANE, PendingInputs, PendingInputError, samePendingIdentity, type PendingIdentity } from "./pending-input.ts";
+import { MAX_PENDING_PER_OWNER, MAX_PENDING_PER_PANE, PendingInputs, PendingInputError, pendingIdentityChanges, samePendingIdentity, type PendingIdentity } from "./pending-input.ts";
 import { PendingMessageStore } from "../../web/src/lib/pendingMessages.ts";
 
 describe("pending target identity", () => {
@@ -17,6 +17,13 @@ describe("pending target identity", () => {
     expect(samePendingIdentity({ ...identity, claudeSession: "same" }, { ...identity, claudeSession: "same" })).toBe(true);
     expect(samePendingIdentity({ ...identity, claudeSession: null }, { ...identity, claudeSession: "learned" })).toBe(true);
     expect(samePendingIdentity({ ...identity, claudeSession: "known" }, { ...identity, claudeSession: null })).toBe(true); // control: record unreadable now (a send refuses it in pendingContext, #2125)
+  });
+
+  it("names the parts that changed, for the hold's log line", () => {
+    const base = { ...identity, claudeSession: "a" };
+    expect(pendingIdentityChanges(base, { ...base, claudeSession: "b" })).toEqual(["claudeSession"]);
+    expect(pendingIdentityChanges(base, base)).toEqual([]);
+    expect(pendingIdentityChanges(base, { ...base, processBirth: null })).toEqual(["processBirth"]);
   });
 
   it("permits identity parts that were unknown on either read (control #540)", () => {
