@@ -96,8 +96,33 @@
 }
 
 /* Tree connector pseudo-elements (worktrees & workspace-nested agents) */
-.worktree-children .workspace-group > .workspace-header::before,
-.worktree-children .workspace-group > .workspace-header::after,
+.worktree-children {
+  --worktree-indent: var(--side-box);
+}
+
+.task-stack-children {
+  --worktree-indent: calc(2 * var(--side-box));
+}
+
+.workspace-stack-note {
+  margin: 0;
+  padding: 0 var(--side-box) var(--space-1) var(--worktree-indent);
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+  overflow-wrap: anywhere;
+}
+
+.workspace-stack-layer,
+.workspace-stack-task {
+  flex: none;
+  font-size: var(--fs-2xs);
+  white-space: nowrap;
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+}
+
+.worktree-children :is(.workspace-group, .task-stack-queued) > .workspace-header::before,
+.worktree-children :is(.workspace-group, .task-stack-queued) > .workspace-header::after,
 .workspace-agent-select::before,
 .workspace-agent-select::after,
 .worktree-children .workspace-group:not(:last-child) .workspace-agent::before {
@@ -106,16 +131,16 @@
   background: var(--border-hairline-active);
   pointer-events: none;
 }
-.worktree-children .workspace-group > .workspace-header::before {
+.worktree-children :is(.workspace-group, .task-stack-queued) > .workspace-header::before {
   top: 0;
   bottom: 0;
-  left: calc(var(--side-box) / 2);
+  left: calc(var(--worktree-indent) - var(--side-box) / 2);
   width: var(--hairline);
 }
-.worktree-children .workspace-group:last-child > .workspace-header::before { bottom: 50%; }
-.worktree-children .workspace-group > .workspace-header::after {
+.worktree-children :is(.workspace-group, .task-stack-queued):last-child > .workspace-header::before { bottom: 50%; }
+.worktree-children :is(.workspace-group, .task-stack-queued) > .workspace-header::after {
   top: 50%;
-  left: calc(var(--side-box) / 2);
+  left: calc(var(--worktree-indent) - var(--side-box) / 2);
   width: calc(var(--side-box) / 2 - var(--space-1));
   height: var(--hairline);
 }
@@ -379,6 +404,14 @@
 .pr-badge[href]:hover .pr-badge-mark { text-decoration: underline; }
 .pr-badge:focus-visible { outline: var(--ring); outline-offset: var(--ring-offset); }
 
+.workspace-tokens {
+  margin: 0 var(--space-2) var(--space-1) calc(var(--side-box) * 2);
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+  overflow-wrap: anywhere;
+}
+
 .pr-badge-mark {
   display: inline-flex;
   align-items: center;
@@ -394,11 +427,16 @@
 }
 
 .pr-badge[data-state="open"][data-checks="ok"] .pr-badge-mark,
+.workspace-token[data-tone="ok"],
 .pr-badge-part[data-tone="ok"] { color: var(--indicator-idle); }
 .pr-badge[data-state="open"][data-checks="pending"] .pr-badge-mark,
+.workspace-token[data-tone="pending"],
 .pr-badge-part[data-tone="pending"] { color: var(--indicator-working); }
 .pr-badge[data-state="open"][data-checks="fail"] .pr-badge-mark,
+.workspace-token[data-tone="fail"],
 .pr-badge-part[data-tone="fail"] { color: var(--indicator-blocked); }
+.workspace-token[data-tone="pending"],
+.workspace-token[data-tone="fail"] { font-weight: 600; }
 .pr-badge[data-state="merged"] .pr-badge-mark,
 .pr-badge[data-state="merged"] .pr-badge-state { color: var(--syntax-meta); }
 .pr-badge[data-state="closed"] .pr-badge-mark,
@@ -418,7 +456,6 @@
 @media (pointer: coarse) {
   .pr-badge:not(.is-compact) { min-height: calc(var(--chip-h) * 1.5); }
 }
-
 
 /* an open checkout's pull request (Sidebar.tsx PrBadge): its own link under the row, aligned
    with the branch, so the row's button keeps opening the checkout */
