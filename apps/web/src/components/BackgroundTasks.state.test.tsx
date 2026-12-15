@@ -4,6 +4,7 @@ import { openPage, type Page } from "../lib/page.fixture.ts";
 import { PaneShownContext } from "../lib/paneSubmitContext.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import { Artifacts } from "./Artifacts.tsx";
+import { BackgroundAgentDetail } from "./BackgroundAgentDetail.tsx";
 import { BackgroundTasks } from "./BackgroundTasks.tsx";
 
 let page: Page;
@@ -52,6 +53,21 @@ it("leaves a pill with nothing running and no plan idle, whatever the agent does
     await page.render(<SettingsProvider><BackgroundTasks paneId="p1" count={0} omo={true} agentStatus={agentStatus} /></SettingsProvider>);
     const pill = page.one(".bg-tasks-toggle");
     expect([agentStatus, pill.getAttribute("data-state"), pill.classList.contains("is-idle")]).toEqual([agentStatus, "idle", true]);
+  }
+});
+
+it("shows a finished command’s output and exit code in its detail sheet", async () => {
+  const fetched = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async () =>
+    Response.json({ task_id: "t1", text: "done", start: 0, offset: 4, size: 4, reset: true, gone: false, server_time: "" }), globalThis.fetch));
+  try {
+    await page.render(<SettingsProvider><BackgroundAgentDetail paneId="p1" onClose={() => {}} task={{
+      id: "t1", title: "Build", status: "completed", kind: "command", detail_kind: "output", exit_code: 0,
+      category: null, model: null, started_at: null, ended_at: null, turns: null, tool_calls: null, tokens: null,
+    }} /></SettingsProvider>);
+    expect(document.querySelector(".bg-output-text")?.textContent).toContain("done");
+    expect(document.querySelector(".bg-agent-detail-meta")?.textContent).toContain("exit 0");
+  } finally {
+    fetched.mockRestore();
   }
 });
 
@@ -116,6 +132,7 @@ it("opens BackgroundTasks popover via UiPopover, nests BackgroundAgentDetail UiD
     }
     const detail = document.querySelector<HTMLElement>('.bg-agent-detail[role="dialog"]');
     expect(detail).not.toBeNull();
+    expect(detail?.querySelector("details summary")?.textContent).toContain("Read src/parser.ts");
     expect(document.querySelector(".bg-tasks-menu")).not.toBeNull();
 
     // First Escape closes only BackgroundAgentDetail, leaving the BackgroundTasks popover open
