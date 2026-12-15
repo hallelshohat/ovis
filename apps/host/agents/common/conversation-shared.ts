@@ -55,8 +55,8 @@ export function unavailableReason(error: ConversationUnavailable): ConversationR
 }
 
 export class ConversationReadPending extends Error {
-  constructor() {
-    super("The conversation could not be read; try again shortly.");
+  constructor(message = "The conversation could not be read; try again shortly.") {
+    super(message);
     this.name = "ConversationReadPending";
   }
 }
