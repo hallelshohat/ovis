@@ -1,3 +1,4 @@
+import { ChatInputKind } from "./SentWaiting.tsx";
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type MouseEvent, type ReactNode } from "react";
 import { Bell, BookOpen, Check, ChevronDown, ChevronRight, Circle, CircleAlert, CircleCheck, CircleQuestionMark, Copy, FileDiff, Hourglass, GitBranch, SquareTerminal, Target, Users, type LucideProps } from "lucide-react";
 
@@ -710,6 +711,7 @@ export const Turn = memo(function Turn({ paneId, agent = null, turn, rowKey, liv
     return <article className={CHAT_TURN_USER_CLS} {...metaTap}>
       <UserBody paneId={paneId} parts={turn.parts} text={text} skills={userSkills}
         meta={<div className={`${CHAT_TURN_META_BASE_CLS} ${CHAT_USER_ROW_META_CLS}${touchHide}`}>{time}{text.length > 0 && <CopyButton text={text} className={`${CHAT_COPY_BTN_CLS} [@media(pointer:coarse)]:my-[calc((var(--chip-h)-var(--touch-target))/2)]`} label={t("Copy message")} onResult={copied} />}</div>} />
+      {turn.input_kind && <ChatInputKind kind={turn.input_kind} />}
       {copyError}
       {outcome !== null && <OutcomeChip outcome={outcome} actions={outcomeActions} />}
       {/* the skill this message invoked (omp, omo, pi): the runtime recorded its instructions with it */}

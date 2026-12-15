@@ -296,7 +296,7 @@ describe("board family actions", () => {
         if (action === "archive") task["archivedAt"] = 5;
         if (action === "restore") task["archivedAt"] = null;
       }
-      return request ? guardedReply({ ok: answer.code === 0, msg: answer.stdout || answer.stderr, stopped }) : answer;
+      return request ? guardedReply({ ok: answer.code === 0, msg: answer.stdout || answer.stderr, ...(stopped !== undefined && { stopped }) }) : answer;
     } };
   }
 

@@ -69,7 +69,7 @@ it("settles each request as not sent when the socket refuses its frame, never ca
   const sent: string[] = [];
   const outcomes = await Promise.all([
     client.submit("w1:p1", "text", "text", false, "immediate", undefined, false, undefined, undefined, false, false, undefined, () => { sent.push("submit"); }),
-    client.pendingAction("w1:p1", "p1", "steer", undefined, false, () => { sent.push("pending-action"); }),
+    client.pendingAction("w1:p1", "p1", "steer", undefined, false, false, () => { sent.push("pending-action"); }),
     client.insert("w1:p1", "one line"),
     client.sendSecret("w1:p1", "Password:", "hunter2", () => true),
   ]);

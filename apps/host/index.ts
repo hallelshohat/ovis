@@ -1,3 +1,5 @@
+import { createMissionControlFeed } from "./mission-control/feed.ts";
+import { missionBoardDirectories } from "./mission-control/source.ts";
 import "./platform/adopt-legacy-env.ts";
 import { LAUNCHED_BY_RUST } from "./platform/launcher-channel.ts";
 import { launcherUpdates } from "./services/updates/launcher-updates.ts";
@@ -746,6 +748,8 @@ export function createServer(
   // what a restart of the runtime stops is recorded from the first roster on, so it can be offered after the next one
   const stoppedSessions = new StoppedSessions(serverPorts(stateDir, core));
   stoppedSessions.start();
+  const missionBoard = options.missionBoard;
+  const missionControl = missionBoard ? createMissionControlFeed({ ...missionBoard, ...(options.codexHome ? { codexHome: options.codexHome } : {}), historyPath: join(stateDir, "mission-control-history.json") }) : null;
   const services: RequestServices = {
     stoppedSessions,
     runtimeMove: options.runtimeService ? moveService({
@@ -764,13 +768,57 @@ export function createServer(
       ...(options.herdrCoreInstaller ? { installer: options.herdrCoreInstaller } : {}),
       ...(options.herdrImport ? { importFrom: options.herdrImport } : {}),
     }) : null,
-    options, relay: ovisRelay, relayReceiptIds: new RelayReceiptIds(), dispatch: handleRequest, hostname, token, bridgeToken, bootId, devices, joins, accountMailbox, accountHolds, accountRows, preferences, herdrSidebar, identityOf, serveOnly, tailnetNodes, whoisNode: (address: string) => tailnet.node(address), portalGuards, shellAgents, agentDetector, agentOffered, agentInstaller, openCodeState, approvals, cliProxyRoutes, usageLogin, usage, usageAccounts, peerUsageSync, systemSampler, fontsDir: join(stateDir, "fonts"), voice, browserSnapshot, core, seen, piReader, orderSequence, clientConnectionLog, requestLog, auditLog, portalStartup,
+    options,
+  relay: ovisRelay,
+  relayReceiptIds: new RelayReceiptIds(),
+  dispatch: handleRequest,
+  hostname,
+  token,
+  bridgeToken,
+  bootId,
+  devices,
+  joins,
+  accountMailbox,
+  accountHolds,
+  accountRows,
+  preferences,
+  herdrSidebar,
+  identityOf,
+  serveOnly,
+  tailnetNodes,
+  whoisNode: (address: string) => tailnet.node(address),
+  portalGuards,
+  shellAgents,
+  agentDetector,
+  agentOffered,
+  agentInstaller,
+  openCodeState,
+  approvals,
+  cliProxyRoutes,
+  usageLogin,
+  usage,
+  usageAccounts,
+  peerUsageSync,
+  systemSampler,
+  fontsDir: join(stateDir, "fonts"),
+  voice,
+  browserSnapshot,
+  core,
+  seen,
+  piReader,
+  orderSequence,
+  clientConnectionLog,
+  requestLog,
+  auditLog,
+  portalStartup,
     accountMove,
     browserPanels,
     browserControls,
     bridgeChannel: channelKey !== undefined,
     tailscaleBinary: options.tailscaleBinary,
     get portalStartupResult() { return portalStartupResult; },
+  windowSecret,
+  missionControl,
   };
   ovisRelay.resume(services, server.port ?? DEFAULT_PORT);
   accountMove?.resume();
@@ -880,6 +928,7 @@ export function createServer(
       });
     },
     stop() {
+      missionControl?.close();
       services.runtimeMove?.stop();
       stoppedSessions.stop();
       // here, not in stopHost: a failed listen stops the host before the panels exist
@@ -1045,7 +1094,7 @@ async function startServing(): Promise<void> {
   let instance: ReturnType<typeof createServer>;
   serverRuntime = profile ? undefined : runtimeService({ stateDir, port: Number(startEnv["PORT"] || DEFAULT_PORT), serving: choice.runtime, source: choice.source, detected: choice.detected, ...(fallback ? { fallback } : {}), env: startEnv, core: herdrCoreFacts, accepted: () => launchAccepted, restart: (id) => process.send?.({ type: "runtime-restart", id }) });
   try {
-    instance = createServer({ updates, ...(profile ? { profile: "machine", machineRefusal, port: Number(startEnv["PORT"] ?? 0) } : { herdrUpdate: new HerdrUpdater(), herdrCoreFacts, herdrCoreInstaller: herdrCoreInstaller(),
+    instance = createServer({ updates, missionBoard: missionBoardDirectories(), ...(profile ? { profile: "machine", machineRefusal, port: Number(startEnv["PORT"] ?? 0) } : { herdrUpdate: new HerdrUpdater(), herdrCoreFacts, herdrCoreInstaller: herdrCoreInstaller(),
       // the desktop app's own server brings herdr's work into its core instead of moving to it
       ...(process.env["OVIS_DESKTOP_APP"] === "1" ? { herdrImport: { source: () => herdrImportSocket(startEnv), core: heldCoreEndpoint } } : {}),
       launchAccepted: () => launchAccepted,

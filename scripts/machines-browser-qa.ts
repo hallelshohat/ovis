@@ -1,3 +1,4 @@
+import { legacyQueuedSubmit } from "./legacy-queue-fixture.ts";
 /** Run against SSH_TEST_KEEP=1's fixture against real remote bridges. */
 import assert from "node:assert/strict";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";

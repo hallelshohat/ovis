@@ -377,7 +377,7 @@ export const DEFAULT_SETTINGS: Settings = {
   usageGlance: "session",
   usageSort: "manual",
   usageSource: "*",
-  defaultView: "auto",
+  defaultView: "chat",
   usageOrder: [],
   usageHidden: [],
   machineOrder: [],
