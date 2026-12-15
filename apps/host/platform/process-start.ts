@@ -1,5 +1,12 @@
 import { readFileSync } from "node:fs";
-import { darwinStartTime } from "./darwin-process.ts";
+import { darwinArgv, darwinStartTime } from "./darwin-process.ts";
+
+/** The kernel's exact argument boundaries, or no evidence when the process cannot be read. */
+export function unixProcessArgv(pid: number): readonly string[] {
+  if (process.platform === "darwin") return darwinArgv(pid) ?? [];
+  if (process.platform !== "linux") return [];
+  try { return readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0"); } catch { return []; }
+}
 
 /**
  * The kernel's own start on macOS, to the millisecond, read fresh on every call (a live PID may belong

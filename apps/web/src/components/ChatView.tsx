@@ -240,6 +240,12 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   const [error, setError] = useState<UserFailure | null>(null);
   const [errorStatus, setErrorStatus] = useState<number | null>(null);
   const [readPending, setReadPending] = useState(false);
+  const pendingRead = useRef<{ timer: ReturnType<typeof setTimeout>; expired: boolean } | null>(null);
+  const clearPendingRead = useCallback(() => {
+    if (pendingRead.current !== null) clearTimeout(pendingRead.current.timer);
+    pendingRead.current = null;
+    setReadPending(false);
+  }, []);
   /** reads failed in a row: a slow PC is waited for this many times before the chat alarms */
   const [failures, setFailures] = useState(0);
   const [stale, setStale] = useState(false);
