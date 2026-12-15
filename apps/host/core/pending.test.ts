@@ -1301,13 +1301,14 @@ it.skipIf(Boolean(process.env["CLAUDE_CONFIG_DIR"]))("holds a message queued for
     };
     expect(await steer(10)).not.toMatchObject({ code: "pending_target_changed" });
     expect(calls).toEqual(["read p"]);
+    // one unreadable read, then the same session again, is the same conversation (claude-generation.ts)
     missed = 1;
-    expect(await steer(11)).toMatchObject({ ok: false, code: "pending_target_changed" });
+    expect(await steer(11)).not.toMatchObject({ code: "pending_target_changed" });
     expect(missed).toBe(0);
-    expect(calls).toEqual(["read p"]);
+    expect(calls).toEqual(["read p", "read p"]);
     writeFileSync(state, '{"sessionId":');
     expect(await steer(12)).toMatchObject({ ok: false, code: "pending_target_changed" });
-    expect(calls).toEqual(["read p"]);
+    expect(calls).toEqual(["read p", "read p"]);
     expect(delivery.pending.list(owner, "p")).toMatchObject([{ id: item.message.id, state: "held" }]);
   } finally { forgetAbsentClaudePanes([]); session.mockRestore(); child.kill(); await child.exited; }
 });
