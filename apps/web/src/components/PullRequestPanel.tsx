@@ -1,3 +1,4 @@
+import { DIALOG_TITLE_CLASS, UiDialogBody, UiDialogHeader } from "./ui/Dialog.tsx";
 import "./PullRequestPanel.css";
 
 import { Check, Circle, ExternalLink as ExternalLinkIcon, GitBranch, GitPullRequest, X } from "lucide-react";
@@ -62,12 +63,12 @@ export function askToFix(machineId: string, paneId: string, pr: PullRequest): vo
   document.querySelector<HTMLTextAreaElement>(".pane-slot.is-active .composer-text, .composer-text")?.focus({ preventScroll: true });
 }
 
-function ghSentence(status: GhStatus, t: ReturnType<typeof useT>): { title: string; detail: string } {
+function ghSentence(status: Exclude<GhStatus, "ok">, t: ReturnType<typeof useT>): { title: string; detail: string } {
   switch (status) {
     case "missing": return { title: t("GitHub CLI not found"), detail: t("Install gh on this PC to see this chat's pull requests.") };
     case "unauthenticated": return { title: t("GitHub CLI is signed out"), detail: t("Run gh auth login on this PC.") };
     case "no_remote": return { title: t("No GitHub remote"), detail: t("This folder's repository is not on GitHub.") };
-    default: return { title: t("GitHub did not answer"), detail: t("Pull requests show again on the next try.") };
+    case "error": return { title: t("GitHub did not answer"), detail: t("Pull requests show again on the next try.") };
   }
 }
 
@@ -110,7 +111,7 @@ export function PullRequestPanel({ data, machineId, paneId, agentName }: PullReq
   );
 }
 
-function LeadCard({ pr, agentName, onAskFix, onMerge }: { pr: PullRequest; agentName: string; onAskFix(): void; onMerge(): void }) {
+function LeadCard({ pr, agentName, onAskFix, onMerge }: { pr: PullRequest; agentName: string; onAskFix: () => void; onMerge: () => void }) {
   const t = useT();
   const tone = prTone(pr);
   const mergeable = canMerge(pr);
@@ -150,7 +151,7 @@ function GitHubLink({ pr }: { pr: PullRequest }) {
 }
 
 /** The header's way in: the leading PR and its state; it shows and hides the inspector, or opens the sheet on a narrow window. */
-export function PrHeaderButton({ data, expanded, controls, onToggle }: { data: PanePullRequests | null; expanded: boolean; controls: string; onToggle(): void }) {
+export function PrHeaderButton({ data, expanded, controls, onToggle }: { data: PanePullRequests | null; expanded: boolean; controls: string; onToggle: () => void }) {
   const t = useT();
   const lead = data?.pull_requests[0];
   // links the chat wrote that gh cannot read: a quiet way in to the sentence that says why
@@ -172,7 +173,7 @@ export function PrHeaderButton({ data, expanded, controls, onToggle }: { data: P
 }
 
 /** The panel as a sheet, where the window is too narrow for the inspector beside the pane. */
-export function PrSheet(props: PullRequestPanelProps & { onClose(): void }) {
+export function PrSheet(props: PullRequestPanelProps & { onClose: () => void }) {
   const t = useT();
   const surface = useFocusTrap<HTMLElement>(true);
   useSheetSwipe(surface, props.onClose);
@@ -187,9 +188,9 @@ export function PrSheet(props: PullRequestPanelProps & { onClose(): void }) {
     <div className="modal-scrim" onMouseDown={(event) => { if (event.target === event.currentTarget) props.onClose(); }}>
       {/* the header button's aria-controls: only one of this sheet and the inspector column is ever drawn */}
       <section ref={surface} id="pull-requests" className="modal pr-sheet" role="dialog" aria-modal="true" aria-label={t("Pull requests")} tabIndex={-1}>
-        <header className="modal-header"><h2 className="modal-title">{t("Pull requests")}</h2>
-          <button type="button" className="icon-button" aria-label={t("Close")} onClick={props.onClose}><X aria-hidden="true" /></button></header>
-        <div className="modal-body"><PullRequestPanel {...props} /></div>
+        <UiDialogHeader><h2 className={DIALOG_TITLE_CLASS}>{t("Pull requests")}</h2>
+          <button type="button" className="icon-button" aria-label={t("Close")} onClick={props.onClose}><X aria-hidden="true" /></button></UiDialogHeader>
+        <UiDialogBody><PullRequestPanel {...props} /></UiDialogBody>
       </section>
     </div>
   );
