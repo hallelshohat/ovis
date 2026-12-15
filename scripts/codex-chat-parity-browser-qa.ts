@@ -7,12 +7,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium, type Page } from "playwright-core";
 import { z } from "zod";
-import type { ConversationResponse } from "../shared/protocol.ts";
-import { parseCodexTranscript } from "../server/codex.ts";
-import { forgetTranscriptState } from "../server/conversation.ts";
-import { createServer } from "../server/index.ts";
-import { herdrRpc, sessionSnapshot, workspaceClose, workspaceCreate } from "../server/herdr/client.ts";
-import { shellQuote } from "../server/machine-security.ts";
+import type { ConversationResponse } from "../packages/protocol/protocol.ts";
+import { parseCodexTranscript } from "../apps/host/agents/codex/codex-transcript-parser.ts";
+import { forgetTranscriptState } from "../apps/host/panes/transcript-state.ts";
+import { createServer } from "../apps/host/index.ts";
+import { herdrRpc, sessionSnapshot, workspaceClose, workspaceCreate } from "../apps/host/herdr/client.ts";
+import { shellQuote } from "../apps/host/services/access/machine-security.ts";
 import { chromePath } from "./chrome-path.ts";
 
 const root = mkdtempSync(join(tmpdir(), "codex-parity-"));

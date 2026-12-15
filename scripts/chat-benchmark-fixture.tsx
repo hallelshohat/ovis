@@ -1,13 +1,13 @@
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
-import type { ChatStreamEvent } from "../shared/chat.ts";
-import type { ConversationTurn } from "../shared/protocol.ts";
-import type { ChatActions } from "../src/chat/Composer.tsx";
-import { ChatSurface } from "../src/chat/ChatSurface.tsx";
-import { createChatStore } from "../src/chat/store.ts";
-import { OpenFileContext } from "../src/lib/filePaths.ts";
-import { SettingsProvider } from "../src/lib/settings.ts";
-import "../src/styles.css";
+import type { ChatStreamEvent } from "../packages/protocol/chat.ts";
+import type { ConversationTurn } from "../packages/protocol/protocol.ts";
+import type { ChatActions } from "../apps/web/src/chat/Composer.tsx";
+import { ChatSurface } from "../apps/web/src/chat/ChatSurface.tsx";
+import { createChatStore } from "../apps/web/src/chat/store.ts";
+import { OpenFileContext } from "../apps/web/src/lib/filePaths.ts";
+import { SettingsProvider } from "../apps/web/src/lib/settings.ts";
+import "../apps/web/src/styles.css";
 
 const FIRST_PAGE = 24;
 const params = new URLSearchParams(location.search);
@@ -90,7 +90,7 @@ const store = createChatStore({
       } });
       publish(UPDATE_EXAMPLE ? updateExample : turns.slice(-FIRST_PAGE));
     }, COLD_DELAY);
-    return () => { clearTimeout(timer); broadcast = undefined; };
+    return { close: () => { clearTimeout(timer); broadcast = undefined; }, resubscribe: () => publish(visibleTurns) };
   },
   read: async () => ({ reason: "unavailable" }),
 });
@@ -112,7 +112,7 @@ function publishLiveStep(state: "starting" | "running" | "finished" | "native"):
     ...(state === "starting" ? [] : [
       { kind: "text", text: "The bindings are ready. I’m running the project checks." } as const,
       { ...tool, output: finished ? "Passed\n" + "A longer final result\n".repeat(16) : "Checking the selected space", state: finished ? "ok" : "pending",
-        duration_ms: finished ? 83_000 : undefined } as const,
+        ...(finished && { duration_ms: 83_000 }) } as const,
     ]),
     ...(finished ? [{ kind: "text", phase: "final_answer", text: "The project checks passed." } as const] : []),
   ] }]);

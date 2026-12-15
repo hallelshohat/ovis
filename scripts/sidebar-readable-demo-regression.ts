@@ -4,8 +4,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium, type Page } from "playwright-core";
-import { demoPullRequests } from "../site/demo/pullRequests.ts";
-import panes from "../site/demo/fixtures/panes.json";
+import { demoPullRequests } from "../apps/web/site/demo/pullRequests.ts";
+import panes from "../apps/web/site/demo/fixtures/panes.json";
 import { buildDemoApp } from "./demo-build.ts";
 import { serveDemo } from "./demo-server.ts";
 import { chromePath } from "./chrome-path.ts";
