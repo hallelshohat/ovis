@@ -80,8 +80,13 @@ describe.skipIf(process.platform === "win32")("a queued message to a sandboxed C
     const queue = claudeQueue(pane, Promise.resolve());
     await queue.submit();
     select(next);
+    const log = spyOn(console, "info");
     expect(await queue.drain()).toEqual([]);
     expect(queue.list()).toMatchObject([{ state: "held", error: { code: "pending_target_changed" } }]);
+    const line = log.mock.calls.map(([text]) => JSON.parse(String(text)) as Record<string, unknown>)
+      .find(entry => entry["event"] === "pending.target_changed");
+    expect(line?.["changes"]).toContain("claudeSession");
+    expect(line?.["site"]).toMatch(/^apps\/host\/core\/pending\.ts:\d+$/);
   });
 
   it("holds it when the record belongs to an earlier process of that PID", async () => {
