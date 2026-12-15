@@ -596,6 +596,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
       if (stranded) return { ok: false, code: "pasted_not_sent", message: PASTED_NOT_SENT_MESSAGE };
       const fault = error instanceof HerdrError && error.code === "submit_changed" ? pendingFault(error, options.herdrFailure)
         : wrote ? { code: "submit_changed", message: "Pending-message delivery could not be confirmed. Check the terminal before sending again." } : pendingFault(error, options.herdrFailure);
+      if (fault.code === TARGET_CHANGED.code) logTargetChanged(error, identity.agent, wrote);
       const unannounced = !wrote && error instanceof CodexOwnScreenRefusal;
       if (automatic && !wrote && fault.code === "agent_blocked" && !unannounced) {
         const before = pending.current(paneId);
@@ -610,4 +611,16 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
     }
   }
   return dispatchPendingText;
+}
+
+/**
+ * One line per queued send refused as "target changed", naming which check fired: `site` is the throw's first frame in
+ * apps/host, `changes` the identity parts pendingContext found changed. No pane, session or message text.
+ */
+function logTargetChanged(error: unknown, agent: string | null, wrote: boolean): void {
+  try {
+    const frame = error instanceof Error ? error.stack?.match(/(apps\/host\/[^\s():]+:\d+)/) : null;
+    const changes = error instanceof Error && Array.isArray(error.cause) && error.cause.every(part => typeof part === "string") ? error.cause : undefined;
+    console.info(JSON.stringify({ time: new Date().toISOString(), event: "pending.target_changed", agent, wrote, site: frame?.[1], changes }));
+  } catch { /* Diagnostics must not affect delivery. */ }
 }
