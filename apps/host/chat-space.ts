@@ -11,8 +11,8 @@ import { jsonResponse, setRequestRoute } from "./platform/http.ts";
 
 type Roster = Pick<SessionSnapshot, "workspaces" | "panes" | "agents" | "herdr_lifetime">;
 type Stores = Parameters<typeof paneConversation>;
-export type ChatStores = { codexHome?: Stores[1]; devinDbPath?: Stores[3]; opencodeDb?: Stores[4]; hermesHome?: Stores[5]; grokHome?: Stores[6]; museData?: Stores[7] };
-export type ChatBoardLink = { taskId: string; workspaceId: string; paneId: string; terminalId: string; worktree?: string; transcript?: string; session: string | null; activeAt: number | null };
+export type ChatStores = { codexHome?: Stores[1] | undefined; devinDbPath?: Stores[3] | undefined; opencodeDb?: Stores[4] | undefined; hermesHome?: Stores[5] | undefined; grokHome?: Stores[6] | undefined; museData?: Stores[7] | undefined };
+export type ChatBoardLink = { taskId: string; workspaceId: string; paneId: string; terminalId: string; worktree?: string | undefined; transcript?: string | undefined; session: string | null; activeAt: number | null };
 type BoardLinks = readonly ChatBoardLink[] | null;
 
 export function resolveChatSpace({ workspaceId, paneId, snapshot, boardLinks }: ChatTarget & { snapshot: Roster; boardLinks: BoardLinks }): ChatSpaceResolution {
@@ -48,8 +48,8 @@ export function resolveChatSpace({ workspaceId, paneId, snapshot, boardLinks }: 
 export type ChatPageResult = { kind: "page"; page: ChatPage; version: string } | { kind: "changed" | "unavailable" | "pending" };
 
 const pageReads = new Map<string, Promise<ChatPageResult>>();
-type PageRead = { paneId: string; stores: ChatStores; page?: ConversationPage; binding?: string;
-  allowFallback?: boolean; snapshot: () => Promise<Roster> };
+type PageRead = { paneId: string; stores: ChatStores; page?: ConversationPage | undefined; binding?: string | undefined;
+  allowFallback?: boolean | undefined; snapshot: () => Promise<Roster> };
 
 export function readChatPage(request: PageRead): Promise<ChatPageResult> {
   const { paneId, page, binding } = request;
@@ -77,7 +77,7 @@ async function readFreshPage(request: PageRead): Promise<ChatPageResult> {
   }
 }
 
-type VerifiedPage = (request: { page: ConversationPage; board?: BoardCodexEvidence }) => Promise<RecognizedConversation>;
+type VerifiedPage = (request: { page: ConversationPage; board?: BoardCodexEvidence | undefined }) => Promise<RecognizedConversation>;
 
 async function recoverBoardPage({ request, query, verified, changed }: {
   request: PageRead; query: ConversationPage; verified: VerifiedPage; changed: boolean;
@@ -112,7 +112,7 @@ async function recoverBoardPage({ request, query, verified, changed }: {
   return readProvisionalPage({ owner, snapshot, codexHome, page: query });
 }
 
- function chatPage({ conversation, fallback }: { conversation: RecognizedConversation; fallback?: true }): ChatPageResult {
+ function chatPage({ conversation, fallback }: { conversation: RecognizedConversation; fallback?: true | undefined }): ChatPageResult {
   const { version, source, turns, cursor, history_id, metadata } = conversation;
   if (!history_id) return { kind: "unavailable" };
   const visible = turns.map((turn) => ({
@@ -140,10 +140,10 @@ async function boardOwner({ paneId, binding, snapshot }: PageRead): Promise<Boar
 }
 
 async function readProvisionalPage({ owner: { link, binding }, snapshot, codexHome, page }: {
-  owner: BoardOwner; snapshot: PageRead["snapshot"]; codexHome?: string; page: ConversationPage;
+  owner: BoardOwner; snapshot: PageRead["snapshot"]; codexHome?: string | undefined; page: ConversationPage;
 }): Promise<ChatPageResult> {
   try {
-    const result = await readBoardCodexConversation({ ...link, codexHome, page });
+    const result = await readBoardCodexConversation({ ...link, ...(codexHome !== undefined && { codexHome }), page });
     const fresh = await resolveLiveChat({ target: link, snapshot });
     return fresh.status === "bound" && fresh.binding === binding ? chatPage({ conversation: result, fallback: true }) : { kind: "changed" };
   } catch (error) {
@@ -191,7 +191,7 @@ export async function resolveLiveChat({ target, snapshot }: { target: ChatTarget
 }
 
 export async function authorizeChatInput({ guard, paneId, snapshot, interrupt }: {
-  guard: unknown; paneId: string; snapshot: () => Promise<Roster>; interrupt?: boolean;
+  guard: unknown; paneId: string; snapshot: () => Promise<Roster>; interrupt?: boolean | undefined;
 }): Promise<boolean> {
   const parsed = chatInputGuard.safeParse(guard);
   if (!parsed.success) return false;

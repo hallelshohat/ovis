@@ -392,7 +392,7 @@ await withDemoBrowser({ tempPrefix: "herdr-device-security-demo-" }, async ({ ne
         const dialog = page.getByRole("alertdialog", { name: label("Revoke every paired device?"), exact: true });
         await reveal(row);
         await settled(page);
-        const motion: Record<string, unknown> = {};
+        const motion: Record<string, unknown> & { entrance?: string[]; exit?: string[] } = {};
         await arm(page);
         await press(rowButton);
         await dialog.waitFor();

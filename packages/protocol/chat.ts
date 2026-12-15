@@ -15,18 +15,18 @@ export type ChatSpaceHeader = {
 };
 
 export type ChatSpaceResolution = ChatSpaceHeader & (
-  | { status: "bound"; paneId: string; binding: string; agent: string; working: boolean; blocked?: boolean }
+  | { status: "bound"; paneId: string; binding: string; agent: string; working: boolean; blocked?: boolean | undefined }
   | { status: "workspace_missing" | "no_agent" | "link_changed" | "board_unavailable" }
 );
 
 export const CHAT_TAIL_PROMPTS = 6;
 export const CHAT_PAGE_PROMPTS = 12;
 export const CHAT_PENDING_TIMEOUT_MS = 1_500;
-export type ChatPage = Pick<ConversationResponse, "source" | "turns" | "cursor" | "history_id" | "metadata"> & { fallback?: true };
+export type ChatPage = Pick<ConversationResponse, "source" | "turns" | "cursor" | "history_id" | "metadata"> & { fallback?: true | undefined };
 
 export type ChatStreamEvent =
   | { kind: "binding"; space: ChatSpaceResolution }
-  | { kind: "page"; binding: string; revision: number; page: ChatPage; replaceFrom?: string | null; reuse?: number; gap?: ChatPage["turns"] }
+  | { kind: "page"; binding: string; revision: number; page: ChatPage; replaceFrom?: string | null | undefined; reuse?: number | undefined; gap?: ChatPage["turns"] | undefined }
   | { kind: "problem"; reason: "pending" | "unavailable" | "connection" };
 
 const resumeChat = z.object({ binding: chatBinding, historyId: z.string().min(1).max(256), cursor: z.string().max(256).nullable() });

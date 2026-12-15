@@ -1,3 +1,5 @@
+import { type CodexDisplay } from "../../../../packages/protocol/protocol.ts";
+import { observeNativeWaiting, nativeWaitingSends } from "./sentWaiting.ts";
 import { afterEach, describe, expect, it } from "bun:test";
 import { stubGlobals } from "./test-helpers.ts";
 

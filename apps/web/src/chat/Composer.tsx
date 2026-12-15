@@ -15,13 +15,13 @@ import { chatPromptImages } from "./imageSources.ts";
 import type { ChatRow } from "./store.ts";
 
 type Pending = {
-  id: string; binding?: string; text: string; from: number; state: "sending" | "sent" | "held" | "failed" | "uncertain";
-  reason?: string; held?: { id: string; generation: number };
+  id: string; binding?: string | undefined; text: string; from: number; state: "sending" | "sent" | "held" | "failed" | "uncertain";
+  reason?: string | undefined; held?: { id: string; generation: number } | undefined;
 };
-type Attachment = { id: number; file: File; normalized: Promise<File>; saved?: { target: string; path: string } };
+type Attachment = { id: number; file: File; normalized: Promise<File>; saved?: { target: string; path: string } | undefined };
 type Draft = {
   text: string; pending: Pending[]; consumed: number[];
-  attachments: readonly Attachment[]; uploading: boolean; attachmentError?: string;
+  attachments: readonly Attachment[]; uploading: boolean; attachmentError?: string | undefined;
 };
 const MAX_MESSAGE_CHARS = 32_768;
 const MAX_DRAFTS = 16;
@@ -43,8 +43,8 @@ export type ChatActions = {
 };
 
 export function Composer({ scope, guard, machineId, paneId, agent, working, canSend, canDiscard, readOnly, rows, actions }: {
-  scope: string; guard?: ChatInputGuard; machineId: string; paneId: string; agent: string; working: boolean; canSend: boolean; canDiscard: boolean; readOnly: boolean;
-  rows: readonly ChatRow[]; actions?: ChatActions;
+  scope: string; guard?: ChatInputGuard | undefined; machineId: string; paneId: string; agent: string; working: boolean; canSend: boolean; canDiscard: boolean; readOnly: boolean;
+  rows: readonly ChatRow[]; actions?: ChatActions | undefined;
 }) {
   const t = useT();
   const draft = useSyncExternalStore(subscribeToDrafts, () => drafts.get(scope) ?? empty);
@@ -337,7 +337,7 @@ function AttachmentChip({ file, normalized, disabled, remove }: { file: File; no
 }
 
 export function echoedMessages({ rows, pending, consumed = [] }: {
-  rows: readonly ChatRow[]; pending: readonly Pending[]; consumed?: readonly number[];
+  rows: readonly ChatRow[]; pending: readonly Pending[]; consumed?: readonly number[] | undefined;
 }): Map<string, number> {
   const used = new Set(consumed);
   const echoed = new Map<string, number>();

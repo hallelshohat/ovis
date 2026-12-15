@@ -110,10 +110,11 @@ export function SentWaitingList({ sends, paneKey, resting = false, agent = null,
       </div>;
       return <div key={send.id} className={`${CHAT_TURN_USER_CLS} chat-turn-waiting`} data-timed-send={send.timing === undefined ? undefined : send.id}>
         <SentMessage text={send.text} capped={capped} waiting>
-          {now - send.at >= WAITING_HINT_MS && <div className={`${CHAT_TURN_META_WAITING_CLS} ${CHAT_USER_ROW_META_CLS}`}>
+          {send.native === undefined && now - send.at >= WAITING_HINT_MS && <div className={`${CHAT_TURN_META_WAITING_CLS} ${CHAT_USER_ROW_META_CLS}`}>
             <span className="chat-sent-late inline-flex text-text-dim text-[length:var(--chat-fs-xs)] [&_svg]:w-[1em] [&_svg]:h-[1em]" role="img" aria-label={late} title={late}><Clock aria-hidden="true" /></span>
           </div>}
         </SentMessage>
+        {send.native && <ChatInputKind kind={send.native} />}
       </div>;
     })}
   </div>;

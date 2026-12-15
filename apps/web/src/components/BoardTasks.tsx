@@ -29,7 +29,7 @@ import type { RowMenuItem } from "./RowMenu.tsx";
 const BOARD_NOTE_MS = 10000;
 
 /** the board's own words after an action, with Undo after an archive; a refusal stays until dismissed */
-export interface BoardNote { message: string; failed: boolean; undo?: () => void }
+export interface BoardNote { message: string; failed: boolean; undo?: (() => void) | undefined }
 
 /** a question before an action, in ConfirmDialog's terms */
 export interface BoardQuestion { title: string; body: string; action: string; run: () => Promise<void>; choices?: ConfirmChoice[]; details?: ReactNode }
@@ -115,7 +115,7 @@ type Board = ReturnType<typeof useBoard>;
  */
 export function boardTaskItems({ task, board, ask, t, leave = (deed) => deed(), onSplit, children = boardTaskChildren(task, board.tasks ?? []) }: {
   task: BoardTask; board: Board; ask: (question: BoardQuestion) => void; t: ReturnType<typeof useT>;
-  leave?: (deed: () => Promise<void>) => Promise<void>; onSplit?: () => void; children?: BoardTask[];
+  leave?: (deed: () => Promise<void>) => Promise<void>; onSplit?: (() => void) | undefined; children?: BoardTask[];
 }): RowMenuItem[] {
   const name = `${task.id} “${task.title}”`;
   const approval = boardApprovalItem({ task, board, ask, t, leave });

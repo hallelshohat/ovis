@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
-import { createServer } from "../server/index.ts";
+import { createServer } from "../apps/host/index.ts";
 import { herdrAcceptsConnection, herdrRpc, workspaceCreate } from "../apps/host/herdr/client.ts";
 import { shellQuote } from "../apps/host/services/access/machine-security.ts";
 import { checkLiveSend } from "./chat-live-send.ts";

@@ -92,7 +92,7 @@ export function MissionCoordinator({ machineId, roster, watching, narrow, termin
         <PaneTerminal {...terminal} key={pane.terminal_id}
         paneId={pane.pane_id} terminalId={pane.terminal_id} workspaceId={pane.workspace_id}
         title={t("Coordinator")} agent={pane.agent} agentStatus={pane.agent_status} agentSession={paneSessionKey(pane)}
-        cwd={pane.cwd} view="chat" role={watching ? "observe" : "interact"} deviceWatching={watching}
+        cwd={pane.cwd ?? null} view="chat" role={watching ? "observe" : "interact"} deviceWatching={watching}
         chatHeader={{ title: <span className="mission-coordinator-chat-title"><MessageCircle aria-hidden="true" />{t("Coordinator")}</span>, action: dismiss(chatClose) }} />
         </MachineSessionsProvider>
         : <div className="mission-coordinator-empty">

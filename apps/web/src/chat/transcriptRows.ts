@@ -7,13 +7,13 @@ type Row = { id: string; row: ChatRow; first: boolean; last: boolean };
 export type Activity = Extract<ConversationPart, { kind: "text" | "thinking" | "tool" }>;
 export type ActivityStep = { id: string; part: Activity };
 export type ActivityRow = Row & {
-  kind: "activity"; heading?: TextPart; steps: ActivityStep[]; live: boolean; current?: ActivityStep;
+  kind: "activity"; heading?: TextPart | undefined; steps: ActivityStep[]; live: boolean; current?: ActivityStep | undefined;
   latest: boolean; failed: boolean; connectBefore: boolean; connectAfter: boolean;
 };
-type MessageRow = Row & { kind: "message"; part?: ConversationPart; reply?: boolean; afterActivity?: boolean };
+type MessageRow = Row & { kind: "message"; part?: ConversationPart | undefined; reply?: boolean | undefined; afterActivity?: boolean | undefined };
 export type DisplayRow = ActivityRow | MessageRow;
 
-export function transcriptRows({ rows, workingTurnId }: { rows: readonly ChatRow[]; workingTurnId?: number }): DisplayRow[] {
+export function transcriptRows({ rows, workingTurnId }: { rows: readonly ChatRow[]; workingTurnId?: number | undefined }): DisplayRow[] {
   return rows.flatMap((row) => projectTurn({ row, working: row.id === workingTurnId }));
 }
 

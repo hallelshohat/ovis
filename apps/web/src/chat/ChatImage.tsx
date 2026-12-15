@@ -4,7 +4,7 @@ import { useT } from "../lib/i18n.ts";
 import type { ChatPicture } from "./imageSources.ts";
 import { getTransport } from "../lib/transport.ts";
 
-export function ChatImage({ image, interactive = true }: { image: ChatPicture; interactive?: boolean }) {
+export function ChatImage({ image, interactive = true }: { image: ChatPicture; interactive?: boolean | undefined }) {
   return <Thumbnail key={image.src} image={image} interactive={interactive} />;
 }
 

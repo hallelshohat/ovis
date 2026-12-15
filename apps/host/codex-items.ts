@@ -1,3 +1,4 @@
+import { fileUriPath } from "../../packages/protocol/fileUri.ts";
 import { match } from "ts-pattern";
 import { z } from "zod";
 import type { ConversationPart } from "../../packages/protocol/protocol.ts";

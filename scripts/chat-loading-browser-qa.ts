@@ -4,9 +4,10 @@ import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFile
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium, type Page } from "playwright-core";
-import { forgetTranscriptState, transcriptPage } from "../server/conversation.ts";
+import { transcriptPage } from "../apps/host/panes/transcript-pages.ts";
+import { forgetTranscriptState } from "../apps/host/panes/transcript-state.ts";
 import { compressResponse } from "../apps/host/routes/compress.ts";
-import panes from "../site/demo/fixtures/panes.json";
+import panes from "../apps/web/site/demo/fixtures/panes.json";
 import { buildDemoApp } from "./demo-build.ts";
 import { chromePath } from "./chrome-path.ts";
 import { appFaces } from "./app-faces.ts";

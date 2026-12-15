@@ -3,7 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { WorkspaceInfo } from "../../../../packages/protocol/protocol.ts";
 import { SettingsProvider } from "../lib/settings.ts";
-import { PrBadge } from "./Sidebar.tsx";
+import { PrBadge } from "./PrBadge.tsx";
 
 Object.defineProperty(navigator, "languages", { configurable: true, value: ["en-US"] });
 

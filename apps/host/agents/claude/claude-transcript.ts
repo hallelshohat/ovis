@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { transcriptDurationMs } from "../common/conversation-shared.ts";
 import type { ConversationPart, ConversationTurn, OmoTaskResult } from "../../../../packages/protocol/protocol.ts";
 import type { SubagentDetail } from "../common/subagent-detail.ts";
 import { invokedSkill } from "../common/skill-activity.ts";
@@ -587,8 +588,9 @@ function claudeTranscriptParser(options: ClaudeTranscriptOptions, state: ClaudeP
     part.state = part.error === true ? "error" : "ok";
     delete part.started_at_ms;
   };
-  const finishTiming = ({ tool, timestamp }: { tool: Extract<ConversationPart, { kind: "tool" }>; timestamp?: string }): void => {
-    const duration = transcriptDurationMs({ startMs: toolStarts.get(tool), endMs: Date.parse(timestamp ?? "") });
+  const finishTiming = ({ tool, timestamp }: { tool: Extract<ConversationPart, { kind: "tool" }>; timestamp?: string | undefined }): void => {
+    const startMs = toolStarts.get(tool);
+    const duration = transcriptDurationMs({ ...(startMs !== undefined && { startMs }), endMs: Date.parse(timestamp ?? "") });
     toolStarts.delete(tool);
     delete tool.started_at_ms;
     if (duration !== undefined) tool.duration_ms = duration;

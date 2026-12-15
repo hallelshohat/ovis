@@ -179,7 +179,8 @@ export function useComposerSends(deps: ComposerSendsDeps) {
         && settings.autoSendQueued && !now && !sendAnyway && clearDraft === undefined
         && canQueueText(agent, composerMessage(text), codexTextPaths)) delivery = { queueAgent: agent };
       else if (settled === "queue" && agentStatus === "working" && inputAtRest?.() === true) delivery = "immediate";
-      else if (settled === "queue" && !settings.autoSendQueued) delivery = "hold";
+      const autoSteer = delivery === "queue" && agentStatus === "working" && settings.autoSendQueued;
+      if (delivery === "queue") delivery = "hold";
       // Send anyway answered a box seen at once: an agent that started working since would queue it unchecked.
       // Send it too: queued, the draft's text could go again after the draft itself was sent in the terminal
       if ((sendAnyway || asDraft) && delivery !== "immediate") return t("Not sent: the agent started working since. Check the terminal, then send again.");
@@ -204,7 +205,7 @@ export function useComposerSends(deps: ComposerSendsDeps) {
       const selection = selected ? { expectedTarget, current, openCode: agent === "opencode" } : undefined;
       const claimed = draftKey === null ? undefined : composerDrafts.sendOf(draftKey);
       const asked = draftKey === null || claimed === undefined ? undefined : () => composerDrafts.holds(draftKey, claimed);
-      const result = submitComposerMessage(text, delivery, delivery === "immediate" ? clearDraft : undefined, sendAnyway, undefined, undefined, agentOnly, hold, command, selection, undefined, asked);
+      const result = submitComposerMessage(text, delivery, delivery === "immediate" ? clearDraft : undefined, sendAnyway, undefined, undefined, agentOnly, hold || autoSteer, command, selection, undefined, asked);
       return result === null ? false : result.then((answer) => {
         // Neither a dropped connection nor a cleared old draft proves this message was typed.
         // Without a receipt, leave the retryable composer text and report the uncertainty.
@@ -228,7 +229,11 @@ export function useComposerSends(deps: ComposerSendsDeps) {
           if (pane !== null) rememberWaitingSend(waitingKey(machineId, pane), text, sentAt, stampedBaseline(sentAfter, answer.sendingAt, sentAt), timingPaint("send", started));
         }
         if (pane !== null && typedNow) noteSent(pane, text);
-        if (now && !answer.replayed && answer.pending !== undefined) void sendNowRef.current(answer.pending.id);
+        const pending = answer.pending;
+        const canAutoSteer = autoSteer && pending?.state === "held" && !pending.error && !pending.waiting;
+        if (!hold && !answer.replayed && pending && (now || canAutoSteer) && paneRef.current === pane && socketRef.current === socket && sessionRef.current === session) {
+          void sendNowRef.current({ id: pending.id, autoSteer: !now });
+        }
         return true;
       });
     },

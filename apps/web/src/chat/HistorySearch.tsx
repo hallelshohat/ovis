@@ -4,7 +4,7 @@ import { searchPaneConversation } from "../lib/api.ts";
 import { useT } from "../lib/i18n.ts";
 
 export function HistorySearch({ paneId, machineId, historyId, close }: {
-  paneId: string; machineId: string; historyId?: string; close: () => void;
+  paneId: string; machineId: string; historyId?: string | undefined; close: () => void;
 }) {
   const t = useT();
   const request = useRef<AbortController>(null);

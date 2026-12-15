@@ -20,6 +20,7 @@ import type { AgentDetector } from "../panes/agent-catalog-detect.ts";
 import type { StateFolderHold } from "../platform/state-folder.ts";
 
 export type ServerOptions = {
+  missionBoard?: { dataDir: string; configDir: string } | undefined;
   profile?: "machine";
   machineEngine?: string;
   machineRefusal?: () => string | null | Promise<string | null>;

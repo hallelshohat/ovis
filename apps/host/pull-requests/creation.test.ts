@@ -4,10 +4,12 @@ import { createdPrUrls, creationRecordUrls, type CreationCalls } from "./creatio
 const url = "https://github.com/acme/api/pull/3";
 const part = { kind: "tool", name: "Bash", summary: "Create PR", input: JSON.stringify({ command: "gh pr create --title 'Fix it' --body-file body.md" }), output: `${url}\n`, state: "ok" } as const;
 
+const { state: _state, ...withoutState } = part;
+
 describe("PR creation evidence", () => {
   it("accepts a successful create and normalizes its one result URL", () => {
     expect(createdPrUrls({ part })).toEqual([url]);
-    expect(createdPrUrls({ part: { ...part, name: "exec_command", input: JSON.stringify({ cmd: "gh pr create --fill\n# execution stamp" }), output: `Process exited with code 0\nFinal output:\n${url}\n`, state: undefined } })).toEqual([url]);
+    expect(createdPrUrls({ part: { ...withoutState, name: "exec_command", input: JSON.stringify({ cmd: "gh pr create --fill\n# execution stamp" }), output: `Process exited with code 0\nFinal output:\n${url}\n` } })).toEqual([url]);
     expect(createdPrUrls({ part: { ...part, input: JSON.stringify({ command: "gh pr create \\\n --title 'Fix header & sidebar' --body-file body.md" }) } })).toEqual([url]);
   });
 
@@ -24,8 +26,8 @@ describe("PR creation evidence", () => {
     expect(createdPrUrls({ part: { ...part, error: true } })).toEqual([]);
     expect(createdPrUrls({ part: { ...part, state: "pending" } })).toEqual([]);
     expect(createdPrUrls({ part: { ...part, exit_code: 1 } })).toEqual([]);
-    expect(createdPrUrls({ part: { ...part, state: undefined } })).toEqual([]);
-    expect(createdPrUrls({ part: { ...part, state: undefined, output: `Process exited with code 1\n${url}` } })).toEqual([]);
+    expect(createdPrUrls({ part: { ...withoutState } })).toEqual([]);
+    expect(createdPrUrls({ part: { ...withoutState, output: `Process exited with code 1\n${url}` } })).toEqual([]);
   });
 
   it("accepts literal punctuation in quoted arguments without accepting shell operators", () => {

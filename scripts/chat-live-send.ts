@@ -10,7 +10,7 @@ type Message = { prompt: string; reply?: string };
 const submitResult = z.object({ type: z.literal("submit-result"), ok: z.boolean(), code: z.string().optional() });
 
 export async function checkLiveSend({ browser, url, paneId, messages, recover }: {
-  browser: Browser; url: URL; paneId: string; messages: readonly Message[]; recover?: { evidenceDir?: string; width: number };
+  browser: Browser; url: URL; paneId: string; messages: readonly Message[]; recover?: { evidenceDir?: string | undefined; width: number };
 }): Promise<void> {
   const width = recover?.width ?? 1440;
   const mobile = width < 480;
@@ -96,7 +96,7 @@ async function interruptibleChatStream(context: BrowserContext) {
 }
 
 async function checkRecovery({ page, stream, evidenceDir, width }: {
-  page: Page; stream: Awaited<ReturnType<typeof interruptibleChatStream>>; evidenceDir?: string; width: number;
+  page: Page; stream: Awaited<ReturnType<typeof interruptibleChatStream>>; evidenceDir?: string | undefined; width: number;
 }): Promise<void> {
   if (evidenceDir) await page.screenshot({ path: `${evidenceDir}/chat-live-${width}.png` });
   stream.disconnect();

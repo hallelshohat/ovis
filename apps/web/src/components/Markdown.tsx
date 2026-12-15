@@ -14,7 +14,7 @@ import { isMeasure } from "../lib/tableMeasure.ts";
 import { classifyExternalLink, isBareUrlLink, linkHasVisibleText, type ExternalLinkKind } from "../lib/linkMeta.ts";
 import { extractMarkdownAlert, type MarkdownAlertKind } from "../lib/markdownAlerts.ts";
 import { codeIsFilePath, OpenFileContext, splitFilePaths } from "../lib/filePaths.ts";
-import { CodeFileName, FilePathLink, linkFilePaths, MARKDOWN_FILE_CLS } from "./FilePathLink.tsx";
+import { FileChipRootContext, CodeFileName, FilePathLink, linkFilePaths, MARKDOWN_FILE_CLS } from "./FilePathLink.tsx";
 import { WorktreeName } from "./WorktreeName.tsx";
 import { CollieNamesContext, type CollieNames } from "../lib/collieWords.ts";
 import { fileUriPath } from "../../../../packages/protocol/fileUri.ts";
@@ -249,8 +249,8 @@ export const MarkdownImageRenderContext = createContext<{
   splitPaths: (text: string) => (string | { path: string })[];
 } | null>(null);
 
-export function ReservedImage({ src: address, alt, width, className, slot, slotStyle, fallback, onError, retry = 0, renderImage, size, onDecoded }: {
-  src: string | null; alt: string; width?: number | undefined; className?: string; slot: boolean; slotStyle?: CSSProperties | undefined; fallback?: ReactNode; onError?: () => void; retry?: number;
+export function ReservedImage({ src: address, alt, failureLabel, width, className, slot, slotStyle, fallback, onError, retry = 0, renderImage, size, onDecoded }: {
+  src: string | null; alt: string; failureLabel?: string | undefined; width?: number | undefined; className?: string; slot: boolean; slotStyle?: CSSProperties | undefined; fallback?: ReactNode; onError?: () => void; retry?: number;
   renderImage?: ((image: ReactNode) => ReactNode) | undefined; size?: ImageSize | undefined; onDecoded?: ((size: ImageSize) => void) | undefined;
 }) {
   const t = useT();
@@ -357,6 +357,7 @@ function MarkdownFileButton({ path, open, children }: { path: string; open: (pat
  * `interactive` is false inside a link or file label: nothing clickable nests in another.
  */
 function Inline({ nodes, interactive = true, standalone = false }: { nodes: InlineNode[]; interactive?: boolean; standalone?: boolean }) {
+  const chipRoot = useContext(FileChipRootContext);
   const context = useContext(OpenFileContext);
   const open = interactive ? context : null;
   const imageResolver = useContext(MarkdownImageContext);

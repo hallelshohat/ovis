@@ -1,9 +1,10 @@
+import { taskNotification } from "./agents/claude/claude-command-ends.ts";
 import { afterEach, describe, expect, it } from "bun:test";
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { claudeSubagents, forgetSubagents, taskNotification } from "./agents/claude/claude-subagents.ts";
+import { wholeClaudeSubagents as claudeSubagents, forgetSubagents } from "./agents/claude/claude-subagents.ts";
 
 // Every kind of background task a Claude Code session starts, as its transcript records it:
 // a Bash call's `backgroundTaskId`, a Monitor's or a Workflow's `taskId`, and the

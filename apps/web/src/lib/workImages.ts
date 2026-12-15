@@ -1,3 +1,4 @@
+import { CODEX_IMAGE_REF, CODEX_TOOL_IMAGE_REF } from "../../../../packages/protocol/codex-image-refs.ts";
 import type { ConversationPart } from "../../../../packages/protocol/protocol.ts";
 import type { ToolPart } from "./workBlocks.ts";
 

@@ -29,7 +29,7 @@ export function linksFilePaths(text: string): boolean {
 }
 
 
-export function FilePathLink({ path, code, open, children, chipRoot, label }: { path: string; code: boolean; open: (path: string) => void; children?: ReactNode; chipRoot?: string | null; label?: ReactNode }) {
+export function FilePathLink({ path, code, open, children, chipRoot, label }: { path: string; code: boolean; open: (path: string) => void; children?: ReactNode; chipRoot?: string | null | undefined; label?: ReactNode }) {
   const t = useT();
   if (chipRoot !== undefined && !/[\\/]$/.test(path)) return <FileChip path={path} root={chipRoot} open={open} />;
   const text = children ?? (code ? <code>{path}</code> : path);
@@ -63,7 +63,7 @@ function FileChip({ path, root, open }: { path: string; root: string | null; ope
 }
 
 
-export function CodeFileName({ name, open, chipRoot }: { name: string; open: (path: string) => void; chipRoot?: string | null }) {
+export function CodeFileName({ name, open, chipRoot }: { name: string; open: (path: string) => void; chipRoot?: string | null | undefined }) {
   const lookup = useContext(FileNameLookupContext);
   const [missing, setMissing] = useState(() => lookup?.known(name) === false);
   useEffect(() => {

@@ -1,7 +1,7 @@
 import type { AgentStatus } from "../../../../packages/protocol/protocol.ts";
 import type { KnownStatus } from "../../../../packages/protocol/agent-status.ts";
 
-export { knownStatus, paneStatus, rollupStatus, type KnownStatus } from "../../../../packages/protocol/agent-status.ts";
+export { knownStatus, paneStatus, rollupBrowserStatus as rollupStatus, type KnownStatus } from "../../../../packages/protocol/agent-status.ts";
 
 export const STATUS_WORD: Readonly<Record<KnownStatus, string>> = {
   idle: "Ready",

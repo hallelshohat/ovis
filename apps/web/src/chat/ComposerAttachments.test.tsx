@@ -1,3 +1,4 @@
+import { DEFAULT_SETTINGS, type Settings } from "../lib/settings-model.ts";
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import type { ComponentProps } from "react";
@@ -177,16 +178,16 @@ function mockUpload() {
 }
 
 function mockSettings() {
-  return spyOn(settings, "useSettings").mockReturnValue(settingsValue(settings.DEFAULT_SETTINGS));
+  return spyOn(settings, "useSettings").mockReturnValue(settingsValue(DEFAULT_SETTINGS));
 }
 
-function settingsValue(current: settings.Settings): ReturnType<typeof settings.useSettings> {
+function settingsValue(current: Settings): ReturnType<typeof settings.useSettings> {
   return { settings: current, resolvedLanguage: "en", resolvedTheme: "dark", resolvedEntry: rowFor(DEFAULT_THEME, "dark"), own: () => current, watch: () => () => {}, update() {} };
 }
 
 function showQuickReplies(): void {
   settingsSpy.mockReturnValue(settingsValue({
-    ...settings.DEFAULT_SETTINGS, showQuickReplies: true, quickReplies: ["  ", "Retry the build"],
+    ...DEFAULT_SETTINGS, showQuickReplies: true, quickReplies: ["  ", "Retry the build"],
   }));
 }
 

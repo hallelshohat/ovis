@@ -13,14 +13,14 @@ type Status = "opening" | "ready" | "empty" | "unavailable" | "problem";
 
 export type ChatSnapshot = {
   status: Status;
-  space?: ChatSpaceResolution;
-  problem?: Problem;
-  fallback?: true;
+  space?: ChatSpaceResolution | undefined;
+  problem?: Problem | undefined;
+  fallback?: true | undefined;
   online: boolean;
   reconnecting: boolean;
-  source?: ChatPage["source"];
-  historyId?: string;
-  before?: string | null;
+  source?: ChatPage["source"] | undefined;
+  historyId?: string | undefined;
+  before?: string | null | undefined;
   older: "idle" | "loading" | "problem";
   rows: readonly ChatRow[];
 };
@@ -33,26 +33,26 @@ type Entry = {
   listeners: Set<() => void>;
   connection?: () => void;
   resubscribe?: (resume: ChatResume | undefined) => void;
-  olderRead?: AbortController;
-  prefetch?: AbortController;
-  timer?: ReturnType<typeof setTimeout>;
-  recovery?: ReturnType<typeof setTimeout>;
+  olderRead?: AbortController | undefined;
+  prefetch?: AbortController | undefined;
+  timer?: ReturnType<typeof setTimeout> | undefined;
+  recovery?: ReturnType<typeof setTimeout> | undefined;
   reconnectAttempts: number;
   quietResumed: boolean;
-  rosterWorking?: boolean;
+  rosterWorking?: boolean | undefined;
   revision: number;
-  binding?: string;
-  latest?: string | null;
+  binding?: string | undefined;
+  latest?: string | null | undefined;
   connections: number;
 };
 type ChatRead =
-  | { space: ChatSpaceResolution; page?: ChatPage }
+  | { space: ChatSpaceResolution; page?: ChatPage | undefined }
   | { reason: "changed" | "timeout" | "connection" | "unavailable" | "pending" };
 
 export type ChatConnection = { close: () => void; resubscribe: (resume: ChatResume | undefined) => void };
 export type ChatTransport = {
-  connect: (request: { key: ChatKey; resume?: ChatResume; onEvent: (event: ChatStreamEvent) => void; onClose: (reason: "connection" | "unsupported") => void }) => ChatConnection;
-  read: (request: { key: ChatKey; binding?: string; historyId?: string; before?: string; signal: AbortSignal }) => Promise<ChatRead>;
+  connect: (request: { key: ChatKey; resume?: ChatResume | undefined; onEvent: (event: ChatStreamEvent) => void; onClose: (reason: "connection" | "unsupported") => void }) => ChatConnection;
+  read: (request: { key: ChatKey; binding?: string | undefined; historyId?: string | undefined; before?: string | undefined; signal: AbortSignal }) => Promise<ChatRead>;
 };
 
 const opening: ChatSnapshot = { status: "opening", online: false, reconnecting: false, rows: [], older: "idle" };
@@ -143,13 +143,13 @@ export function createChatStore(transport: ChatTransport) {
     }
   }
 
-  function start({ key, entry, fresh }: { key: ChatKey; entry: Entry; fresh?: true }): void {
+  function start({ key, entry, fresh }: { key: ChatKey; entry: Entry; fresh?: true | undefined }): void {
     entry.reconnectAttempts = 0;
     entry.quietResumed = false;
     activate({ key, entry, reconnecting: false, fresh });
   }
 
-  function activate({ key, entry, reconnecting, fresh }: { key: ChatKey; entry: Entry; reconnecting: boolean; fresh?: true }): void {
+  function activate({ key, entry, reconnecting, fresh }: { key: ChatKey; entry: Entry; reconnecting: boolean; fresh?: true | undefined }): void {
     entry.prefetch?.abort();
     entry.prefetch = undefined;
     entry.revision = 0;
@@ -188,7 +188,7 @@ export function createChatStore(transport: ChatTransport) {
     show({ entry, next: { online: false, reconnecting: true } });
   }
 
-  function watchForSilence({ key, entry }: { key: ChatKey; entry: Entry }): void {
+  function watchForSilence(entry: Entry): void {
     if (!entry.connection) return;
     clearTimeout(entry.recovery);
     if (!workingBinding(entry) || entry.quietResumed || entry.snapshot.fallback || isTranscriptProblem(entry.snapshot.problem)) return;
@@ -202,7 +202,7 @@ export function createChatStore(transport: ChatTransport) {
   function updateQuietRecovery({ key, entry, previous }: { key: ChatKey; entry: Entry; previous: string | undefined }): void {
     if (previous === workingBinding(entry)) return;
     entry.quietResumed = false;
-    watchForSilence({ key, entry });
+    watchForSilence(entry);
   }
 
   function receive({ key, entry, event }: { key: ChatKey; entry: Entry; event: ChatStreamEvent }): void {
@@ -232,7 +232,7 @@ export function createChatStore(transport: ChatTransport) {
     const priorTail = entry.snapshot.rows.at(-1);
     fillPage({ entry, ...event });
     if (entry.snapshot.rows.at(-1) !== priorTail) entry.quietResumed = false;
-    watchForSilence({ key, entry });
+    watchForSilence(entry);
   }
 
   function receiveBinding({ entry, space, online }: { entry: Entry; space: ChatSpaceResolution; online: boolean }): void {
@@ -251,7 +251,7 @@ export function createChatStore(transport: ChatTransport) {
       ...(changed ? { status: "opening" as const, historyId: undefined, before: undefined, problem: undefined } : {}) } });
   }
 
-  function fillPage({ entry, page, replaceFrom, gap = [], reuse = 0 }: { entry: Entry; page: ChatPage; replaceFrom?: string | null; gap?: ConversationTurn[]; reuse?: number }): void {
+  function fillPage({ entry, page, replaceFrom, gap = [], reuse = 0 }: { entry: Entry; page: ChatPage; replaceFrom?: string | null | undefined; gap?: ConversationTurn[] | undefined; reuse?: number | undefined }): void {
     const cursor = page.cursor ?? null;
     const generationChanged = entry.snapshot.historyId !== page.history_id;
     if (generationChanged) clearPage(entry);
@@ -279,7 +279,7 @@ export function createChatStore(transport: ChatTransport) {
     } });
   }
 
-  function normalize({ entry, turns, previous = [] }: { entry: Entry; turns: ConversationTurn[]; previous?: number[] }): number[] {
+  function normalize({ entry, turns, previous = [] }: { entry: Entry; turns: ConversationTurn[]; previous?: number[] | undefined }): number[] {
     return turns.map((turn, index) => {
       const prior = entry.entities.get(previous[index] ?? 0);
       const old = prior?.turn;
@@ -320,8 +320,8 @@ function close(entry: Entry): void {
   clearDeadline(entry);
   clearTimeout(entry.recovery);
   entry.connection?.();
-  entry.connection = undefined;
-  entry.resubscribe = undefined;
+  delete entry.connection;
+  delete entry.resubscribe;
   entry.olderRead?.abort();
   entry.olderRead = undefined;
 }

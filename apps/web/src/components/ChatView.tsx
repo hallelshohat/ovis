@@ -1,6 +1,8 @@
 import { BackgroundRunningContext } from "../lib/backgroundTaskLink.ts";
 import { askAnswerOf } from "../../../../packages/protocol/ask.ts";
 import { isAgentAtRest, isAgentBusy } from "../../../../packages/protocol/agent-status.ts";
+import { Skeleton } from "./Skeleton.tsx";
+import { PrEventRow } from "./PrEventRow.tsx";
 import type { CodexDisplay } from "../../../../packages/protocol/protocol.ts";
 import { usePanePullRequests } from "../lib/usePanePullRequests.ts";
 import { prEventRows } from "../lib/prEventRows.ts";
@@ -191,6 +193,15 @@ export interface ChatViewProps {
 const NO_ROWS: readonly PendingMessageView[] = [];
 
 
+function ChatLoadingPlaceholder(): React.JSX.Element {
+  return <div className="chat-loading-placeholder" aria-hidden="true">
+    {[0, 1].map((exchange) => <div className="chat-loading-exchange" key={exchange}>
+      <div className="chat-loading-user"><Skeleton width="long" /><Skeleton width="medium" /></div>
+      <div className="chat-loading-answer"><Skeleton width="long" /><Skeleton width="long" /><Skeleton width="short" /></div>
+    </div>)}
+  </div>;
+}
+
 export const ChatView = memo(function ChatView({ paneId, presentationKey, finishEpoch, finishId, active = true, visible: paneVisible = true, pageScroll, refreshKey, invalidationKey = 0, onConversationWatch, onConversationDelta, conversationPushes = false, onTerminalOutput, sentKey = 0, unsentKey = 0, pendingRows = NO_ROWS, localSend, navigation, connected, ended, agent, recap = null, agentStatus, backgroundWait = false, backgroundWaitLine = false, agentSession = null, agentSessionLastSeen = false, onMetadata, onRead, greeted = false, onPrompt, onSuggestion, onRestored, promptRefreshKey = 0, approvalReflowRevision = 0, approvalReflowPromptId, refreshingApproval = false, onApprovalReflowRead, pendingAnswer = null, onPendingAnswerDone, promptDock = null, onPromptAnswered, title = null, onOpenTerminal, covered = false, interactive = false, watching = false, quotable = false, readOnly = false, cwd = null, promptContext = null, onCloseSearch, onAnswerMayRemain, backgroundTasks = 0 }: ChatViewProps) {
   const t = useT();
   const { fetchPaneConversation, peekPaneConversation, fetchPanePromptState, fetchPaneTranscript } = useMachineApi();
@@ -256,13 +267,6 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   workStatusRef.current = workStatus;
   const [error, setError] = useState<UserFailure | null>(null);
   const [errorStatus, setErrorStatus] = useState<number | null>(null);
-  const [readPending, setReadPending] = useState(false);
-  const pendingRead = useRef<{ timer: ReturnType<typeof setTimeout>; expired: boolean } | null>(null);
-  const clearPendingRead = useCallback(() => {
-    if (pendingRead.current !== null) clearTimeout(pendingRead.current.timer);
-    pendingRead.current = null;
-    setReadPending(false);
-  }, []);
   /** reads failed in a row: a slow PC is waited for this many times before the chat alarms */
   const [failures, setFailures] = useState(0);
   const [readPendingWaits, setReadPendingWaits] = useState(true);
@@ -495,7 +499,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
     failedPromptReads, fetchPanePromptState, machineId, onApprovalReflowRead, onPendingAnswerDone,
     onPrompt, onRestoredRef, onSuggestionRef, paneId, pollPrompt, prompt, promptGone, promptPollKey, promptRefreshKey,
     readApprovalReflow, readApprovalReflowRef, sentKeyRef, sessionRef, setAnsweredPrompt, setOutcomes, setOutcomesRead,
-    setPrompt, setPromptStale, setReadApprovalReflow, setRestored, shownAt, visible
+    setCodexDisplay, setPrompt, setPromptStale, setReadApprovalReflow, setRestored, shownAt, visible
   });
 
   /** Forgets the reader's scroll input once a scroll has read it: false while one is still unread. */
@@ -539,6 +543,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
 
   const turns = useMemo(() => older.length > 0 ? [...older, ...state.turns] : state.turns, [older, state.turns]);
   const liveStreamActive = liveStream !== null && (liveStream.text !== "" || liveStream.thinking !== "");
+  const readReady = loaded && error === null && !stale;
   const blank = !ended && chatIsBlank({ loaded, failed: error !== null, transcript: state.source === "conversation", turns: turns.length, older: typeof olderCursor === "string", abandoned: abandoned?.count ?? 0, prompt: prompt !== null, agent });
   const showActivity = connected && loaded && !ended && !blocked && prompt === null && !(greeted && blank);
   const showBackgroundWait = showActivity && settledBackgroundWait && backgroundWaitLine;
@@ -636,10 +641,10 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
     }
     const index = first === null ? undefined : rowPositions.get(first.key);
     const row = index === undefined ? undefined : timelineRows[index];
-    if (row === undefined || first === null) return;
+    if (!row?.turn || first === null) return;
     rememberChatPosition(paneStorageId(machineId, paneId), {
       historyId: history.current ?? null,
-      turn: chatTurnAnchor(row),
+      turn: chatTurnAnchor(row.turn),
       offset: first.top - top,
       atEnd: false,
     });
@@ -801,7 +806,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   const sentWaiting = useWaitingSends(machineId, paneId, connected);
   const waitingShown = sentWaiting.length > 0 && state.source === "conversation";
   const transcriptRows = useMemo((): ChatRow[] => {
-    return withOutcomes.map((row, index): ChatRow => {
+    const rows = withOutcomes.map((row): ChatRow => {
       if (row.kind === "sent") return { key: `outcome:${row.outcome.id}`, turn: null, outcome: row.outcome, beforeUser: false };
       const slot = rowSlots[row.index];
       if (!slot) throw new Error("A loaded chat turn has no row identity");
@@ -819,7 +824,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
       const next = rows[index + 1];
       return { ...row, beforeUser: row.turn?.role === "assistant" && next !== undefined && (next.turn === null || next.turn.role === "user") };
     });
-  }, [withOutcomes, shownTurns, rowSlots]);
+  }, [withOutcomes, shownTurns, rowSlots, pullRequests]);
   const timelineRows = useMemo((): ChatRow[] => {
     const rows: ChatRow[] = syntheticKey === null ? transcriptRows
       : [...transcriptRows, { key: syntheticKey, turn: EMPTY_LIVE_TURN, index: shownTurns.length, outcome: null, beforeUser: false }];
@@ -890,7 +895,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
         expandThinking={expandThinking} foldWork={foldWork} foldUpdates={foldUpdates} requestDetails skills={skillMatcher} userSkills={skillMatcher} outcome={row.outcome} outcomeActions={outcomeActions} arrived={arrived} />
     </RenderBoundary>;
   }, [liveStreamActive, timelineScope, workStatus, finishedBeforeSend, t, paneId, agent, agentStatus, showThinking, expandThinking, foldWork, foldUpdates, skillMatcher, outcomeActions]);
-  const renderTurn = useCallback((row: ChatRow) => row.turn === null
+  const renderTurn = useCallback((row: ChatRow) => row.pr ? <PrEventRow row={row.pr} /> : row.turn === null
     ? <OutcomeRow outcome={row.outcome} actions={outcomeActions} skills={skillMatcher} />
     : <ChatTranscriptRow row={row} tail={row.index === lastShownIndex ? liveTail : null} render={renderTranscriptTurn} />,
   [lastShownIndex, liveTail, renderTranscriptTurn, outcomeActions, skillMatcher]);
@@ -947,6 +952,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
     enabled: agent === "hermes" && connected && !ended && !blocked && prompt === null && !backgroundWait && activity === "idle",
     loaded, sends: sentWaiting, matches: settledSends, tail: state.turns.at(-1),
   });
+  const loading = lastAnswer.current === null && (!loaded || waiting || stale);
   const waitWords = useAnnouncedText(!loaded && error === null ? t("Loading conversation…") : waiting ? t("Waiting for the PC…") : null);
   // no read of this agent's conversation has answered yet (a failed one counts as `loaded`) and nothing of it is on
   // screen: the read has the whole chat to say how it goes
@@ -1007,7 +1013,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
       </dl>}
       {ended && <p className="chat-endcap self-center m-0 text-text-dim text-xs w-full flex items-center gap-[var(--space-2)] before:content-[''] before:flex-1 before:border-t-[length:var(--hairline)] before:border-t-border after:content-[''] after:flex-1 after:border-t-[length:var(--hairline)] after:border-t-border">{t("terminal ended")}</p>}
   </>, [paneId, waitWords, answeredAsks, firstRead, loading, sentWaiting, state.source, state.unavailable, waitKey, agent, workStatus, openTerminal, error,
-    waiting, errorStatus, retryRead, loaded, showActivity, activity, workBlockLive, activityClass,
+    codexDisplay, readReady, waiting, errorStatus, retryRead, loaded, showActivity, activity, workBlockLive, activityClass,
     activityReserved, answerOnlyLive, showBackgroundWait, showHermesWait, empty, prompt, greeted, blank,
     ended, agentSessionLastSeen, agentSession, state.openCodeSession, interactive, watching, visible, recap, showDelegatedTasks, endedTurn, t]);
   const transcript = useMemo(() => ChatTimeline === null ? null : <ChatTimeline
@@ -1059,13 +1065,13 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
         {footer}
       </div>
     </div>}
+    {state.source === "conversation" && <ChatMinimap rows={listRows} positions={rowPositions} scroller={scroller} onJump={jumpToTurn} onWheel={minimapWheel} />}
     {state.source === "conversation" && loading && <div className="chat-view chat-view-virtual chat-loading-view" aria-hidden="true">
       <div className="chat-transcript chat-transcript-virtual chat-loading-transcript">
         <ChatLoadingPlaceholder />
         <div className="chat-virtual-footer" />
       </div>
     </div>}
-    {state.source === "conversation" && <ChatMinimap rows={listRows} positions={rowPositions} scroller={scroller} onJump={jumpToTurn} onWheel={minimapWheel} />}
     {jump}
     {/* only a pane this device may send to takes quotes and comments: they go with its next message */}
     {state.source === "conversation" && interactive && !readOnly && !ended && <ReplyCommentAction scroller={scroller} storageKey={replyCommentsKey(paneStorageId(machineId, paneId))} paneKey={quotable ? paneStorageId(machineId, paneId) : null} />}

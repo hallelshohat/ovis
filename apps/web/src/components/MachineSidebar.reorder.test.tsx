@@ -4,7 +4,7 @@ import { create, type ReactTestInstance, type ReactTestRenderer } from "react-te
 
 import type { Machine } from "../../../../packages/protocol/machines.ts";
 import type { AppActions } from "../lib/actions.ts";
-import type { DropSide } from "../lib/machineOrder.ts";
+type DropSide = "before" | "after";
 import { SettingsProvider } from "../lib/settings.ts";
 import { MachineSidebar } from "./MachineSidebar.tsx";
 

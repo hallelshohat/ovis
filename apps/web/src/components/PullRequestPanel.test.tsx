@@ -1,13 +1,7 @@
-import { afterEach, beforeEach, expect, jest, spyOn, test } from "bun:test";
-import { act, createElement } from "react";
-import { openPage, type Page } from "../lib/page.fixture.ts";
-
-import { PullRequestPanel } from "./PullRequestPanel.tsx";
-import { paneStorageId } from "../../../../packages/protocol/machines.ts";
-import type { PullRequestCheckLog, PullRequestView } from "../../../../packages/protocol/pull-request.ts";
-import { composerDraftKey, composerDrafts } from "../lib/composerDraft.ts";
-import { MachineContext } from "../lib/machineContext.tsx";
-import { paneLifetimes } from "../lib/paneLifetime.ts";
+import { describe, expect, it } from "bun:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { byAttention, type PanePullRequests, type PullRequest } from "../../../../packages/protocol/pull-requests.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import { fixRequest, orderChecks, PrHeaderButton, PrSheet, PullRequestPanel } from "./PullRequestPanel.tsx";
 

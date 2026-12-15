@@ -77,8 +77,8 @@ export function createdGrokPrUrls({ event, calls }: { event: GrokEvent; calls: C
   if (update.rawInput != null) call.input = typeof update.rawInput === "string" ? update.rawInput : JSON.stringify(update.rawInput);
   if (update.content != null) call.output = grokOutputText(update.content);
   if (update.rawOutput != null) {
-    call.output = update.rawOutput.output_for_prompt ?? call.output;
-    call.exit_code = update.rawOutput.exit_code ?? call.exit_code;
+    if (update.rawOutput.output_for_prompt != null) call.output = update.rawOutput.output_for_prompt;
+    if (update.rawOutput.exit_code != null) call.exit_code = update.rawOutput.exit_code;
     call.error = update.rawOutput.timed_out === true;
   }
   if (update.status !== "completed" && update.status !== "failed") return [];
@@ -108,11 +108,11 @@ function remember({ calls, id, name, input }: { calls: CreationCalls; id: string
   if (isCreation({ name, input })) calls.set(id, { name, input });
 }
 
-function result({ calls, id, output, error, state }: { calls: CreationCalls; id: string; output: string; error?: boolean; state?: "ok" }): string[] {
+function result({ calls, id, output, error, state }: { calls: CreationCalls; id: string; output: string; error?: boolean | undefined; state?: "ok" | undefined }): string[] {
   const call = calls.get(id);
   if (!call) return [];
   calls.delete(id);
-  return createdPrUrls({ part: { kind: "tool", summary: "", ...call, output, error, state } });
+  return createdPrUrls({ part: { kind: "tool", summary: "", ...call, output, ...(error !== undefined && { error }), ...(state !== undefined && { state }) } });
 }
 
 const nativeSchema = z.object({ type: z.literal("item_completed"), item: z.unknown() });

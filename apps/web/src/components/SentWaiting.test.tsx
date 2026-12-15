@@ -1,3 +1,4 @@
+import { ChatInputKind } from "./SentWaiting.tsx";
 import { afterEach, beforeEach, describe, expect, jest, setSystemTime, test } from "bun:test";
 import { act, createElement, useLayoutEffect, useState } from "react";
 import { renderToStaticMarkup } from "react-dom/server";

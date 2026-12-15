@@ -15,7 +15,7 @@ export type CommandSegment =
   | { kind: "heredoc"; body: string; terminator: string; language: string | null };
 
 /** A command call's command and labels, read from its JSON input; null when it is no command call we can read. */
-export function bashCall(tool: { name: string; input: string; arguments_omitted?: boolean }): BashCall | null {
+export function bashCall(tool: { name: string; input: string; arguments_omitted?: boolean | undefined }): BashCall | null {
   if (!isCommandTool(tool.name) || tool.arguments_omitted) return null;
   const input = toolArgs(tool);
   const command = typeof input.command === "string" ? input.command : typeof input.cmd === "string" ? input.cmd : null;

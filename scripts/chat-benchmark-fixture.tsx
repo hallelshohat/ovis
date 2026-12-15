@@ -90,7 +90,7 @@ const store = createChatStore({
       } });
       publish(UPDATE_EXAMPLE ? updateExample : turns.slice(-FIRST_PAGE));
     }, COLD_DELAY);
-    return () => { clearTimeout(timer); broadcast = undefined; };
+    return { close: () => { clearTimeout(timer); broadcast = undefined; }, resubscribe: () => publish(visibleTurns) };
   },
   read: async () => ({ reason: "unavailable" }),
 });
@@ -112,7 +112,7 @@ function publishLiveStep(state: "starting" | "running" | "finished" | "native"):
     ...(state === "starting" ? [] : [
       { kind: "text", text: "The bindings are ready. I’m running the project checks." } as const,
       { ...tool, output: finished ? "Passed\n" + "A longer final result\n".repeat(16) : "Checking the selected space", state: finished ? "ok" : "pending",
-        duration_ms: finished ? 83_000 : undefined } as const,
+        ...(finished && { duration_ms: 83_000 }) } as const,
     ]),
     ...(finished ? [{ kind: "text", phase: "final_answer", text: "The project checks passed." } as const] : []),
   ] }]);

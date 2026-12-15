@@ -1,3 +1,4 @@
+import type { MissionControlFeed } from "../mission-control/feed.ts";
 import { machineFailure, machineLayoutReason } from "../services/machines/machine-profile.ts";
 import type { createCore, SocketData, StoppedSessions } from "../core/index.ts";
 import { isSecureRequest } from "../services/access/auth.ts";

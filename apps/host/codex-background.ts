@@ -37,7 +37,7 @@ interface Completion { exitCode: number; endedAt: number | null }
 interface NativeExecution { id: string; startedAt: number; endedAt: number | null; exitCode: number | null }
 
 /** One tool call a Codex exec call made: a command it started, or a poll of a session. */
-interface ExecCall { command: string | null; session: string | null; poll: boolean; polled?: Session }
+interface ExecCall { command: string | null; session: string | null; poll: boolean; polled?: Session | undefined }
 
 export interface CodexBackground {
   keepOutput: boolean;
@@ -253,7 +253,7 @@ const LOCATE_WAIT_MS = 1000;
  * tests need no Codex.
  */
 export async function paneCodexBackground({ paneId, locate, fresh = false }: {
-  paneId: string; locate: (paneId: string) => Promise<string | null>; fresh?: boolean;
+  paneId: string; locate: (paneId: string) => Promise<string | null>; fresh?: boolean | undefined;
 }): Promise<CodexBackground | null> {
   const now = Date.now();
   let known = located.get(paneId);

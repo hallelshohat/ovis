@@ -94,5 +94,9 @@ export function machineOrderDropped(roster: readonly HasId[], order: readonly st
   const rest = all.filter((other) => other !== id);
   const at = rest.indexOf(target) + (side === "after" ? 1 : 0);
   const next = [...rest.slice(0, at), id, ...rest.slice(at)];
-  return next.every((other, index) => other === all[index]) ? null : next;
+  return next.every((other, index) => other === all[index]) ? null : next.slice(0, MACHINE_ORDER_MAX);
+}
+
+export function dropSide(pointerY: number, top: number, height: number): "before" | "after" {
+  return pointerY < top + height / 2 ? "before" : "after";
 }
