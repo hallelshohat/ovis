@@ -59,6 +59,8 @@ const NODE_ICONS: Record<OmoRunNode["state"], ComponentType<LucideProps>> = {
  */
 export function BackgroundTasks({ paneId, count, omo, subagents = false, plan = null, agentStatus, backgroundWait = false }: { paneId: string; count: number; omo: boolean; subagents?: boolean; plan?: PlanSummary | null; agentStatus?: AgentStatus | undefined; backgroundWait?: boolean }) {
   const t = useT();
+  const locale = useLocale();
+  const inHeader = placement === "chat-header";
   const { fetchPaneOmoActivity, fetchPanePlan } = useMachineApi();
   const machineId = useMachineId();
   const [open, setOpen] = useState(false);
@@ -84,7 +86,7 @@ export function BackgroundTasks({ paneId, count, omo, subagents = false, plan = 
     // ended before that are told by nothing else, as the count changes only for running ones.
     const ask = (left: number): void => {
       const again = (): void => { if (alive && left > 0) timer = setTimeout(() => ask(left - 1), POLL_MS); };
-      fetchPaneOmoActivity(paneId).then((found) => { if (!alive) return; if (found.tasks.length > 0) setSeen(true); else again(); }, again);
+      fetchPaneOmoActivity({ paneId }).then((found) => { if (!alive) return; if (found.tasks.length > 0) setSeen(true); else again(); }, again);
     };
     ask(3);
     return () => { alive = false; clearTimeout(timer); };
@@ -102,7 +104,7 @@ export function BackgroundTasks({ paneId, count, omo, subagents = false, plan = 
   useEffect(() => { if (!open) setShowEnded(false); }, [open]);
 
   const tasksShown = count > 0 || backgroundWait || seen || omo;
-  const readTasks = useCallback(() => fetchPaneOmoActivity(paneId), [fetchPaneOmoActivity, paneId]);
+  const readTasks = useCallback(() => fetchPaneOmoActivity({ paneId, preview: inHeader }), [fetchPaneOmoActivity, paneId, inHeader]);
   const gotTasks = useCallback((next: Awaited<ReturnType<typeof readTasks>>) => {
     setTasks(next.tasks); setRuns(next.runs); setMoreRunning(next.moreRunning); setFailed(false); setOffset(clockOffsetMs(next.serverTime, Date.now()));
   }, []);

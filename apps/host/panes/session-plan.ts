@@ -18,6 +18,9 @@ export interface SessionPlanDeps {
   codexServed?: (paneId: string) => ServedStatus | null;
   onChange: (paneId: string, summary: PlanSummary | null) => void;
   onContext?: (paneId: string, context: PaneContext | null) => void;
+  /** the count of a Codex pane's running terminals */
+  onBackground?: (paneId: string, count: number) => void;
+  /** a Claude session's window as its status line capture names it (server/statusline.ts), as the chat's ring takes it; null when none does */
   claudeWindow?: (transcriptPath: string, model: string | null) => number | null;
   now?: () => number;
   retryMs?: number;
@@ -35,6 +38,7 @@ interface Tracked {
   summary: PlanSummary | null;
   metadata: ConversationMetadata | null;
   context: PaneContext | null;
+  background: number;
 }
 
 export class SessionPlans {
@@ -77,6 +81,10 @@ export class SessionPlans {
     return this.panes.get(paneId)?.context ?? null;
   }
 
+  backgroundOf(paneId: string): number {
+    return this.panes.get(paneId)?.background ?? 0;
+  }
+
   planOf(pane: HerdrPane | undefined): PlanStep[] | null {
     const where = pane !== undefined && this.known(pane) ? this.panes.get(pane.pane_id)?.where : null;
     return where ? readPlan(where.source, where.path, { left: 0 }) : null;
@@ -95,6 +103,7 @@ export class SessionPlans {
     this.looking.delete(paneId);
     this.panes.delete(paneId);
     if (!previous || mode === "retired") return;
+    this.tellBackground(paneId, previous, 0);
     if (previous.summary !== null) this.deps.onChange(paneId, null);
     if (previous.context !== null) this.deps.onContext?.(paneId, null);
   }
@@ -105,7 +114,11 @@ export class SessionPlans {
     this.refreshed = true;
     for (const pane of panes) if (pane.agent === "claude" || pane.agent === "codex" || pane.agent === "omo") this.wanted.set(pane.pane_id, keyOf(pane));
     for (const [id, read] of this.looking) if (this.wanted.get(id) !== read.key) this.looking.delete(id);
-    for (const id of this.panes.keys()) if (!this.wanted.has(id)) this.forget(id);
+    for (const [id, tracked] of this.panes) {
+      const wanted = this.wanted.get(id);
+      if (wanted === undefined) this.forget(id);
+      else if (wanted !== tracked.key) this.tellBackground(id, tracked, 0);
+    }
     await Promise.all(panes.map((pane) => this.ensure(pane)));
   }
 
@@ -141,9 +154,10 @@ export class SessionPlans {
     const current = this.panes.get(paneId);
     const same = current !== undefined && current.where?.path === where?.path && current.where?.source === where?.source;
     const sameSession = same && current.key === key;
-    this.panes.set(paneId, { key, at: this.now(), where, sig: sameSession ? current.sig : null, unread: same ? current.unread : 0, summary: same ? current.summary : null, metadata: sameSession ? current.metadata : null, context: sameSession ? current.context : null });
+    this.panes.set(paneId, { key, at: this.now(), where, sig: sameSession ? current.sig : null, unread: same ? current.unread : 0, summary: same ? current.summary : null, metadata: sameSession ? current.metadata : null, context: sameSession ? current.context : null, background: sameSession ? current.background : 0 });
     if (current && !same && current.summary !== null) this.deps.onChange(paneId, null);
     if (current && !sameSession && current.context !== null) this.deps.onContext?.(paneId, null);
+    if (!sameSession && current?.background) this.deps.onBackground?.(paneId, 0);
   }
 
   /**
@@ -179,11 +193,15 @@ export class SessionPlans {
         const stat = plain(tracked.where.path);
         const sig = stat === null ? null : `${stat.id}:${stat.size}`;
         if (sig === null || sig !== tracked.sig) {
-          const read = planState(tracked.where.source, tracked.where.path, budget);
+          const read = planState({ ...tracked.where, budget });
           tracked.unread = read.unread;
           tracked.sig = read.behind ? null : sig;
           // one that cannot be read now is tried at the next look
           if (read.behind && budget.left < PIECE) more = true;
+          const wanted = this.wanted.get(paneId);
+          if (!read.behind && (wanted === undefined || wanted === tracked.key)) {
+            this.tellBackground(paneId, tracked, read.background);
+          }
           if (read.steps !== null || !read.behind) {
             tracked.metadata = read.metadata;
             this.tellSummary(paneId, tracked, planSummary(read.steps));
@@ -193,6 +211,12 @@ export class SessionPlans {
       this.tellContext(paneId, tracked);
     }
     return more;
+  }
+
+  private tellBackground(paneId: string, tracked: Tracked, count: number): void {
+    if (tracked.background === count) return;
+    tracked.background = count;
+    this.deps.onBackground?.(paneId, count);
   }
 
   private tellSummary(paneId: string, tracked: Tracked, summary: PlanSummary | null): void {

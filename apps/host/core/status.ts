@@ -1,3 +1,4 @@
+
 import type { SshCandidatesOptions } from "../services/machines/ssh-candidates.ts";
 import { isAgentAtRest, isAgentBusy } from "../../../packages/protocol/agent-status.ts";
 import { statusViews, type StatusDetails } from "./status-views.ts";
@@ -503,6 +504,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     if (isTaskAgent(agent)) return taskAgents.countOf(paneId, agent);
     if (agent === "claude") return claudeAgents.countOf(paneId);
     if (agent === "opencode") return opencodeAgents.countOf(paneId);
+    if (agent === "codex") return plans.backgroundOf(paneId);
     return 0;
   };
   // Bind the read-only view to this runtime's plan, card and activity trackers.
