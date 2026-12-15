@@ -159,6 +159,13 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
   authorizeSocket: (client: Client) => void;
   clientSnapshot: () => Promise<SessionSnapshot>;
   omo: Pick<OmoStatus, "sessionOf">;
+  chatInput?: (guard: unknown, paneId: string) => Promise<boolean>;
+  /**
+   * a pane shown at rest whose queue a busy signal or a turn Claude resumed by itself still holds, as the pane's
+   * last poll left it (server/core/status.ts queueStatus): no automatic send. `fresh`: whether such a resumed
+   * turn (a /loop wakeup, a scheduled task, a background task's notice) holds it, read from the pane's
+   * transcript now (#3494)
+   */
   queueHeld?: (paneId: string, fresh: boolean) => boolean;
   cardWaiting?: (paneId: string) => boolean;
   SUBMIT_DEADLINE_MS: number; SUBMIT_DELAY_MS: number; TYPED_SETTLE_MS: number;
