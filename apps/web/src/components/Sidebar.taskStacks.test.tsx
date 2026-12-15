@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { act } from "react";
-import { create, type ReactTestRenderer } from "react-test-renderer";
+import { openPage, type Page } from "../lib/page.fixture.ts";
 
 import type { BoardTask } from "../../../../packages/protocol/board-tasks.ts";
 import type { SessionSnapshot, WorkspaceInfo } from "../../../../packages/protocol/protocol.ts";
@@ -41,42 +41,32 @@ const roster = (workspaces: WorkspaceInfo[], blocked: string[] = []): SessionSna
 const actions = new Proxy({}, { get: () => () => {} }) as AppActions;
 
 describe("task stacks in the sidebar", () => {
-  const descriptors = new Map<string, PropertyDescriptor | undefined>();
-  const stored = new Map<string, string>();
-  let renderer: ReactTestRenderer | undefined;
+  let page: Page;
   let pinsBefore: string[];
   let listed: BoardTask[] | null;
-  let fetch: ReturnType<typeof spyOn> | undefined;
+  let fetch: { mockRestore(): void };
   let heldResponse: Promise<Response> | undefined;
   let heldAction: Promise<Response> | undefined;
 
   beforeEach(() => {
-    for (const key of ["window", "document", "navigator", "getComputedStyle", "HTMLElement", "Element", "localStorage", "IS_REACT_ACT_ENVIRONMENT"]) descriptors.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
-    stored.clear();
+    page = openPage();
     listed = tasks;
     heldResponse = undefined;
     heldAction = undefined;
-    const storage = { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => { stored.set(key, value); }, removeItem: (key: string) => { stored.delete(key); } };
-    const events = new EventTarget();
-    const matchMedia = (query: string) => ({ matches: query === SHEET_QUERY, addEventListener() {}, removeEventListener() {} });
-    const define = (key: string, value: unknown) => Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
-    define("IS_REACT_ACT_ENVIRONMENT", true);
-    define("HTMLElement", class {});
-    define("Element", class {});
-
-    define("localStorage", storage);
-    define("navigator", { languages: ["en-US"], platform: "Linux" });
-    define("window", { localStorage: storage, Element: class {}, matchMedia, addEventListener: events.addEventListener.bind(events), removeEventListener: events.removeEventListener.bind(events), requestAnimationFrame: () => 1, cancelAnimationFrame() {}, setTimeout, clearTimeout });
-    define("document", { body: { nodeType: 1, children: [], createNodeMock: () => null }, visibilityState: "visible", activeElement: null, documentElement: { dataset: {}, style: { setProperty() {}, removeProperty() {} } }, querySelector: () => null, querySelectorAll: () => [], addEventListener: events.addEventListener.bind(events), removeEventListener: events.removeEventListener.bind(events) });
-    define("getComputedStyle", () => ({ getPropertyValue: () => "" }));
+    const matchMedia = page.window.matchMedia.bind(page.window);
+    Object.defineProperty(page.window, "matchMedia", { value: (query: string) => {
+      const media = matchMedia(query);
+      Object.defineProperty(media, "matches", { value: query === SHEET_QUERY });
+      return media;
+    } });
     fetch = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: Parameters<typeof globalThis.fetch>[0]) => {
-      if (String(input) === "/api/board/tasks") {
+      if (input === "/api/board/tasks") {
         const held = heldResponse;
         heldResponse = undefined;
         if (held) return held;
         if (listed) return Response.json({ tasks: listed });
       }
-      if (String(input) === "/api/board/action" && heldAction) return heldAction;
+      if (input === "/api/board/action" && heldAction) return heldAction;
       return Response.json({ error: "not_found" }, { status: 404 });
     }, { preconnect: globalThis.fetch.preconnect }));
     pinsBefore = currentSidebarPins();
@@ -84,45 +74,39 @@ describe("task stacks in the sidebar", () => {
   });
 
   afterEach(async () => {
-    await act(async () => renderer?.unmount());
-    renderer = undefined;
-    fetch?.mockRestore();
+    await page.close();
+    fetch.mockRestore();
     setSidebarPins(pinsBefore);
-    for (const [key, descriptor] of descriptors) {
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else Reflect.deleteProperty(globalThis, key);
-    }
   });
 
   async function draw({ blocked = [], query = "" }: { blocked?: string[]; query?: string } = {}) {
     const snapshot = roster(workspaces, blocked);
     const filter = sidebarFilter(query, [{ id: "local", name: "Host", snapshot }], { machineId: "local", paneId: "repo:p" }, (word) => word);
-    await act(async () => {
-      const view = <SettingsProvider><AppLayoutContext.Provider value={TUI}>
+    await page.render(
+      <SettingsProvider><AppLayoutContext.Provider value={TUI}>
         <SidebarFilterProvider value={{ filter, reportBranches: () => {} }}>
           <Sidebar snapshot={snapshot} online selectedPaneId="repo:p" actions={actions} />
         </SidebarFilterProvider>
-      </AppLayoutContext.Provider></SettingsProvider>;
-      if (renderer) renderer.update(view);
-      else renderer = create(view);
-    });
+      </AppLayoutContext.Provider></SettingsProvider>,
+    );
   }
 
-  const row = (id: string) => renderer!.root.findByProps({ "data-workspace": id });
-  const stack = () => renderer!.root.findByProps({ className: "task-stack-children" });
-  const toggle = () => renderer!.root.findByProps({ "aria-label": "Child tasks for MAIN-256" });
-  const note = (node: ReturnType<typeof row>) => node.findByProps({ className: "workspace-stack-note" }).children.join("");
-  const layer = (node: ReturnType<typeof row>) => node.findByProps({ className: "workspace-stack-layer" }).children.join("");
+  const row = (id: string) => page.one(`[data-workspace="${id}"]`);
+  const stack = () => page.one(".task-stack-children");
+  const toggle = () => page.one('[aria-label="Child tasks for MAIN-256"]');
+  const note = (node: Element) => node.querySelector(".workspace-stack-note")?.textContent;
+  const layer = (node: Element) => node.querySelector(".workspace-stack-layer")?.textContent;
+  const openMenu = async (id: string) => { await act(async () => row(id).querySelector<HTMLElement>(".row-menu-toggle")!.click()); };
 
   it("nests the stack under the parent", async () => {
     await draw();
-    expect(stack().parent?.children.at(-2)).toBe(row("ws256"));
-    expect(stack().findByProps({ "data-workspace": "ws261" })).toBe(row("ws261"));
+    expect(stack().previousElementSibling).toBe(row("ws256"));
+    expect(stack().querySelector('[data-workspace="ws261"]')!).toBe(row("ws261"));
     expect(note(row("ws256"))).toBe("0 of 3 merged, next: MAIN-261");
     expect(layer(row("ws261"))).toBe("1/3");
-    const queued = stack().findAllByProps({ className: "workspace task-stack-queued" });
+    const queued = [...stack().querySelectorAll(".task-stack-queued")];
     expect(queued.map((child) => [
-      layer(child), child.props["data-task"], note(child), child.findByProps({ "data-status": "waiting" }).props["aria-label"],
+      layer(child), child.getAttribute("data-task"), note(child), child.querySelector('[data-status="waiting"]')?.getAttribute("aria-label"),
     ])).toEqual([
       ["2/3", "main/262", "waits for MAIN-261", "waits for MAIN-261"],
       ["3/3", "main/263", "waits for MAIN-262", "waits for MAIN-262"],
@@ -134,87 +118,86 @@ describe("task stacks in the sidebar", () => {
     const action = Promise.withResolvers<Response>();
     heldAction = action.promise;
     await draw();
-    const anchor = { isConnected: true, focus() {}, getBoundingClientRect: () => ({ left: 0, right: 0, top: 0, bottom: 0 }) };
-    await act(async () => row("ws256").findByProps({ className: "sidebar-row-action row-menu-toggle" }).props.onClick({ currentTarget: anchor }));
-    await act(async () => renderer!.root.findByProps({ "data-item": "board-clear" }).props.onClick());
-    const question = renderer!.root.findByProps({ role: "alertdialog" });
-    expect(question.findAllByType("input").map((radio) => radio.props.checked)).toEqual([true, false]);
-    await act(async () => question.findByProps({ className: "btn btn-danger" }).props.onClick());
-    expect(row("ws256").props["aria-busy"]).toBe(true);
-    expect(row("ws261").props["aria-busy"]).toBe(true);
-    expect(stack().findByProps({ "data-task": "main/262" }).props["aria-busy"]).toBe(true);
+    await openMenu("ws256");
+    await act(async () => document.querySelector<HTMLElement>('[data-item="board-clear"]')!.click());
+    const question = document.querySelector<HTMLElement>('[role="alertdialog"]')!;
+    expect([...question.querySelectorAll("input")].map((radio) => radio.checked)).toEqual([true, false]);
+    await act(async () => question.querySelector<HTMLElement>(".btn-danger")!.click());
+    expect(row("ws256").getAttribute("aria-busy")).toBe("true");
+    expect(row("ws261").getAttribute("aria-busy")).toBe("true");
+    expect(stack().querySelector('[data-task="main/262"]')!.getAttribute("aria-busy")).toBe("true");
 
-    expect(row("ws300").props["aria-busy"]).toBeUndefined();
+    expect(row("ws300").hasAttribute("aria-busy")).toBe(false);
     await act(async () => action.resolve(Response.json({ message: "Removed" })));
-    expect(row("ws261").props["aria-busy"]).toBeUndefined();
+    expect(row("ws261").hasAttribute("aria-busy")).toBe(false);
   });
 
   it("folds the stack", async () => {
     await draw();
-    await act(async () => toggle().props.onClick());
-    expect(toggle().props["aria-expanded"]).toBe(false);
-    expect(stack().props.hidden).toBe(true);
+    await act(async () => toggle().click());
+    expect(toggle().getAttribute("aria-expanded")).toBe("false");
+    expect(stack().hidden).toBe(true);
     expect(drawnWorkspaceRows("local")).toEqual(["repo", "ws300", "ws256"]);
   });
 
   it("reveals a matching child in a folded stack and restores the fold after search", async () => {
     await draw();
-    await act(async () => toggle().props.onClick());
+    await act(async () => toggle().click());
     expect(drawnWorkspaceRows("local")).not.toContain("ws261");
 
     await draw({ query: "ws2" });
-    expect(toggle().props["aria-expanded"]).toBe(true);
-    expect(stack().props.hidden).toBe(false);
-    expect(stack().findByProps({ "data-workspace": "ws261" })).toBe(row("ws261"));
+    expect(toggle().getAttribute("aria-expanded")).toBe("true");
+    expect(stack().hidden).toBe(false);
+    expect(stack().querySelector('[data-workspace="ws261"]')!).toBe(row("ws261"));
     expect(drawnWorkspaceRows("local")).toEqual(["repo", "ws256", "ws261"]);
 
-    await act(async () => toggle().props.onClick());
-    expect(stack().props.hidden).toBe(true);
+    await act(async () => toggle().click());
+    expect(stack().hidden).toBe(true);
     expect(drawnWorkspaceRows("local")).toEqual(["repo", "ws256"]);
-    await act(async () => toggle().props.onClick());
-    expect(stack().props.hidden).toBe(false);
+    await act(async () => toggle().click());
+    expect(stack().hidden).toBe(false);
 
     await draw();
-    expect(toggle().props["aria-expanded"]).toBe(false);
-    expect(stack().props.hidden).toBe(true);
+    expect(toggle().getAttribute("aria-expanded")).toBe("false");
+    expect(stack().hidden).toBe(true);
     expect(drawnWorkspaceRows("local")).toEqual(["repo", "ws300", "ws256"]);
   });
 
   it("rolls a blocked child up to the folded parent", async () => {
     await draw({ blocked: ["ws261"] });
-    await act(async () => toggle().props.onClick());
-    expect(row("ws256").findByProps({ className: "badge badge-blocked sidebar-status", role: "img" }).props["data-status"]).toBe("blocked");
+    await act(async () => toggle().click());
+    expect(row("ws256").querySelector(".sidebar-status")?.getAttribute("data-status")).toBe("blocked");
   });
 
   it("preserves the original rows without the board", async () => {
     listed = null;
     await draw();
-    expect(renderer!.root.findAllByProps({ className: "task-stack-children" })).toHaveLength(0);
+    expect(document.querySelectorAll(".task-stack-children")).toHaveLength(0);
     expect(drawnWorkspaceRows("local")).toEqual(["repo", "ws300", "ws261", "ws256"]);
-    expect(row("ws261").parent).toBe(row("ws256").parent);
+    expect(row("ws261").parentElement).toBe(row("ws256").parentElement);
   });
 
   it("keeps queued layers and omits a live workspace hidden by the filter", async () => {
     await draw({ query: "ws256" });
-    expect(renderer!.root.findAllByProps({ "data-workspace": "ws261" })).toHaveLength(0);
-    expect(stack().findAllByProps({ "data-task": first.id })).toHaveLength(0);
-    expect(layer(stack().findByProps({ "data-task": second.id }))).toBe("2/3");
+    expect(document.querySelectorAll('[data-workspace="ws261"]')).toHaveLength(0);
+    expect(stack().querySelectorAll(`[data-task="${first.id}"]`)).toHaveLength(0);
+    expect(layer(stack().querySelector(`[data-task="${second.id}"]`)!)).toBe("2/3");
     expect(note(row("ws256"))).toBe("0 of 3 merged, next: MAIN-261");
   });
 
   it("keeps the pinned child only in Pinned", async () => {
     await draw();
     await act(async () => setSidebarPins([workspacePinKey("local", "ws261")]));
-    expect(renderer!.root.findByProps({ "aria-label": "Pinned" }).findByProps({ "data-workspace": "ws261" })).toBe(row("ws261"));
-    expect(stack().findAllByProps({ "data-task": first.id })).toHaveLength(0);
-    expect(layer(stack().findByProps({ "data-task": third.id }))).toBe("3/3");
+    expect(document.querySelector('[aria-label="Pinned"]')!.querySelector('[data-workspace="ws261"]')!).toBe(row("ws261"));
+    expect(stack().querySelectorAll(`[data-task="${first.id}"]`)).toHaveLength(0);
+    expect(layer(stack().querySelector(`[data-task="${third.id}"]`)!)).toBe("3/3");
   });
 
   it("keeps the progress note when every child workspace is outside the visible group", async () => {
     listed = [parent, first];
     await draw({ query: "ws256" });
     expect(note(row("ws256"))).toBe("0 of 1 merged, next: MAIN-261");
-    expect(renderer!.root.findAllByProps({ "aria-label": "Child tasks for MAIN-256" })).toHaveLength(0);
+    expect(document.querySelectorAll('[aria-label="Child tasks for MAIN-256"]')).toHaveLength(0);
   });
 
   it.each(["success", "failure"])("keeps the newer progress after a stale board %s", async (stale) => {
@@ -222,8 +205,7 @@ describe("task stacks in the sidebar", () => {
     heldResponse = held.promise;
     await draw();
     listed = [parent, { ...first, archived: true, merged: true }, second, third];
-    const menu = row("ws256").findByProps({ "aria-label": "More for ws256" });
-    await act(async () => menu.props.onClick({ currentTarget: { isConnected: true, focus() {} } }));
+    await openMenu("ws256");
     expect(note(row("ws256"))).toBe("1 of 3 merged, next: MAIN-262");
     await act(async () => held.resolve(stale === "success" ? Response.json({ tasks }) : new Response(null, { status: 404 })));
     expect(note(row("ws256"))).toBe("1 of 3 merged, next: MAIN-262");
@@ -232,8 +214,7 @@ describe("task stacks in the sidebar", () => {
   it("offers board actions for the live task on a checkout shared by an archived task", async () => {
     listed = [...tasks, { ...first, id: "main/250", name: "MAIN-250", archived: true, merged: true, state: "done" }];
     await draw();
-    const menu = row("ws261").findByProps({ "aria-label": "More for ws261" });
-    await act(async () => menu.props.onClick({ currentTarget: { isConnected: true, focus() {} } }));
-    expect(renderer!.root.findAllByProps({ "data-item": "board-stop" })).toHaveLength(1);
+    await openMenu("ws261");
+    expect(document.querySelectorAll('[data-item="board-stop"]')).toHaveLength(1);
   });
 });
