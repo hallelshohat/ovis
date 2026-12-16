@@ -75,6 +75,12 @@ export type BoardActionRequest =
   /** every done task, or a repo's only */
   | { action: "archive-done"; repo?: string };
 
+/** A Remove the host runs in the background: the board's own words when it ends. */
+export interface BoardRemoval { id: string; name: string; state: "removing" | "removed" | "failed"; message: string; at: number }
+
+/** GET /api/board/tasks */
+export interface BoardTaskList { tasks: BoardTask[]; removals: BoardRemoval[] }
+
 /** what the board said when it did it, in its own words */
 export interface BoardActionResult { message: string }
 
