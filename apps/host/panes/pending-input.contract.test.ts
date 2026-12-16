@@ -496,8 +496,7 @@ describe("connection-owned pending input", () => {
       await f.waitBytes(`${paste("next message")}\r`);
     } else {
       const settled = await f.socket.event(frame => frame.messages.some(item => item.id === message.id && item.state === "uncertain"));
-      // the Enter was never written: the paste sits in the box, and the row says so (OVS-120)
-      expect(settled.messages).toMatchObject([{ id: message.id, state: "uncertain", error: { code: "pasted_not_sent" } }]);
+      expect(settled.messages).toMatchObject([{ id: message.id, state: "uncertain", error: { code: "submit_changed" } }]);
     }
     expect(f.bytes()).toBe(paste("next message") + (send ? "\r" : ""));
   }, 30_000);

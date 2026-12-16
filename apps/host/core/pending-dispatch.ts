@@ -338,8 +338,9 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
         }
         : undefined;
       // `shown`: a retried Enter goes only while the paste is still in Claude's box (see the Enter's retries)
-      const confirm = (pasted: boolean, pane?: HerdrPane, folded?: string | null) => claude
-        ? () => claude.confirm(() => claudeInputReady(paneId, lease.cols(), pasted ? { pasted: closeMention(sent), ...(folded !== undefined ? { shown: true as const, folded } : {}) } : undefined)).catch(() => false)
+      // `shown`: a retried Enter, only onto this paste still in the box, and onto no folded placeholder but the one read
+      const confirm = (pasted: boolean, pane?: HerdrPane, folded?: string | null, shown = false) => claude
+        ? () => claude.confirm(() => claudeInputReady(paneId, lease.cols(), pasted ? { pasted: closeMention(sent), ...(shown ? { shown: true as const, folded: folded ?? null } : folded ? { folded } : {}) } : undefined)).catch(() => false)
         : confirmCodex ?? confirmPi ?? confirmAgy ?? confirmFor(pane);
       // asked by the first write too, as herdr's connection opens: one that opened past the deadline types nothing.
       // Once something is typed, the rest of the message and its Enter go.
@@ -473,11 +474,11 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
       let refused = false;
       const steeringClaude = steering && beforeEnter.identity.agent === "claude" && !native;
       const keys = native && working && input !== "enter" ? [...NATIVE_QUEUE_KEYS[agent]] : [steeringClaude ? "ctrl+enter" : "Enter"];
-      // Claude's Enter goes only onto this paste still in the box (the placeholder read now, when Claude folded it)
+      // the placeholder Claude folded this paste into, as read now: a retried Enter goes onto that one only
       const folded = claude ? claudeFoldedPasteId(withoutEscapes(beforeEnter.screen)) : null;
-      const enterTarget = () => claude ? withFinalConfirm(writer, confirm(true, beforeEnter.pane, folded)) : { writer, confirm: confirm(true, beforeEnter.pane) };
+      const enterTarget = (retry: boolean) => claude ? withFinalConfirm(writer, confirm(true, beforeEnter.pane, folded, retry)) : { writer, confirm: confirm(true, beforeEnter.pane) };
       const pressEnter = (retry: boolean) => {
-        const target = enterTarget();
+        const target = enterTarget(retry);
         // a retry goes only while no status came since the Enter's read: the key was picked for that read
         const unchanged = () => !retry || pending.mark(paneId) === enterMark;
         return steeringClaude && lease.windows === true

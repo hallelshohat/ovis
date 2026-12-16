@@ -466,7 +466,10 @@ async function claudeInputFault(pane: HerdrPane): Promise<HerdrError | undefined
 }
 
 /** `shown`: the paste must still be in the box; an empty box, which can mean Claude already took it, does not pass */
-/** `shown`: only this paste, still in the box, may take the key (never an empty box); `folded`: the placeholder Claude folded it into, as read before its Enter. */
+/**
+ * `shown`: only this paste, still in the box, may take the key (never an empty box); `folded`: the placeholder Claude
+ * folded it into, as read before its Enter (null: none was read, so no placeholder is this paste).
+ */
 type ClaudeInput = { restored: string } | { box: string } | { clear: string } | { pasted: string; over?: string | null | undefined; shown?: true; folded?: string | null };
 
 /** `closeMention` / `closeBackslash` append a protective trailing space that hc's text read trims at row end. */
@@ -494,9 +497,11 @@ export async function claudeInputReady(paneId: string, cols: number | undefined,
     return draft && (claudeSendAnywayMatches(screen, expected.over, expected.pasted)
       || (trimmedPasted !== undefined && claudeSendAnywayMatches(screen, expected.over, trimmedPasted)));
   }
-  if (!draft) return !expected || (!("shown" in expected && expected.shown) && (claudeInputBoxContent(screen) ?? "❯") === "❯");
+  // an empty box takes the key only on a screen that did not move between the reads: one compared by its box alone
+  // (a busy Claude's spinner) may have been emptied without sending, and never once this paste must be shown
+  if (!draft) return !expected || (!("shown" in expected && expected.shown) && before === screen && (claudeInputBoxContent(screen) ?? "❯") === "❯");
   if (!expected) return false;
-  return claudePasteShown(screen, colors, expected.pasted, "shown" in expected && expected.shown ? expected.folded ?? null : undefined);
+  return claudePasteShown(screen, colors, expected.pasted, "folded" in expected ? expected.folded : undefined);
 }
 
 function claudePasteShown(screen: string, colors: string | null, pasted: string, folded?: string | null): boolean {
