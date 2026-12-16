@@ -95,7 +95,7 @@ export function BackgroundAgentDetail({ paneId, task, onClose, clockOffset = 0 }
     </p>
   );
   const elapsed = spanMs(task.started_at, task.ended_at, running, now + clockOffset);
-  const statusWords = { running: t("running"), completed: t("done"), failed: t("failed"), cancelled: t("stopped"), lost: t("lost") };
+  const statusWords = { running: t("running"), completed: t("done"), failed: t("failed"), cancelled: t("stopped"), lost: t("lost"), ended: t("ended") };
   const meta = [
     statusWords[task.status], task.exit_code != null ? t("exit {n}", { n: task.exit_code }) : null,
     detail?.agent ?? task.category, modelText(task.model), elapsed === null ? null : formatElapsed(elapsed),
