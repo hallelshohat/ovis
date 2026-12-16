@@ -455,7 +455,8 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
       const refuseResumed = (): never => enterRefused(new HerdrError("pending_wait", "The agent started another turn before this queued message could be committed"));
       if (resumed()) refuseResumed();
       authorizePending(owner, paneId, lease);
-      const working = copilotWorking ?? beforeEnter.working;
+      // an automatic Send now that a rest overtook (newerRest) is no longer sent into a turn: a plain Enter at rest
+      const working = (copilotWorking ?? beforeEnter.working) && !newerRest();
       if (native && working && input === "unknown") enterRefused(new HerdrError("pending_wait", "Check the agent's input in the terminal"));
       const steering = !automatic && working;
       committing(steering, false, enterMark);
@@ -480,7 +481,8 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
         } });
       // a `cancelled` Enter was refused before anything was written (herdr/wire.ts): one whose own refusal still holds
       // (a resumed turn, a lease, a target) stops as before; one only the screen check refused (a box caught mid-redraw)
-      // is asked again a few times, and if it never goes, the paste sits unsent in the input line and the user is told so
+      // is asked again a few times while the pane's status stays as read, and if it never goes, the paste sits unsent in
+      // the input line and the user is told so
       for (let attempt = 1; ; attempt++) {
         try {
           await pressEnter();
@@ -491,8 +493,10 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
           if (omoChanged || identity.piConflict) enterRefused(new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message));
           const targetRefusal = writerRefusal();
           if (targetRefusal) enterRefused(targetRefusal);
-          if (!(error instanceof HerdrError && error.code === "cancelled") || !allowed()) throw error;
-          if (attempt >= ENTER_ATTEMPTS || !inTime()) {
+          // only a refusal made here, before the hand-over (not herdr's own reply), proves nothing was written
+          if (!(error instanceof HerdrError && error.code === "cancelled" && !error.fromReply) || !allowed()) throw error;
+          // a status since the Enter's read can change the key it needs (Ctrl+Enter into a turn, Enter at rest)
+          if (attempt >= ENTER_ATTEMPTS || !inTime() || pending.mark(paneId) !== enterMark) {
             stranded = true;
             throw new HerdrError("pasted_not_sent", PASTED_NOT_SENT_MESSAGE);
           }

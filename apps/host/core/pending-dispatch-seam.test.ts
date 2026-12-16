@@ -213,6 +213,24 @@ it("sends an automatic Send now whose Claude turn ended before its paste, as a m
   expect(d.trace.filter(line => /^(text|keys) /.test(line))).toEqual([paste("now"), "keys Enter went"]);
 });
 
+it("presses Enter, not Ctrl+Enter, for an automatic Send now whose Claude rested after the pane's read", async () => {
+  const d = pane({ agent: "claude", status: "working" });
+  await foregroundChoice("p");
+  await d.queue("now");
+  await d.until("submit-result ok");
+  const id = d.delivery.pending.list(d.page, "p")[0]!.id;
+  // herdr still reads the pane as working, but a rest came after the send began
+  const sendText = herdr.paneSendText as unknown as { getMockImplementation: () => (...args: unknown[]) => Promise<void> };
+  const typed = sendText.getMockImplementation();
+  spyOn(herdr, "paneSendText").mockImplementation(async (...args: Parameters<typeof herdr.paneSendText>) => {
+    await typed(...args);
+    d.delivery.pending.status("p", "idle");
+  });
+  await d.delivery.pendingFrames["pending-action"](d.page, { type: "pending-action", id: 2, pane_id: "p", pending_id: id, action: "steer", auto_steer: true } as never);
+  await d.until("pending-result ok");
+  expect(d.trace.filter(line => /^(text|keys) /.test(line))).toEqual([paste("now"), "keys Enter went"]);
+});
+
 it("reports pasted_not_sent when an automatic Send now's Codex turn ended after its paste", async () => {
   const d = pane({ agent: "codex", status: "working", restAfterPaste: true });
   await d.queue("now");
