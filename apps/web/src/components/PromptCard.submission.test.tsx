@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, jest, spyOn } from "bun:test";
 import { act, createElement } from "react";
 import { openPage, reactProps, type Page } from "../lib/page.fixture.ts";
 
@@ -254,5 +254,69 @@ describe("a device that may only watch sees the card's answers as unavailable an
       await act(async () => { option().click(); });
       expect(sent.map((answer) => answer.option_index)).toEqual([0]);
     }, { watching: true });
+  });
+});
+
+describe("Claude's countdown, cut command and number keys", () => {
+  const unchecked: InteractivePrompt = {
+    id: "unchecked", agent: "claude", kind: "approval", title: "Command approval", question: "This shell -c script runs rm and could not be checked",
+    body: "B=/tmp/oxb; rm -rf $B", expires_in_s: 120, body_hidden_lines: 20,
+    options: [{ label: "Yes", description: null }, { label: "No", description: null }], multi_select: false, custom_option_index: null,
+  };
+  let sent: PromptAnswer[];
+  let clock: number;
+  const spies: { mockRestore(): void }[] = [];
+  beforeEach(() => {
+    sent = [];
+    clock = 1_800_000_000_000;
+    jest.useFakeTimers();
+    spies.push(spyOn(Date, "now").mockImplementation(() => clock));
+    spies.push(spyOn(machineContext, "useMachineApi").mockReturnValue({ answerPanePrompt: async (answer: PromptAnswer) => { sent.push(answer); } } as ReturnType<typeof machineContext.useMachineApi>));
+    spies.push(spyOn(settingsModule, "useSettings").mockReturnValue({ settings: DEFAULT_SETTINGS, resolvedLanguage: "en" } as ReturnType<typeof settingsModule.useSettings>));
+  });
+  afterEach(() => {
+    for (const spy of spies.splice(0)) spy.mockRestore();
+    jest.useRealTimers();
+  });
+  const render = (prompt: InteractivePrompt) => page.render(createElement(PromptCard, { paneId: "w1:p1", prompt, onPromptChanged: () => {}, onAnswered: () => {} }));
+  const press = async (target: Element, key: string) => {
+    await act(async () => { target.dispatchEvent(new page.window.KeyboardEvent("keydown", { key, bubbles: true }) as unknown as Event); });
+  };
+
+  it("shows the countdown ticking down to 0:00", async () => {
+    await render(unchecked);
+    const timer = () => page.one('.prompt-card-countdown[role="timer"]').textContent;
+    expect(timer()).toBe("Blocks automatically in 2:00");
+    clock += 1_000;
+    act(() => { jest.advanceTimersByTime(1_000); });
+    expect(timer()).toBe("Blocks automatically in 1:59");
+    clock += 200_000;
+    act(() => { jest.advanceTimersByTime(1_000); });
+    expect(timer()).toBe("Blocks automatically in 0:00");
+  });
+
+  it("says how many command lines Claude left out", async () => {
+    await render(unchecked);
+    expect(page.container.textContent).toContain("20 more lines Claude left out");
+  });
+
+  it("answers with an option's number key, never from a field or for a missing option", async () => {
+    await render(unchecked);
+    const card = page.one("section.prompt-card");
+    await press(card, "9");
+    expect(sent).toEqual([]);
+    const outside = document.createElement("textarea");
+    document.body.append(outside);
+    await press(outside, "2");
+    expect(sent).toEqual([]);
+    await press(card, "2");
+    expect(sent).toEqual([{ pane_id: "w1:p1", prompt_id: "unchecked", option_index: 1 }]);
+  });
+
+  it("ticks a multi-select row with its number key, without sending", async () => {
+    await render({ ...unchecked, id: "multi", kind: "question", multi_select: true });
+    await press(page.one("section.prompt-card"), "2");
+    expect(sent).toEqual([]);
+    expect([...page.container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].map((box) => box.checked)).toEqual([false, true]);
   });
 });

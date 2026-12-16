@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import type { InteractivePrompt } from "../../../packages/protocol/protocol.ts";
 import { claudeRewindOpen } from "../agents/claude/claude-input.ts";
 import { answerKeys } from "../panes/prompt-answer-keys.ts";
-import { parseInteractivePrompt } from "../panes/prompt-read.ts";
+import { claudeStepStill, parseInteractivePrompt } from "../panes/prompt-read.ts";
 import { withoutClaudeSidePanel } from "./claude.ts";
 import { executeInteractionPlan } from "./interaction-plan.ts";
 import { parsePrompt, promptTailIsActive } from "./live.ts";
@@ -804,5 +804,82 @@ describe("the preview Claude draws for the option under its cursor (#1212)", () 
     const plain = parseInteractivePrompt("claude", readFileSync(new URL("../fixtures/claude-question-words-2.1.311-120.txt", import.meta.url), "utf8"));
     expect(plain?.kind).toBe("question");
     expect(plain?.option_preview).toBeUndefined();
+  });
+});
+
+/** Claude Code 2.1.348's approvals, recorded live (fixtures named by state and width, or width x height) */
+const approval348 = (name: string): string =>
+  readFileSync(new URL(`../fixtures/claude-${name}.txt`, import.meta.url), "utf8");
+
+describe("Claude Code 2.1.348's approvals", () => {
+  const unchecked = approval348("unchecked-approval-2.1.348-cut-119");
+
+  test("reads the unchecked-command panel as an approval card", () => {
+    const card = parseInteractivePrompt("claude", unchecked)!;
+    expect(card).toMatchObject({ kind: "approval", title: "Command approval", question: "This shell -c script runs rm and could not be checked", expires_in_s: 73, body_hidden_lines: 13 });
+    expect(card.options.map((option) => option.label)).toEqual(["Yes", "No"]);
+    expect(card.body!.split("\n")[0]).toBe('echo "step 6: checking part 6 of the bench"');
+    expect(card.body).toEndWith("scratch/podium-bench.log 2>&1");
+    expect(card.body).not.toMatch(/automatically block|more lines|tab to amend|Do you want/);
+    // Claude says how much it left out: the card answers it, showing that count
+    expect(parsedByPublicPrompt.get(card)?.approvalHeldOnly).toBeUndefined();
+    expect(parsedByPublicPrompt.get(card)?.approvalCommand).toBeNull();
+  });
+
+  test("reads a wrapped countdown and a short hint whole", () => {
+    for (const name of ["unchecked-approval-2.1.348-cut-60", "unchecked-approval-2.1.348-cut-100x18"]) {
+      const card = parseInteractivePrompt("claude", approval348(name))!;
+      expect(card, name).toMatchObject({ kind: "approval", question: "This shell -c script runs rm and could not be checked" });
+      expect(card.options.map((option) => option.label), name).toEqual(["Yes", "No"]);
+      expect(card.expires_in_s, name).toBeGreaterThan(0);
+      expect(card.body, name).not.toMatch(/automatically block|unattended/);
+    }
+    expect(parseInteractivePrompt("claude", approval348("unchecked-approval-2.1.348-cut-60"))).toMatchObject({ expires_in_s: 104, body_hidden_lines: 20 });
+  });
+
+  test("keeps its id while the countdown ticks", () => {
+    const first = parseInteractivePrompt("claude", unchecked)!;
+    const later = parseInteractivePrompt("claude", unchecked.replace("in 1:13,", "in 0:41,"))!;
+    expect(later.id).toBe(first.id);
+    expect(later.expires_in_s).toBe(41);
+  });
+
+  test("stays the same card when a key redraws the cut panel taller", () => {
+    // after ↓ Claude drops its countdown line and shows two more command lines: the answer's Enter must still go
+    const moved = approval348("unchecked-approval-2.1.348-cut-moved-119");
+    const first = parseInteractivePrompt("claude", unchecked)!;
+    const after = parseInteractivePrompt("claude", moved)!;
+    expect(after).toMatchObject({ id: first.id, body_hidden_lines: 11 });
+    expect(after.expires_in_s).toBeUndefined();
+    expect(after.body).not.toBe(first.body);
+    expect(claudeStepStill(parsedByPublicPrompt.get(first)!)(after)).toBe(true);
+    // another command of the same length is another card
+    const other = parseInteractivePrompt("claude", moved.replace("podium-bench.log 2>&1", "podium-other.log 2>&1"))!;
+    expect(other.id).not.toBe(first.id);
+    expect(claudeStepStill(parsedByPublicPrompt.get(first)!)(other)).toBe(false);
+  });
+
+  test("takes the last panel on the screen", () => {
+    const older = readFileSync(new URL("../fixtures/claude-bash-requires-approval-2.1.330-121.txt", import.meta.url), "utf8");
+    expect(parseInteractivePrompt("claude", `${older}\n${unchecked}`)).toMatchObject({ question: "This shell -c script runs rm and could not be checked", body_hidden_lines: 13 });
+  });
+
+  test("reads the Bash and file-edit panels under the amend hint", () => {
+    const bash = parseInteractivePrompt("claude", approval348("bash-approval-2.1.348-119"))!;
+    expect(bash).toMatchObject({ kind: "approval", title: "Bash command", question: "Do you want to proceed?" });
+    expect(bash.options.map((option) => option.label)).toEqual(["Yes", expect.stringMatching(/^Yes, and don’t ask again for: bash -c/), "Yes, and switch to auto mode · auto mode handles these prompts for you", "No"]);
+    expect(bash.expires_in_s).toBeUndefined();
+    expect(parsedByPublicPrompt.get(bash)?.approvalCommand).toStartWith('bash -c "B=');
+    const edit = parseInteractivePrompt("claude", approval348("edit-approval-2.1.348-119"))!;
+    expect(edit).toMatchObject({ kind: "approval", title: "Edit file", question: "Do you want to make this edit to p.b64?", body: "p.b64\n1 -aGkK\n1 +aGVsbG8K" });
+    expect(edit.options).toHaveLength(3);
+  });
+
+  test("answers through Claude's approval keys", () => {
+    const card = parseInteractivePrompt("claude", unchecked)!;
+    expect(answerKeys(card, { option_index: 0 })).toEqual([{ keys: ["enter"] }]);
+    expect(answerKeys(card, { option_index: 1 })).toEqual([{ keys: ["down"] }, { keys: ["enter"] }]);
+    const parsed = parsedByPublicPrompt.get(card)!;
+    expect(promptTailIsActive(parsed, unchecked)).toBe(true);
   });
 });
