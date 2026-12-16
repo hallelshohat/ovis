@@ -2977,7 +2977,7 @@ describe("Claude's suggested next prompt", () => {
 
   test("a busy Claude's spinner ticking above the box between the reads keeps the box's colors, a changed box does not (OVS-120)", () => {
     const box = screen("❯ \u001b[2mrun the tests\u001b[0m");
-    const plain = (spinner: string, draw = box) => [spinner, "", draw.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, "")].join("\r\n");
+    const plain = (spinner: string, draw = box) => [spinner, "", Bun.stripANSI(draw)].join("\r\n");
     const before = plain("✻ Running… (3s · esc to interrupt)"), live = plain("✻ Running… (4s · esc to interrupt)");
     const colors = ["✻ Running… (3s · esc to interrupt)", "", box].join("\r\n");
     const bottom = { offset_from_bottom: 0 };
