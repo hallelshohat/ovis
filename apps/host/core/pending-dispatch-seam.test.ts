@@ -24,6 +24,8 @@ type Knobs = {
   agent: string; status: string; screen?: string; held?: boolean; card?: boolean; leaveOnPaste?: boolean; leaveBefore?: "text" | "keys";
   /** the queue is held, or a card comes up, at that write: the one before the Enter, or the paste */
   holdAtEnter?: boolean; cardAfterPaste?: boolean;
+  /** the agent's turn ends as the paste lands, before its Enter */
+  restAfterPaste?: boolean;
   /** the user typed into the pane 100 ms before, with the real settle and submit gaps and a clock that stands still */
   typedJustBefore?: boolean;
   /** the pane carries Claude's selected session, as a native `queue_agent: "claude"` request needs for its target */
@@ -71,6 +73,7 @@ function pane(knobs: Knobs) {
     write(`text ${JSON.stringify(text)}`, guard, knobs.leaveBefore === "text");
     if (knobs.leaveOnPaste) leaves();
     if (knobs.cardAfterPaste) now.card = true;
+    if (knobs.restAfterPaste) now.status = "idle";
   });
   spyOn(herdr, "paneSendKeys").mockImplementation(async (_pane, keys, _socket, guard) => {
     if (knobs.holdAtEnter) now.held = true;
@@ -182,6 +185,30 @@ it("sends a Send now into a working Claude's turn with Ctrl+Enter", async () => 
   await d.delivery.pendingFrames["pending-action"](d.page, { type: "pending-action", id: 2, pane_id: "p", pending_id: id, action: "steer" } as never);
   await d.until("pending-result ok");
   expect(d.trace).toEqual(["asked card", "asked held last", "asked card", "rows queued", "submit-result ok", "-- send now", "rows sending", paste("now"), "keys ctrl+enter went", "rows none", "pending-result ok"]);
+});
+
+// OVS-120: an automatic Send now (a follow-up sent while Claude worked) whose turn ended right after its paste left the
+// text unsent in Claude's box and told the page "delivery could not be confirmed": at rest its Enter sends it.
+it("sends an automatic Send now whose Claude turn ended after its paste with a plain Enter", async () => {
+  const d = pane({ agent: "claude", status: "working", restAfterPaste: true });
+  await foregroundChoice("p");
+  await d.queue("now");
+  await d.until("submit-result ok");
+  const id = d.delivery.pending.list(d.page, "p")[0]!.id;
+  await d.delivery.pendingFrames["pending-action"](d.page, { type: "pending-action", id: 2, pane_id: "p", pending_id: id, action: "steer", auto_steer: true } as never);
+  await d.until("pending-result ok");
+  expect(d.trace.filter(line => /^(text|keys) /.test(line))).toEqual([paste("now"), "keys Enter went"]);
+});
+
+it("reports pasted_not_sent when an automatic Send now's Codex turn ended after its paste", async () => {
+  const d = pane({ agent: "codex", status: "working", restAfterPaste: true });
+  await d.queue("now");
+  await d.until("submit-result ok");
+  const id = d.delivery.pending.list(d.page, "p")[0]!.id;
+  await d.delivery.pendingFrames["pending-action"](d.page, { type: "pending-action", id: 2, pane_id: "p", pending_id: id, action: "steer", auto_steer: true } as never);
+  await d.drained();
+  expect(d.trace.filter(line => /^(text|keys) /.test(line))).toEqual([paste("now")]);
+  expect(d.trace).toContain("pending-result pasted_not_sent");
 });
 
 for (const panel of ["one", "tabs-first", "tabs-review"]) {
