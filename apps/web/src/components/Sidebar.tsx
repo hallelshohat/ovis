@@ -399,7 +399,7 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
   const noteError = (message: string, workspaceId?: string, detail: string | null = null): void => setInlineError({ message, workspaceId, detail });
 
   /** the pane a workspace's row shows and opens, among the panes the row stands for */
-  const currentPane = ({ workspace, panes }: { workspace: WorkspaceInfo; panes: PaneInfo[] }): PaneInfo => {
+  const currentPane = ({ workspace, panes }: { workspace: WorkspaceInfo; panes: readonly PaneInfo[] }): PaneInfo => {
     const pick = (id: string | null | undefined) => (id ? panes.find((pane) => pane.pane_id === id) : undefined);
     return pick(selectedPaneId)
       ?? pick(lastViewedPane("workspace", machineId, workspace.workspace_id))
@@ -591,7 +591,7 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
     const repoFold = repoKey !== undefined && rowWorktrees.length > 0;
     const folded = repoFold && worktreesFolded(repoKey, rowWorktrees);
     const task = board.tasks && !watching ? boardTaskOf(workspace, board.tasks.filter((task) => !task.archived)) : null;
-    const boardItems = task ? boardTaskItems({ task, board, ask: setConfirm, t, leave }) : [];
+    const boardItems = task ? boardTaskItems({ task, board, ask: setConfirm, t, leave: (deed) => leave([workspace.workspace_id], repoKey, deed) }) : [];
     const ownWorkers = workspaceWorkers(workspace, panesByWorkspace.get(workspace.workspace_id) ?? EMPTY_PANES);
     const agentsAway = ownWorkers.length > 0 && agentsFolded(workspace.workspace_id, ownWorkers);
     const pinned = pinnedIds.includes(workspace.workspace_id);
