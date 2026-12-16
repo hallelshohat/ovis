@@ -117,8 +117,10 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
     let mark = pending.mark(paneId);
     const turnEnded = () => new HerdrError("pending_wait", "The agent's turn ended before steering. Press Send now to send the message.");
     const newerRest = (): boolean => row.autoSteer === true && pending.mark(paneId) !== mark && pending.current(paneId) !== "working";
-    const requireWorkingTurn = (context: { working: boolean; collapsed: boolean }): void => {
-      if (row.autoSteer && (!context.working || context.collapsed || newerRest())) throw turnEnded();
+    // an automatic Send now whose turn ended: Claude at rest takes the message as one sent to it idle (a plain Enter),
+    // another agent's steering keys would not fit it
+    const requireWorkingTurn = (context: { working: boolean; collapsed: boolean; identity: PendingIdentity }): void => {
+      if (row.autoSteer && context.identity.agent !== "claude" && (!context.working || context.collapsed || newerRest())) throw turnEnded();
     };
     try {
       const typed = Date.now() - (lastTyped.get(paneId) ?? 0);
@@ -400,12 +402,9 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
         }
         throw error;
       };
-      // an automatic Send now whose turn ended once its paste was in: Claude takes the paste with a plain Enter at rest, as
-      // a message sent to it idle; another agent's steering keys would not fit, so its paste is left in the input line
-      // and the user is told so
+      // once its paste is in, a turn that ended leaves it in the input line: the user is told so
       const requirePastedTurn = (context: PendingContextRead): void => {
         try { requireWorkingTurn(context); } catch {
-          if (context.identity.agent === "claude") return;
           stranded = true;
           throw new HerdrError("pasted_not_sent", PASTED_NOT_SENT_MESSAGE);
         }
