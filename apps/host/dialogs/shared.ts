@@ -226,6 +226,8 @@ export type ParsedPrompt = InteractivePrompt & {
    * bash approval whose command omp cut, which two calls could draw the same
    */
   approvalHeldOnly?: true;
+  /** the length of a command whose panel left its first lines out (Claude's `↑ N more lines`): its body is then only the end of it */
+  approvalCutLines?: number;
   /** the pending request in the agent's own record whose command the card shows (dialogs/record.ts), checked again before each key */
   record?: RecordRequest;
   copilotAsk?: RecordRequest;
@@ -478,6 +480,8 @@ export function publicPrompt(parsed: ParsedPrompt): InteractivePrompt {
     ...(parsed.own_text ? { own_text: parsed.own_text } : {}),
     ...(parsed.screen_words ? { screen_words: parsed.screen_words } : {}),
     ...(parsed.option_preview ? { option_preview: parsed.option_preview } : {}),
+    ...(parsed.expires_in_s === undefined ? {} : { expires_in_s: parsed.expires_in_s }),
+    ...(parsed.body_hidden_lines === undefined ? {} : { body_hidden_lines: parsed.body_hidden_lines }),
   };
   parsedByPublicPrompt.set(prompt, parsed);
   return prompt;
