@@ -132,8 +132,10 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
     let mark = pending.mark(paneId);
     const turnEnded = () => new HerdrError("pending_wait", "The agent's turn ended before steering. Press Send now to send the message.");
     const newerRest = (): boolean => row.autoSteer === true && pending.mark(paneId) !== mark && pending.current(paneId) !== "working";
-    const requireWorkingTurn = (context: { working: boolean; collapsed: boolean }): void => {
-      if (row.autoSteer && (!context.working || context.collapsed || newerRest())) throw turnEnded();
+    // an automatic Send now whose turn ended: Claude at rest takes the message as one sent to it idle (a plain Enter),
+    // another agent's steering keys would not fit it
+    const requireWorkingTurn = (context: { working: boolean; collapsed: boolean; identity: PendingIdentity }): void => {
+      if (row.autoSteer && context.identity.agent !== "claude" && (!context.working || context.collapsed || newerRest())) throw turnEnded();
     };
     try {
       const typed = Date.now() - (lastTyped.get(paneId) ?? 0);
@@ -454,11 +456,18 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
         }
         throw error;
       };
+      // once its paste is in, a turn that ended leaves it in the input line: the user is told so
+      const requirePastedTurn = (context: PendingContextRead): void => {
+        try { requireWorkingTurn(context); } catch {
+          stranded = true;
+          throw new HerdrError("pasted_not_sent", PASTED_NOT_SENT_MESSAGE);
+        }
+      };
       // the pane's event count as the read before the Enter began: whether a status came since that read (committing)
       let enterMark = pending.mark(paneId);
       let beforeEnter = await pendingContext(owner, paneId, lease, identity, true, agentOnly).catch(enterRefused);
       currentPane = beforeEnter.pane;
-      requireWorkingTurn(beforeEnter);
+      requirePastedTurn(beforeEnter);
       if (automatic && (beforeEnter.working || queueHeld(paneId, false))) enterRefused(new HerdrError("pending_wait", "The agent started another turn before this queued message could be committed"));
       if ((automatic || queued) && cardWaiting(paneId)) enterRefused(new HerdrError("pending_wait", "The agent is waiting for an answer in the terminal"));
       authorizePending(owner, paneId, lease);
@@ -471,7 +480,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
         enterMark = pending.mark(paneId);
         beforeEnter = await pendingContext(owner, paneId, lease, identity, true, agentOnly).catch(enterRefused);
         currentPane = beforeEnter.pane;
-        requireWorkingTurn(beforeEnter);
+        requirePastedTurn(beforeEnter);
         if (automatic && (beforeEnter.working || queueHeld(paneId, false))) enterRefused(new HerdrError("pending_wait", "The agent started another turn before this queued message could be committed"));
         if ((automatic || queued) && cardWaiting(paneId)) enterRefused(new HerdrError("pending_wait", "The agent is waiting for an answer in the terminal"));
         await stillInFront(paneId, beforeCapturePid, identity, agentOnly, beforeEnter.pane).catch(enterRefused);
@@ -488,7 +497,8 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
       const refuseResumed = (): never => enterRefused(new HerdrError("pending_wait", "The agent started another turn before this queued message could be committed"));
       if (resumed()) refuseResumed();
       authorizePending(owner, paneId, lease);
-      const working = beforeEnter.working;
+      // an automatic Send now that a rest overtook (newerRest) is no longer sent into a turn: a plain Enter at rest
+      const working = beforeEnter.working && !newerRest();
       if (native && working && input === "unknown") enterRefused(new HerdrError("pending_wait", "Check the agent's input in the terminal"));
       const steering = !automatic && working;
       committing(steering, false, enterMark);

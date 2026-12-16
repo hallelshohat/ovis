@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InteractivePrompt } from "../../../packages/protocol/protocol.ts";
 
-import { claudeBoxRows, claudeClearableDraft, claudeFoldedPasteMatches, claudeInputBoxText, claudeInputDraft, claudeInputEmpty, claudeSendAnywayMatches, historyEndShowsLive, sameAnsiBottom, samePlainBottom, viewportShowsLive, parseClaudeSuggestion, claudeRestoredDraft } from "../agents/claude/claude-input.ts";
+import { claudeBoxRows, claudeClearableDraft, claudeFoldedPasteMatches, claudeInputBoxText, claudeInputDraft, claudeInputEmpty, claudeSendAnywayMatches, historyEndShowsLive, sameAnsiBottom, samePlainBottom, sameClaudeBox, viewportShowsLive, parseClaudeSuggestion, claudeRestoredDraft } from "../agents/claude/claude-input.ts";
 import { codexQueuedPrompt } from "../agents/codex/codex-queue.ts";
 
 import { openOmoAsks, pendingOmoAsk } from "../agents/omo/omo-questions.ts";
@@ -2765,6 +2765,21 @@ describe("Claude's suggested next prompt", () => {
     const named = colors.replace(rule, "\u2500\u2500 main " + "\u2500".repeat(4));
     expect(named).not.toBe(colors);
     expect(viewportShowsLive(null, null, named, live, live, claudeBoxRows(live))).toBe(false);
+  });
+
+  test("a busy Claude's spinner ticking above the box between the reads keeps the box's colors, a changed box does not (OVS-120)", () => {
+    const box = screen("❯ \u001b[2mrun the tests\u001b[0m");
+    const plain = (spinner: string, draw = box) => [spinner, "", Bun.stripANSI(draw)].join("\r\n");
+    const before = plain("✻ Running… (3s · esc to interrupt)"), live = plain("✻ Running… (4s · esc to interrupt)");
+    const colors = ["✻ Running… (3s · esc to interrupt)", "", box].join("\r\n");
+    const bottom = { offset_from_bottom: 0 };
+    expect(viewportShowsLive(bottom, bottom, colors, before, live)).toBe(false);
+    expect(viewportShowsLive(bottom, bottom, colors, before, live, claudeBoxRows(live))).toBe(true);
+    expect(viewportShowsLive(bottom, bottom, colors, plain("✻ Running… (3s · esc to interrupt)", box.replace("run the tests", "run the test")), live, claudeBoxRows(live))).toBe(false);
+    expect(sameClaudeBox(colors, colors.replace("(3s", "(4s"), claudeBoxRows(live))).toBe(true);
+    expect(sameClaudeBox(colors, colors.replace("\u001b[2m", "\u001b[0m"), claudeBoxRows(live))).toBe(false);
+    // a screen without a whole box compares whole
+    expect(sameClaudeBox("✻ Running… (3s)", "✻ Running… (4s)")).toBe(false);
   });
 
   test("a Claude at work that counts on below its box shows the same box, and nothing else that changes does (#7442)", () => {
