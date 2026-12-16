@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import type { InteractivePrompt } from "../../../packages/protocol/protocol.ts";
 import { claudeRewindOpen } from "../agents/claude/claude-input.ts";
 import { answerKeys } from "../panes/prompt-answer-keys.ts";
-import { parseInteractivePrompt } from "../panes/prompt-read.ts";
+import { claudeStepStill, parseInteractivePrompt } from "../panes/prompt-read.ts";
 import { withoutClaudeSidePanel } from "./claude.ts";
 import { executeInteractionPlan } from "./interaction-plan.ts";
 import { parsePrompt, promptTailIsActive } from "./live.ts";
@@ -842,6 +842,21 @@ describe("Claude Code 2.1.348's approvals", () => {
     const later = parseInteractivePrompt("claude", unchecked.replace("in 1:13,", "in 0:41,"))!;
     expect(later.id).toBe(first.id);
     expect(later.expires_in_s).toBe(41);
+  });
+
+  test("stays the same card when a key redraws the cut panel taller", () => {
+    // after ↓ Claude drops its countdown line and shows two more command lines: the answer's Enter must still go
+    const moved = approval348("unchecked-approval-2.1.348-cut-moved-119");
+    const first = parseInteractivePrompt("claude", unchecked)!;
+    const after = parseInteractivePrompt("claude", moved)!;
+    expect(after).toMatchObject({ id: first.id, body_hidden_lines: 11 });
+    expect(after.expires_in_s).toBeUndefined();
+    expect(after.body).not.toBe(first.body);
+    expect(claudeStepStill(parsedByPublicPrompt.get(first)!)(after)).toBe(true);
+    // another command of the same length is another card
+    const other = parseInteractivePrompt("claude", moved.replace("podium-bench.log 2>&1", "podium-other.log 2>&1"))!;
+    expect(other.id).not.toBe(first.id);
+    expect(claudeStepStill(parsedByPublicPrompt.get(first)!)(other)).toBe(false);
   });
 
   test("takes the last panel on the screen", () => {

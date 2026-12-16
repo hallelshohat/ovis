@@ -866,6 +866,10 @@ function parseClaudeApproval(screen: string): ParsedPrompt | null {
     else if (/^(?:Create|Edit|Overwrite) file$/.test(panel[0]!)) bashCommand = filePath(lines, ruleIndex, questionIndex);
     else if (panel[0] === "Fetch" || panel[0] === "Tool use") bashCommand = dashedCommand(lines, ruleIndex, questionIndex);
   }
+  // a cut command shows more or fewer of its first lines as the panel redraws (its countdown line goes once a key moves
+  // the cursor): the card is the same while the command's length and its end are
+  const cutLines = hiddenLines === null || !body ? null : hiddenLines + body.split("\n").length;
+  const cutKey = cutLines === null ? undefined : `${cutLines}\n${body.split("\n").slice(-3).join("\n")}`;
   const parsed = finishPrompt("claude", {
     kind: "approval", title, question: notice?.warning ?? cleanLine(lines[questionIndex]!),
     body: body || null,
@@ -878,7 +882,8 @@ function parseClaudeApproval(screen: string): ParsedPrompt | null {
     checkedOptionIndices: [], customMenuIndex: null, rejectWithEscapeIndex: null,
     ...(bashCommand === undefined ? {} : { approvalCommand: bashCommand }),
     ...(incomplete ? { approvalHeldOnly: true } : {}),
-  }, { call: lines.slice(panelStart, panelEnd).join("\n") });
+    ...(cutLines === null ? {} : { approvalCutLines: cutLines }),
+  }, cutLines === null ? { call: lines.slice(panelStart, panelEnd).join("\n") } : { body: cutKey, call: cutKey });
   // the countdown ticks and the hidden lines are known only as drawn: neither is part of the card's id
   return {
     ...parsed,
