@@ -1,4 +1,5 @@
-import { foregroundChoice, forgetAbsentClaudePanes } from "../agents/claude/claude-selection.ts";
+import { foregroundChoice, forgetAbsentClaudePanes, selectedClaudePane } from "../agents/claude/claude-selection.ts";
+import { sessionBinding } from "../../../packages/protocol/live-session.ts";
 import { afterEach, expect, it, mock, spyOn } from "bun:test";
 import { readFileSync } from "node:fs";
 import * as claudeStore from "../agents/claude/claude-store.ts";
@@ -25,6 +26,8 @@ type Knobs = {
   holdAtEnter?: boolean; cardAfterPaste?: boolean;
   /** the user typed into the pane 100 ms before, with the real settle and submit gaps and a clock that stands still */
   typedJustBefore?: boolean;
+  /** the pane carries Claude's selected session, as a native `queue_agent: "claude"` request needs for its target */
+  claudeTarget?: boolean;
 };
 const NOW = 1_800_000_000_000;
 
@@ -83,13 +86,16 @@ function pane(knobs: Knobs) {
   let tail: Promise<unknown> = Promise.resolve();
   const serialize = <T,>(_pane: string, run: () => T | Promise<T>): Promise<T> => { const next = tail.catch(() => {}).then(run); tail = next; return next; };
   const delivery = createPendingDelivery({
-    options: knobs.typedJustBefore ? {} : { submitDelayMs: 0 }, clients: new Set<unknown>([page]), attachments: new Map(), serialize,
+    options: { ...(knobs.typedJustBefore ? {} : { submitDelayMs: 0 }), ...(knobs.claudeTarget ? { currentLifetime: () => "life" } : {}) }, clients: new Set<unknown>([page]), attachments: new Map(), serialize,
     lastTyped: new Map(knobs.typedJustBefore ? [["p", NOW - 100]] : []),
     sight: () => ({ facts: () => ({ attached: true, origin: now.member, sameAttachment: true, samePty: true, sameClaim: true, claimed: now.member, member: now.member,
       ready: true, held: false, currentHeld: false, mirror: false, cols: 80 }), write: () => {} }),
     submitText: async (_pane: string, text: string) => { note(`immediate ${JSON.stringify(text)}`); },
     authorizeSocket: () => {},
-    clientSnapshot: async () => ({ panes: [{ pane_id: "p", terminal_id: "p", workspace_id: "w", tab_id: "t", agent: knobs.agent, agent_status: now.status, focused: false, revision: 0 }] }),
+    clientSnapshot: async () => {
+      const row = { pane_id: "p", terminal_id: "p", workspace_id: "w", tab_id: "t", agent: knobs.agent, agent_status: now.status, focused: false, revision: 0 };
+      return { panes: [knobs.claudeTarget ? await selectedClaudePane(row as never) : row] };
+    },
     queueHeld: (_pane: string, fresh: boolean) => { note(`asked held ${fresh ? "fresh" : "last"}`); return now.held; },
     cardWaiting: () => { note("asked card"); return now.card; },
     omo: { sessionOf: () => null }, SUBMIT_DEADLINE_MS: 45_000,
@@ -241,4 +247,49 @@ it("presses no Enter when a card came up after the paste, and calls the paste un
   await d.queue("carded");
   await d.drained();
   expect(d.trace).toEqual(["asked card", "asked held last", "asked card", "asked card", "asked held fresh", paste("carded"), "asked card", "submit-result submit_changed"]);
+});
+
+/** A working Claude's screen: its spinner row above the box shows `seconds`, the box holds `draft`. */
+const busyClaude = (seconds: number, draft: string) =>
+  `● Bash(sleep 150)\n  ⎿  Running…\n\n✻ Running… (${seconds}s · esc to interrupt)\n\n${"─".repeat(80)}\n❯ ${draft}\n${"─".repeat(80)}\n  ⏵⏵ bypass permissions on (shift+tab to cycle)`;
+
+/**
+ * A native `queue_agent: "claude"` follow-up into a working Claude: the screen's spinner ticks on every read once the paste
+ * landed, and `box` draws its input box for a read (its count since the paste, and the Enter presses tried so far).
+ */
+async function busyClaudeSend(box: (read: number, presses: number) => string = () => "later") {
+  const d = pane({ agent: "claude", status: "working", claudeTarget: true });
+  let reads = 0;
+  let presses = 0;
+  let pasted = false;
+  spyOn(herdr, "paneScrollInfo").mockResolvedValue(null);
+  spyOn(herdr, "paneRead").mockImplementation(async () => {
+    const text = pasted ? (reads++, busyClaude(reads, box(reads, presses))) : busyClaude(0, "");
+    return { text } as Awaited<ReturnType<typeof herdr.paneRead>>;
+  });
+  spyOn(herdr, "paneSendText").mockImplementation(async (_pane, text, _socket, guard, confirm) => {
+    const allowed = (!confirm || await confirm()) && (!guard || guard());
+    d.trace.push(`text ${JSON.stringify(text)} ${allowed ? "went" : "refused"}`);
+    if (!allowed) throw new herdr.HerdrError("cancelled", "herdr write was not sent");
+    pasted = true;
+  });
+  spyOn(herdr, "paneSendKeys").mockImplementation(async (_pane, keys, _socket, guard, confirm) => {
+    const allowed = (!confirm || await confirm()) && (!guard || guard());
+    presses++;
+    d.trace.push(`keys ${keys.join(",")} ${allowed ? "went" : "refused"}`);
+    if (!allowed) throw new herdr.HerdrError("cancelled", "herdr write was not sent");
+  });
+  const row = { pane_id: "p", terminal_id: "p", workspace_id: "w", tab_id: "t", agent: "claude", agent_status: "working", focused: false, revision: 0 };
+  const target = sessionBinding(await selectedClaudePane(row as never), "life");
+  expect(target).not.toBeNull();
+  await d.delivery.pendingFrames.submit(d.page, { type: "submit", id: 1, pane_id: "p", text: "later", payload: "later",
+    delivery: "queue", agent_only: true, queue_agent: "claude", pending_target: target! } as never);
+  await d.drained();
+  return { writes: d.trace.filter(line => /^(text|keys) /.test(line)), results: d.trace.filter(line => line.startsWith("submit-result ")) };
+}
+
+// OVS-120: the paste landed, then the spinner ticked between the Enter's screen reads, its check refused the key and the
+// page was told "delivery could not be confirmed" while the text sat unsent in Claude's box.
+it("submits a native-queued follow-up to a busy Claude whose spinner redraws between reads", async () => {
+  expect(await busyClaudeSend()).toEqual({ writes: [paste("later"), "keys Enter went"], results: ["submit-result ok"] });
 });
