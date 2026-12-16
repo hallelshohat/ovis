@@ -7,11 +7,10 @@
 import { servedSelection, servedStatus } from "../approvals/codex.ts";
 import { agySelection } from "../panes/agy-selection.ts";
 import { claudeWriteTarget, localClaude } from "../agents/claude/claude-selection.ts";
-import { claudeFoldedPasteId } from "../agents/claude/claude-input.ts";
 import { agentDriver } from "../agents/agent-driver.ts";
 import { codexDisagrees, confirmCodexMessage } from "../agents/codex/codex-send.ts";
 import { closeMention } from "../agents/common/command-driver.ts";
-import { claudeInputReady, claudePasteInBox, ClaudeDialogRefusal, closeBackslash, freeAgentInput, freeClaudeBox, freeHermesInput, InputDraftError, maskedPrompt, modelSwitchText, ompStartingUntil, pendingFault, refusedFirstWrite, untilOmpReported } from "./composer.ts";
+import { claudeInputReady, claudePasteInBox, type ClaudePasteWatch, ClaudeDialogRefusal, closeBackslash, freeAgentInput, freeClaudeBox, freeHermesInput, InputDraftError, maskedPrompt, modelSwitchText, ompStartingUntil, pendingFault, refusedFirstWrite, untilOmpReported } from "./composer.ts";
 import { grokEcho, grokQueue, sendGrokQueuedNow } from "./grok-queue.ts";
 import type { Client } from "./connections.ts";
 import type { AgentStatus, HerdrPane } from "../../../packages/protocol/protocol.ts";
@@ -337,10 +336,10 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
           return ok;
         }
         : undefined;
-      // `shown`: a retried Enter goes only while the paste is still in Claude's box (see the Enter's retries)
-      // `shown`: a retried Enter, only onto this paste still in the box, and onto no folded placeholder but the one read
-      const confirm = (pasted: boolean, pane?: HerdrPane, folded?: string | null, shown = false) => claude
-        ? () => claude.confirm(() => claudeInputReady(paneId, lease.cols(), pasted ? { pasted: closeMention(sent), ...(shown ? { shown: true as const, folded: folded ?? null } : folded ? { folded } : {}) } : undefined)).catch(() => false)
+      // every check of Claude's Enter, on every attempt, shares what the earlier ones saw of this paste
+      const pasteWatch: ClaudePasteWatch = { seen: false, moved: false };
+      const confirm = (pasted: boolean, pane?: HerdrPane) => claude
+        ? () => claude.confirm(() => claudeInputReady(paneId, lease.cols(), pasted ? { pasted: closeMention(sent), watch: pasteWatch } : undefined)).catch(() => false)
         : confirmCodex ?? confirmPi ?? confirmAgy ?? confirmFor(pane);
       // asked by the first write too, as herdr's connection opens: one that opened past the deadline types nothing.
       // Once something is typed, the rest of the message and its Enter go.
@@ -474,11 +473,9 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
       let refused = false;
       const steeringClaude = steering && beforeEnter.identity.agent === "claude" && !native;
       const keys = native && working && input !== "enter" ? [...NATIVE_QUEUE_KEYS[agent]] : [steeringClaude ? "ctrl+enter" : "Enter"];
-      // the placeholder Claude folded this paste into, as read now: a retried Enter goes onto that one only
-      const folded = claude ? claudeFoldedPasteId(withoutEscapes(beforeEnter.screen)) : null;
-      const enterTarget = (retry: boolean) => claude ? withFinalConfirm(writer, confirm(true, beforeEnter.pane, folded, retry)) : { writer, confirm: confirm(true, beforeEnter.pane) };
+      const enterTarget = () => claude ? withFinalConfirm(writer, confirm(true, beforeEnter.pane)) : { writer, confirm: confirm(true, beforeEnter.pane) };
       const pressEnter = (retry: boolean) => {
-        const target = enterTarget(retry);
+        const target = enterTarget();
         // a retry goes only while no status came since the Enter's read: the key was picked for that read
         const unchanged = () => !retry || pending.mark(paneId) === enterMark;
         return steeringClaude && lease.windows === true
@@ -507,7 +504,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
           if (!claude || !(error instanceof HerdrError && error.code === "cancelled" && !error.fromReply) || !allowed()) throw error;
           if (attempt >= ENTER_ATTEMPTS || !inTime() || pending.mark(paneId) !== enterMark) {
             // "press Enter there" only while the box holds this paste: another draft (or none) is not this message
-            if (!await claudePasteInBox(paneId, closeMention(sent), folded).catch(() => false)) throw error;
+            if (!await claudePasteInBox(paneId, closeMention(sent), pasteWatch).catch(() => false)) throw error;
             stranded = true;
             throw new HerdrError("pasted_not_sent", PASTED_NOT_SENT_MESSAGE);
           }

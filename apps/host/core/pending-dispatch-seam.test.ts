@@ -315,14 +315,14 @@ const busyClaude = (seconds: number, draft: string) =>
  * A native `queue_agent: "claude"` follow-up into a working Claude: the screen's spinner ticks on every read once the paste
  * landed, and `box` draws its input box for a read (its count since the paste, and the Enter presses tried so far).
  */
-async function busyClaudeSend(box: (read: number, presses: number) => string = () => "later", onRefused?: (d: ReturnType<typeof pane>) => void, text = "later") {
+async function busyClaudeSend(box: (read: number, presses: number) => string = () => "later", onRefused?: (d: ReturnType<typeof pane>) => void, message = "later", seconds: (read: number) => number = read => read) {
   const d = pane({ agent: "claude", status: "working", claudeTarget: true });
   let reads = 0;
   let presses = 0;
   let pasted = false;
   spyOn(herdr, "paneScrollInfo").mockResolvedValue(null);
   spyOn(herdr, "paneRead").mockImplementation(async () => {
-    const text = pasted ? (reads++, busyClaude(reads, box(reads, presses))) : busyClaude(0, "");
+    const text = pasted ? (reads++, busyClaude(seconds(reads), box(reads, presses))) : busyClaude(0, "");
     return { text } as Awaited<ReturnType<typeof herdr.paneRead>>;
   });
   spyOn(herdr, "paneSendText").mockImplementation(async (_pane, text, _socket, guard, confirm) => {
@@ -343,7 +343,7 @@ async function busyClaudeSend(box: (read: number, presses: number) => string = (
   const row = { pane_id: "p", terminal_id: "p", workspace_id: "w", tab_id: "t", agent: "claude", agent_status: "working", focused: false, revision: 0 };
   const target = sessionBinding(await selectedClaudePane(row as never), "life");
   expect(target).not.toBeNull();
-  await d.delivery.pendingFrames.submit(d.page, { type: "submit", id: 1, pane_id: "p", text, payload: text,
+  await d.delivery.pendingFrames.submit(d.page, { type: "submit", id: 1, pane_id: "p", text: message, payload: message,
     delivery: "queue", agent_only: true, queue_agent: "claude", pending_target: target! } as never);
   await d.drained();
   return { writes: d.trace.filter(line => /^(text|keys) /.test(line)), results: d.trace.filter(line => line.startsWith("submit-result ")) };
@@ -379,6 +379,13 @@ it("presses no first Enter into a busy Claude's box emptied after the paste", as
   expect(sent.results).toEqual(["submit-result submit_changed"]);
 });
 
+// third review of OVS-120: one spinner tick, then a still box emptied without sending: the paste was seen, so not this one waiting
+it("presses no Enter into a box emptied after the paste showed, once the spinner paused", async () => {
+  const sent = await busyClaudeSend(read => read <= 6 ? "later" : "", undefined, "later", read => read < 6 ? 0 : 1);
+  expect(sent.writes.filter(line => line.startsWith("keys") && line.endsWith("went"))).toEqual([]);
+  expect(sent.results).toEqual(["submit-result submit_changed"]);
+});
+
 // and never tells the user to press Enter on another draft that took the paste's place
 it("calls the send unconfirmed, not waiting in the box, when another draft replaced the paste", async () => {
   const sent = await busyClaudeSend((read, presses) => presses === 0 ? (read % 2 === 0 ? "lat" : "later") : "someone else");
@@ -392,6 +399,20 @@ describe("a folded paste", () => {
 
   it("takes a retried Enter while Claude still shows the placeholder it folded this paste into", async () => {
     const sent = await busyClaudeSend(flicker(1), undefined, nine);
+    expect(sent).toEqual({ writes: [paste(nine), "keys Enter refused", "keys Enter went"], results: ["submit-result ok"] });
+  });
+
+  // third review of OVS-120: what one check saw binds the later ones, also within the first Enter's checks
+  it("presses no Enter onto another placeholder once this paste's showed, though the spinner paused", async () => {
+    const box = (read: number) => read <= 2 ? "" : read <= 6 ? "[Pasted text #1 +8 lines]" : "[Pasted text #2 +8 lines]";
+    const sent = await busyClaudeSend(box, undefined, nine, read => read < 6 ? 0 : 1);
+    expect(sent.writes.filter(line => line.startsWith("keys") && line.endsWith("went"))).toEqual([]);
+    expect(sent.results).toEqual(["submit-result submit_changed"]);
+  });
+
+  it("takes the placeholder first seen on a retry", async () => {
+    const box = (read: number, presses: number) => presses > 0 ? "[Pasted text #1 +8 lines]" : read % 2 === 0 ? "[Pasted text #1" : "";
+    const sent = await busyClaudeSend(box, undefined, nine);
     expect(sent).toEqual({ writes: [paste(nine), "keys Enter refused", "keys Enter went"], results: ["submit-result ok"] });
   });
 
