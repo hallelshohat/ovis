@@ -11,14 +11,17 @@ import { existsSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { boardApproveExpectation, boardArchiveStopsAgent, boardCommand, boardFamilyCommands, boardFamilyRequest, boardTaskRepo, isBoardTaskId, MAX_FAMILY_CHILDREN, parentRef, splitLayers, type BoardActionResult, type BoardFamilyRequest, type BoardMessage, type BoardTask, type SplitLayer } from "../../packages/protocol/board-tasks.ts";
+import { boardApproveExpectation, boardArchiveStopsAgent, boardCommand, boardFamilyCommands, boardFamilyRequest, boardTaskRepo, isBoardTaskId, MAX_FAMILY_CHILDREN, parentRef, splitLayers, type BoardActionResult, type BoardFamilyRequest, type BoardMessage, type BoardRemoval, type BoardTask, type BoardTaskList, type SplitLayer } from "../../packages/protocol/board-tasks.ts";
 import type { BoardCoordinator } from "../../packages/protocol/mission-control.ts";
 import type { SessionSnapshot } from "../../packages/protocol/protocol.ts";
 import { badRequest, jsonResponse, readJsonObject, setRequestRoute } from "./platform/http.ts";
 
-export interface BoardRun { code: number; stdout: string; stderr: string }
+export interface BoardRun { code: number; stdout: string; stderr: string; signal?: string | null }
 /** runs the board with these arguments; null when the board is not installed here */
-export type BoardRunner = (args: string[], socket?: string) => Promise<BoardRun | null>;
+export type BoardRunner = (args: string[], options?: { socket?: string; timeoutMs?: number }) => Promise<BoardRun | null>;
+
+/** a clear deletes the task's worktree, which can take minutes for a big checkout */
+export const CLEAR_TIMEOUT_MS = 600_000;
 
 /** `$HERDR_PROJECTS_BIN`, the board's own install, or one on PATH */
 function boardBinary(): string | null {
@@ -28,23 +31,25 @@ function boardBinary(): string | null {
   return existsSync(installed) ? installed : Bun.which("herdr-projects");
 }
 
-export const runBoard: BoardRunner = async (args, socket) => {
+export const runBoard: BoardRunner = async (args, options) => {
   const binary = boardBinary();
   if (binary === null) return null;
   // An approve can merge and cleanup can take a while: give a command most of the request's minute.
   const proc = Bun.spawn([binary, ...args], {
-    stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 50_000,
-    ...(socket === undefined ? {} : { env: { ...process.env, HERDR_SOCKET_PATH: socket } }),
+    stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: options?.timeoutMs ?? 50_000,
+    ...(options?.socket === undefined ? {} : { env: { ...process.env, HERDR_SOCKET_PATH: options.socket } }),
   });
   const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
-  return { code, stdout: stdout.trim(), stderr: stderr.trim() };
+  return { code, stdout: stdout.trim(), stderr: stderr.trim(), signal: proc.signalCode === null ? null : String(proc.signalCode) };
 };
 
 const unavailable = () => jsonResponse({ error: { code: "board_unavailable", message: "the herdr-projects board is not installed on this PC" } }, 404);
 /** the board's refusal in its own words */
 const boardRefusal = (message: string) => jsonResponse({ error: { code: "board_refused", message } }, 422);
 const boardOutput = ({ stdout, stderr }: BoardRun) => stdout || stderr;
-const boardWords = (run: BoardRun | null) => run === null ? "herdr-projects is unavailable" : run.stderr || run.stdout || `herdr-projects exited with ${run.code}`;
+export const boardWords = (run: BoardRun | null) => run === null ? "herdr-projects is unavailable"
+  : run.signal ? `herdr-projects was stopped (${run.signal}) before it finished`
+  : run.stderr || run.stdout || `herdr-projects exited with ${run.code}`;
 const refused = (run: BoardRun) => boardRefusal(boardWords(run));
 
 /**
@@ -95,7 +100,7 @@ export async function handleBoardCoordinator({ request, socket, snapshot, run = 
   const respond = (state: BoardCoordinator) => jsonResponse(state, 200, { "cache-control": "no-store" });
   const args = method === "GET" ? ["coordinator", "--json"]
     : ["remote", "do", btoa(JSON.stringify({ action: "coordinator-open", focus: false }))];
-  const answer = await run(args, socket);
+  const answer = await run(args, { socket });
   if (answer === null) return unavailable();
   if (answer.code !== 0) return refused(answer);
   const output = parseBoardOutput(answer.stdout);
@@ -278,7 +283,8 @@ export async function handleBoardRequest(request: Request, pathname: string, run
     if (request.method !== "GET") return badRequest("method_not_allowed", "use GET");
     const tasks = await listTasks({ run, said });
     if (tasks instanceof Response) return tasks;
-    return jsonResponse({ tasks }, 200, { "cache-control": "no-store" });
+    const listed: BoardTaskList = { tasks, removals: [...removals.values()].map(({ job: _job, ...removal }) => removal) };
+    return jsonResponse(listed, 200, { "cache-control": "no-store" });
   }
   if (pathname === "/api/board/action") {
     setRequestRoute(pathname);
@@ -289,6 +295,14 @@ export async function handleBoardRequest(request: Request, pathname: string, run
       const family = boardFamilyRequest(payload);
       if (family === null) return badRequest("invalid_board_action", `children goes only with archive, restore or clear: 1–${MAX_FAMILY_CHILDREN} distinct child task ids`);
       return familyAction({ family, run });
+    }
+    if (payload["action"] === "clear" && payload["children"] === undefined) {
+      const id = payload["id"];
+      if (typeof id !== "string" || !isBoardTaskId(id)) return badRequest("invalid_board_action", "clear needs a task id (OVS-5 or repo/5)");
+      const rows = await linkedRows(run);
+      if (rows instanceof Response) return rows;
+      const row = rows.find((candidate) => candidate.id === id || candidate.name.toUpperCase() === id.toUpperCase());
+      return jsonResponse({ message: startRemoval({ id: row?.id ?? id, children: [], rows, run }) } satisfies BoardActionResult, 202);
     }
     if (payload["action"] === "split") {
       const id = payload["id"];
@@ -336,6 +350,16 @@ type FamilyStepReply = z.infer<typeof familyStepReply>;
 let familyBusy = false;
 
 async function familyAction({ family, run }: { family: BoardFamilyRequest; run: BoardRunner }): Promise<Response> {
+  if (family.action === "clear") {
+    const rows = await linkedRows(run);
+    if (rows instanceof Response) return rows;
+    const changed = changedFamilyTasks({ family, rows, completed: new Set() });
+    if (changed.length) {
+      const name = (id: string) => rows.find((row) => row.id === id)?.name ?? id;
+      return jsonResponse({ error: { code: "board_task_moved", message: `Nothing was removed. ${changed.map(name).join(", ")} changed since you were asked. Check the children of ${name(family.id)} and their archive status.` } }, 409);
+    }
+    return jsonResponse({ message: startRemoval({ id: family.id, children: family.children, rows, run }) } satisfies BoardActionResult, 202);
+  }
   if (familyBusy) return boardRefusal("The board is already acting on a task with its children. Try again when it finishes.");
   familyBusy = true;
   try {
@@ -398,30 +422,30 @@ async function runFamilyCommands({ family, run }: { family: BoardFamilyRequest; 
   return jsonResponse({ message: withNotices(message) } satisfies BoardActionResult);
 }
 
-async function runFamilyStep({ args, parent, stop, run }: {
-  args: ReturnType<typeof boardFamilyCommands>[number]; parent: string | null; stop: boolean; run: BoardRunner;
+async function runFamilyStep({ args, parent, stop, run, timeoutMs }: {
+  args: ReturnType<typeof boardFamilyCommands>[number]; parent: string | null; stop: boolean; run: BoardRunner; timeoutMs?: number;
 }): Promise<FamilyStepReply | null> {
   const [action, id] = args;
   const guarded = action !== "restore";
   const command = guarded
     ? ["remote", "do", btoa(JSON.stringify({ action: `guarded-${action}`, id, parent, ...(action === "archive" ? { stop } : {}) }))]
     : args;
-  const answer = await run(command).catch(() => null);
+  const answer = await run(command, timeoutMs === undefined ? undefined : { timeoutMs }).catch(() => null);
   if (answer === null) return null;
   if (answer.code !== 0) return { ok: false, msg: boardWords(answer) };
   if (!guarded) return { ok: true, msg: boardOutput(answer) };
   const result = familyStepReply.safeParse(parseBoardOutput(answer.stdout));
   if (!result.success) return { ok: false, msg: "The board returned no guarded action result." };
   if (!result.data.ok && result.data.msg === `Unknown action guarded-${action}`) {
-    return plainFamilyStep({ action, id, stop, run });
+    return plainFamilyStep({ action, id, stop, run, timeoutMs });
   }
   return result.data;
 }
 
 // The board has no guarded family actions (herdr-projects up to v1.2.26 / v3.2.33): the remote list
 // just before this step is the only check that the task is still in the family.
-async function plainFamilyStep({ action, id, stop, run }: {
-  action: "clear" | "archive"; id: string; stop: boolean; run: BoardRunner;
+async function plainFamilyStep({ action, id, stop, run, timeoutMs }: {
+  action: "clear" | "archive"; id: string; stop: boolean; run: BoardRunner; timeoutMs?: number | undefined;
 }): Promise<FamilyStepReply | null> {
   let stopped: string | undefined;
   if (stop) {
@@ -430,7 +454,7 @@ async function plainFamilyStep({ action, id, stop, run }: {
     if (halted.code !== 0) return { ok: false, msg: boardWords(halted) };
     stopped = boardOutput(halted) || undefined;
   }
-  const answer = await run([action, id]).catch(() => null);
+  const answer = await run([action, id], timeoutMs === undefined ? undefined : { timeoutMs }).catch(() => null);
   if (answer === null) return stopped ? { ok: false, msg: boardWords(null), stopped } : null;
   if (answer.code !== 0) return { ok: false, msg: boardWords(answer), stopped };
   return { ok: true, msg: boardOutput(answer), stopped };
@@ -444,12 +468,92 @@ function needsStopForArchive(row: LinkedRow): boolean {
 function changedFamilyTasks({ family, rows, completed }: { family: BoardFamilyRequest; rows: LinkedRow[]; completed: ReadonlySet<string> }): string[] {
   const { action, id, children } = family;
   const eligible = (row: LinkedRow) => action === "clear" || row.archived === (action === "restore");
+  // a task the board no longer has is already removed, not changed
+  const gone = (task: string) => action === "clear" && !rows.some((row) => row.id === task);
   const current = new Set(rows.filter((row) => row.parent === id && eligible(row) && !completed.has(row.id)).map((row) => row.id));
-  const changed = children.filter((child) => !completed.has(child) && !current.has(child));
-  if (!rows.some((row) => row.id === id && (completed.has(id) || eligible(row)))) changed.unshift(id);
+  const changed = children.filter((child) => !completed.has(child) && !current.has(child) && !gone(child));
+  if (!gone(id) && !rows.some((row) => row.id === id && (completed.has(id) || eligible(row)))) changed.unshift(id);
   // Undo restores only the tasks this archive moved, leaving earlier archives in place.
   if (action !== "restore") {
     for (const child of current) if (!children.includes(child)) changed.push(child);
   }
   return changed;
+}
+
+/** how long a finished removal stays in the list, for every device to see how it ended */
+const REMOVAL_KEEP_MS = 600_000;
+// one entry per task id: a removal under way, or how one ended within REMOVAL_KEEP_MS
+const removals = new Map<string, BoardRemoval & { job?: Promise<void> }>();
+
+/** resolves when no removal runs (for tests) */
+export async function waitForRemovals(): Promise<void> {
+  await Promise.all([...removals.values()].flatMap((removal) => removal.job ? [removal.job] : []));
+}
+
+/**
+ * Removes a task and its children in the background, the children together and then the parent, and
+ * answers at once: the board's clear deletes each worktree, which can take a minute. GET
+ * /api/board/tasks says how each removal ends. A task the board no longer has is already removed.
+ */
+function startRemoval({ id, children, rows, run }: { id: string; children: string[]; rows: LinkedRow[]; run: BoardRunner }): string {
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const name = (task: string) => byId.get(task)?.name ?? task;
+  const said: string[] = [];
+  const waves = [children, [id]].map((wave) => wave.filter((task) => {
+    if (removals.get(task)?.state === "removing") {
+      said.push(`${name(task)} is already being removed`);
+      return false;
+    }
+    if (!byId.has(task)) {
+      finishRemoval({ id: task, name: task, state: "removed", message: `${task} was already removed` });
+      said.push(`${task} was already removed`);
+      return false;
+    }
+    removals.set(task, { id: task, name: name(task), state: "removing", message: "", at: Date.now() });
+    return true;
+  }));
+  const started = waves.flat();
+  if (started.length) {
+    const job = removeWaves({ waves, parent: id, byId, run });
+    for (const task of started) removals.get(task)!.job = job;
+    said.unshift(`Removing ${started.map(name).join(", ")}…`);
+  }
+  return said.join(". ");
+}
+
+async function removeWaves({ waves, parent, byId, run }: {
+  waves: string[][]; parent: string; byId: Map<string, LinkedRow>; run: BoardRunner;
+}): Promise<void> {
+  const [children = [], last = []] = waves;
+  await Promise.all(children.map((task) => removeTask({ row: byId.get(task)!, parent, run })));
+  const kept = children.filter((task) => removals.get(task)?.state === "failed").map((task) => byId.get(task)!.name);
+  for (const task of last) {
+    const row = byId.get(task)!;
+    if (kept.length) finishRemoval({ id: task, name: row.name, state: "failed", message: `${row.name} could not be removed: ${kept.join(", ")} ${kept.length > 1 ? "are" : "is"} still on the board` });
+    else await removeTask({ row, parent: null, run });
+  }
+}
+
+async function removeTask({ row, parent, run }: { row: LinkedRow; parent: string | null; run: BoardRunner }): Promise<void> {
+  // the guarded clear stops a working agent by itself; only the plain fallback reads this
+  const answer = await runFamilyStep({ args: ["clear", row.id], parent, stop: row.state === "working", run, timeoutMs: CLEAR_TIMEOUT_MS }).catch(() => null);
+  const notices = answer?.stopped ? [answer.stopped] : [];
+  if (answer?.ok) {
+    finishRemoval({ id: row.id, name: row.name, state: "removed", message: [...notices, answer.msg || `${row.name}: removed`].join("\n") });
+    return;
+  }
+  // another client may have removed it meanwhile
+  const now = await linkedRows(run).catch(() => null);
+  if (Array.isArray(now) && !now.some((task) => task.id === row.id)) {
+    finishRemoval({ id: row.id, name: row.name, state: "removed", message: `${row.name} was already removed` });
+    return;
+  }
+  const reason = answer?.msg ?? boardWords(null);
+  finishRemoval({ id: row.id, name: row.name, state: "failed", message: [...notices, `${row.name} could not be removed: ${reason}`].join("\n") });
+}
+
+function finishRemoval(removal: Omit<BoardRemoval, "at">): void {
+  const entry = { ...removal, at: Date.now() };
+  removals.set(removal.id, entry);
+  setTimeout(() => { if (removals.get(removal.id) === entry) removals.delete(removal.id); }, REMOVAL_KEEP_MS).unref();
 }

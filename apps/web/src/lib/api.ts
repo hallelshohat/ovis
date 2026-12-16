@@ -1,6 +1,6 @@
 import { boardCoordinatorSchema } from "../../../../packages/protocol/mission-control.ts";
 import type { PaneLiveOutputResponse, PaneBackgroundOutput } from "../../../../packages/protocol/protocol.ts";
-import type { BoardTask, BoardActionRequest, BoardActionResult } from "../../../../packages/protocol/board-tasks.ts";
+import type { BoardTaskList, BoardActionRequest, BoardActionResult } from "../../../../packages/protocol/board-tasks.ts";
 import type { PanePullRequests } from "../../../../packages/protocol/pull-requests.ts";
 import type { WorktreeRemote } from "../../../../packages/protocol/workspace-lifecycle.ts";
 import { beginSessionMove, currentCodexTarget, namesSession, paneKey, sessionNow } from "./liveSessions.ts";
@@ -441,8 +441,10 @@ export async function fetchPaneLiveOutput(paneId: string, since: string | null, 
   return (await withChatReadDeadline((signal) => getJson<PaneLiveOutputResponse>(machinePath(machineId, `pane/live-output?${query.toString()}`), { signal }), chatReadDeadlineMs(machineId))).outputs;
 }
 
-export async function fetchBoardTasks(machineId = "local"): Promise<BoardTask[]> {
-  return (await getJson<{ tasks: BoardTask[] }>(machinePath(machineId, "board/tasks"), { cache: "no-store" })).tasks;
+export async function fetchBoardTasks(machineId = "local"): Promise<BoardTaskList> {
+  const listed = await getJson<Partial<BoardTaskList> & Pick<BoardTaskList, "tasks">>(machinePath(machineId, "board/tasks"), { cache: "no-store" });
+  // a PC on an older Ovis lists no removals
+  return { tasks: listed.tasks, removals: listed.removals ?? [] };
 }
 
 export async function fetchBoardCoordinator({ machineId, signal }: { machineId: string; signal: AbortSignal }) {
