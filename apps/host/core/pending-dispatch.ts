@@ -35,6 +35,9 @@ import { startOpenCodeWatch, openCodeSkillsToType, type OpenCodeWatch, skillsNot
 import { herdrSkillAttachIo, type PromptPiece, type SkillAttachIo, typeWithSkills } from "../agents/opencode/opencode-skill-attach.ts";
 import type { MessageWriter, createPendingDelivery, PendingItem, PendingLease, PendingOwner, SubmitReply } from "./pending.ts";
 
+/** How often an Enter refused only by its screen check is asked, and how long apart. */
+const ENTER_ATTEMPTS = 3;
+const ENTER_RETRY_MS = 150;
 const AGY_SEND_NOW_QUEUED_MESSAGE = "Agy did not show this message to send now. If Agy queued it, it sends it when it is ready.";
 const withoutEscapes = (screen: string): string => screen.replace(ANSI_RE, "");
 /**
@@ -459,21 +462,35 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
       const steeringClaude = steering && beforeEnter.identity.agent === "claude" && !native;
       const keys = native && working && input !== "enter" ? [...NATIVE_QUEUE_KEYS[agent]] : [steeringClaude ? "ctrl+enter" : "Enter"];
       const enterTarget = claude ? withFinalConfirm(writer, confirm(true, beforeEnter.pane)) : { writer, confirm: confirm(true, beforeEnter.pane) };
-      await (steeringClaude && lease.windows === true
+      const pressEnter = () => steeringClaude && lease.windows === true
         ? inputController.sendText(enterTarget.writer, paneId, WINDOWS_CTRL_ENTER, { confirm: enterTarget.confirm, guard: () => allowed() && !(refused = resumed()) })
         : inputController.sendKeys(enterTarget.writer, paneId, keys, { confirm: enterTarget.confirm, guard: () => {
           if (!allowed() || (refused = resumed())) return false;
           if (agyAnchor) checkAgyDeliveryStart(agyAnchor);
           return true;
-        } }))
-        .catch((error: unknown) => {
+        } });
+      // a `cancelled` Enter was refused before anything was written (herdr/wire.ts): one whose own refusal still holds
+      // (a resumed turn, a lease, a target) stops as before; one only the screen check refused (a box caught mid-redraw)
+      // is asked again a few times, and if it never goes, the paste sits unsent in the input line and the user is told so
+      for (let attempt = 1; ; attempt++) {
+        try {
+          await pressEnter();
+          break;
+        } catch (error) {
           if (refused) refuseResumed();
           if (refusedPi) enterRefused(refusedPi);
           if (omoChanged || identity.piConflict) enterRefused(new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message));
           const targetRefusal = writerRefusal();
           if (targetRefusal) enterRefused(targetRefusal);
-          throw error;
-        });
+          if (!(error instanceof HerdrError && error.code === "cancelled") || !allowed()) throw error;
+          if (attempt >= ENTER_ATTEMPTS || !inTime()) {
+            stranded = true;
+            throw new HerdrError("pasted_not_sent", PASTED_NOT_SENT_MESSAGE);
+          }
+          // fixed wait: a busy agent's next frame, so the screen check reads the box at rest again
+          await Bun.sleep(ENTER_RETRY_MS);
+        }
+      }
       // the screen after its Enter says whether Grok queued the message, also from a Grok read at rest: another client
       // can start a turn before the Enter, and in minimal mode herdr does not tell a running turn. Compared with the
       // queue as read right before that Enter, with this delivery's paste in the prompt

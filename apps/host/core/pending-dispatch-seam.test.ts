@@ -293,3 +293,14 @@ async function busyClaudeSend(box: (read: number, presses: number) => string = (
 it("submits a native-queued follow-up to a busy Claude whose spinner redraws between reads", async () => {
   expect(await busyClaudeSend()).toEqual({ writes: [paste("later"), "keys Enter went"], results: ["submit-result ok"] });
 });
+
+it("presses a busy Claude's Enter once its box reads steady after a refused check", async () => {
+  // the box is caught mid-redraw (its draft drawn in part) on every other read until the first Enter was refused
+  const sent = await busyClaudeSend((read, presses) => presses === 0 && read % 2 === 0 ? "lat" : "later");
+  expect(sent).toEqual({ writes: [paste("later"), "keys Enter refused", "keys Enter went"], results: ["submit-result ok"] });
+});
+
+it("reports pasted_not_sent when a busy Claude's Enter is never allowed", async () => {
+  const sent = await busyClaudeSend((read) => read % 2 === 0 ? "lat" : "later");
+  expect(sent).toEqual({ writes: [paste("later"), "keys Enter refused", "keys Enter refused", "keys Enter refused"], results: ["submit-result pasted_not_sent"] });
+});
