@@ -28,6 +28,8 @@ import type { RowMenuItem } from "./RowMenu.tsx";
 
 /** long enough to reach Undo */
 const BOARD_NOTE_MS = 10000;
+/** how often the list is read again while the host removes a task */
+const REMOVAL_POLL_MS = 2_000;
 
 /** the board's own words after an action, with Undo after an archive; a refusal stays until dismissed */
 export interface BoardNote { message: string; failed: boolean; undo?: (() => void) | undefined }
@@ -48,6 +50,10 @@ function setPending(key: string, entry: BoardPending | null): void {
   pendingSnapshot = new Map(pendingByKey);
   for (const listener of pendingListeners) listener();
 }
+// the tasks greyed because the host says it is removing them, and the finished removals already
+// shown (one key per removal end, so it grows by one per finished removal while the page is open)
+const serverPendingKeys = new Set<string>();
+const shownRemovals = new Set<string>();
 const subscribePending = (listener: () => void) => { pendingListeners.add(listener); return () => { pendingListeners.delete(listener); }; };
 const currentPending = () => pendingSnapshot;
 
@@ -60,14 +66,39 @@ export function useBoard({ includeArchived = false } = {}) {
   // null: not asked yet, or this PC has no board (404) or did not answer
   const [tasks, setTasks] = useState<BoardTask[] | null>(null);
   const [note, setNote] = useState<BoardNote | null>(null);
+  // counts the reads that found a removal under way, to read again after REMOVAL_POLL_MS; 0 when none
+  const [removing, setRemoving] = useState(0);
   const reads = useRef({ issued: 0, applied: 0 });
   const refresh = useCallback(async () => {
     const sequence = ++reads.current.issued;
     const listed = await fetchBoardTasks().catch(() => null);
     if (sequence < reads.current.applied) return;
     reads.current.applied = sequence;
-    setTasks(includeArchived ? listed : listed?.filter((task) => !task.archived) ?? null);
-  }, [fetchBoardTasks, includeArchived]);
+    const all = listed?.tasks ?? null;
+    setTasks(includeArchived ? all : all?.filter((task) => !task.archived) ?? null);
+    if (listed === null) return;
+    const keyOf = (id: string) => `${machineId}\n${id}`;
+    const underWay = new Set(listed.removals.filter((removal) => removal.state === "removing").map((removal) => keyOf(removal.id)));
+    for (const key of underWay) {
+      serverPendingKeys.add(key);
+      if (pendingByKey.has(key)) continue;
+      setPending(key, { word: t("Removing…"), worktree: all?.find((task) => keyOf(task.id) === key)?.worktree ?? null });
+    }
+    for (const key of serverPendingKeys) {
+      if (!key.startsWith(`${machineId}\n`) || underWay.has(key)) continue;
+      serverPendingKeys.delete(key);
+      setPending(key, null);
+    }
+    const ended = listed.removals.filter((removal) => removal.state !== "removing" && !shownRemovals.has(`${keyOf(removal.id)}\n${removal.at}`));
+    for (const removal of ended) shownRemovals.add(`${keyOf(removal.id)}\n${removal.at}`);
+    if (ended.length) setNote({ message: ended.map((removal) => removal.message).join("\n"), failed: ended.some((removal) => removal.state === "failed") });
+    setRemoving((count) => underWay.size ? count + 1 : 0);
+  }, [fetchBoardTasks, includeArchived, machineId, t]);
+  useEffect(() => {
+    if (!removing) return;
+    const timer = window.setTimeout(() => void refresh(), REMOVAL_POLL_MS);
+    return () => window.clearTimeout(timer);
+  }, [removing, refresh]);
   useEffect(() => {
     if (note === null || note.failed) return;
     const timer = window.setTimeout(() => setNote(null), BOARD_NOTE_MS);
@@ -97,7 +128,8 @@ export function useBoard({ includeArchived = false } = {}) {
     } finally {
       // the row stays greyed until the list shows where the task now stands
       await refresh();
-      for (const key of keys) setPending(key, null);
+      // a task the host is still removing stays greyed until its removal ends
+      for (const key of keys) if (!serverPendingKeys.has(key)) setPending(key, null);
     }
   };
   /** an action without a question: its refusal shows in the note */
