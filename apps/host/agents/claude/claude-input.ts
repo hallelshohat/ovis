@@ -238,13 +238,25 @@ const FOLDED_START = /\[(?:Pastedtext#\d+|Image#\d+|(?:\.\.\.)?Truncatedtext#\d+
 const FOLDED_PASTE_ONLY = /^\[(?:Pastedtext#\d+(?:\+(\d+)lines?)?|\.\.\.Truncatedtext#\d+\+(\d+)lines?\.\.\.)\]$/;
 const FOLDED_SINGLE_LINE_MIN = 800;
 
-/** Whether the live box holds only a single folded text placeholder consistent with `pasted`. */
-export function claudeFoldedPasteMatches(live: string, pasted: string): boolean {
+function foldedPasteOnly(live: string): RegExpExecArray | null {
   const box = claudeInputBox(live);
-  if (box === null || box === "clipped" || !box.plain[0]?.startsWith("❯")) return false;
+  if (box === null || box === "clipped" || !box.plain[0]?.startsWith("❯")) return null;
   const compact = [withoutIdePill(box.plain[0]!.slice(1)), ...box.plain.slice(1)].join("").replace(/[\s\u00a0]+/g, "");
-  const match = FOLDED_PASTE_ONLY.exec(compact);
-  if (match === null) return false;
+  return FOLDED_PASTE_ONLY.exec(compact);
+}
+
+/** The whole folded placeholder alone in the box (`[Pastedtext#2+8lines]`, spaces dropped): its number tells one paste from another. */
+export function claudeFoldedPasteId(live: string): string | null {
+  return foldedPasteOnly(live)?.[0] ?? null;
+}
+
+/**
+ * Whether the live box holds only a single folded text placeholder consistent with `pasted`. With `id` (null: none
+ * was seen), only that same placeholder: another paste of as many lines is not this one.
+ */
+export function claudeFoldedPasteMatches(live: string, pasted: string, id?: string | null): boolean {
+  const match = foldedPasteOnly(live);
+  if (match === null || (id !== undefined && match[0] !== id)) return false;
   const normalized = pasted.replace(/\r\n?/g, "\n");
   const extraLines = normalized.split("\n").length - 1;
   const shownLines = match[1] ?? match[2];
@@ -369,14 +381,14 @@ export function claudeRestoredDraft(live: string, colors: string | null, sent: s
  * Whether a colored read shows the live screen. Without scroll from herdr (herdr-core), the two reads must be the same
  * height and, from `from` rows above the bottom down (the rows the decision reads: Claude's box and what is under it,
  * claudeBoxRows), the same text: the colored read and the text read may lay out rows above them a row apart after a
- * redraw (#4321). Without `from`, the whole screen.
+ * redraw (#4321), and the live reads taken around it the same box (sameClaudeBox). Without `from`, the whole screen.
  */
 export function viewportShowsLive(scrollBefore: { offset_from_bottom: number } | null, scrollAfter: { offset_from_bottom: number } | null,
   colors: string, before: string, live: string, from?: number | null): boolean {
   const atBottom = scrollBefore !== null && scrollAfter !== null
     ? scrollBefore.offset_from_bottom === 0 && scrollAfter.offset_from_bottom === 0
     : scrollBefore === null && scrollAfter === null && sameBottom(screenLines(colors).split("\n"), screenLines(live).split("\n"), from);
-  return atBottom && live === before;
+  return atBottom && (from === undefined || from === null ? live === before : sameClaudeBox(before, live, from));
 }
 
 function sameBottom(colors: string[], live: string[], from?: number | null): boolean {
@@ -395,6 +407,24 @@ export function claudeBoxRows(screen: string): number | null {
   let start = end - 1;
   while (start >= 0 && !(rule(plain[start]!) && !/^\s/.test(plain[start]!) && displayWidth(plain[start]!.trim()) >= width)) start--;
   return start < 0 ? null : plain.length - start;
+}
+
+/**
+ * Whether two reads, plain or colored, show the same Claude input box and footer: their last `rows` rows, colors kept.
+ * A busy Claude redraws its spinner, timer and streamed output above the box many times a second, so only the box's
+ * own rows are compared; a read without that whole box compares whole.
+ */
+export function sameClaudeBox(before: string, after: string, rows = claudeBoxRows(after)): boolean {
+  if (before === after) return true;
+  if (rows === null || claudeBoxRows(before) !== rows || claudeBoxRows(after) !== rows) return false;
+  return lastRows(before, rows) === lastRows(after, rows);
+}
+
+/** A read's last `rows` rows as claudeBoxRows counts them (trailing blank rows left out), colors kept. */
+function lastRows(text: string, rows: number): string {
+  const lines = text.split(/\r?\n/);
+  while (lines.length > 0 && screenLines(lines.at(-1)!) === "") lines.pop();
+  return lines.slice(-rows).map((line) => line.trimEnd()).join("\n");
 }
 
 const screenLines = (text: string): string => text.replace(ANSI_RE, "").replace(/\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g, "")
