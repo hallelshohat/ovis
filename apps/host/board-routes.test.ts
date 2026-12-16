@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { handleBoardCoordinator, handleBoardRequest, type BoardRun } from "./board-routes.ts";
+import { boardWords, handleBoardCoordinator, handleBoardRequest, type BoardRun } from "./board-routes.ts";
 
 const getTasks = () => new Request("http://ovis.test/api/board/tasks");
 const post = (body: unknown) => new Request("http://ovis.test/api/board/action", { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json" } });
@@ -147,6 +147,10 @@ describe("board routes", () => {
     expect(await response.json()).toEqual({ error: { code: "board_refused", message: "No task ovis/99" } });
   });
 
+  it("names the signal when the board command was killed", () => {
+    expect(boardWords({ code: 143, stdout: "", stderr: "", signal: "SIGTERM" })).toBe("herdr-projects was stopped (SIGTERM) before it finished");
+  });
+
   it("answers 404 where the board is not installed, and leaves other paths alone", async () => {
     expect((await handleBoardRequest(new Request("http://ovis.test/api/board/tasks"), "/api/board/tasks", board([], null).run))!.status).toBe(404);
     expect(await handleBoardRequest(new Request("http://ovis.test/api/other"), "/api/other", board([], null).run)).toBeNull();
@@ -227,7 +231,8 @@ describe("Mission Control Coordinator", () => {
     const request = new Request("http://localhost/api/board/coordinator");
     const calls: Array<{ args: string[]; socket?: string }> = [];
     let reply: unknown = { state: "none", pane: "" };
-    const run = async (args: string[], addressed?: string) => {
+    const run = async (args: string[], options?: { socket?: string }) => {
+      const addressed = options?.socket;
       calls.push({ args, ...(addressed === undefined ? {} : { socket: addressed }) });
       return { code: 0, stdout: JSON.stringify(reply), stderr: "" };
     };

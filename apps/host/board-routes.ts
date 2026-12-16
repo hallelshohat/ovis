@@ -16,9 +16,12 @@ import type { BoardCoordinator } from "../../packages/protocol/mission-control.t
 import type { SessionSnapshot } from "../../packages/protocol/protocol.ts";
 import { badRequest, jsonResponse, readJsonObject, setRequestRoute } from "./platform/http.ts";
 
-export interface BoardRun { code: number; stdout: string; stderr: string }
+export interface BoardRun { code: number; stdout: string; stderr: string; signal?: string | null }
 /** runs the board with these arguments; null when the board is not installed here */
-export type BoardRunner = (args: string[], socket?: string) => Promise<BoardRun | null>;
+export type BoardRunner = (args: string[], options?: { socket?: string; timeoutMs?: number }) => Promise<BoardRun | null>;
+
+/** a clear deletes the task's worktree, which can take minutes for a big checkout */
+export const CLEAR_TIMEOUT_MS = 600_000;
 
 /** `$HERDR_PROJECTS_BIN`, the board's own install, or one on PATH */
 function boardBinary(): string | null {
@@ -28,23 +31,25 @@ function boardBinary(): string | null {
   return existsSync(installed) ? installed : Bun.which("herdr-projects");
 }
 
-export const runBoard: BoardRunner = async (args, socket) => {
+export const runBoard: BoardRunner = async (args, options) => {
   const binary = boardBinary();
   if (binary === null) return null;
   // An approve can merge and cleanup can take a while: give a command most of the request's minute.
   const proc = Bun.spawn([binary, ...args], {
-    stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 50_000,
-    ...(socket === undefined ? {} : { env: { ...process.env, HERDR_SOCKET_PATH: socket } }),
+    stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: options?.timeoutMs ?? 50_000,
+    ...(options?.socket === undefined ? {} : { env: { ...process.env, HERDR_SOCKET_PATH: options.socket } }),
   });
   const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
-  return { code, stdout: stdout.trim(), stderr: stderr.trim() };
+  return { code, stdout: stdout.trim(), stderr: stderr.trim(), signal: proc.signalCode ?? null };
 };
 
 const unavailable = () => jsonResponse({ error: { code: "board_unavailable", message: "the herdr-projects board is not installed on this PC" } }, 404);
 /** the board's refusal in its own words */
 const boardRefusal = (message: string) => jsonResponse({ error: { code: "board_refused", message } }, 422);
 const boardOutput = ({ stdout, stderr }: BoardRun) => stdout || stderr;
-const boardWords = (run: BoardRun | null) => run === null ? "herdr-projects is unavailable" : run.stderr || run.stdout || `herdr-projects exited with ${run.code}`;
+export const boardWords = (run: BoardRun | null) => run === null ? "herdr-projects is unavailable"
+  : run.signal ? `herdr-projects was stopped (${run.signal}) before it finished`
+  : run.stderr || run.stdout || `herdr-projects exited with ${run.code}`;
 const refused = (run: BoardRun) => boardRefusal(boardWords(run));
 
 /**
@@ -95,7 +100,7 @@ export async function handleBoardCoordinator({ request, socket, snapshot, run = 
   const respond = (state: BoardCoordinator) => jsonResponse(state, 200, { "cache-control": "no-store" });
   const args = method === "GET" ? ["coordinator", "--json"]
     : ["remote", "do", btoa(JSON.stringify({ action: "coordinator-open", focus: false }))];
-  const answer = await run(args, socket);
+  const answer = await run(args, { socket });
   if (answer === null) return unavailable();
   if (answer.code !== 0) return refused(answer);
   const output = parseBoardOutput(answer.stdout);
