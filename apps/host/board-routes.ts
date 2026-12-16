@@ -40,7 +40,7 @@ export const runBoard: BoardRunner = async (args, options) => {
     ...(options?.socket === undefined ? {} : { env: { ...process.env, HERDR_SOCKET_PATH: options.socket } }),
   });
   const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
-  return { code, stdout: stdout.trim(), stderr: stderr.trim(), signal: proc.signalCode ?? null };
+  return { code, stdout: stdout.trim(), stderr: stderr.trim(), signal: proc.signalCode === null ? null : String(proc.signalCode) };
 };
 
 const unavailable = () => jsonResponse({ error: { code: "board_unavailable", message: "the herdr-projects board is not installed on this PC" } }, 404);
@@ -445,7 +445,7 @@ async function runFamilyStep({ args, parent, stop, run, timeoutMs }: {
 // The board has no guarded family actions (herdr-projects up to v1.2.26 / v3.2.33): the remote list
 // just before this step is the only check that the task is still in the family.
 async function plainFamilyStep({ action, id, stop, run, timeoutMs }: {
-  action: "clear" | "archive"; id: string; stop: boolean; run: BoardRunner; timeoutMs?: number;
+  action: "clear" | "archive"; id: string; stop: boolean; run: BoardRunner; timeoutMs?: number | undefined;
 }): Promise<FamilyStepReply | null> {
   let stopped: string | undefined;
   if (stop) {
@@ -487,7 +487,7 @@ const removals = new Map<string, BoardRemoval & { job?: Promise<void> }>();
 
 /** resolves when no removal runs (for tests) */
 export async function waitForRemovals(): Promise<void> {
-  await Promise.all([...removals.values()].map((removal) => removal.job));
+  await Promise.all([...removals.values()].flatMap((removal) => removal.job ? [removal.job] : []));
 }
 
 /**
