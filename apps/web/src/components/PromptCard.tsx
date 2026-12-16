@@ -30,6 +30,22 @@ function scopeCue(t: Translate, scope: ApprovalScope): string {
   }
 }
 
+/** The agent's own deadline for the prompt, counted down from when the card first read it. */
+function Countdown({ seconds }: { seconds: number }) {
+  const t = useT();
+  const [deadline] = useState(() => Date.now() + seconds * 1_000);
+  const [now, setNow] = useState(() => Date.now());
+  const left = Math.max(0, Math.ceil((deadline - now) / 1_000));
+  const over = left === 0;
+  useEffect(() => {
+    if (over) return undefined;
+    const timer = setInterval(() => setNow(Date.now()), 1_000);
+    return () => clearInterval(timer);
+  }, [over]);
+  const time = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+  return <p className="prompt-card-countdown flex-none m-0 text-status-blocked text-sm font-medium leading-[var(--lh-base)]" role="timer">{t("Blocks automatically in {time}", { time })}</p>;
+}
+
 export interface PromptCardProps {
   paneId: string;
   prompt: InteractivePrompt;
@@ -202,7 +218,17 @@ export function PromptCard({ paneId, prompt, onPromptChanged, onTextChange, init
       role="region"
       aria-label={t("Agent is asking")}
       aria-describedby={context ? contextId : undefined}
-      onKeyDown={(event) => { down.current = null; keyed.current = event.key === "Enter" || event.key === " " ? event.target : null; }}
+      onKeyDown={(event) => {
+        down.current = null;
+        keyed.current = event.key === "Enter" || event.key === " " ? event.target : null;
+        // a digit picks that option, as in the terminal; never while typing in a field of the card
+        const index = /^[1-9]$/.test(event.key) ? Number(event.key) - 1 : -1;
+        const typing = (event.target as Element).closest("textarea, [contenteditable=true], input:not([type=checkbox]):not([type=radio])") !== null;
+        if (index < 0 || held || typing || event.altKey || event.ctrlKey || event.metaKey || index >= prompt.options.length || index === prompt.custom_option_index) return;
+        event.preventDefault();
+        if (prompt.multi_select && prompt.options[index]!.action !== "terminal") toggle(index);
+        else void answer({ option_index: index });
+      }}
       onPointerDown={(event) => {
         keyed.current = null;
         const button = (event.target as Element).closest("button");
@@ -339,6 +365,7 @@ export function PromptCard({ paneId, prompt, onPromptChanged, onTextChange, init
       {prompt.question !== prompt.title && (markdown
         ? <Markdown className="prompt-card-question flex-none m-0 px-[var(--space-2)] text-text-strong text-md leading-[var(--lh-base)] [overflow-wrap:anywhere] [@media(pointer:coarse)]:text-lg">{words.question}</Markdown>
         : <p className="prompt-card-question flex-none m-0 px-[var(--space-2)] text-text-strong text-md leading-[var(--lh-base)] [overflow-wrap:anywhere] [@media(pointer:coarse)]:text-lg">{words.question}</p>)}
+      {prompt.expires_in_s !== undefined && <Countdown key={prompt.id} seconds={prompt.expires_in_s} />}
       {prompt.queued && (
         <p className={PROMPT_HINT_CLASS}>
           {prompt.queued === "open"
@@ -379,6 +406,7 @@ export function PromptCard({ paneId, prompt, onPromptChanged, onTextChange, init
           {words.body}
         </pre>
       )}
+      {prompt.body_hidden_lines !== undefined && <p className={PROMPT_HINT_CLASS}>{t("{n} more lines Claude left out", { n: prompt.body_hidden_lines })}</p>}
       {hasChoices && (
         /* busy on the options alone, never on the card: a live region inside an aria-busy subtree is not
            read (Chromium), and the status line below has to be */
