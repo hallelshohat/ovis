@@ -18,6 +18,11 @@ const CLAUDE_ASK_HEAD_RE = /^Ask(?: · (\S.*)|\s{2,}(\S.*))$/;
 /** Claude Code took invisible characters out of a message and holds it in its input (2.1.294) */
 const CLAUDE_HELD_HINT_RE = /^Removed (\d+) invisible characters?\s*·\s*review and press \S+ to send$/i;
 
+// Claude Code 2.1.348's approval key hint, whole or cut short by a narrow pane: "tab to amend · ctrl+x r to report
+// unwanted prompt · esc to cancel", "tab to amend · esc to cancel"
+const CLAUDE_AMEND_HINT_RE = /^tab to amend\b.*\besc to cancel$/i;
+// its countdown for an unattended session, under a warning it cannot check (2.1.348)
+const CLAUDE_AUTO_BLOCK_RE = /^(?:⚠\s*)?Claude Code will automatically block this request in (?:(\d+):)?(\d{1,2}):(\d{2})\b/;
 /**
  * A question whose options carry a preview (AskUserQuestion's `preview`): the selected option's
  * preview is drawn in a box to the right of the options, "Notes: press n to add notes" under it,
@@ -758,7 +763,11 @@ function parseClaudeApproval(screen: string): ParsedPrompt | null {
     .some((line) => SOLID_RULE_RE.test(cleanLine(line)) || isCallRow(line)) ? -1 : markerIndex;
   // options end at the key hint: a line under the last one is then only its wrapped label
   const hintIndex = lastClaudeKeys(lines, leaves)?.start ?? -1;
-  const rowsEnd = hintIndex > questionIndex ? hintIndex : lines.length;
+  // Claude Code 2.1.348 notes the command lines it left out between the options and its hint ("↑ 13 more lines")
+  const amend = hintIndex > questionIndex && CLAUDE_AMEND_HINT_RE.test(cleanLine(lines[hintIndex]!));
+  const moreIndex = amend ? findLastIndex(lines.slice(0, hintIndex), (line, index) => index > questionIndex && CLAUDE_MORE_LINES_RE.test(cleanLine(line))) : -1;
+  const hiddenLines = moreIndex < 0 ? null : Number(/\d+/.exec(cleanLine(lines[moreIndex]!))![0]);
+  const rowsEnd = moreIndex >= 0 ? moreIndex : hintIndex > questionIndex ? hintIndex : lines.length;
   const numbered = parseNumberedRows(lines, questionIndex + 1, rowsEnd);
   // unnumbered rows are a held approval only under the safety check's own words in this panel (2.1.353 has
   // others where the check cannot run: `…, so this one needs your approval`), read across the rows a narrow pane
@@ -783,6 +792,9 @@ function parseClaudeApproval(screen: string): ParsedPrompt | null {
   let bashCommand: string | null | undefined;
   let panelStart: number;
   let incomplete = false;
+  // its warning and countdown between the command and the question: the card's question, and kept out of the command
+  const notice = amend ? claudeNotice(lines, questionIndex) : null;
+  const panelEnd = notice?.start ?? questionIndex;
   if (approvalIndex >= 0 && approvalIndex < questionIndex) {
     // Claude Code 2.1.3xx can draw this line under a Bash panel's command: the panel under its rule names the tool
     const panelRule = requiredIndex === approvalIndex ? findLastIndex(lines.slice(0, approvalIndex), (line) => SOLID_RULE_RE.test(cleanLine(line))) : -1;
@@ -827,23 +839,27 @@ function parseClaudeApproval(screen: string): ParsedPrompt | null {
     // all of a scrolled panel is the body: a command line changed far above the question is another asking
     // Claude's own tip is a line of the panel; a `│ Tip:` line is the command's
     panelStart = scrolled ? 0 : ruleIndex + 1;
-    const panel = lines.slice(panelStart, questionIndex)
+    const panel = lines.slice(panelStart, panelEnd)
       .filter((line) => !/^Tip:/i.test(Bun.stripANSI(line).trim())).map(cleanLine)
       .filter((line) => line && !isDivider(line));
     if (panel.length === 0) return null;
     title = scrolled ? own("Command approval") : panel[0]!;
     body = (scrolled ? panel : panel.slice(1)).join("\n");
-    // a command panel taller than the pane: its command is not on the screen whole
-    incomplete = scrolled;
+    // a command panel taller than the pane: its command is not on the screen whole, unless Claude says how much it left out
+    incomplete = scrolled && hiddenLines === null;
     if (scrolled) bashCommand = null;
-    else if (/^Bash command\b/.test(panel[0]!)) bashCommand = dashedCommand(lines, ruleIndex, questionIndex);
+    else if (/^Bash command\b/.test(panel[0]!)) bashCommand = dashedCommand(lines, ruleIndex, panelEnd);
     // what a held request of Claude's other tools is bound to (apps/host/approvals/claude.ts): a file's path, the address and
     // words of a fetch, an MCP tool's arguments
     else if (/^(?:Create|Edit|Overwrite) file$/.test(panel[0]!)) bashCommand = filePath(lines, ruleIndex, questionIndex);
     else if (panel[0] === "Fetch" || panel[0] === "Tool use") bashCommand = dashedCommand(lines, ruleIndex, questionIndex);
   }
-  return finishPrompt("claude", {
-    kind: "approval", title, question: asked.text,
+  // a cut command shows more or fewer of its first lines as the panel redraws (its countdown line goes once a key moves
+  // the cursor): the card is the same while the command's length and its end are
+  const cutLines = hiddenLines === null || !body ? null : hiddenLines + body.split("\n").length;
+  const cutKey = cutLines === null ? undefined : `${cutLines}\n${body.split("\n").slice(-3).join("\n")}`;
+  const parsed = finishPrompt("claude", {
+    kind: "approval", title, question: notice?.warning ?? asked.text,
     body: body || null,
     // an approval's options have no descriptions: lines under one are its label wrapped by a narrow pane
     options: rows.map((row, index) => ({ label: normalizeText([row.label, ...lines.slice(row.lineIndex + 1, rows[index + 1]?.lineIndex ?? rowsEnd)
@@ -854,7 +870,34 @@ function parseClaudeApproval(screen: string): ParsedPrompt | null {
     checkedOptionIndices: [], customMenuIndex: null, rejectWithEscapeIndex: null,
     ...(bashCommand === undefined ? {} : { approvalCommand: bashCommand }),
     ...(incomplete ? { approvalHeldOnly: true } : {}),
-  }, { call: lines.slice(panelStart, questionIndex).join("\n") });
+    ...(cutLines === null ? {} : { approvalCutLines: cutLines }),
+  }, cutLines === null ? { call: lines.slice(panelStart, panelEnd).join("\n") } : { body: cutKey, call: cutKey });
+  // the countdown ticks and the hidden lines are known only as drawn: neither is part of the card's id
+  return {
+    ...parsed,
+    ...(notice?.expiresIn == null ? {} : { expires_in_s: notice.expiresIn }),
+    ...(hiddenLines === null ? {} : { body_hidden_lines: hiddenLines }),
+  };
+}
+
+/**
+ * Claude Code 2.1.348's notice between an approval panel's closing dashed rule and its question: a warning of its own
+ * ("This shell -c script runs rm and could not be checked"), the lines a narrow pane wrapped joined back, and the
+ * countdown of an unattended session under it. null where no dashed rule closes the command right above.
+ */
+function claudeNotice(lines: string[], questionIndex: number): { start: number; warning: string | null; expiresIn: number | null } | null {
+  const rule = findLastIndex(lines.slice(0, questionIndex), (line) => isDivider(line));
+  if (rule < 0 || questionIndex - rule > 12 || !/^╌{8,}$/.test(cleanLine(lines[rule]!))) return null;
+  const region = lines.slice(rule + 1, questionIndex).map(cleanLine);
+  const at = region.findIndex((line) => /^(?:⚠\s*)?Claude Code will automatically block\b/.test(line));
+  const end = at < 0 ? -1 : region.findIndex((line, index) => index > at && !line);
+  const time = at < 0 ? null : CLAUDE_AUTO_BLOCK_RE.exec(normalizeText(region.slice(at, end < 0 ? undefined : end).join(" ")));
+  const rest = region.filter((_, index) => at < 0 || index < at || (end >= 0 && index >= end));
+  const warning = rest.join("\n").split(/\n\s*\n/).map(normalizeText).filter(Boolean).join("\n");
+  return {
+    start: rule + 1, warning: warning || null,
+    expiresIn: time ? (Number(time[1] ?? 0) * 60 + Number(time[2])) * 60 + Number(time[3]) : null,
+  };
 }
 
 /**

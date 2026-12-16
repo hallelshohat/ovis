@@ -32,6 +32,7 @@ export const COMPOSER_ZH: Record<string, string> = {
   "From the terminal, until the agent saves this turn": "读自终端，代理保存此轮对话前暂时显示",
   "Preview of {option}": "{option} 的预览",
   "{n} more lines Claude left out": "Claude 省略了其余 {n} 行",
+  "Blocks automatically in {time}": "{time} 后自动阻止",
   "Questions": "问题列表",
   "Not answered": "未回答",
   "Note: {note}": "备注：{note}",

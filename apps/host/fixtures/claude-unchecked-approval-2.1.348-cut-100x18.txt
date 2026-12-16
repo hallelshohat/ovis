@@ -1,0 +1,18 @@
+ │  "B=/var/folders/g8/xkvsdx7d0p59h5m91c1rnw800000gn/T/hp-501/1cd2a2/OVS-121/qa/scratch/oxb; rm
+ │  -rf \$B; mkdir -p \$B; echo $P | base64 -d | tar xzf - -C \$B; B=\$B bash \$B/bench.sh >
+ │  /var/folders/g8/xkvsdx7d0p59h5m91c1rnw800000gn/T/hp-501/1cd2a2/OVS-121/qa/scratch/oxb.summary
+ │  2>&1; cat
+ │  /var/folders/g8/xkvsdx7d0p59h5m91c1rnw800000gn/T/hp-501/1cd2a2/OVS-121/qa/scratch/oxb.summary"
+ │  > /var/folders/g8/xkvsdx7d0p59h5m91c1rnw800000gn/T/hp-501/1cd2a2/OVS-121/qa/scratch/podium-benc
+ │ h.log 2>&1
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ This shell -c script runs rm and could not be checked
+ ⚠ Claude Code will automatically block this request in 1:27, to avoid holding up an unattended
+ session
+
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No
+ ↑ 37 more lines
+ tab to amend · ctrl+x r to report unwanted prompt · esc to cancel

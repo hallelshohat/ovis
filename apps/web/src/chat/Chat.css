@@ -517,19 +517,10 @@
 .next-chat-prompt {
   width: min(100%, var(--next-chat-lane));
   padding-inline: var(--next-chat-inset);
-  max-height: 27dvh;
-  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  max-height: 60dvh;
 }
-.next-chat-question {
-  display: grid;
-  gap: .45rem;
-  padding: .65rem;
-  background: var(--bg-panel);
-  border: var(--hairline) solid var(--border);
-  border-radius: var(--radius-md);
-}
-.next-chat-choices { display: flex; flex-wrap: wrap; gap: .45rem; }
-.next-chat-choices label { display: inline-flex; align-items: baseline; gap: .3rem; }
 .next-chat-body { position: relative; }
 .next-chat-header-actions { display: flex; align-items: center; gap: .55rem; }
 .next-chat-header-actions .bg-tasks-toggle { white-space: nowrap; }
