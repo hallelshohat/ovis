@@ -1,6 +1,7 @@
 import { serialLane } from "./pending.fake.ts";
-import { foregroundChoice, forgetAbsentClaudePanes } from "../agents/claude/claude-selection.ts";
-import { afterEach, expect, it, mock, spyOn } from "bun:test";
+import { foregroundChoice, forgetAbsentClaudePanes, selectedClaudePane } from "../agents/claude/claude-selection.ts";
+import { sessionBinding } from "../../../packages/protocol/live-session.ts";
+import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
 import { readFileSync } from "node:fs";
 import * as claudeStore from "../agents/claude/claude-store.ts";
 import * as claudeSessions from "../agents/claude/claude-sessions.ts";
@@ -26,8 +27,12 @@ type Knobs = {
   agent: string; status: string; screen?: string; held?: boolean; card?: boolean; leaveOnPaste?: boolean; leaveBefore?: "text" | "keys";
   /** the queue is held, or a card comes up, at that write: the one before the Enter, or the paste */
   holdAtEnter?: boolean; cardAfterPaste?: boolean;
+  /** the agent's turn ends as the paste lands, before its Enter */
+  restAfterPaste?: boolean;
   /** the user typed into the pane 100 ms before, with the real settle and submit gaps and a clock that stands still */
   typedJustBefore?: boolean;
+  /** the pane carries Claude's selected session, as a native `queue_agent: "claude"` request needs for its target */
+  claudeTarget?: boolean;
 };
 const NOW = 1_800_000_000_000;
 
@@ -71,6 +76,7 @@ function pane(knobs: Knobs) {
     write(`text ${JSON.stringify(text)}`, guard, knobs.leaveBefore === "text");
     if (knobs.leaveOnPaste) leaves();
     if (knobs.cardAfterPaste) now.card = true;
+    if (knobs.restAfterPaste) now.status = "idle";
   });
   spyOn(herdr, "paneSendKeys").mockImplementation(async (_pane, keys, _socket, guard) => {
     if (knobs.holdAtEnter) now.held = true;
@@ -85,13 +91,16 @@ function pane(knobs: Knobs) {
     } };
   const { serialize, current } = serialLane();
   const delivery = createPendingDelivery({
-    options: knobs.typedJustBefore ? {} : { submitDelayMs: 0 }, clients: new Set<unknown>([page]), attachments: new Map(), serialize,
+    options: { ...(knobs.typedJustBefore ? {} : { submitDelayMs: 0 }), ...(knobs.claudeTarget ? { currentLifetime: () => "life" } : {}) }, clients: new Set<unknown>([page]), attachments: new Map(), serialize,
     lastTyped: new Map(knobs.typedJustBefore ? [["p", NOW - 100]] : []),
     sight: () => ({ facts: () => ({ attached: true, origin: now.member, sameAttachment: true, samePty: true, sameClaim: true, claimed: now.member, member: now.member,
       ready: true, held: false, currentHeld: false, mirror: false, cols: 80 }), write: () => {} }),
     submitText: async (_pane: string, text: string) => { note(`immediate ${JSON.stringify(text)}`); },
     authorizeSocket: () => {},
-    clientSnapshot: async () => ({ panes: [{ pane_id: "p", terminal_id: "p", workspace_id: "w", tab_id: "t", agent: knobs.agent, agent_status: now.status, focused: false, revision: 0 }] }),
+    clientSnapshot: async () => {
+      const row = { pane_id: "p", terminal_id: "p", workspace_id: "w", tab_id: "t", agent: knobs.agent, agent_status: now.status, focused: false, revision: 0 };
+      return { panes: [knobs.claudeTarget ? await selectedClaudePane(row as never) : row] };
+    },
     queueHeld: (_pane: string, fresh: boolean) => { note(`asked held ${fresh ? "fresh" : "last"}`); return now.held; },
     cardWaiting: () => { note("asked card"); return now.card; },
     omo: { sessionOf: () => null }, SUBMIT_DEADLINE_MS: 45_000,
@@ -213,6 +222,61 @@ it("only uses Claude's hidden wrap spaces for the initial Enter on the same live
   expect(await claudeInputReady("p", 41, { pasted })).toBe(false);
 });
 
+// OVS-120: an automatic Send now (a follow-up sent while Claude worked) whose turn ended right after its paste left the
+// text unsent in Claude's box and told the page "delivery could not be confirmed": at rest its Enter sends it.
+it("sends an automatic Send now whose Claude turn ended after its paste with a plain Enter", async () => {
+  const d = pane({ agent: "claude", status: "working", restAfterPaste: true });
+  await foregroundChoice("p");
+  await d.queue("now");
+  await d.until("submit-result ok");
+  const id = d.delivery.pending.list(d.page, "p")[0]!.id;
+  await d.delivery.pendingFrames["pending-action"](d.page, { type: "pending-action", id: 2, pane_id: "p", pending_id: id, action: "steer", auto_steer: true } as never);
+  await d.until("pending-result ok");
+  expect(d.trace.filter(line => /^(text|keys) /.test(line))).toEqual([paste("now"), "keys Enter went"]);
+});
+
+it("sends an automatic Send now whose Claude turn ended before its paste, as a message sent to it idle", async () => {
+  const d = pane({ agent: "claude", status: "working" });
+  await foregroundChoice("p");
+  await d.queue("now");
+  await d.until("submit-result ok");
+  const id = d.delivery.pending.list(d.page, "p")[0]!.id;
+  d.now.status = "idle";
+  d.delivery.pending.status("p", "idle");
+  await d.delivery.pendingFrames["pending-action"](d.page, { type: "pending-action", id: 2, pane_id: "p", pending_id: id, action: "steer", auto_steer: true } as never);
+  await d.until("pending-result ok");
+  expect(d.trace.filter(line => /^(text|keys) /.test(line))).toEqual([paste("now"), "keys Enter went"]);
+});
+
+it("presses Enter, not Ctrl+Enter, for an automatic Send now whose Claude rested after the pane's read", async () => {
+  const d = pane({ agent: "claude", status: "working" });
+  await foregroundChoice("p");
+  await d.queue("now");
+  await d.until("submit-result ok");
+  const id = d.delivery.pending.list(d.page, "p")[0]!.id;
+  // herdr still reads the pane as working, but a rest came after the send began
+  const sendText = herdr.paneSendText as unknown as { getMockImplementation: () => (...args: unknown[]) => Promise<void> };
+  const typed = sendText.getMockImplementation();
+  spyOn(herdr, "paneSendText").mockImplementation(async (...args: Parameters<typeof herdr.paneSendText>) => {
+    await typed(...args);
+    d.delivery.pending.status("p", "idle");
+  });
+  await d.delivery.pendingFrames["pending-action"](d.page, { type: "pending-action", id: 2, pane_id: "p", pending_id: id, action: "steer", auto_steer: true } as never);
+  await d.until("pending-result ok");
+  expect(d.trace.filter(line => /^(text|keys) /.test(line))).toEqual([paste("now"), "keys Enter went"]);
+});
+
+it("reports pasted_not_sent when an automatic Send now's Codex turn ended after its paste", async () => {
+  const d = pane({ agent: "codex", status: "working", restAfterPaste: true });
+  await d.queue("now");
+  await d.until("submit-result ok");
+  const id = d.delivery.pending.list(d.page, "p")[0]!.id;
+  await d.delivery.pendingFrames["pending-action"](d.page, { type: "pending-action", id: 2, pane_id: "p", pending_id: id, action: "steer", auto_steer: true } as never);
+  await d.drained();
+  expect(d.trace.filter(line => /^(text|keys) /.test(line))).toEqual([paste("now")]);
+  expect(d.trace).toContain("pending-result pasted_not_sent");
+});
+
 for (const panel of ["one", "tabs-first", "tabs-review"]) {
   it.each(["hold", "queue"] as const)(`keeps a %s row without typing into the drawn Claude Ask panel (${panel})`, async delivery => {
     const screen = Bun.stripANSI(readFileSync(new URL(`../fixtures/claude-ask-2.1.340-${panel}-120.ansi`, import.meta.url), "utf8"));
@@ -279,4 +343,128 @@ it("presses no Enter when a card came up after the paste, and calls the paste un
   await d.queue("carded");
   await d.drained();
   expect(d.trace).toEqual(["asked held last", "asked card", "asked card", "asked held fresh", paste("carded"), "asked card", "submit-result submit_changed"]);
+});
+
+/** A working Claude's screen: its spinner row above the box shows `seconds`, the box holds `draft`. */
+const busyClaude = (seconds: number, draft: string) =>
+  `● Bash(sleep 150)\n  ⎿  Running…\n\n✻ Running… (${seconds}s · esc to interrupt)\n\n${"─".repeat(80)}\n❯ ${draft}\n${"─".repeat(80)}\n  ⏵⏵ bypass permissions on (shift+tab to cycle)`;
+
+/**
+ * A native `queue_agent: "claude"` follow-up into a working Claude: the screen's spinner ticks on every read once the paste
+ * landed, and `box` draws its input box for a read (its count since the paste, and the Enter presses tried so far).
+ */
+async function busyClaudeSend(box: (read: number, presses: number) => string = () => "later", onRefused?: (d: ReturnType<typeof pane>) => void, message = "later", seconds: (read: number) => number = read => read) {
+  const d = pane({ agent: "claude", status: "working", claudeTarget: true });
+  let reads = 0;
+  let presses = 0;
+  let pasted = false;
+  spyOn(herdr, "paneScrollInfo").mockResolvedValue(null);
+  spyOn(herdr, "paneRead").mockImplementation(async () => {
+    const text = pasted ? (reads++, busyClaude(seconds(reads), box(reads, presses))) : busyClaude(0, "");
+    return { text } as Awaited<ReturnType<typeof herdr.paneRead>>;
+  });
+  spyOn(herdr, "paneSendText").mockImplementation(async (_pane, text, _socket, guard, confirm) => {
+    const allowed = (!confirm || await confirm()) && (!guard || guard());
+    d.trace.push(`text ${JSON.stringify(text)} ${allowed ? "went" : "refused"}`);
+    if (!allowed) throw new herdr.HerdrError("cancelled", "herdr write was not sent");
+    pasted = true;
+  });
+  spyOn(herdr, "paneSendKeys").mockImplementation(async (_pane, keys, _socket, guard, confirm) => {
+    const allowed = (!confirm || await confirm()) && (!guard || guard());
+    presses++;
+    d.trace.push(`keys ${keys.join(",")} ${allowed ? "went" : "refused"}`);
+    if (!allowed) {
+      if (presses === 1) onRefused?.(d);
+      throw new herdr.HerdrError("cancelled", "herdr write was not sent");
+    }
+  });
+  const row = { pane_id: "p", terminal_id: "p", workspace_id: "w", tab_id: "t", agent: "claude", agent_status: "working", focused: false, revision: 0 };
+  const target = sessionBinding(await selectedClaudePane(row as never), "life");
+  expect(target).not.toBeNull();
+  await d.delivery.pendingFrames.submit(d.page, { type: "submit", id: 1, pane_id: "p", text: message, payload: message,
+    delivery: "queue", agent_only: true, queue_agent: "claude", pending_target: target! } as never);
+  await d.drained();
+  return { writes: d.trace.filter(line => /^(text|keys) /.test(line)), results: d.trace.filter(line => line.startsWith("submit-result ")) };
+}
+
+// OVS-120: the paste landed, then the spinner ticked between the Enter's screen reads, its check refused the key and the
+// page was told "delivery could not be confirmed" while the text sat unsent in Claude's box.
+it("submits a native-queued follow-up to a busy Claude whose spinner redraws between reads", async () => {
+  expect(await busyClaudeSend()).toEqual({ writes: [paste("later"), "keys Enter went"], results: ["submit-result ok"] });
+});
+
+it("presses a busy Claude's Enter once its box reads steady after a refused check", async () => {
+  // the box is caught mid-redraw (its draft drawn in part) on every other read until the first Enter was refused
+  const sent = await busyClaudeSend((read, presses) => presses === 0 && read % 2 === 0 ? "lat" : "later");
+  expect(sent).toEqual({ writes: [paste("later"), "keys Enter refused", "keys Enter went"], results: ["submit-result ok"] });
+});
+
+it("reports pasted_not_sent when a busy Claude's Enter is never allowed", async () => {
+  const sent = await busyClaudeSend((read, presses) => presses < 3 && read % 2 === 0 ? "lat" : "later");
+  expect(sent).toEqual({ writes: [paste("later"), "keys Enter refused", "keys Enter refused", "keys Enter refused"], results: ["submit-result pasted_not_sent"] });
+});
+
+// review of OVS-120: after a refused first Enter an empty box can mean the paste is gone, not that it waits
+it("presses no retried Enter into a busy Claude's box that emptied after a refused check", async () => {
+  const sent = await busyClaudeSend((read, presses) => presses === 0 ? (read % 2 === 0 ? "lat" : "later") : "");
+  expect(sent).toEqual({ writes: [paste("later"), "keys Enter refused", "keys Enter refused", "keys Enter refused"], results: ["submit-result submit_changed"] });
+});
+
+// second review of OVS-120: the first Enter, too, goes only onto this paste, never into a box emptied without sending it
+it("presses no first Enter into a busy Claude's box emptied after the paste", async () => {
+  const sent = await busyClaudeSend((read) => read <= 5 ? "later" : "");
+  expect(sent.writes.filter(line => line.startsWith("keys") && line.endsWith("went"))).toEqual([]);
+  expect(sent.results).toEqual(["submit-result submit_changed"]);
+});
+
+// third review of OVS-120: one spinner tick, then a still box emptied without sending: the paste was seen, so not this one waiting
+it("presses no Enter into a box emptied after the paste showed, once the spinner paused", async () => {
+  const sent = await busyClaudeSend(read => read <= 6 ? "later" : "", undefined, "later", read => read < 6 ? 0 : 1);
+  expect(sent.writes.filter(line => line.startsWith("keys") && line.endsWith("went"))).toEqual([]);
+  expect(sent.results).toEqual(["submit-result submit_changed"]);
+});
+
+// and never tells the user to press Enter on another draft that took the paste's place
+it("calls the send unconfirmed, not waiting in the box, when another draft replaced the paste", async () => {
+  const sent = await busyClaudeSend((read, presses) => presses === 0 ? (read % 2 === 0 ? "lat" : "later") : "someone else");
+  expect(sent).toEqual({ writes: [paste("later"), "keys Enter refused", "keys Enter refused", "keys Enter refused"], results: ["submit-result submit_changed"] });
+});
+
+describe("a folded paste", () => {
+  const nine = Array.from({ length: 9 }, (_, i) => `line ${i + 1}`).join("\n");
+  // the box caught mid-redraw on the first check, whole after it
+  const flicker = (id: number) => (read: number, presses: number) => presses === 0 && read % 2 === 0 ? `[Pasted text #${id}` : `[Pasted text #${presses === 0 ? 1 : id} +8 lines]`;
+
+  it("takes a retried Enter while Claude still shows the placeholder it folded this paste into", async () => {
+    const sent = await busyClaudeSend(flicker(1), undefined, nine);
+    expect(sent).toEqual({ writes: [paste(nine), "keys Enter refused", "keys Enter went"], results: ["submit-result ok"] });
+  });
+
+  // third review of OVS-120: what one check saw binds the later ones, also within the first Enter's checks
+  it("presses no Enter onto another placeholder once this paste's showed, though the spinner paused", async () => {
+    const box = (read: number) => read <= 2 ? "" : read <= 6 ? "[Pasted text #1 +8 lines]" : "[Pasted text #2 +8 lines]";
+    const sent = await busyClaudeSend(box, undefined, nine, read => read < 6 ? 0 : 1);
+    expect(sent.writes.filter(line => line.startsWith("keys") && line.endsWith("went"))).toEqual([]);
+    expect(sent.results).toEqual(["submit-result submit_changed"]);
+  });
+
+  it("takes the placeholder first seen on a retry", async () => {
+    const box = (read: number, presses: number) => presses > 0 ? "[Pasted text #1 +8 lines]" : read % 2 === 0 ? "[Pasted text #1" : "";
+    const sent = await busyClaudeSend(box, undefined, nine);
+    expect(sent).toEqual({ writes: [paste(nine), "keys Enter refused", "keys Enter went"], results: ["submit-result ok"] });
+  });
+
+  it("presses no retried Enter onto another paste of as many lines", async () => {
+    const sent = await busyClaudeSend(flicker(2), undefined, nine);
+    expect(sent.writes.filter(line => line.startsWith("keys") && line.endsWith("went"))).toEqual([]);
+    expect(sent.results).toEqual(["submit-result submit_changed"]);
+  });
+});
+
+it.each(["idle", "blocked"])("presses no retried Enter once Claude went %s during the retry wait", async status => {
+  // the status arrives 30 ms into the 150 ms wait, after the refusal's own checks: the retry's write guard stops it
+  const sent = await busyClaudeSend((read, presses) => presses === 0 && read % 2 === 0 ? "lat" : "later", d => {
+    setTimeout(() => { d.now.status = status; d.delivery.pending.status("p", status as never); }, 30);
+  });
+  expect(sent).toEqual({ writes: [paste("later"), "keys Enter refused", "keys Enter refused"], results: ["submit-result pasted_not_sent"] });
 });
