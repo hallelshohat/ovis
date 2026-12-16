@@ -466,7 +466,8 @@ async function claudeInputFault(pane: HerdrPane): Promise<HerdrError | undefined
 }
 
 /** `shown`: the paste must still be in the box; an empty box, which can mean Claude already took it, does not pass */
-type ClaudeInput = { restored: string } | { box: string } | { clear: string } | { pasted: string; over?: string | null | undefined; shown?: true };
+/** `shown`: only this paste, still in the box, may take the key (never an empty box); `folded`: the placeholder Claude folded it into, as read before its Enter. */
+type ClaudeInput = { restored: string } | { box: string } | { clear: string } | { pasted: string; over?: string | null | undefined; shown?: true; folded?: string | null };
 
 /** `closeMention` / `closeBackslash` append a protective trailing space that hc's text read trims at row end. */
 const protectiveSpaceTrimmed = (pasted: string): string | undefined =>
@@ -495,9 +496,20 @@ export async function claudeInputReady(paneId: string, cols: number | undefined,
   }
   if (!draft) return !expected || (!("shown" in expected && expected.shown) && (claudeInputBoxContent(screen) ?? "❯") === "❯");
   if (!expected) return false;
-  return claudeRestoredDraft(screen, colors, expected.pasted, true) !== null
+  return claudePasteShown(screen, colors, expected.pasted, "shown" in expected && expected.shown ? expected.folded ?? null : undefined);
+}
+
+function claudePasteShown(screen: string, colors: string | null, pasted: string, folded?: string | null): boolean {
+  const trimmedPasted = protectiveSpaceTrimmed(pasted);
+  return claudeRestoredDraft(screen, colors, pasted, true) !== null
     || (trimmedPasted !== undefined && claudeRestoredDraft(screen, colors, trimmedPasted, true) !== null)
-    || claudeFoldedPasteMatches(screen, expected.pasted);
+    || claudeFoldedPasteMatches(screen, pasted, folded);
+}
+
+/** Whether Claude's box holds `pasted` (as `folded`, when it was folded) right now: what an unsent paste's notice may say. */
+export async function claudePasteInBox(paneId: string, pasted: string, folded: string | null): Promise<boolean> {
+  const [screen, colors] = await claudeBoxReads(paneId);
+  return claudeInputDraft(screen, colors) && claudePasteShown(screen, colors, pasted, folded);
 }
 
 /** The chat's own last message, which Claude put back folded into one paste placeholder, by Claude's own records (#3563). */

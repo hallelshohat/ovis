@@ -238,13 +238,25 @@ const FOLDED_START = /\[(?:Pastedtext#\d+|Image#\d+|(?:\.\.\.)?Truncatedtext#\d+
 const FOLDED_PASTE_ONLY = /^\[(?:Pastedtext#\d+(?:\+(\d+)lines?)?|\.\.\.Truncatedtext#\d+\+(\d+)lines?\.\.\.)\]$/;
 const FOLDED_SINGLE_LINE_MIN = 800;
 
-/** Whether the live box holds only a single folded text placeholder consistent with `pasted`. */
-export function claudeFoldedPasteMatches(live: string, pasted: string): boolean {
+function foldedPasteOnly(live: string): RegExpExecArray | null {
   const box = claudeInputBox(live);
-  if (box === null || box === "clipped" || !box.plain[0]?.startsWith("❯")) return false;
+  if (box === null || box === "clipped" || !box.plain[0]?.startsWith("❯")) return null;
   const compact = [withoutIdePill(box.plain[0]!.slice(1)), ...box.plain.slice(1)].join("").replace(/[\s\u00a0]+/g, "");
-  const match = FOLDED_PASTE_ONLY.exec(compact);
-  if (match === null) return false;
+  return FOLDED_PASTE_ONLY.exec(compact);
+}
+
+/** The whole folded placeholder alone in the box (`[Pastedtext#2+8lines]`, spaces dropped): its number tells one paste from another. */
+export function claudeFoldedPasteId(live: string): string | null {
+  return foldedPasteOnly(live)?.[0] ?? null;
+}
+
+/**
+ * Whether the live box holds only a single folded text placeholder consistent with `pasted`. With `id` (null: none
+ * was seen), only that same placeholder: another paste of as many lines is not this one.
+ */
+export function claudeFoldedPasteMatches(live: string, pasted: string, id?: string | null): boolean {
+  const match = foldedPasteOnly(live);
+  if (match === null || (id !== undefined && match[0] !== id)) return false;
   const normalized = pasted.replace(/\r\n?/g, "\n");
   const extraLines = normalized.split("\n").length - 1;
   const shownLines = match[1] ?? match[2];

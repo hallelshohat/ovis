@@ -1,6 +1,6 @@
 import { foregroundChoice, forgetAbsentClaudePanes, selectedClaudePane } from "../agents/claude/claude-selection.ts";
 import { sessionBinding } from "../../../packages/protocol/live-session.ts";
-import { afterEach, expect, it, mock, spyOn } from "bun:test";
+import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
 import { readFileSync } from "node:fs";
 import * as claudeStore from "../agents/claude/claude-store.ts";
 import * as claudeSessions from "../agents/claude/claude-sessions.ts";
@@ -315,7 +315,7 @@ const busyClaude = (seconds: number, draft: string) =>
  * A native `queue_agent: "claude"` follow-up into a working Claude: the screen's spinner ticks on every read once the paste
  * landed, and `box` draws its input box for a read (its count since the paste, and the Enter presses tried so far).
  */
-async function busyClaudeSend(box: (read: number, presses: number) => string = () => "later", onRefused?: (d: ReturnType<typeof pane>) => void) {
+async function busyClaudeSend(box: (read: number, presses: number) => string = () => "later", onRefused?: (d: ReturnType<typeof pane>) => void, text = "later") {
   const d = pane({ agent: "claude", status: "working", claudeTarget: true });
   let reads = 0;
   let presses = 0;
@@ -343,7 +343,7 @@ async function busyClaudeSend(box: (read: number, presses: number) => string = (
   const row = { pane_id: "p", terminal_id: "p", workspace_id: "w", tab_id: "t", agent: "claude", agent_status: "working", focused: false, revision: 0 };
   const target = sessionBinding(await selectedClaudePane(row as never), "life");
   expect(target).not.toBeNull();
-  await d.delivery.pendingFrames.submit(d.page, { type: "submit", id: 1, pane_id: "p", text: "later", payload: "later",
+  await d.delivery.pendingFrames.submit(d.page, { type: "submit", id: 1, pane_id: "p", text, payload: text,
     delivery: "queue", agent_only: true, queue_agent: "claude", pending_target: target! } as never);
   await d.drained();
   return { writes: d.trace.filter(line => /^(text|keys) /.test(line)), results: d.trace.filter(line => line.startsWith("submit-result ")) };
@@ -362,14 +362,44 @@ it("presses a busy Claude's Enter once its box reads steady after a refused chec
 });
 
 it("reports pasted_not_sent when a busy Claude's Enter is never allowed", async () => {
-  const sent = await busyClaudeSend((read) => read % 2 === 0 ? "lat" : "later");
+  const sent = await busyClaudeSend((read, presses) => presses < 3 && read % 2 === 0 ? "lat" : "later");
   expect(sent).toEqual({ writes: [paste("later"), "keys Enter refused", "keys Enter refused", "keys Enter refused"], results: ["submit-result pasted_not_sent"] });
 });
 
 // review of OVS-120: after a refused first Enter an empty box can mean the paste is gone, not that it waits
 it("presses no retried Enter into a busy Claude's box that emptied after a refused check", async () => {
   const sent = await busyClaudeSend((read, presses) => presses === 0 ? (read % 2 === 0 ? "lat" : "later") : "");
-  expect(sent).toEqual({ writes: [paste("later"), "keys Enter refused", "keys Enter refused", "keys Enter refused"], results: ["submit-result pasted_not_sent"] });
+  expect(sent).toEqual({ writes: [paste("later"), "keys Enter refused", "keys Enter refused", "keys Enter refused"], results: ["submit-result submit_changed"] });
+});
+
+// second review of OVS-120: the first Enter, too, goes only onto this paste, never into a box emptied without sending it
+it("presses no first Enter into a busy Claude's box emptied after the paste", async () => {
+  const sent = await busyClaudeSend((read) => read <= 5 ? "later" : "");
+  expect(sent.writes.filter(line => line.startsWith("keys") && line.endsWith("went"))).toEqual([]);
+  expect(sent.results).toEqual(["submit-result submit_changed"]);
+});
+
+// and never tells the user to press Enter on another draft that took the paste's place
+it("calls the send unconfirmed, not waiting in the box, when another draft replaced the paste", async () => {
+  const sent = await busyClaudeSend((read, presses) => presses === 0 ? (read % 2 === 0 ? "lat" : "later") : "someone else");
+  expect(sent).toEqual({ writes: [paste("later"), "keys Enter refused", "keys Enter refused", "keys Enter refused"], results: ["submit-result submit_changed"] });
+});
+
+describe("a folded paste", () => {
+  const nine = Array.from({ length: 9 }, (_, i) => `line ${i + 1}`).join("\n");
+  // the box caught mid-redraw on the first check, whole after it
+  const flicker = (id: number) => (read: number, presses: number) => presses === 0 && read % 2 === 0 ? `[Pasted text #${id}` : `[Pasted text #${presses === 0 ? 1 : id} +8 lines]`;
+
+  it("takes a retried Enter while Claude still shows the placeholder it folded this paste into", async () => {
+    const sent = await busyClaudeSend(flicker(1), undefined, nine);
+    expect(sent).toEqual({ writes: [paste(nine), "keys Enter refused", "keys Enter went"], results: ["submit-result ok"] });
+  });
+
+  it("presses no retried Enter onto another paste of as many lines", async () => {
+    const sent = await busyClaudeSend(flicker(2), undefined, nine);
+    expect(sent.writes.filter(line => line.startsWith("keys") && line.endsWith("went"))).toEqual([]);
+    expect(sent.results).toEqual(["submit-result submit_changed"]);
+  });
 });
 
 it.each(["idle", "blocked"])("presses no retried Enter once Claude went %s during the retry wait", async status => {
