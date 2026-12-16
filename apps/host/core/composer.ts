@@ -465,7 +465,8 @@ async function claudeInputFault(pane: HerdrPane): Promise<HerdrError | undefined
   return new HerdrError("agent_not_ready", "Wait for Claude to finish starting before sending.");
 }
 
-type ClaudeInput = { restored: string } | { box: string } | { clear: string } | { pasted: string; over?: string | null | undefined };
+/** `shown`: the paste must still be in the box; an empty box, which can mean Claude already took it, does not pass */
+type ClaudeInput = { restored: string } | { box: string } | { clear: string } | { pasted: string; over?: string | null | undefined; shown?: true };
 
 /** `closeMention` / `closeBackslash` append a protective trailing space that hc's text read trims at row end. */
 const protectiveSpaceTrimmed = (pasted: string): string | undefined =>
@@ -492,7 +493,7 @@ export async function claudeInputReady(paneId: string, cols: number | undefined,
     return draft && (claudeSendAnywayMatches(screen, expected.over, expected.pasted)
       || (trimmedPasted !== undefined && claudeSendAnywayMatches(screen, expected.over, trimmedPasted)));
   }
-  if (!draft) return !expected || (claudeInputBoxContent(screen) ?? "❯") === "❯";
+  if (!draft) return !expected || (!("shown" in expected && expected.shown) && (claudeInputBoxContent(screen) ?? "❯") === "❯");
   if (!expected) return false;
   return claudeRestoredDraft(screen, colors, expected.pasted, true) !== null
     || (trimmedPasted !== undefined && claudeRestoredDraft(screen, colors, trimmedPasted, true) !== null)

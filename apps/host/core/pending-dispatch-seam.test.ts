@@ -315,7 +315,7 @@ const busyClaude = (seconds: number, draft: string) =>
  * A native `queue_agent: "claude"` follow-up into a working Claude: the screen's spinner ticks on every read once the paste
  * landed, and `box` draws its input box for a read (its count since the paste, and the Enter presses tried so far).
  */
-async function busyClaudeSend(box: (read: number, presses: number) => string = () => "later") {
+async function busyClaudeSend(box: (read: number, presses: number) => string = () => "later", onRefused?: (d: ReturnType<typeof pane>) => void) {
   const d = pane({ agent: "claude", status: "working", claudeTarget: true });
   let reads = 0;
   let presses = 0;
@@ -335,7 +335,10 @@ async function busyClaudeSend(box: (read: number, presses: number) => string = (
     const allowed = (!confirm || await confirm()) && (!guard || guard());
     presses++;
     d.trace.push(`keys ${keys.join(",")} ${allowed ? "went" : "refused"}`);
-    if (!allowed) throw new herdr.HerdrError("cancelled", "herdr write was not sent");
+    if (!allowed) {
+      if (presses === 1) onRefused?.(d);
+      throw new herdr.HerdrError("cancelled", "herdr write was not sent");
+    }
   });
   const row = { pane_id: "p", terminal_id: "p", workspace_id: "w", tab_id: "t", agent: "claude", agent_status: "working", focused: false, revision: 0 };
   const target = sessionBinding(await selectedClaudePane(row as never), "life");
@@ -361,4 +364,18 @@ it("presses a busy Claude's Enter once its box reads steady after a refused chec
 it("reports pasted_not_sent when a busy Claude's Enter is never allowed", async () => {
   const sent = await busyClaudeSend((read) => read % 2 === 0 ? "lat" : "later");
   expect(sent).toEqual({ writes: [paste("later"), "keys Enter refused", "keys Enter refused", "keys Enter refused"], results: ["submit-result pasted_not_sent"] });
+});
+
+// review of OVS-120: after a refused first Enter an empty box can mean the paste is gone, not that it waits
+it("presses no retried Enter into a busy Claude's box that emptied after a refused check", async () => {
+  const sent = await busyClaudeSend((read, presses) => presses === 0 ? (read % 2 === 0 ? "lat" : "later") : "");
+  expect(sent).toEqual({ writes: [paste("later"), "keys Enter refused", "keys Enter refused", "keys Enter refused"], results: ["submit-result pasted_not_sent"] });
+});
+
+it.each(["idle", "blocked"])("presses no retried Enter once Claude went %s during the retry wait", async status => {
+  // the status arrives 30 ms into the 150 ms wait, after the refusal's own checks: the retry's write guard stops it
+  const sent = await busyClaudeSend((read, presses) => presses === 0 && read % 2 === 0 ? "lat" : "later", d => {
+    setTimeout(() => { d.now.status = status; d.delivery.pending.status("p", status as never); }, 30);
+  });
+  expect(sent).toEqual({ writes: [paste("later"), "keys Enter refused", "keys Enter refused"], results: ["submit-result pasted_not_sent"] });
 });

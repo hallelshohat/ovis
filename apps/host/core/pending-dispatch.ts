@@ -336,8 +336,9 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
           return ok;
         }
         : undefined;
-      const confirm = (pasted: boolean, pane?: HerdrPane) => claude
-        ? () => claude.confirm(() => claudeInputReady(paneId, lease.cols(), pasted ? { pasted: closeMention(sent) } : undefined)).catch(() => false)
+      // `shown`: a retried Enter goes only while the paste is still in Claude's box (see the Enter's retries)
+      const confirm = (pasted: boolean, pane?: HerdrPane, shown = false) => claude
+        ? () => claude.confirm(() => claudeInputReady(paneId, lease.cols(), pasted ? { pasted: closeMention(sent), ...(shown ? { shown: true as const } : {}) } : undefined)).catch(() => false)
         : confirmCodex ?? confirmPi ?? confirmAgy ?? confirmFor(pane);
       // asked by the first write too, as herdr's connection opens: one that opened past the deadline types nothing.
       // Once something is typed, the rest of the message and its Enter go.
@@ -471,21 +472,26 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
       let refused = false;
       const steeringClaude = steering && beforeEnter.identity.agent === "claude" && !native;
       const keys = native && working && input !== "enter" ? [...NATIVE_QUEUE_KEYS[agent]] : [steeringClaude ? "ctrl+enter" : "Enter"];
-      const enterTarget = claude ? withFinalConfirm(writer, confirm(true, beforeEnter.pane)) : { writer, confirm: confirm(true, beforeEnter.pane) };
-      const pressEnter = () => steeringClaude && lease.windows === true
-        ? inputController.sendText(enterTarget.writer, paneId, WINDOWS_CTRL_ENTER, { confirm: enterTarget.confirm, guard: () => allowed() && !(refused = resumed()) })
-        : inputController.sendKeys(enterTarget.writer, paneId, keys, { confirm: enterTarget.confirm, guard: () => {
-          if (!allowed() || (refused = resumed())) return false;
-          if (agyAnchor) checkAgyDeliveryStart(agyAnchor);
-          return true;
-        } });
+      const enterTarget = (retry: boolean) => claude ? withFinalConfirm(writer, confirm(true, beforeEnter.pane, retry)) : { writer, confirm: confirm(true, beforeEnter.pane) };
+      const pressEnter = (retry: boolean) => {
+        const target = enterTarget(retry);
+        // a retry goes only while no status came since the Enter's read: the key was picked for that read
+        const unchanged = () => !retry || pending.mark(paneId) === enterMark;
+        return steeringClaude && lease.windows === true
+          ? inputController.sendText(target.writer, paneId, WINDOWS_CTRL_ENTER, { confirm: target.confirm, guard: () => allowed() && unchanged() && !(refused = resumed()) })
+          : inputController.sendKeys(target.writer, paneId, keys, { confirm: target.confirm, guard: () => {
+            if (!allowed() || !unchanged() || (refused = resumed())) return false;
+            if (agyAnchor) checkAgyDeliveryStart(agyAnchor);
+            return true;
+          } });
+      };
       // a `cancelled` Enter was refused before anything was written (herdr/wire.ts): one whose own refusal still holds
-      // (a resumed turn, a lease, a target) stops as before; one only the screen check refused (a box caught mid-redraw)
-      // is asked again a few times while the pane's status stays as read, and if it never goes, the paste sits unsent in
-      // the input line and the user is told so
+      // (a resumed turn, a lease, a target) stops as before. Claude's, refused only by its screen check (a box caught
+      // mid-redraw), is asked again a few times while its paste is still in the box and the pane's status stays as read;
+      // if it never goes, the paste sits unsent in the input line (or is gone) and the user is told so, never sent again
       for (let attempt = 1; ; attempt++) {
         try {
-          await pressEnter();
+          await pressEnter(attempt > 1);
           break;
         } catch (error) {
           if (refused) refuseResumed();
@@ -494,8 +500,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
           const targetRefusal = writerRefusal();
           if (targetRefusal) enterRefused(targetRefusal);
           // only a refusal made here, before the hand-over (not herdr's own reply), proves nothing was written
-          if (!(error instanceof HerdrError && error.code === "cancelled" && !error.fromReply) || !allowed()) throw error;
-          // a status since the Enter's read can change the key it needs (Ctrl+Enter into a turn, Enter at rest)
+          if (!claude || !(error instanceof HerdrError && error.code === "cancelled" && !error.fromReply) || !allowed()) throw error;
           if (attempt >= ENTER_ATTEMPTS || !inTime() || pending.mark(paneId) !== enterMark) {
             stranded = true;
             throw new HerdrError("pasted_not_sent", PASTED_NOT_SENT_MESSAGE);
