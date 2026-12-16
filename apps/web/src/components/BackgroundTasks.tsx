@@ -21,6 +21,7 @@ import { PaneShownContext } from "../lib/paneSubmitContext.ts";
 import type { AgentStatus, OmoRun, OmoRunNode, OmoTask, PlanStep, PlanSummary } from "../../../../packages/protocol/protocol.ts";
 
 const POLL_MS = 3000;
+const taskKey = (task: OmoTask) => `${task.id}\0${task.started_at ?? ""}`;
 
 function LiveTaskElapsed({ startMs }: { startMs: number }) {
   const ref = useLiveElapsedRef(startMs, formatElapsed);
@@ -149,7 +150,7 @@ export function BackgroundTasks({ paneId, count, placement = "composer", omo = f
   useEffect(() => {
     if (wanted === null || tasks === null) return;
     const found = tasks.find((task) => task.id === wanted);
-    if (found !== undefined) { setDetail(found); setWanted(null); setShowEnded(found.status !== "running"); }
+    if (found !== undefined) { setDetail({ task: found, key: taskKey(found) }); setWanted(null); setShowEnded(found.status !== "running"); }
   }, [wanted, tasks]);
   const running = tasks?.filter((task) => task.status === "running") ?? [];
   const ended = tasks?.filter((task) => task.status !== "running") ?? [];
@@ -200,7 +201,7 @@ export function BackgroundTasks({ paneId, count, placement = "composer", omo = f
   const rows = (list: readonly OmoTask[]) => {
     const seenKeys = new Map<string, number>();
     return list.map((task) => {
-      const base = `${task.id}\0${task.started_at ?? ""}`;
+      const base = taskKey(task);
       const countForBase = seenKeys.get(base) ?? 0;
       seenKeys.set(base, countForBase + 1);
       return row(task, countForBase === 0 ? base : `${base}\0${countForBase}`);

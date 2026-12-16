@@ -238,7 +238,7 @@ export async function unmaterializedCodexThreads({ home, threadIds }: {
   let finished = false;
   const read = async (): Promise<void> => {
     const canonical = await realpath(home);
-    const path = await controlSocketTarget(canonical, defaultDaemonRoot);
+    const path = await controlSocketTarget(canonical);
     if (finished) return;
     connection = DaemonConnection.start(path, () => {}, () => {});
     await connection.handshake();
@@ -251,10 +251,6 @@ export async function unmaterializedCodexThreads({ home, threadIds }: {
   catch { /* No usable proof for any read still outstanding. */ }
   finally { finished = true; clearTimeout(timer); connection?.close(); }
   return result;
-}
-
-async function defaultDaemonRoot(): Promise<string> {
-  return join(await realpath("/tmp"), `codex-daemon-${process.geteuid?.() ?? 0}`);
 }
 
 async function isUnmaterializedThread({ daemon, home, threadId }: {

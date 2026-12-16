@@ -86,8 +86,8 @@ export class ConversationMonitor {
       && kept.socket === herdrSocketPath()
       && !forgottenSince(paneId, kept.forgetsAt);
     this.panes.set(paneId, reusable
-    ? { transcript: kept.transcript, nextResolve: now + RESOLVE_INTERVAL_MS, resolving: false }
-    : { transcript: null, nextResolve: 0, resolving: false, liveChat: options?.liveChat ?? false });
+      ? { transcript: kept.transcript, nextResolve: now + (options?.liveChat ? LIVE_CHAT_RESOLVE_INTERVAL_MS : RESOLVE_INTERVAL_MS), resolving: false, liveChat: options?.liveChat ?? false }
+      : { transcript: null, nextResolve: 0, resolving: false, liveChat: options?.liveChat ?? false });
     if (!this.timer) {
       this.timer = setInterval(() => this.poll(), STAT_INTERVAL_MS);
       this.timer.unref();
