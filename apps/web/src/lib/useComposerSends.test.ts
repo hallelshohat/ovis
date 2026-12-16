@@ -455,7 +455,7 @@ it("Send it sends the named draft over itself, only at once and never as an answ
 // Alt+Enter: held in the queued list for its row's Send now, whatever automatic sending says and also at rest;
 // the socket refuses it on a PC that cannot hold one, never queuing it to go on its own
 it.each([
-  ["working, automatic steering on", { agentStatus: "working", inputAtRest: (): boolean => false, settings: { autoSendQueued: true } }, "hold"],
+  ["working, automatic steering on", { agentStatus: "working", inputAtRest: (): boolean => false, settings: { autoSendQueued: true } }, { queueAgent: "claude" }],
   ["working, automatic sending off", { agentStatus: "working", inputAtRest: (): boolean => false, settings: { autoSendQueued: false } }, "hold"],
   ["idle", { agentStatus: "idle", settings: { autoSendQueued: true } }, "immediate"],
   ["working with Claude's box at rest", { agentStatus: "working", inputAtRest: (): boolean => true, settings: { autoSendQueued: true } }, { queueAgent: "claude" }],
@@ -522,8 +522,8 @@ it.each([
       agentStatus: "working", inputAtRest: () => false, socketRef, paneRef, settings: { autoSendQueued: auto },
       // as useTerminalSends does before it answers: the receipt's row is in the list first
       submitComposerMessage: (_text, delivery, _clear, _anyway, _id, _generation, _agentOnly, holdOnly) => {
-        expect(delivery).toBe("hold");
-        expect(holdOnly).toBe(auto);
+        expect(delivery).toEqual(auto ? { queueAgent: "claude" } : "hold");
+        expect(holdOnly).toBe(false);
         pendingMessages.accept(owner, pending, "scope");
         if (changed === "pane") paneRef.current = "another-pane";
         if (changed === "socket") socketRef.current = makeSocket();
