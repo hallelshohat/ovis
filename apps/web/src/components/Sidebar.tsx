@@ -497,11 +497,14 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
     const fallback = paneAfterClose(before, after, selectedPaneId, null, (scope, id) => lastViewedPane(scope, machineId, id));
     if (fallback) actions.selectPane(fallback, false);
   };
+  const finishConfirm = () => {
+    setConfirm(null);
+    focusWorkspaceListToggle();
+  };
   const leaveOptimistic = (closingWorkspaceIds: readonly string[], repoKey: string | undefined, close: () => Promise<void>): void => {
     const handle = optimisticRoster.tombstoneWorkspaces(machineId, closingWorkspaceIds);
     selectFallbackBeforeClose(closingWorkspaceIds);
-    setConfirm(null);
-    focusWorkspaceListToggle();
+    finishConfirm();
     void close().then(
       () => {
         handle.commit();
@@ -520,8 +523,7 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
     handle.commit();
     selectFallbackBeforeClose(closingWorkspaceIds);
     if (repoKey) invalidateWorktreeListing(machineId, { repoKey });
-    setConfirm(null);
-    focusWorkspaceListToggle();
+    finishConfirm();
   };
 
   const menuItems = (state: MenuState): RowMenuItem[] => {
@@ -577,7 +579,7 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
     const repoFold = repoKey !== undefined && rowWorktrees.length > 0;
     const folded = repoFold && worktreesFolded(repoKey, rowWorktrees);
     const task = board.tasks && !watching ? boardTaskOf(workspace, board.tasks.filter((task) => !task.archived)) : null;
-    const boardItems = task ? boardTaskItems({ task, board, ask: setConfirm, t, leave: (deed) => leave([workspace.workspace_id], repoKey, deed) }) : [];
+    const boardItems = task ? boardTaskItems({ task, board, ask: setConfirm, t, leave: async (deed) => { await deed(); finishConfirm(); } }) : [];
     const ownWorkers = workspaceWorkers(workspace, panesByWorkspace.get(workspace.workspace_id) ?? EMPTY_PANES);
     const agentsAway = ownWorkers.length > 0 && agentsFolded(workspace.workspace_id, ownWorkers);
     const pinned = pinnedIds.includes(workspace.workspace_id);
