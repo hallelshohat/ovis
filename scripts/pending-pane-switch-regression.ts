@@ -136,7 +136,7 @@ try {
     await until(() => state === "idle" ? ["idle", "done"].includes(statuses.get(pane) ?? "") : statuses.get(pane) === state, `the bridge reports ${state}`);
   };
   const submit = async (message: string): Promise<PendingMessage> => {
-    const text = state === "queued" ? `/review ${message}` : message;
+    const text = legacyQueue ? `/review ${message}` : message;
     await current(pane).locator('.composer-status[data-status="working"]').waitFor();
     await inputReady(pane);
     const after = received.length;
@@ -203,7 +203,7 @@ try {
   const automatic = async (enabled: boolean): Promise<void> => {
     await page.keyboard.press("ControlOrMeta+Shift+Comma");
     await openSettingsPage(page, "Chat");
-    await page.getByRole("switch", { name: "Steer active turns automatically", exact: true }).setChecked(enabled);
+    await page.getByRole("switch", { name: "Send queued messages automatically", exact: true }).setChecked(enabled);
     await page.getByRole("button", { name: "Close settings", exact: true }).click();
   };
   for (const destination of ["tab", "workspace"] as const) {
@@ -240,7 +240,7 @@ try {
     for (const text of ["first native follow-up", "second native follow-up"]) {
       await composer().fill(text);
       await current(pane).getByRole("button", { name: "Send message", exact: true }).click();
-      delivered += paste(text);
+      delivered += paste({ text });
       await until(async () => bytes() === delivered && await composer().inputValue() === "", "Claude receives the follow-up while working");
       assert.equal(await rows().count(), 0);
     }
