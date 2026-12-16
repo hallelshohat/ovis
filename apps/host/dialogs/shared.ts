@@ -472,6 +472,8 @@ export function publicPrompt(parsed: ParsedPrompt): InteractivePrompt {
     ...(parsed.own_text ? { own_text: parsed.own_text } : {}),
     ...(parsed.screen_words ? { screen_words: parsed.screen_words } : {}),
     ...(parsed.option_preview ? { option_preview: parsed.option_preview } : {}),
+    ...(parsed.expires_in_s === undefined ? {} : { expires_in_s: parsed.expires_in_s }),
+    ...(parsed.body_hidden_lines === undefined ? {} : { body_hidden_lines: parsed.body_hidden_lines }),
   };
   parsedByPublicPrompt.set(prompt, parsed);
   return prompt;
