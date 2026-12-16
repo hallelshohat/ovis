@@ -87,6 +87,13 @@ export interface InteractivePrompt {
    */
   option_preview?: { option_index: number; text: string; hidden_lines?: number };
   /**
+   * Seconds left, when the screen was read, before the agent stops waiting and answers the prompt itself (Claude Code
+   * 2.1.348 blocks a request it could not check after a countdown, in an unattended session). Not part of the card's id.
+   */
+  expires_in_s?: number;
+  /** Lines of the body the agent's panel left out (Claude's `↑ 13 more lines`): the body is only the end of it. Not part of the card's id. */
+  body_hidden_lines?: number;
+  /**
    * The card's own words, which the bridge wrote rather than read off the agent's screen (an Esc
    * offered as Close, a fallback card's title): for each such field above, its English as a key with
    * its values (packages/protocol/card-text.ts), so the client shows it in the user's language. A field not

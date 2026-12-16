@@ -1,0 +1,40 @@
+ │ echo "step 6: checking part 6 of the bench"
+ │ echo "step 7: checking part 7 of the bench"
+ │ echo "step 8: checking part 8 of the bench"
+ │ echo "step 9: checking part 9 of the bench"
+ │ echo "step 10: checking part 10 of the bench"
+ │ echo "step 11: checking part 11 of the bench"
+ │ echo "step 12: checking part 12 of the bench"
+ │ echo "step 13: checking part 13 of the bench"
+ │ echo "step 14: checking part 14 of the bench"
+ │ echo "step 15: checking part 15 of the bench"
+ │ echo "step 16: checking part 16 of the bench"
+ │ echo "step 17: checking part 17 of the bench"
+ │ echo "step 18: checking part 18 of the bench"
+ │ echo "step 19: checking part 19 of the bench"
+ │ echo "step 20: checking part 20 of the bench"
+ │ echo "step 21: checking part 21 of the bench"
+ │ echo "step 22: checking part 22 of the bench"
+ │ echo "step 23: checking part 23 of the bench"
+ │ echo "step 24: checking part 24 of the bench"
+ │ echo "step 25: checking part 25 of the bench"
+ │ EOF
+ │ tar czf - bench.sh | base64 | tr -d '\n' > payload.b64; P=$(cat
+ │  /var/folders/g8/xkvsdx7d0p59h5m91c1rnw800000gn/T/hp-501/1cd2a2/OVS-121/qa/scratch/payload.b64); ./wrap
+ │  --unpublished-exec --stop -- bash -c
+ │  "B=/var/folders/g8/xkvsdx7d0p59h5m91c1rnw800000gn/T/hp-501/1cd2a2/OVS-121/qa/scratch/oxb; rm -rf \$B; mkdir -p
+ │  \$B; echo $P | base64 -d | tar xzf - -C \$B; B=\$B bash \$B/bench.sh >
+ │  /var/folders/g8/xkvsdx7d0p59h5m91c1rnw800000gn/T/hp-501/1cd2a2/OVS-121/qa/scratch/oxb.summary 2>&1; cat
+ │  /var/folders/g8/xkvsdx7d0p59h5m91c1rnw800000gn/T/hp-501/1cd2a2/OVS-121/qa/scratch/oxb.summary" >
+ │  /var/folders/g8/xkvsdx7d0p59h5m91c1rnw800000gn/T/hp-501/1cd2a2/OVS-121/qa/scratch/podium-bench.log 2>&1
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ This shell -c script runs rm and could not be checked
+ ⚠ Claude Code will automatically block this request in 1:13, to avoid holding up an unattended session
+
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No
+ ↑ 13 more lines
+ tab to amend · ctrl+x r to report unwanted prompt · esc to cancel
