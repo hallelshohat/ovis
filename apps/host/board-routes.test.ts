@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { handleBoardCoordinator, handleBoardRequest, type BoardRun } from "./board-routes.ts";
+import { boardWords, handleBoardCoordinator, handleBoardRequest, waitForRemovals, type BoardRun } from "./board-routes.ts";
 
 const getTasks = () => new Request("http://ovis.test/api/board/tasks");
 const post = (body: unknown) => new Request("http://ovis.test/api/board/action", { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json" } });
@@ -45,7 +45,7 @@ describe("board routes", () => {
     ]);
     const response = (await handleBoardRequest(new Request("http://ovis.test/api/board/tasks"), "/api/board/tasks", fake.run))!;
     expect(fake.calls).toEqual([["remote", "list"]]);
-    expect(await response.json()).toEqual({ tasks: [
+    expect(await response.json()).toEqual({ removals: [], tasks: [
       { id: "ovis/5", name: "OVS-5", parent: null, merged: false, archived: false, waitsFor: [], messages: [], state: "done", stage: "approval", kind: "", title: "A task", worktree: "/w/ovis-5", pr: "https://github.com/o/r/pull/5", reviewedHead: "abc" },
       { id: "ovis/6", name: "OVS-6", parent: null, merged: false, archived: false, waitsFor: [], messages: [], state: "blocked", stage: "asks", kind: "permission", title: "Asks", worktree: null, pr: null, reviewedHead: null },
     ] });
@@ -72,7 +72,7 @@ describe("board routes", () => {
     };
     const read = async (id: string) => (records[id] ?? []).map((entry) => JSON.stringify(entry)).join("\n");
     const response = (await handleBoardRequest(getTasks(), "/api/board/tasks", fake.run, read))!;
-    expect(await response.json()).toEqual({ tasks: [
+    expect(await response.json()).toEqual({ removals: [], tasks: [
       expect.objectContaining({ id: "main/256", name: "MAIN-256", messages: [
         { from: "MAIN-256", to: "MAIN-262", at: 2, text: head.slice("From main/256: ".length) + "…" },
         { from: "MAIN-261", to: "MAIN-256", at: 3, text: "Shipped" },
@@ -145,6 +145,10 @@ describe("board routes", () => {
     const response = (await handleBoardRequest(post({ action: "stop", id: "ovis/99" }), "/api/board/action", board([], { code: 1, stdout: "", stderr: "No task ovis/99" }).run))!;
     expect(response.status).toBe(422);
     expect(await response.json()).toEqual({ error: { code: "board_refused", message: "No task ovis/99" } });
+  });
+
+  it("names the signal when the board command was killed", () => {
+    expect(boardWords({ code: 143, stdout: "", stderr: "", signal: "SIGTERM" })).toBe("herdr-projects was stopped (SIGTERM) before it finished");
   });
 
   it("answers 404 where the board is not installed, and leaves other paths alone", async () => {
@@ -227,7 +231,8 @@ describe("Mission Control Coordinator", () => {
     const request = new Request("http://localhost/api/board/coordinator");
     const calls: Array<{ args: string[]; socket?: string }> = [];
     let reply: unknown = { state: "none", pane: "" };
-    const run = async (args: string[], addressed?: string) => {
+    const run = async (args: string[], options?: { socket?: string }) => {
+      const addressed = options?.socket;
       calls.push({ args, ...(addressed === undefined ? {} : { socket: addressed }) });
       return { code: 0, stdout: JSON.stringify(reply), stderr: "" };
     };
@@ -313,7 +318,6 @@ describe("board family actions", () => {
   ]);
 
   it.each([
-    ["clear", [...children, id], "Removed"],
     ["archive", [...children, id], "Archived"],
     ["restore", [id, ...children], "Restored"],
   ])("runs %s once per task in order", async (action, order, verb) => {
@@ -327,7 +331,6 @@ describe("board family actions", () => {
   it.each([
     ["unrelated", rows, ["main/261", "main/300"]],
     ["new child", rows, ["main/261", "main/262"]],
-    ["removed child", rows.filter((row) => row.n !== 262), children],
     ["reparented child", rows.map((row) => row.n === 262 ? { ...row, description: "Parent: MAIN-300" } : row), children],
   ])("refuses a changed stack (%s) before running any command", async (_reason, current, requested) => {
     const fake = board(current);
@@ -345,50 +348,6 @@ describe("board family actions", () => {
     const archived = familyBoard({ tasks: rows.map((row) => ({ ...row, archivedAt: 5 })) });
     expect((await send({ action: "restore", id, children: selected }, archived.run))?.status).toBe(200);
     expect(archived.calls).toEqual(checkedCalls([["restore", id], ["restore", "main/261"], ["restore", "main/262"]]));
-  });
-
-  it("stops at the first refusal and names what was already removed", async () => {
-    const notice = "main/261: removed. Kept, so no work is lost: /worktrees/first child";
-    const fake = familyBoard({ reply: ([, taskId]) => {
-      if (taskId === "main/261") return ok(notice);
-      if (taskId === "main/262") return { code: 1, stderr: "worktree busy", stdout: "" };
-    } });
-    const response = await send({ action: "clear", id, children }, fake.run);
-    expect(response?.status).toBe(422);
-    expect(await response?.json()).toEqual({ error: {
-      code: "board_refused", message: `Removed MAIN-261 before the board refused MAIN-262: worktree busy\n${notice}`,
-    } });
-    expect(fake.calls).toEqual(checkedCalls([["clear", "main/261"], ["clear", "main/262"]]));
-  });
-
-  it("leaves a reparented child and the remaining family alone when a clear changes the board", async () => {
-    const fake = familyBoard();
-    const moved = fake.current.find((row) => row["id"] === "main/262")!;
-    const firstNotice = "main/261: removed. Kept, so no work is lost: /worktrees/first child";
-    const response = await send({ action: "clear", id, children }, async (args) => {
-      const result = await fake.run(args);
-      if (guardedRequest(args)?.id === "main/261") {
-        moved["description"] = "Parent: MAIN-300";
-        return guardedReply({ ok: true, msg: firstNotice });
-      }
-      return result;
-    });
-    expect(response?.status).toBe(409);
-    const body = await response?.json();
-    expect(body.error.code).toBe("board_task_moved");
-    expect(body.error.message).toMatch(/Removed MAIN-261.*MAIN-262/s);
-    expect(body.error.message).toContain(firstNotice);
-    expect(fake.calls).toEqual([...checkedCalls([["clear", "main/261"]]), ["remote", "list"]]);
-    expect(fake.current.map((row) => row["id"])).toEqual([id, "main/262", "main/263", "main/300"]);
-  });
-
-  it("keeps every clear notice on success, including the parent worktree", async () => {
-    const notice = (taskId: string) => `${taskId}: removed. Kept, so no work is lost: /worktrees/${taskId}`;
-    const fake = familyBoard({ reply: ([, taskId]) => taskId ? ok(notice(taskId)) : undefined });
-    const response = await send({ action: "clear", id, children }, fake.run);
-    expect(response?.status).toBe(200);
-    const body = await response?.json();
-    for (const taskId of [...children, id]) expect(body.message).toContain(notice(taskId));
   });
 
   it("stops working family members before archiving each of them", async () => {
@@ -429,44 +388,6 @@ describe("board family actions", () => {
     expect(fake.current.find((row) => row["id"] === task.id)).toEqual(task);
   });
 
-  it("reports a reparenting at the guarded clear boundary and preserves earlier notices", async () => {
-    const notice = "Kept, so no work is lost: /worktrees/first";
-    const fake = familyBoard({ reply: ([, taskId]) => taskId === "main/261" ? ok(notice) : undefined });
-    const moved = fake.current.find((row) => row["id"] === "main/262")!;
-    const response = await send({ action: "clear", id, children }, async (args) => {
-      if (guardedRequest(args)?.id === "main/262") moved["description"] = "Parent: MAIN-300";
-      return fake.run(args);
-    });
-    expect(response?.status).toBe(409);
-    const body = await response?.json();
-    expect(body.error.code).toBe("board_task_moved");
-    expect(body.error.message).toContain("Removed MAIN-261.");
-    expect(body.error.message).toContain(notice);
-    expect(fake.calls).toEqual(checkedCalls([["clear", "main/261"], ["clear", "main/262"]]));
-    expect(fake.current.map((row) => row["id"])).toEqual([id, "main/262", "main/263", "main/300"]);
-  });
-
-  it("refuses the guarded parent clear if another child attaches after the final list", async () => {
-    const fake = familyBoard();
-    const late = fake.current.find((row) => row["id"] === "main/300")!;
-    const response = await send({ action: "clear", id, children }, async (args) => {
-      const request = guardedRequest(args);
-      if (request?.action === "guarded-clear" && request.id === id) {
-        expect(request.parent).toBeNull();
-        late["description"] = "Parent: MAIN-256";
-        fake.calls.push(args);
-        return guardedReply({ ok: false, code: "board_task_moved", msg: "main/300 is still a child of main/256." });
-      }
-      return fake.run(args);
-    });
-    expect(response?.status).toBe(409);
-    const body = await response?.json();
-    expect(body.error.code).toBe("board_task_moved");
-    expect(body.error.message).toContain("Removed MAIN-261, MAIN-262, MAIN-263.");
-    expect(body.error.message).toContain("main/300");
-    expect(fake.current.map((row) => row["id"])).toEqual([id, "main/300"]);
-  });
-
   it("preserves a merge that takes effect after the final list", async () => {
     const fake = familyBoard({
       tasks: rows.map((row) => row.n === 261 ? { ...row, state: "working", stage: "reviewing" } : row),
@@ -491,7 +412,6 @@ describe("board family actions", () => {
   };
 
   it.each([
-    ["clear", "Removed"],
     ["archive", "Archived"],
   ])("falls back to plain commands for %s on a board without guarded actions", async (action, verb) => {
     const working = [id, "main/261"];
@@ -515,16 +435,6 @@ describe("board family actions", () => {
     else expect(fake.current.filter((row) => row["archivedAt"] === 5).map((row) => row["id"])).toEqual([id, ...children]);
   });
 
-  it("stops at the first refusal on a board without guarded actions", async () => {
-    const fake = familyBoard({
-      reply: ([action, taskId]) => action === "clear" && taskId === "main/262" ? { code: 1, stdout: "", stderr: "worktree busy" } : undefined,
-    });
-    const response = await send({ action: "clear", id, children }, withoutGuards(fake, "clear"));
-    expect(response?.status).toBe(422);
-    expect(await response?.json()).toMatchObject({ error: { message: "Removed MAIN-261 before the board refused MAIN-262: worktree busy" } });
-    expect(fake.calls).toEqual(["main/261", "main/262"].flatMap((taskId) => [["remote", "list"], guardedCall(["clear", taskId]), ["clear", taskId]]));
-  });
-
   it("validates family actions before calling the board", async () => {
     const fake = board(rows);
     for (const request of [
@@ -536,5 +446,163 @@ describe("board family actions", () => {
       expect(await response?.json()).toMatchObject({ error: { code: "invalid_board_action" } });
     }
     expect(fake.calls).toEqual([]);
+  });
+
+  const removalsOf = async (run: ReturnType<typeof board>["run"]) => {
+    const listed = await (await handleBoardRequest(getTasks(), "/api/board/tasks", run))!.json() as { removals: { id: string; state: string; message: string }[] };
+    return Object.fromEntries(listed.removals.map(({ id: task, state, message }) => [task, { state, message }]));
+  };
+
+  it("answers a clear at once and removes the tasks in the background", async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const fake = familyBoard({ reply: ([action, taskId]) => action === "clear" ? ok(`${taskId}: removed`) : undefined });
+    const timeouts: (number | undefined)[] = [];
+    const run = async (args: string[], options?: { timeoutMs?: number }) => {
+      if (guardedRequest(args)) {
+        timeouts.push(options?.timeoutMs);
+        await held;
+      }
+      return fake.run(args);
+    };
+    const response = await send({ action: "clear", id, children }, run);
+    expect(response?.status).toBe(202);
+    expect(await response?.json()).toEqual({ message: "Removing MAIN-261, MAIN-262, MAIN-263, MAIN-256…" });
+    const during = await removalsOf(run);
+    for (const task of [id, ...children]) expect(during[task]?.state).toBe("removing");
+    release();
+    await waitForRemovals();
+    const after = await removalsOf(run);
+    for (const task of [id, ...children]) expect(after[task]).toEqual({ state: "removed", message: `${task}: removed` });
+    expect(timeouts).toEqual([600_000, 600_000, 600_000, 600_000]);
+  });
+
+  it("runs the children's clears together, then the parent", async () => {
+    const fake = familyBoard();
+    const events: string[] = [];
+    const response = await send({ action: "clear", id, children }, async (args) => {
+      const task = guardedRequest(args)?.id;
+      if (!task) return fake.run(args);
+      events.push(`start ${task}`);
+      await Bun.sleep(5);
+      events.push(`end ${task}`);
+      return fake.run(args);
+    });
+    expect(response?.status).toBe(202);
+    await waitForRemovals();
+    expect(events.slice(0, 3)).toEqual(children.map((task) => `start ${task}`));
+    expect(events.slice(-2)).toEqual([`start ${id}`, `end ${id}`]);
+  });
+
+  it("reports the board's own reason when one clear fails", async () => {
+    const fake = familyBoard({ reply: ([action, taskId]) => {
+      if (action !== "clear") return undefined;
+      return taskId === "main/262" ? { code: 1, stdout: "", stderr: "main/262: worktree locked" } : ok(`${taskId}: removed`);
+    } });
+    expect((await send({ action: "clear", id, children }, fake.run))?.status).toBe(202);
+    await waitForRemovals();
+    const after = await removalsOf(fake.run);
+    expect(after["main/262"]).toEqual({ state: "failed", message: "MAIN-262 could not be removed: main/262: worktree locked" });
+    expect(after["main/261"]?.state).toBe("removed");
+    expect(after["main/263"]?.state).toBe("removed");
+    // the parent waits for all its children
+    expect(after[id]).toEqual({ state: "failed", message: "MAIN-256 could not be removed: MAIN-262 is still on the board" });
+    expect(fake.current.map((row) => row["id"])).toEqual([id, "main/262", "main/300"]);
+    for (const { message } of Object.values(after)) expect(message).not.toContain("refused");
+  });
+
+  it("treats a task the board no longer has as removed", async () => {
+    const fake = familyBoard();
+    const response = await send({ action: "clear", id: "main/9" }, fake.run);
+    expect(response?.status).toBe(202);
+    expect(await response?.json()).toEqual({ message: "main/9 was already removed" });
+    expect(fake.calls).toEqual([["remote", "list"]]);
+    expect((await removalsOf(fake.run))["main/9"]).toEqual({ state: "removed", message: "main/9 was already removed" });
+    // a family whose members are gone is no change either
+    const gone = await send({ action: "clear", id: "main/391", children: ["main/392", "main/393"] }, fake.run);
+    expect(gone?.status).toBe(202);
+  });
+
+  it("counts a failed clear as removed when the task is gone afterwards", async () => {
+    const fake = familyBoard();
+    const response = await send({ action: "clear", id: "main/300" }, async (args) => {
+      if (!guardedRequest(args)) return fake.run(args);
+      fake.current.splice(fake.current.findIndex((row) => row["id"] === "main/300"), 1);
+      return { code: 1, stdout: "", stderr: "no such task" };
+    });
+    expect(response?.status).toBe(202);
+    await waitForRemovals();
+    expect((await removalsOf(fake.run))["main/300"]).toEqual({ state: "removed", message: "MAIN-300 was already removed" });
+  });
+
+  it("does not start a second clear for a task already being removed", async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const fake = familyBoard();
+    const run = async (args: string[]) => {
+      if (guardedRequest(args)) await held;
+      return fake.run(args);
+    };
+    expect((await send({ action: "clear", id: "main/300" }, run))?.status).toBe(202);
+    const again = await send({ action: "clear", id: "MAIN-300" }, run);
+    expect(again?.status).toBe(202);
+    expect(await again?.json()).toEqual({ message: "MAIN-300 is already being removed" });
+    release();
+    await waitForRemovals();
+    expect(fake.calls.filter((args) => guardedRequest(args))).toHaveLength(1);
+  });
+
+  it("keeps the board's kept-work notice", async () => {
+    const notice = "MAIN-300: removed. Kept, so no work is lost: ~/wt (uncommitted changes)";
+    const fake = familyBoard({ reply: ([action]) => action === "clear" ? ok(notice) : undefined });
+    await send({ action: "clear", id: "main/300" }, fake.run);
+    await waitForRemovals();
+    expect((await removalsOf(fake.run))["main/300"]).toEqual({ state: "removed", message: notice });
+  });
+
+  it("leaves a child the board reparented, and its parent, on the board", async () => {
+    const fake = familyBoard();
+    const moved = fake.current.find((row) => row["id"] === "main/262")!;
+    const response = await send({ action: "clear", id, children }, async (args) => {
+      if (guardedRequest(args)?.id === "main/262") moved["description"] = "Parent: MAIN-300";
+      return fake.run(args);
+    });
+    expect(response?.status).toBe(202);
+    await waitForRemovals();
+    const after = await removalsOf(fake.run);
+    expect(after["main/262"]).toEqual({ state: "failed", message: "MAIN-262 could not be removed: Child changed parents" });
+    expect(after[id]?.state).toBe("failed");
+    expect(fake.current.map((row) => row["id"])).toEqual([id, "main/262", "main/300"]);
+  });
+
+  it("reports the guarded parent refusal when another child attached meanwhile", async () => {
+    const fake = familyBoard();
+    const response = await send({ action: "clear", id, children }, async (args) => {
+      const request = guardedRequest(args);
+      if (request?.id === id) return guardedReply({ ok: false, code: "board_task_moved", msg: "main/300 is still a child of main/256." });
+      return fake.run(args);
+    });
+    expect(response?.status).toBe(202);
+    await waitForRemovals();
+    const after = await removalsOf(fake.run);
+    expect(after[id]).toEqual({ state: "failed", message: "MAIN-256 could not be removed: main/300 is still a child of main/256." });
+    for (const child of children) expect(after[child]?.state).toBe("removed");
+  });
+
+  it("falls back to the plain stop and clear on a board without guarded actions", async () => {
+    const working = [id, "main/261"];
+    const fake = familyBoard({
+      tasks: rows.map((row) => working.includes(row.id) ? { ...row, state: "working", stage: "working" } : row),
+      reply: ([command, taskId]) => command === "clear" ? ok(`MAIN-${taskId?.split("/")[1]}: removed`) : undefined,
+    });
+    expect((await send({ action: "clear", id, children }, withoutGuards(fake, "clear")))?.status).toBe(202);
+    await waitForRemovals();
+    for (const task of [id, ...children]) {
+      const own = fake.calls.filter((args) => args[1] === task || guardedRequest(args)?.id === task);
+      expect(own).toEqual([guardedCall(["clear", task]), ...(working.includes(task) ? [["stop", task]] : []), ["clear", task]]);
+    }
+    const after = await removalsOf(fake.run);
+    expect(after["main/261"]).toEqual({ state: "removed", message: "Stopped main/261.\nMAIN-261: removed" });
+    expect(fake.current.map((row) => row["id"])).toEqual(["main/300"]);
   });
 });
