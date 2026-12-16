@@ -1,14 +1,14 @@
-import { afterEach, beforeEach, expect, it } from "bun:test";
+import { afterEach, beforeEach, expect, it, mock, spyOn } from "bun:test";
 import { act } from "react";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 
-import type { BoardActionRequest, BoardTask } from "../../../../packages/protocol/board-tasks.ts";
+import type { BoardActionRequest, BoardRemoval, BoardTask } from "../../../../packages/protocol/board-tasks.ts";
 import { SettingsProvider } from "../lib/settings.ts";
-import { BoardTasksDialog } from "./BoardTasks.tsx";
+import { BoardTasksDialog, useBoard } from "./BoardTasks.tsx";
 
 let page: Page;
 beforeEach(() => { page = openPage(); });
-afterEach(async () => { await page.close(); });
+afterEach(async () => { await page.close(); mock.restore(); });
 
 const task = (n: number, fields: Partial<BoardTask> = {}): BoardTask => ({
   id: `main/${n}`, name: `MAIN-${n}`, title: `Task ${n}`, parent: null, worktree: null, pr: null, reviewedHead: null,
@@ -144,3 +144,53 @@ it("keeps one-click archive and plain remove for a task without children", async
   await click(button(loneTask, "Remove task…"));
   expect(dialog().querySelectorAll("input")).toHaveLength(0);
 });
+
+let board: ReturnType<typeof useBoard>;
+function Probe() {
+  board = useBoard();
+  return null;
+}
+
+/** the host's list: `removals` for each read in turn, the last one repeated */
+async function listing(reads: BoardRemoval[][]) {
+  let count = 0;
+  spyOn(globalThis, "fetch").mockImplementation(Object.assign(async () => {
+    const removals = reads[Math.min(count++, reads.length - 1)]!;
+    return Response.json({ tasks: [task(5, { id: "ovis/5" })], removals });
+  }, { preconnect: globalThis.fetch.preconnect }));
+  await page.render(<SettingsProvider><Probe /></SettingsProvider>);
+  return { reads: () => count };
+}
+const removal = (fields: Partial<BoardRemoval>): BoardRemoval => ({ id: "ovis/5", name: "OVS-5", state: "removing", message: "", at: 1, ...fields });
+const refresh = () => act(async () => { await board.refresh(); });
+
+it("greys a task the host is removing, even after a reload", async () => {
+  await listing([[removal({})], []]);
+  await refresh();
+  expect(board.pending("ovis/5")?.word).toBe("Removing…");
+  await refresh();
+  expect(board.pending("ovis/5")).toBeUndefined();
+});
+
+it("shows each finished removal once", async () => {
+  const failed = removal({ id: "ovis/6", state: "failed", message: "OVS-6 could not be removed: worktree locked", at: 2 });
+  await listing([[failed]]);
+  await refresh();
+  expect(board.note).toEqual({ message: "OVS-6 could not be removed: worktree locked", failed: true });
+  await act(async () => board.setNote(null));
+  await refresh();
+  expect(board.note).toBeNull();
+});
+
+it("polls every 2 s while a removal runs", async () => {
+  const running = await listing([[removal({ id: "ovis/7" })], [removal({ id: "ovis/7" })], []]);
+  await refresh();
+  expect(running.reads()).toBe(1);
+  await act(async () => { await Bun.sleep(2_100); });
+  expect(running.reads()).toBe(2);
+  await act(async () => { await Bun.sleep(2_100); });
+  expect(running.reads()).toBe(3);
+  // nothing under way: no more reads
+  await act(async () => { await Bun.sleep(2_100); });
+  expect(running.reads()).toBe(3);
+}, 10_000);
