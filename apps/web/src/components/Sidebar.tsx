@@ -1070,65 +1070,66 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
             </span>
             {place && <span className="workspace-place min-w-0 overflow-hidden text-text-dim text-xs leading-[var(--lh-tight)] text-ellipsis whitespace-nowrap">{place}</span>}
           </span> : <span className="workspace-copy flex items-baseline flex-auto gap-[var(--space-2)] min-w-0">
-          {layerLabel}
-          <span className={cn("workspace-name flex-[0_1_auto] min-w-0 text-md leading-[var(--lh-tight)] wrap-anywhere", selected ? "text-text-strong font-[var(--fw-selected)]" : "text-text-dim font-[var(--fw-regular)]", context && FILTER_DIM_TEXT)}>{shownTitle}</span>
-          {!compact && secondaryBranch && <span className={cn("worktree-workspace-label flex-1 min-w-0 overflow-hidden text-text-dim text-xs leading-[var(--lh-tight)] text-ellipsis whitespace-nowrap", context && selected && "hidden")}>{secondaryBranch}</span>}
-          {branchTail && <span className={cn("workspace-branch-tail flex-[0_99999_auto] min-w-0 overflow-hidden text-text-dim text-sm leading-[var(--lh-tight)] text-ellipsis whitespace-nowrap", !menuOpen && "[@media(hover:hover)_and_(pointer:fine)]:invisible [@media(hover:hover)_and_(pointer:fine)]:group-hover/wh:visible [@media(hover:hover)_and_(pointer:fine)]:group-focus-within/wh:visible")}>{branchTail}</span>}
-          {foldedCount > 0 && <span className="workspace-fold-count flex-none text-text-dim text-xs tabular-nums leading-[var(--lh-tight)]" aria-hidden="true">+{foldedCount}</span>}
-          {filterNote}
-        </span>}
-        <span className={PANE_META_CLASS}>
-          <span className="visually-hidden">{markName(pane)}</span>
-          {online && pane.restore_error ? <RestoreErrorBadge reason={pane.restore_error} /> : <StatusBadge compact status={online ? rollupAgentStatus({ panes: live, agentRows, statusOf: (candidate) => sidebarStatus(machineId, candidate) }) : undefined} />}
-        </span>
-      </div>;
-      }}</RosterPanes>
-      {workspacePrs.length > 0 && !editingWorkspace && prContext && (
-        <WorkspacePrBadge
-          prs={workspacePrs}
-          twoLine={twoLine}
-          menuOpen={menuOpen}
-          onOpenPanel={(pr) => prContext.onOpenWorkspacePr({
-            machineId,
-            paneId: initialPane.pane_id,
-            workspaceTitle: rowTitle,
-            branch: workspacePrs[0]?.head_ref,
-            checkoutPath: workspace.worktree?.checkout_path ?? initialPane.cwd ?? "",
-            prs: workspacePrs,
-            initialPr: pr,
-          })}
-        />
-      )}
-      <div className={cn(
-        "workspace-actions items-center flex-none",
-        editingWorkspace ? "hidden" : "flex",
-        !editingWorkspace && !twoLine && "[@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:absolute [@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:inset-y-0 [@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:right-[var(--space-6)] [@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:w-[var(--space-6)] [@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:[&_.sidebar-row-action]:w-full",
-        !editingWorkspace && (menuOpen
-          ? cn("overflow-visible opacity-100 visible", twoLine ? "w-auto" : "w-auto [@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:w-[var(--space-6)]")
-          : cn(
-              "w-0 overflow-hidden opacity-0 invisible group-focus-within/wh:w-auto group-focus-within/wh:overflow-visible group-focus-within/wh:opacity-100 group-focus-within/wh:visible group-hover/wh:w-auto group-hover/wh:overflow-visible group-hover/wh:opacity-100 group-hover/wh:visible [@media(pointer:coarse)]:w-auto [@media(pointer:coarse)]:overflow-visible [@media(pointer:coarse)]:opacity-100 [@media(pointer:coarse)]:visible",
-              !twoLine && "group-focus-within/wh:[@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:w-[var(--space-6)] group-hover/wh:[@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:w-[var(--space-6)]",
-              selected && "[@media(max-width:768px)]:w-auto [@media(max-width:768px)]:overflow-visible [@media(max-width:768px)]:opacity-100 [@media(max-width:768px)]:visible",
-            )),
-      )}>
-        <button type="button" className="sidebar-row-action row-menu-toggle" aria-label={t("More for {title}", { title: rowTitle })} aria-haspopup={sheet ? "dialog" : "menu"} aria-expanded={menuOpen}
-          onPointerEnter={() => {
-            if (!online || watching) return;
-            prefetchAgentKinds(machineId, fetchAgentKinds);
-            if (worktreesOffered && !linked && (workspace.worktree || repositoryWorkspaces.has(workspace.workspace_id))) {
-              prefetchWorktreeListing(machineId, workspace.workspace_id, listWorktrees, { repoKey, lifetime: snapshot?.herdr_lifetime });
-            }
-          }}
-          onFocus={() => {
-            if (!online || watching) return;
-            prefetchAgentKinds(machineId, fetchAgentKinds);
-            if (worktreesOffered && !linked && (workspace.worktree || repositoryWorkspaces.has(workspace.workspace_id))) {
-              prefetchWorktreeListing(machineId, workspace.workspace_id, listWorktrees, { repoKey, lifetime: snapshot?.herdr_lifetime });
-            }
-          }}
-          onClick={(event) => toggleMenu(event.currentTarget)}>
-          <Ellipsis aria-hidden="true" />
-        </button>
+            {layerLabel}
+            <span className={cn("workspace-name flex-[0_1_auto] min-w-0 text-md leading-[var(--lh-tight)] wrap-anywhere", selected ? "text-text-strong font-[var(--fw-selected)]" : "text-text-dim font-[var(--fw-regular)]", context && FILTER_DIM_TEXT)}>{shownTitle}</span>
+            {!compact && secondaryBranch && <span className={cn("worktree-workspace-label flex-1 min-w-0 overflow-hidden text-text-dim text-xs leading-[var(--lh-tight)] text-ellipsis whitespace-nowrap", context && selected && "hidden")}>{secondaryBranch}</span>}
+            {branchTail && <span className={cn("workspace-branch-tail flex-[0_99999_auto] min-w-0 overflow-hidden text-text-dim text-sm leading-[var(--lh-tight)] text-ellipsis whitespace-nowrap", !menuOpen && "[@media(hover:hover)_and_(pointer:fine)]:invisible [@media(hover:hover)_and_(pointer:fine)]:group-hover/wh:visible [@media(hover:hover)_and_(pointer:fine)]:group-focus-within/wh:visible")}>{branchTail}</span>}
+            {foldedCount > 0 && <span className="workspace-fold-count flex-none text-text-dim text-xs tabular-nums leading-[var(--lh-tight)]" aria-hidden="true">+{foldedCount}</span>}
+            {filterNote}
+          </span>}
+          <span className={PANE_META_CLASS}>
+            <span className="visually-hidden">{markName(pane)}</span>
+            {online && pane.restore_error ? <RestoreErrorBadge reason={pane.restore_error} /> : <StatusBadge compact status={online ? rollupAgentStatus({ panes: live, agentRows, statusOf: (candidate) => sidebarStatus(machineId, candidate) }) : undefined} />}
+          </span>
+        </div>;
+        }}</RosterPanes>
+        {workspacePrs.length > 0 && !editingWorkspace && prContext && (
+          <WorkspacePrBadge
+            prs={workspacePrs}
+            twoLine={twoLine}
+            menuOpen={menuOpen}
+            onOpenPanel={(pr) => prContext.onOpenWorkspacePr({
+              machineId,
+              paneId: initialPane.pane_id,
+              workspaceTitle: rowTitle,
+              branch: workspacePrs[0]?.head_ref,
+              checkoutPath: workspace.worktree?.checkout_path ?? initialPane.cwd ?? "",
+              prs: workspacePrs,
+              initialPr: pr,
+            })}
+          />
+        )}
+        <div className={cn(
+          "workspace-actions items-center flex-none",
+          editingWorkspace ? "hidden" : "flex",
+          !editingWorkspace && !twoLine && "[@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:absolute [@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:inset-y-0 [@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:right-[var(--space-6)] [@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:w-[var(--space-6)] [@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:[&_.sidebar-row-action]:w-full",
+          !editingWorkspace && (menuOpen
+            ? cn("overflow-visible opacity-100 visible", twoLine ? "w-auto" : "w-auto [@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:w-[var(--space-6)]")
+            : cn(
+                "w-0 overflow-hidden opacity-0 invisible group-focus-within/wh:w-auto group-focus-within/wh:overflow-visible group-focus-within/wh:opacity-100 group-focus-within/wh:visible group-hover/wh:w-auto group-hover/wh:overflow-visible group-hover/wh:opacity-100 group-hover/wh:visible [@media(pointer:coarse)]:w-auto [@media(pointer:coarse)]:overflow-visible [@media(pointer:coarse)]:opacity-100 [@media(pointer:coarse)]:visible",
+                !twoLine && "group-focus-within/wh:[@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:w-[var(--space-6)] group-hover/wh:[@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:w-[var(--space-6)]",
+                selected && "[@media(max-width:768px)]:w-auto [@media(max-width:768px)]:overflow-visible [@media(max-width:768px)]:opacity-100 [@media(max-width:768px)]:visible",
+              )),
+        )}>
+          <button type="button" className="sidebar-row-action row-menu-toggle" aria-label={t("More for {title}", { title: rowTitle })} aria-haspopup={sheet ? "dialog" : "menu"} aria-expanded={menuOpen}
+            onPointerEnter={() => {
+              if (!online || watching) return;
+              prefetchAgentKinds(machineId, fetchAgentKinds);
+              if (worktreesOffered && !linked && (workspace.worktree || repositoryWorkspaces.has(workspace.workspace_id))) {
+                prefetchWorktreeListing(machineId, workspace.workspace_id, listWorktrees, { repoKey, lifetime: snapshot?.herdr_lifetime });
+              }
+            }}
+            onFocus={() => {
+              if (!online || watching) return;
+              prefetchAgentKinds(machineId, fetchAgentKinds);
+              if (worktreesOffered && !linked && (workspace.worktree || repositoryWorkspaces.has(workspace.workspace_id))) {
+                prefetchWorktreeListing(machineId, workspace.workspace_id, listWorktrees, { repoKey, lifetime: snapshot?.herdr_lifetime });
+              }
+            }}
+            onClick={(event) => toggleMenu(event.currentTarget)}>
+            <Ellipsis aria-hidden="true" />
+          </button>
+        </div>
       </div>
       <WorkspaceTokens workspace={workspace} />
       <PrBadge workspace={workspace} />
