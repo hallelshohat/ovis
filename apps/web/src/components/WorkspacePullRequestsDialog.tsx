@@ -5,7 +5,7 @@ import type { PullRequestOverviewItem } from "../../../../packages/protocol/pull
 import { ExternalLink } from "../lib/externalLink.ts";
 import { useT } from "../lib/i18n.ts";
 import type { WorkspacePrSelection } from "../lib/useSidebarPullRequests.ts";
-import { PullRequestPanel } from "./PullRequestPanel.tsx";
+import { WorkspacePullRequestPanel } from "./WorkspacePullRequestPanel.tsx";
 import { prPresentation, prStateText } from "./WorkspacePrBadge.tsx";
 import { cn } from "./ui/cn.ts";
 import { UiDialog, UiDialogBody, UiDialogHeader, UiDialogTitle } from "./ui/Dialog.tsx";
@@ -183,7 +183,7 @@ export function WorkspacePullRequestsDialog({ target, machineName, onClose }: Wo
           </ul>
         ) : (
           <div className="min-h-0 flex-1 overflow-y-auto">
-            <PullRequestPanel
+            <WorkspacePullRequestPanel
               key={`${target.machineId}:${target.paneId}:${target.checkoutPath}:${selectedPr.repo}:${selectedPr.number}`}
               paneId={target.paneId}
               directory={target.checkoutPath}
