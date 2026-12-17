@@ -290,13 +290,14 @@ export function RepoDiffViewer({ target, onClose, onOpenFile, keyboardActive = t
   useEffect(() => {
     let live = true;
     setSiblings(null);
+    if (pane) return;
     // a list names its base, never the pinned identity; one that answers for another identity (HEAD moved) is not this comparison's
     fetchRepoDiffFiles({ paneId, directory, scope, base: comparison?.base_oid ?? base, head, comparison: null }).then(
       (list) => { if (live && sameComparison(list.comparison ?? null, comparison)) setSiblings(list.files); },
       () => undefined,
     );
     return () => { live = false; };
-  }, [fetchRepoDiffFiles, paneId, directory, scope, base, head, comparison]);
+  }, [fetchRepoDiffFiles, pane, paneId, directory, scope, base, head, comparison]);
 
   const loadContents = useCallback(() => fetchRepoDiffContents({ paneId, directory, scope, base, head, comparison }, path, oldPath), [fetchRepoDiffContents, paneId, directory, scope, base, head, comparison, path, oldPath]);
 

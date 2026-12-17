@@ -867,8 +867,6 @@ const BASE: Record<string, string> = {
   "Saved order": "保存順",
   "Most left": "残量が多い順",
   "Most used": "使用量が多い順",
-  "Draft": "ドラフト",
-  "Pull requests": "プルリクエスト",
   "Fit to screen": "画面に合わせる",
   "Wrap to screen": "画面の幅で折り返す",
   "Original width": "元の幅で表示",
