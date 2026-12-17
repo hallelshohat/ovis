@@ -733,8 +733,6 @@ const BASE: Record<string, string> = {
   "Saved order": "默认顺序",
   "Most left": "剩余最多",
   "Most used": "用量最高",
-  "Draft": "草稿",
-  "Pull requests": "拉取请求",
   "Fit to screen": "适应屏幕",
   "Wrap to screen": "按屏幕宽度换行",
   "Original width": "按原始宽度显示",
