@@ -1,4 +1,3 @@
-import { ChatInputKind } from "./SentWaiting.tsx";
 import { afterEach, beforeEach, describe, expect, jest, setSystemTime, test } from "bun:test";
 import { act, createElement, useLayoutEffect, useState } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -34,19 +33,6 @@ function render(now: number, sends: readonly WaitingSend[] = [send]): string {
 const textWithoutTags = (markup: string): string => markup.replace(/<[^>]*>/gu, "");
 
 afterEach(() => { setSystemTime(); });
-
-test("shows native steering and queue states beside the message", () => {
-  expect(textWithoutTags(render(at, [{ ...send, native: "steering" }]))).toContain("Steering · current turn");
-  expect(textWithoutTags(render(at, [{ ...send, native: "queued" }]))).toContain("Queued · next turn");
-});
-
-test("labels a transcript message sent after interruption without claiming steering", () => {
-  const markup = withEnglish(() => renderToStaticMarkup(createElement(SettingsProvider, {
-    children: createElement(ChatInputKind, { kind: "interrupted" }),
-  })));
-  expect(textWithoutTags(markup)).toBe("Sent after interruption");
-  expect(markup).not.toContain("Steering");
-});
 
 describe("SentWaitingList", () => {
   test("shows only the sent words, with no caption, while the agent is about to take them", () => {

@@ -164,7 +164,7 @@ it("a live owner's uncertain dismissal asks the bridge to dismiss it, never as a
   try {
     const actions = sends(pane, { ok: true }, shown, { socketRef: { current: socket }, submitComposerMessage: (...args) => { wire.push(args); return Promise.resolve({ ok: true }); } });
     await actions.actOnPending(pending.id, "dismiss");
-    expect(wire).toEqual([[pane, pending.id, "discard", 0, false, false]]); expect(shown).toEqual([]);
+    expect(wire).toEqual([[pane, pending.id, "discard", 0, false]]); expect(shown).toEqual([]);
     expect(composerDrafts.read(key).text).toBe("keep my existing draft");
     expect(pendingMessages.read(owner)).toEqual([]);
   } finally { composerDrafts.set(key, "", "replace"); saved.restore(); }
@@ -177,7 +177,7 @@ it.each(["pending_uncertain", "pending_not_found"])("a live owner's dismissal th
   const socket = { connected: true, on: () => () => {}, pendingAction: (...args: unknown[]) => { wire.push(args); return Promise.resolve({ ok: false, code, message: "refused" }); } } as unknown as HerdrSocket;
   try {
     await sends(pane, { ok: true }, [], { socketRef: { current: socket } }).actOnPending(pending.id, "dismiss");
-    expect(wire).toEqual([[pane, pending.id, "discard", 0, false, false]]);
+    expect(wire).toEqual([[pane, pending.id, "discard", 0, false]]);
     expect(pendingMessages.read(owner)).toEqual([]);
     expect(new PendingMessageStore(() => saved.storage).read(owner)).toEqual([]);
     pendingMessages.publish(owner, [pending], [], "scope");
@@ -196,7 +196,7 @@ it.each(["disconnected", "not_transmitted"])("a live owner's dismissal whose con
   } } as unknown as HerdrSocket;
   try {
     await sends(pane, { ok: true }, [], { socketRef: { current: socket } }).actOnPending(pending.id, "dismiss");
-    expect(wire).toEqual([[pane, pending.id, "discard", 0, false, false]]);
+    expect(wire).toEqual([[pane, pending.id, "discard", 0, false]]);
     expect(pendingMessages.read(owner)).toEqual([]);
     expect(new PendingMessageStore(() => saved.storage).read(owner)).toEqual([]);
   } finally { saved.restore(); }
@@ -214,7 +214,7 @@ it("a dismissal whose pane moved while it waited, and whose connection then ende
   } } as unknown as HerdrSocket;
   try {
     await sends(pane, { ok: true }, [], { socketRef: { current: socket } }).actOnPending(pending.id, "dismiss");
-    expect(wire).toEqual([[pane, pending.id, "discard", 0, false, false]]);
+    expect(wire).toEqual([[pane, pending.id, "discard", 0, false]]);
     expect(pendingMessages.read(owner)).toEqual([]);
     expect(pendingMessages.read(moved)).toEqual([]);
     expect(new PendingMessageStore(() => saved.storage).read(moved)).toEqual([]);
@@ -235,7 +235,7 @@ it("another tab's dismissal of its uncertain copy leaves this tab's live row wit
     expect(pendingMessages.read(owner)).toMatchObject([{ id: live.id, state: "queued", serverOwned: true }]);
     const actions = sends(pane, { ok: true }, [], { socketRef: { current: socket } });
     for (const action of ["edit", "steer", "discard"] as const) await actions.actOnPending(live.id, action);
-    expect(wire).toEqual([[pane, live.id, "discard", 0, true, false], [pane, live.id, "steer", 0, false, false, expect.any(Function)], [pane, live.id, "discard", 0, false, false]]);
+    expect(wire).toEqual([[pane, live.id, "discard", 0, true], [pane, live.id, "steer", 0, false, expect.any(Function)], [pane, live.id, "discard", 0, false]]);
     pendingMessages.publish(owner, [{ ...live, state: "held", error: { code: "agent_blocked", message: "waits for Send now" } }], [], "scope");
     expect(pendingMessages.read(owner)).toMatchObject([{ id: live.id, state: "held", serverOwned: true }]);
     otherTab.refresh(owner);
@@ -409,9 +409,9 @@ it("a queued follow-up the bridge typed at once waits in the chat and follows it
   const pane = "queued-typed-at-once", key = waitingKey("local", pane), shown: string[] = [];
   let follows = 0;
   const actions = sends(pane, { ok: true, typedNow: true }, shown, {
-    agentStatus: "working", inputAtRest: () => false,
+    agentStatus: "working", inputAtRest: () => false, settings: { autoSendQueued: true },
     setChatLocalSend: () => { follows++; },
-    submitComposerMessage: (_text, delivery) => { expect(delivery).toEqual("hold"); return Promise.resolve({ ok: true, typedNow: true }); },
+    submitComposerMessage: (_text, delivery) => { expect(delivery).toEqual({ queueAgent: "claude" }); return Promise.resolve({ ok: true, typedNow: true }); },
   });
   try {
     expect(await actions.composerSend("then list the tests")).toBe(true);
@@ -496,7 +496,7 @@ it("Send it and Take it back on a withheld paste are never an answer to an open 
 // Alt+Enter: held in the queued list for its row's Send now, whatever automatic sending says and also at rest;
 // the socket refuses it on a PC that cannot hold one, never queuing it to go on its own
 it.each([
-  ["working, automatic steering on", { agentStatus: "working", inputAtRest: (): boolean => false, settings: { autoSendQueued: true } }, { queueAgent: "claude" }],
+  ["working, automatic sending on", { agentStatus: "working", inputAtRest: (): boolean => false, settings: { autoSendQueued: true } }, { queueAgent: "claude" }],
   ["working, automatic sending off", { agentStatus: "working", inputAtRest: (): boolean => false, settings: { autoSendQueued: false } }, "hold"],
   ["idle", { agentStatus: "idle", settings: { autoSendQueued: true } }, "immediate"],
   ["working with Claude's box at rest", { agentStatus: "working", inputAtRest: (): boolean => true, settings: { autoSendQueued: true } }, { queueAgent: "claude" }],
@@ -506,10 +506,7 @@ it.each([
   const deps: Partial<ComposerSendsDeps> = { ...extra, submitComposerMessage };
   expect(await sends("hold-pane", { ok: true }, [], deps).composerSend("for later", undefined, false, false, false, true)).toBe(true);
   expect(await sends("hold-pane", { ok: true }, [], deps).composerSend("for later")).toBe(true);
-  expect(calls.map((call) => [call[1], call[2], call[7]])).toEqual([
-    ["hold", undefined, true],
-    [plain, undefined, plain === "hold" && extra.settings.autoSendQueued],
-  ]);
+  expect(calls.map((call) => [call[1], call[2], call[7]])).toEqual([["hold", undefined, true], [plain, undefined, false]]);
 });
 
 it("a hold is never an answer to an open menu, nor stopped by a screen a peek left open, since nothing is typed", async () => {
@@ -528,53 +525,34 @@ it("a hold is never an answer to an open menu, nor stopped by a screen a peek le
   expect(calls.map((call) => [call[0], call[1], call[7]])).toEqual([["1", "hold", true], ["after the peek", "hold", true]]);
 });
 
-it.each([false, true])("an unsupported hold keeps the draft with the reason (explicit hold: %p)", async (hold) => {
+it("a hold a PC too old to hold refuses keeps the draft with the reason", async () => {
   const result = await sends("hold-old", { ok: false, code: "pending_hold_unsupported", message: "Update this PC to hold messages. Nothing was sent." }, [], { agentStatus: "working", settings: { autoSendQueued: true } })
-    .composerSend("keep this draft", undefined, false, false, false, hold);
+    .composerSend("for later", undefined, false, false, false, true);
   expect(result).toBe("Update this PC to hold messages. Your draft stayed here.");
 });
 
-it.each([
-  { name: "regular Send", auto: true, now: false, changed: null, blocked: false, steers: true },
-  { name: "opt-out Send", auto: false, now: false, changed: null, blocked: false, steers: false },
-  { name: "Ctrl+Enter with the opt-out", auto: false, now: true, changed: null, blocked: false, steers: true },
-  { name: "Send before switching panes", auto: true, now: false, changed: "pane", blocked: false, steers: false },
-  { name: "Send before changing sockets", auto: true, now: false, changed: "socket", blocked: false, steers: false },
-  { name: "Send held by the bridge", auto: true, now: false, changed: null, blocked: true, steers: false },
-] as const)("$name acts only on its own receipt", async ({ name, auto, now, changed, blocked, steers }) => {
+it.each([[true, ["steer"]], [false, []]] as const)("a queued send with now=%p steers its own row", async (now, expected) => {
   const saved = savedStorage();
-  const pane = `send-now-${name}`, owner = paneStorageId("local", pane), actions: Array<[string, string, string, boolean]> = [];
-  const paneRef = { current: pane };
-  const pending = { id: `row-${name}`, request_id: 1, text: "stop and run the tests", state: "held" as const, created_at: "2026-11-05T00:00:00Z",
-    ...(blocked ? { error: { code: "held_input", message: "The terminal has a draft" } } : {}),
-  };
-  const makeSocket = () => ({
+  const pane = `send-now-${now}`, owner = paneStorageId("local", pane), actions: string[] = [];
+  const pending = { id: `row-${now}`, request_id: 1, text: "stop and run the tests", state: "held" as const, created_at: "2026-11-05T00:00:00Z" };
+  const socket = {
     connected: true,
     on: () => () => {},
-    pendingAction: (paneId: string, id: string, action: string, _generation: number, _withdrawalOnly: boolean, autoSteer: boolean) => {
-      actions.push([paneId, id, action, autoSteer]);
+    pendingAction: (paneId: string, id: string, action: string) => {
+      if (paneId === pane && id === pending.id) actions.push(action);
       return Promise.resolve({ ok: true });
     },
-  } as unknown as HerdrSocket);
-  const socketRef = { current: makeSocket() };
+  } as unknown as HerdrSocket;
   const { promise: steered, resolve: settled } = Promise.withResolvers<void>();
   try {
     const result = await sends(pane, { ok: true }, [], {
-      agentStatus: "working", inputAtRest: () => false, socketRef, paneRef, settings: { autoSendQueued: auto },
-      // as useTerminalSends does before it answers: the receipt's row is in the list first
-      submitComposerMessage: (_text, delivery, _clear, _anyway, _id, _generation, _agentOnly, holdOnly) => {
-        expect(delivery).toEqual(auto ? { queueAgent: "claude" } : "hold");
-        expect(holdOnly).toBe(false);
-        pendingMessages.accept(owner, pending, "scope");
-        if (changed === "pane") paneRef.current = "another-pane";
-        if (changed === "socket") socketRef.current = makeSocket();
-        return Promise.resolve({ ok: true, pending });
-      },
+      agentStatus: "working", inputAtRest: () => false, socketRef: { current: socket },
+      submitComposerMessage: () => { pendingMessages.accept(owner, pending, "scope"); return Promise.resolve({ ok: true, pending }); },
       submitRetention: { retain: () => () => { settled(); } } as unknown as ComposerSendsDeps["submitRetention"],
     }).composerSend(pending.text, undefined, false, false, now);
     expect(result).toBe(true);
-    expect(actions).toEqual(steers ? [[pane, pending.id, "steer", !now]] : []);
-    if (steers) await steered;
+    if (now) await steered;
+    expect(actions).toEqual([...expected]);
   } finally {
     pendingMessages.removeCopy(owner, pending.id);
     saved.restore();

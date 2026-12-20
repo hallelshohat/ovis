@@ -1,10 +1,8 @@
-export interface CodexDisplay { status_lines: string[]; pending_inputs: { text: string; kind: "steering" | "queued"; truncated?: true }[] }
 // The prompt card a pane's screen shows (GET /api/pane/prompt) and the answer to it.
 import type { CommandOutcome } from "./slash-commands.ts";
 
 /** GET /api/pane/prompt response; `suggestion` and `restored` are absent from older servers. */
 export interface PanePromptResponse {
-  codex_display?: CodexDisplay | null;
   /** the waiting TUI menu, or null when none is on screen */
   prompt: InteractivePrompt | null;
   /** the next prompt the agent suggests when no menu waits */
@@ -86,13 +84,6 @@ export interface InteractivePrompt {
    * option's, so it follows the cursor; not part of the card's id. Absent without a preview box.
    */
   option_preview?: { option_index: number; text: string; hidden_lines?: number };
-  /**
-   * Seconds left, when the screen was read, before the agent stops waiting and answers the prompt itself (Claude Code
-   * 2.1.348 blocks a request it could not check after a countdown, in an unattended session). Not part of the card's id.
-   */
-  expires_in_s?: number;
-  /** Lines of the body the agent's panel left out (Claude's `↑ 13 more lines`): the body is only the end of it. Not part of the card's id. */
-  body_hidden_lines?: number;
   /**
    * The card's own words, which the bridge wrote rather than read off the agent's screen (an Esc
    * offered as Close, a fallback card's title): for each such field above, its English as a key with

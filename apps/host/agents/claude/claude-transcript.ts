@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { transcriptDurationMs } from "../common/conversation-shared.ts";
 import type { ConversationPart, ConversationTurn, OmoTaskResult } from "../../../../packages/protocol/protocol.ts";
 import type { SubagentDetail } from "../common/subagent-detail.ts";
 import { invokedSkill } from "../common/skill-activity.ts";
@@ -408,76 +407,14 @@ export interface TranscriptEntry {
   attachment?: { type?: unknown; prompt?: unknown; commandMode?: unknown; origin?: { kind?: unknown }; envelopes?: unknown };
   /** a call a Code Mode script made, and its answer: written after the script, not by the model (claude-code-mode.ts) */
   isVirtual?: unknown;
-  /** Claude Code tool result metadata, including script output and background task IDs */
+  /** what Claude Code kept of a tool's result: the only place a script's call has its output */
   toolUseResult?: unknown;
-}
-
-const LAUNCH_KINDS: Record<string, "monitor" | "workflow"> = { Monitor: "monitor", Workflow: "workflow" };
-
-/**
- * The background task a call started, from its answer's `toolUseResult`: a Bash call's
- * `backgroundTaskId`, a Monitor's or a Workflow's `taskId`, an `Agent` call's `agentId` once it
- * went to the background (`isAsync`). Null for a call that started none.
- */
-export function claudeLaunchedTask(name: string, result: unknown): { task_id: string; kind: "command" | "monitor" | "workflow" | "subagent" } | null {
-  if (typeof result !== "object" || result === null) return null;
-  const fields = result as Record<string, unknown>;
-  const id = (value: unknown): string | null => typeof value === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(value) ? value : null;
-  const command = id(fields["backgroundTaskId"]);
-  if (command !== null) return { task_id: command, kind: "command" };
-  const kind = LAUNCH_KINDS[name];
-  const task = kind === undefined ? null : id(fields["taskId"]);
-  if (kind !== undefined && task !== null) return { task_id: task, kind };
-  const agent = (name === "Agent" || name === "Task") && fields["isAsync"] === true ? id(fields["agentId"]) : null;
-  return agent === null ? null : { task_id: agent, kind: "subagent" };
 }
 
 export function claudeResultText(output: unknown): string {
   return typeof output === "string" ? output
     : Array.isArray(output) ? output.map((part) => (typeof part === "object" && part !== null && "text" in part ? String((part as { text: unknown }).text) : "")).join("")
       : "";
-}
-
-/** A length-delimited field of a protobuf message (the last one, as Claude Code reads it); undefined when malformed. */
-function protoField(bytes: Uint8Array, field: number): Uint8Array | undefined {
-  const varint = (at: number): { value: number; next: number } | undefined => {
-    let value = 0;
-    for (let shift = 1, i = at; i < bytes.length && i < at + 10; i++, shift *= 128) {
-      value += (bytes[i]! & 0x7f) * shift;
-      if (bytes[i]! < 0x80) return { value, next: i + 1 };
-    }
-    return undefined;
-  };
-  let found: Uint8Array | undefined;
-  for (let at = 0; at < bytes.length;) {
-    const key = varint(at);
-    if (key === undefined) return undefined;
-    at = key.next;
-    const wire = key.value % 8;
-    if (wire === 0) { const skip = varint(at); if (skip === undefined) return undefined; at = skip.next; }
-    else if (wire === 1) at += 8;
-    else if (wire === 5) at += 4;
-    else if (wire === 2) {
-      const length = varint(at);
-      if (length === undefined || length.value > bytes.length - length.next) return undefined;
-      at = length.next + length.value;
-      if (Math.floor(key.value / 8) === field) found = bytes.subarray(length.next, at);
-    } else return undefined;
-    if (at > bytes.length) return undefined;
-  }
-  return found;
-}
-
-/**
- * A thinking block the terminal prints as a line of narration between the tools: the server
- * tags its signature (field 2 → 1 → 8) with the block kind, and Claude Code reads it there.
- */
-function isNarration(signature: unknown): boolean {
-  if (typeof signature !== "string" || signature.length === 0) return false;
-  const inner = protoField(Buffer.from(signature, "base64"), 2);
-  const meta = inner && protoField(inner, 1);
-  const kind = meta && protoField(meta, 8);
-  return kind !== undefined && Buffer.from(kind).toString("utf8") === "narration";
 }
 
 export const CLAUDE_IMAGE_REF = /^([0-9a-f-]{8,64}):(\d{1,3})(?::(\d{1,3}))?$/i;
@@ -519,7 +456,6 @@ interface ClaudeTranscriptOptions {
 interface ClaudeParseState {
   turns: ConversationTurn[];
   pending: Map<string, Extract<ConversationPart, { kind: "tool" }>>;
-  toolStarts: Map<Extract<ConversationPart, { kind: "tool" }>, number>;
   /** Every tool part by its tool_use id: a host tool result answers its call after Claude Code's own result did. */
   calls: Map<string, Extract<ConversationPart, { kind: "tool" }>>;
   atWork: boolean;
@@ -550,28 +486,18 @@ function fillCard(card: OmoTaskResult, report: string): void {
 
 function claudeParseState(options: ClaudeTranscriptOptions): ClaudeParseState {
   return {
-    turns: [], pending: new Map(), calls: new Map(), toolStarts: new Map(), atWork: false, completed: false,
+    turns: [], pending: new Map(), calls: new Map(), atWork: false, completed: false,
     noticed: options.noticed ?? new Set(), lastPrompt: null, peersSeen: new Set(), handbacks: new Map(),
     codeMode: false, scripts: new Map(), polls: new Map(),
   };
 }
 
-/**
- * Incrementally splits one transcript file's contents into turns. Adjacent assistant entries
- * merge into a single turn (text parts + tool parts); each tool_use is followed
- * by a user tool_result entry, which is folded into the tool part it answers.
- *
- * A subagent that ended (its `<task-notification>`) is drawn as a task_result in the user's seat,
- * once however many records carry it; `options.subagents` holds what the subagents' own files say
- * of them, by agent id, since the parser reads no files. A background command's, a monitor's or a
- * workflow's end is a notice line, and settles the card of the call that started it; others stay hidden.
- */
 export function createClaudeTranscriptParser(options: ClaudeTranscriptOptions = {}): TranscriptParser {
   return claudeTranscriptParser(options, claudeParseState(options));
 }
 
 function claudeTranscriptParser(options: ClaudeTranscriptOptions, state: ClaudeParseState): TranscriptParser {
-  const { turns, pending, calls, toolStarts, noticed, peersSeen, handbacks, scripts, polls } = state;
+  const { turns, pending, calls, noticed, peersSeen, handbacks, scripts, polls } = state;
   /** A script's output, into the REPL row that started it; late output under its number is added after it. */
   const deliver = (output: ReplOutput): void => {
     const script = scripts.get(output.eval);
@@ -586,16 +512,7 @@ function claudeTranscriptParser(options: ClaudeTranscriptOptions, state: ClaudeP
     trimOutput(part, script.text, part.call_id ?? "");
     if (output.error) part.error = true;
     part.state = part.error === true ? "error" : "ok";
-    delete part.started_at_ms;
   };
-  const finishTiming = ({ tool, timestamp }: { tool: Extract<ConversationPart, { kind: "tool" }>; timestamp?: string | undefined }): void => {
-    const startMs = toolStarts.get(tool);
-    const duration = transcriptDurationMs({ ...(startMs !== undefined && { startMs }), endMs: Date.parse(timestamp ?? "") });
-    toolStarts.delete(tool);
-    delete tool.started_at_ms;
-    if (duration !== undefined) tool.duration_ms = duration;
-  };
-  /** Where a notice goes: before the turn at work it was written in, else at the end. */
   const noticeAt = (): number => state.atWork && turns.at(-1)?.role === "assistant" ? turns.length - 1 : turns.length;
   /** a stop ends the turn it cut short and stands as one notice where it was */
   const stopped = (ts: string | null): void => {
@@ -656,7 +573,7 @@ function claudeTranscriptParser(options: ClaudeTranscriptOptions, state: ClaudeP
   /** A script still running when its turn ended reads as its receipt, as before Code Mode was read, not as running:
    *  its output may come only after the next prompt, on a page read apart from this one. Output that comes replaces it. */
   const turnEnded = (): void => {
-    for (const [n, { part }] of scripts) if (part.state === "pending") { trimOutput(part, `(dispatched #${n})`, part.call_id ?? ""); part.state = "ok"; delete part.started_at_ms; }
+    for (const [n, { part }] of scripts) if (part.state === "pending") { trimOutput(part, `(dispatched #${n})`, part.call_id ?? ""); part.state = "ok"; }
   };
   const pushPrompt = (turn: ConversationTurn, entry: TranscriptEntry): void => {
     turnEnded();
@@ -696,7 +613,7 @@ function claudeTranscriptParser(options: ClaudeTranscriptOptions, state: ClaudeP
       return;
     }
     if (entry.isMeta) return;
-    if (isContextClear(entry, "claude-transcript")) { turns.length = 0; pending.clear(); calls.clear(); toolStarts.clear(); handbacks.clear(); scripts.clear(); polls.clear(); state.lastPrompt = null; return; }
+    if (isContextClear(entry, "claude-transcript")) { turns.length = 0; pending.clear(); calls.clear(); handbacks.clear(); scripts.clear(); polls.clear(); state.lastPrompt = null; return; }
     const content = entry.message?.content;
     if (entry.isCompactSummary) {
       const summary = typeof content === "string" ? content
@@ -797,7 +714,6 @@ function claudeTranscriptParser(options: ClaudeTranscriptOptions, state: ClaudeP
         const blocks = content.slice(host.header + 1, host.end);
         delete tool.output_ref; delete tool.output_size; delete tool.error;
         trimOutput(tool, claudeResultText(blocks), host.id);
-        finishTiming({ tool, timestamp: entry.timestamp });
         // senpi sends no failure flag with the result: like an empty result, it reads as done
         tool.state = "ok";
         if (tool.skill) tool.skill.status = "loaded";
@@ -836,7 +752,6 @@ function claudeTranscriptParser(options: ClaudeTranscriptOptions, state: ClaudeP
         pending.delete(result.tool_use_id);
         // senpi took the call to its host: no outcome yet, and its output arrives as a host tool result
         if (isHostHandoff(result)) continue;
-        finishTiming({ tool, timestamp: entry.timestamp });
         const text = claudeResultText(result.content);
         // Code Mode: a Poll result is the scripts' output, drawn in their REPL rows; the Poll row itself only
         // when it brought something else too
@@ -869,8 +784,6 @@ function claudeTranscriptParser(options: ClaudeTranscriptOptions, state: ClaudeP
         if (result.is_error === true) tool.error = true;
         // the result's flag, and only it, says how the call went: an empty result is still a success
         if (tool.call_id !== undefined) tool.state = result.is_error === true ? "error" : "ok";
-        const launched = result.is_error === true ? null : claudeLaunchedTask(tool.name, entry.toolUseResult);
-        if (launched !== null) tool.background = launched;
         if (tool.skill) tool.skill.status = result.is_error === true ? "failed" : "loaded";
         // a picture the tool returned (a Read of an image file) sits inside its result
         const pictures = Array.isArray(result.content) ? claudeImages(entry.uuid, result.content, index) : [];
@@ -898,16 +811,13 @@ function claudeTranscriptParser(options: ClaudeTranscriptOptions, state: ClaudeP
       if (entry.timestamp) turn.end_ts = entry.timestamp;
       for (const block of content) {
         if (typeof block !== "object" || block === null) continue;
-        const b = block as { type?: string; text?: unknown; thinking?: unknown; signature?: unknown; name?: unknown; input?: unknown };
+        const b = block as { type?: string; text?: unknown; thinking?: unknown; name?: unknown; input?: unknown };
         if (b.type === "text" && typeof b.text === "string" && b.text.length > 0) {
           turn.parts.push(entry.isApiErrorMessage === true ? { kind: "text", text: b.text, failed: true }
             : { kind: "text", text: b.text, ...(state.completed ? { phase: "final_answer" as const } : {}) });
         } else if (b.type === "thinking") {
           const thinking = typeof b.thinking === "string" ? b.thinking : typeof b.text === "string" ? b.text : "";
-          // the terminal prints an "updates" entry's thinking as narration between the tools, so it
-          // is read as that: commentary keeps it in the work block, never taken for the answer.
-          // A block whose signature names it a narration is printed the same way.
-          if (thinking.trim().length > 0 && (entry.thinkingDisplay === "updates" || isNarration(b.signature))) turn.parts.push({ kind: "text", text: thinking, phase: "commentary" });
+          if (thinking.trim().length > 0 && entry.thinkingDisplay === "updates") turn.parts.push({ kind: "text", text: thinking, phase: "commentary" });
           else if (thinking.length > 0) turn.parts.push({ kind: "thinking", text: thinking });
         } else if (b.type === "tool_use" && typeof b.name === "string") {
           const input = (typeof b.input === "object" && b.input !== null ? b.input : {}) as Record<string, unknown>;
@@ -927,11 +837,6 @@ function claudeTranscriptParser(options: ClaudeTranscriptOptions, state: ClaudeP
           // holds something else
           if (b.name === POLL_TOOL && state.codeMode && entry.isVirtual !== true && typeof id === "string" && id.length > 0) polls.set(id, { part, turn });
           else turn.parts.push(part);
-          if (entry.timestamp) {
-            const started = Date.parse(entry.timestamp);
-            toolStarts.set(part, started);
-            if (Number.isFinite(started)) part.started_at_ms = started;
-          }
           pending.set(String(id ?? ""), part);
           if (typeof id === "string" && id.length > 0) calls.set(id, part);
         }

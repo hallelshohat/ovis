@@ -1,4 +1,3 @@
-import { waitingKey, waitingBaseline, observeNativeWaiting } from "../lib/sentWaiting.ts";
 import { useEffect } from "react";
 import { paneStorageId } from "../../../../packages/protocol/machines.ts";
 import { invalidatePaneCommands } from "../lib/paneCommandCache.ts";
@@ -37,8 +36,8 @@ export function useChatPrompt({
   failedPromptReads, fetchPanePromptState, machineId, onApprovalReflowRead, onPendingAnswerDone,
   onPrompt, onRestoredRef, onSuggestionRef, paneId, pollPrompt, prompt, promptGone, promptPollKey, promptRefreshKey,
   readApprovalReflow, readApprovalReflowRef, sentKeyRef, sessionRef, setAnsweredPrompt, setOutcomes, setOutcomesRead,
-  setCodexDisplay, setPrompt, setPromptStale, setReadApprovalReflow, setRestored, shownAt, visible
-}: Pick<ChatViewScope, "answeredPrompt" | "approvalReflowPromptId" | "approvalReflowRevision" | "blocked" | "catalogNoted" | "enteredMoves" | "failedPromptReads" | "fetchPanePromptState" | "machineId" | "onApprovalReflowRead" | "onPendingAnswerDone" | "onPrompt" | "onRestoredRef" | "onSuggestionRef" | "paneId" | "pollPrompt" | "prompt" | "promptGone" | "promptPollKey" | "promptRefreshKey" | "readApprovalReflow" | "readApprovalReflowRef" | "sentKeyRef" | "sessionRef" | "setAnsweredPrompt" | "setOutcomes" | "setOutcomesRead" | "setPrompt" | "setCodexDisplay" | "setPromptStale" | "setReadApprovalReflow" | "setRestored" | "shownAt" | "visible">): void {
+  setPrompt, setPromptStale, setReadApprovalReflow, setRestored, shownAt, visible
+}: Pick<ChatViewScope, "answeredPrompt" | "approvalReflowPromptId" | "approvalReflowRevision" | "blocked" | "catalogNoted" | "enteredMoves" | "failedPromptReads" | "fetchPanePromptState" | "machineId" | "onApprovalReflowRead" | "onPendingAnswerDone" | "onPrompt" | "onRestoredRef" | "onSuggestionRef" | "paneId" | "pollPrompt" | "prompt" | "promptGone" | "promptPollKey" | "promptRefreshKey" | "readApprovalReflow" | "readApprovalReflowRef" | "sentKeyRef" | "sessionRef" | "setAnsweredPrompt" | "setOutcomes" | "setOutcomesRead" | "setPrompt" | "setPromptStale" | "setReadApprovalReflow" | "setRestored" | "shownAt" | "visible">): void {
   useEffect(() => {
     const promptKey = paneStorageId(machineId, paneId);
     // (the same question asked by another session is another question: its card does not get the text)
@@ -49,7 +48,7 @@ export function useChatPrompt({
       if (typed.text.trim() !== "") composerDrafts.restorePending(composerDraftKey(promptKey), typed.text);
     };
     if (promptGone) { lastPrompts.delete(promptKey); keepCardText(null, null); setPrompt(null); }
-    if (!pollPrompt) { setCodexDisplay(null); setPromptStale(false); failedPromptReads.current = 0; setRestored(null); onSuggestionRef.current?.(paneId, null); onRestoredRef.current?.(paneId, null); return; }
+    if (!pollPrompt) { setPromptStale(false); failedPromptReads.current = 0; setRestored(null); onSuggestionRef.current?.(paneId, null); onRestoredRef.current?.(paneId, null); return; }
     if (!visible) return;
     const controller = new AbortController();
     let cancelled = false;
@@ -63,8 +62,6 @@ export function useChatPrompt({
       setReadApprovalReflow(approvalReflowRevision);
     };
     const readPrompt = async (): Promise<void> => {
-      const key = waitingKey(machineId, paneId);
-      const baseline = waitingBaseline(key);
       const sent = sentKeyRef.current;
       const session = sessionRef.current;
       const lifetime = paneLifetimes.generation(machineId);
@@ -76,8 +73,6 @@ export function useChatPrompt({
           setPromptStale(false);
           // a read begun under a herdr that has gone since draws no card and keeps nothing for the new one
           if (paneLifetimes.generation(machineId) === lifetime) {
-            setCodexDisplay(next.codex_display ?? null);
-            if (next.codex_display !== undefined) observeNativeWaiting({ key, pending: next.codex_display?.pending_inputs ?? [], baseline });
             // The old card, a blank frame and a fallback menu can all precede Claude's redraw.
             // Bound the wait so a resize that doesn't change the ID still lets the user answer.
             if (needsReflowRead() && reflowRetries > 0

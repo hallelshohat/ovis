@@ -1,10 +1,3 @@
-import { backgroundAgentDetail } from "../agents/claude/claude-subagent-detail.ts";
-import { paneClaudeTempFolder } from "./file-routes.ts";
-import type { OmoTask } from "../../../packages/protocol/tasks.ts";
-const PREVIEW_BYTES = 2 * 1024;
-const PREVIEW_LINES = 5;
-const MAX_PREVIEWS = 20;
-
 /**
  * GET /api/pane/omo-tasks: the background tasks and workflows of the agent in the pane,
  * through the trackers the server core owns. The dispatcher runs the access gate first.
@@ -21,25 +14,6 @@ import type { OpencodeSubagentStatus } from "../agents/opencode/opencode-subagen
 import type { AgentTaskStatus } from "../panes/agent-tasks.ts";
 import { isTaskAgent } from "../../../packages/protocol/task-agents.ts";
 
-import { codexTranscriptPath, paneCodexHome } from "../agents/codex/codex.ts";
-import { codexBackgroundTasks, codexSessionOutput, paneCodexBackground } from "../codex-background.ts";
-import { readTaskOutput, type OutputSlice } from "../background-output.ts";
-import { resolveAgent } from "../agents/common/pane-context.ts";
-
-/** The rollout of the Codex session a pane runs now, null for a pane that runs none. */
-export async function codexPaneRollout(paneId: string): Promise<string | null> {
-  const pane = await paneGet(paneId);
-  const cwd = pane.foreground_cwd ?? pane.cwd;
-  if (resolveAgent(pane).agent !== "codex" || !cwd) return null;
-  return (await codexTranscriptPath(paneId, cwd, await paneCodexHome(paneId)))?.path ?? null;
-}
-
-/** GET /api/pane/background-output's read of a Codex pane's exec session. */
-export async function codexPaneOutput(paneId: string, taskId: string, from: number | null): Promise<OutputSlice | null> {
-  const state = await paneCodexBackground({ paneId, locate: codexPaneRollout });
-  return state === null ? null : codexSessionOutput(state, taskId, from);
-}
-
 export type TaskTrackers = {
   omo: Pick<OmoStatus, "sessionOf"> & Partial<Pick<OmoStatus, "jobsOf">>;
   claudeAgents: Pick<ClaudeSubagentStatus, "sessionOf" | "ensure">;
@@ -53,8 +27,6 @@ export async function handleTasksRequest(request: Request, url: URL, pathname: s
     if (request.method !== "GET") return badRequest("method_not_allowed", "use GET");
     const paneId = url.searchParams.get("pane_id");
     if (!paneId) return badRequest("missing_pane_id", "pane_id query parameter is required");
-    const preview = url.searchParams.get("preview") === "1";
-    // server_time: the browser's clock can differ from this PC's, and the list says how long tasks ran
     const server_time = new Date().toISOString();
     // A cached task list can outlive its agent in the pane. Unless a native
     // tracker already knows the live session, ask herdr before consulting it.
@@ -89,14 +61,8 @@ export async function handleTasksRequest(request: Request, url: URL, pathname: s
       const opencode = opencodeAgents.sessionOf(paneId);
       if (opencode === null || (!opencode.live && claudeAgents.sessionOf(paneId)?.live === true)) {
         const claude = claudeAgents.sessionOf(paneId);
-        if (claude === null || (preview && !claude.live)) {
-          // a Codex pane's background terminals, from its rollout: it runs only while the pane runs that session
-          const codex = await paneCodexBackground({ paneId, locate: codexPaneRollout, fresh: preview });
-          const tasks = codex === null ? [] : codexBackgroundTasks(codex, true);
-          return jsonResponse({ tasks: preview && codex ? withPreviews({ tasks, read: (task) => codexSessionOutput(codex, task.id, null)?.text }) : tasks, runs: [], server_time });
-        }
-        const scanned = await scanClaudeTasks(claude, request.signal);
-        const tasks = preview ? await claudePreviews({ paneId, tasks: scanned, session: claude }) : scanned;
+        if (claude === null) return jsonResponse({ tasks: [], runs: [], server_time });
+        const tasks = await scanClaudeTasks(claude, request.signal);
         const current = claudeAgents.sessionOf(paneId);
         const codeNow = opencodeAgents.sessionOf(paneId);
         const same = current !== null && current.path === claude.path && current.live === claude.live
@@ -117,30 +83,4 @@ export async function handleTasksRequest(request: Request, url: URL, pathname: s
     return jsonResponse({ tasks: [], runs: [], server_time });
   }
   return null;
-}
-
-async function claudePreviews({ paneId, tasks, session }: {
-  paneId: string; tasks: OmoTask[]; session: { path: string; startedAt: number | null };
-}): Promise<OmoTask[]> {
-  const hasOutput = tasks.slice(0, MAX_PREVIEWS).some((task) => task.detail_kind === "output");
-  const folder = hasOutput ? await paneClaudeTempFolder({ paneId, expected: session }) : null;
-  return withPreviews({ tasks, read: (task) => {
-    if (task.detail_kind === "output" && folder !== null) return readTaskOutput(folder, task.id, null, PREVIEW_BYTES).text;
-    if (task.detail_kind !== "claude-subagent") return undefined;
-    const result = backgroundAgentDetail(session.path, task.id);
-    if ("detail" in result) return result.detail.events.filter((event) => event.kind === "text").map((event) => event.text).join("\n");
-    return undefined;
-  } });
-}
-
-function withPreviews({ tasks, read }: { tasks: OmoTask[]; read: (task: OmoTask) => string | undefined }): OmoTask[] {
-  return tasks.map((task, index) => {
-    if (index >= MAX_PREVIEWS) return task;
-    const text = read(task)?.trimEnd();
-    if (!text) return task;
-    const bytes = Buffer.from(text, "utf8");
-    let start = Math.max(0, bytes.length - PREVIEW_BYTES);
-    while (start < bytes.length && (bytes[start]! & 0xc0) === 0x80) start++;
-    return { ...task, output_tail: bytes.toString("utf8", start).split(/\r?\n/).slice(-PREVIEW_LINES).join("\n") };
-  });
 }

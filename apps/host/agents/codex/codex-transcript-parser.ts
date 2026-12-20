@@ -1,6 +1,3 @@
-import { transcriptDurationMs } from "../common/conversation-shared.ts";
-import { codexDisplayEvent, codexNativeItem } from "../../codex-items.ts";
-import { codexInputSessions } from "../../../../packages/protocol/codex-chunks.ts";
 /** Codex rollouts read as conversation turns: the transcript parser and the record readers it is built on. */
 import type { ConversationPart, ConversationTurn } from "../../../../packages/protocol/protocol.ts";
 import { patchFiles, patchText } from "../../../../packages/protocol/patch.ts";
@@ -191,25 +188,19 @@ export function withoutMemoryCitations(text: string): string {
 export function codexCallFailed(output: string): boolean {
   const head = output.slice(0, 2000);
   if (/^Script completed\b/m.test(head)) return false;
-  if (/^failed to spawn code-mode host\b/.test(head)) return true;
   if (/^Script failed\b/m.test(head) || /apply_patch verification failed/.test(head)) return true;
   const code = /^(?:Process exited with code|Exit code:) (\d+)$/m.exec(head) ?? /"exit_code":\s*(\d+)/.exec(head);
   return code !== null && code[1] !== "0";
 }
 
-export interface CodexInputState { interrupted?: boolean | undefined }
-interface CodexParseState extends CodexInputState {
-  nativeItemStarts?: Map<string, number>;
+interface CodexParseState {
   turns: ConversationTurn[];
   tools: Map<string, Extract<ConversationPart, { kind: "tool" }>>;
-  messages: { role: string; text: string; sources: Set<string>; ts: string; part: Extract<ConversationPart, { kind: "text" }>; turn: ConversationTurn }[];
+  messages: { role: string; text: string; source: string; ts: string; paired: boolean; part: Extract<ConversationPart, { kind: "text" }>; turn: ConversationTurn }[];
   startedAt?: string | undefined;
   skillEvents?: Set<string>;
   activeTurnId?: string | undefined;
   previewTurn?: string | undefined;
-  nativeItems?: Map<string, ConversationPart>;
-  userTurnId?: string | undefined;
-  nativeCalls?: { at: number; end?: number; part: Extract<ConversationPart, { kind: "tool" }> }[];
 }
 
 const openRootTurnIds = new WeakMap<ConversationTurn, string>();
@@ -222,8 +213,7 @@ export function createCodexTranscriptParser(state: CodexParseState = { turns: []
   const assistant = (ts: string): ConversationTurn => {
     let turn = turns.at(-1);
     if (turn?.role !== "assistant") {
-      turn = { role: "assistant", ts: state.startedAt || ts || null, parts: [],
-        ...(state.activeTurnId ? { native_turn_id: state.activeTurnId, turn_complete: false } : {}) };
+      turn = { role: "assistant", ts: state.startedAt || ts || null, parts: [] };
       turns.push(turn);
     }
     if (ts) turn.end_ts = ts;
@@ -231,13 +221,12 @@ export function createCodexTranscriptParser(state: CodexParseState = { turns: []
   };
   const message = (role: "user" | "assistant", text: string, source: string, ts: string, phase?: "commentary" | "final_answer", images: ConversationPart[] = []): void => {
     const body = role === "user" ? questionReply(text) ?? text
-      : withoutMemoryCitations(text.replace(/^\s*<proposed_plan>\s*([\s\S]*?)\s*<\/proposed_plan>\s*$/, "$1"));
+      : withoutMemoryCitations(text);
     if (!body.trim() && images.length === 0) return;
-    const duplicate = messages.slice(-8).reverse().find((other) => other.role === role && other.text === body
-      && (role !== "user" || !state.interrupted && (!state.activeTurnId || state.userTurnId === state.activeTurnId))
-      && !other.sources.has(source) && (other.ts === ts || Math.abs(Date.parse(other.ts) - Date.parse(ts)) <= 1000));
+    const duplicate = messages.slice(-8).reverse().find((other) => !other.paired && other.role === role && other.text === body
+      && other.source !== source && (other.ts === ts || Math.abs(Date.parse(other.ts) - Date.parse(ts)) <= 1000));
     if (duplicate) {
-      duplicate.sources.add(source);
+      duplicate.paired = true;
       if (phase) duplicate.part.phase = phase;
       if (images.length > 0 && (source === "event" || !duplicate.turn.parts.some((part) => part.kind === "image"))) {
         duplicate.turn.parts = [...images, ...duplicate.turn.parts.filter((part) => part.kind !== "image")];
@@ -245,13 +234,10 @@ export function createCodexTranscriptParser(state: CodexParseState = { turns: []
       return;
     }
     const part: Extract<ConversationPart, { kind: "text" }> = { kind: "text", text: body, ...(phase ? { phase } : {}) };
-    const turn: ConversationTurn = role === "user" ? { role, ts: ts || null, parts: [...images, ...(body.trim() ? [part] : [])],
-      ...(state.activeTurnId ? { native_turn_id: state.activeTurnId,
-        ...(state.userTurnId === state.activeTurnId ? { input_kind: "steering" as const } : {}) } : {}),
-      ...(state.interrupted ? { input_kind: "interrupted" as const } : {}) } : assistant(ts);
-    if (role === "user") { turns.push(turn); state.userTurnId = state.activeTurnId; state.interrupted = false; }
+    const turn = role === "user" ? { role, ts: ts || null, parts: [...images, ...(body.trim() ? [part] : [])] } : assistant(ts);
+    if (role === "user") turns.push(turn);
     else turn.parts.push(part);
-    messages.push({ role, text: body, sources: new Set([source]), ts, part, turn });
+    messages.push({ role, text: body, source, ts, paired: false, part, turn });
     if (messages.length > 8) messages.shift();
   };
 
@@ -260,57 +246,6 @@ export function createCodexTranscriptParser(state: CodexParseState = { turns: []
       const payload = record(entry.payload);
       const ts = string(entry.timestamp);
       if (entry.type === "event_msg") {
-        if ((payload.type === "item_completed" || payload.type === "item_started") && (!state.activeTurnId || !payload.turn_id || payload.turn_id === state.activeTurnId)) {
-          const native = codexNativeItem(payload.item);
-          const nativeMessage = native?.message;
-          if (nativeMessage && payload.type === "item_completed") message(nativeMessage.role, contentText(nativeMessage.text, nativeMessage.role === "user"), "native", ts, nativeMessage.phase);
-          const display = native?.display;
-          if (display) {
-            const { id, part } = display;
-            const started = typeof payload.started_at_ms === "number" ? payload.started_at_ms : undefined;
-            if (payload.type === "item_started") (state.nativeItemStarts ??= new Map()).set(id, started ?? Date.parse(ts));
-            if (payload.type === "item_completed" && (part.kind === "tool" || part.kind === "thinking")) {
-              if (part.kind === "thinking") part.completed = true;
-              const duration = transcriptDurationMs({
-                startMs: started ?? state.nativeItemStarts?.get(id) ?? NaN,
-                endMs: typeof payload.completed_at_ms === "number" ? payload.completed_at_ms : Date.parse(ts),
-              });
-              if (duration !== undefined) part.duration_ms = duration;
-              state.nativeItemStarts?.delete(id);
-            }
-            if (part.kind === "tool" && started !== undefined) {
-              const wrapper = [...state.nativeCalls ?? []].reverse().find((call) => call.at <= started && (call.end === undefined || started <= call.end));
-              if (wrapper) wrapper.part.native_wrapper = true;
-              if (display.processId) for (const call of state.nativeCalls ?? []) {
-                if (codexInputSessions(call.part.input).includes(display.processId)) call.part.native_wrapper = true;
-              }
-            }
-            const known = state.nativeItems?.get(id);
-            if (part.kind === "tool") {
-              trimOutput(part, part.output, id);
-              const start = started ?? state.nativeItemStarts?.get(id);
-              if (part.state === "pending" && start !== undefined && Number.isFinite(start)) part.started_at_ms = start;
-            }
-            if (known) {
-              Object.assign(known, part);
-              if (known.kind === "tool" && part.kind === "tool" && part.started_at_ms === undefined) delete known.started_at_ms;
-            }
-            else if (!(part.kind === "thinking" && !part.text.trim())) {
-              const turn = assistant(ts);
-              const duplicate = part.kind === "thinking" ? [...turn.parts].reverse().find((other) => other.kind === "thinking" && !other.native && other.text === part.text) : undefined;
-              if (duplicate?.kind === "thinking") Object.assign(duplicate, part);
-              else turn.parts.push(part);
-              (state.nativeItems ??= new Map()).set(id, duplicate ?? part);
-            }
-          }
-        }
-        const event = codexDisplayEvent(payload);
-        if (event?.kind === "notice") assistant(ts).parts.push(event);
-        if (event?.kind === "tool") {
-          const existing = [...assistant(ts).parts].reverse().find((part) => part.kind === "tool" && part.name === "update_plan" && part.state === "pending");
-          if (existing?.kind === "tool") existing.native = true;
-          else assistant(ts).parts.push(event);
-        }
         if (payload.type === "item_completed" && (!state.activeTurnId || !payload.turn_id || payload.turn_id === state.activeTurnId)) {
           const item = record(payload.item);
           if (item.type === "CommandExecution") {
@@ -338,9 +273,6 @@ export function createCodexTranscriptParser(state: CodexParseState = { turns: []
           state.activeTurnId = string(payload.turn_id) || undefined;
           state.previewTurn = state.activeTurnId && UUID.test(state.activeTurnId)
             && (!payload.root_turn_id || payload.root_turn_id === state.activeTurnId) ? state.activeTurnId : undefined;
-          state.nativeItems = new Map();
-          state.nativeItemStarts = new Map();
-          state.nativeCalls = [];
         }
         if (payload.type === "task_complete" || payload.type === "turn_complete" || payload.type === "turn_aborted") {
           state.previewTurn = undefined;
@@ -351,10 +283,9 @@ export function createCodexTranscriptParser(state: CodexParseState = { turns: []
         const failure = payload.type === "task_complete" && ownTurn
           ? string(record(payload.error).message) : "";
         if (failure) assistant(ts).parts.push({ kind: "text", text: `Error: ${failure}`, failed: true });
-        if (ownTurn && (payload.type === "task_complete" || payload.type === "turn_aborted")) {
+        if (payload.type === "task_complete" || payload.type === "turn_aborted") {
           const turn = turns.at(-1);
           if (turn?.role === "assistant" && ts) turn.end_ts = ts;
-          if (turn?.native_turn_id) turn.turn_complete = true;
           state.startedAt = undefined;
           // the person's own turn is the root one, whichever turn a sub-agent's task_started made active (a sub-agent's
           // root_turn_id names the parent's); a record without both ids falls back to the active turn
@@ -362,9 +293,6 @@ export function createCodexTranscriptParser(state: CodexParseState = { turns: []
           if (payload.type === "turn_aborted" && payload.reason === "interrupted" && personTurn) {
             turns.push({ role: "user", ts: ts || null, parts: [{ kind: "notice", text: "Stopped", source: "stopped" }] });
           }
-          state.interrupted = personTurn && payload.type === "turn_aborted" && payload.reason === "interrupted";
-          state.activeTurnId = undefined;
-          state.userTurnId = undefined;
         }
         if (payload.type === "user_message" && (!payload.kind || payload.kind === "plain")) {
           message("user", contentText(payload.message, true), "event", ts, undefined, codexImageParts(entry));
@@ -404,13 +332,7 @@ export function createCodexTranscriptParser(state: CodexParseState = { turns: []
         }
       } else if (payload.type === "reasoning") {
         const body = contentText(payload.summary);
-        const id = string(payload.id);
-        const paired = id ? state.nativeItems?.has(id) : assistant(ts).parts.some((part) => part.kind === "thinking" && part.native && part.text === body);
-        if (body.trim() && !paired) {
-          const part: ConversationPart = { kind: "thinking", text: body, native: true };
-          assistant(ts).parts.push(part);
-          if (id) (state.nativeItems ??= new Map()).set(id, part);
-        }
+        if (body.trim()) assistant(ts).parts.push({ kind: "thinking", text: body });
       } else if (payload.type === "function_call" || payload.type === "custom_tool_call") {
         const name = string(payload.name) || "tool";
         const raw = payload.type === "function_call" ? payload.arguments : payload.input;
@@ -420,7 +342,7 @@ export function createCodexTranscriptParser(state: CodexParseState = { turns: []
         const summary = patch !== null && patchFiles(patch).length > 0 ? patchFiles(patch).join(", ")
           : /^request_user_input/.test(name) && questionTitles(args).length > 0
           ? questionTitles(args).join(" · ")
-          :  [args.cmd, args.command, args.file_path, args.path, args.pattern, args.query, args.description, args.url].find((v) => typeof v === "string")
+          : [args.cmd, args.command, args.file_path, args.path, args.pattern, args.description, args.url].find((v) => typeof v === "string")
           ?? (name === "exec" && typeof raw === "string" ? execScriptSummary(raw) || undefined : undefined);
         const part: Extract<ConversationPart, { kind: "tool" }> = {
           kind: "tool", name, summary: (string(summary) || name).slice(0, 120),
@@ -428,20 +350,12 @@ export function createCodexTranscriptParser(state: CodexParseState = { turns: []
         };
         const skill = codexReadCall(name, args);
         if (skill) part.skill = skill;
-        if (typeof payload.call_id === "string" && payload.call_id.length > 0) { part.call_id = payload.call_id; part.state = "pending"; if (Number.isFinite(Date.parse(ts))) part.started_at_ms = Date.parse(ts); }
+        if (typeof payload.call_id === "string" && payload.call_id.length > 0) { part.call_id = payload.call_id; part.state = "pending"; }
         assistant(ts).parts.push(part);
-        (state.nativeCalls ??= []).push({ at: Date.parse(ts), part });
         if (typeof payload.call_id === "string") tools.set(payload.call_id, part);
       } else if (payload.type === "function_call_output" || payload.type === "custom_tool_call_output") {
         const tool = tools.get(string(payload.call_id));
         if (!tool) continue;
-        delete tool.started_at_ms;
-        const call = state.nativeCalls?.find((call) => call.part === tool);
-        if (call) {
-          call.end = Date.parse(ts);
-          const duration = transcriptDurationMs({ startMs: call.at, endMs: call.end });
-          if (duration !== undefined) tool.duration_ms = duration;
-        }
         const output = contentText(payload.output);
         trimOutput(tool, output, string(payload.call_id));
         if (codexCallFailed(output)) tool.error = true;
@@ -473,10 +387,8 @@ export function createCodexTranscriptParser(state: CodexParseState = { turns: []
   };
 }
 
-export function parseCodexTranscript(text: string, maxTurns = 100, input: CodexInputState = {}): ConversationTurn[] {
-  const state: CodexParseState = { ...input, turns: [], tools: new Map(), messages: [] };
-  const parser = createCodexTranscriptParser(state);
+export function parseCodexTranscript(text: string, maxTurns = 100): ConversationTurn[] {
+  const parser = createCodexTranscriptParser();
   parser.write(text);
-  input.interrupted = state.interrupted;
   return parser.snapshot().slice(-maxTurns);
 }

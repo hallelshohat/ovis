@@ -45,49 +45,15 @@ const patch = `(() => {
   };
   const json = body => new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
   const streams = new Set();
-  const chatStreams = new Set();
   const submitted = [];
-  let revision = 0;
-  async function coordinatorPage(socket, target) {
-    if (!chatStreams.has(socket)) return;
-    const conversation = await (await demoFetch("/api/pane/conversation?pane_id=" + encodeURIComponent(target.pane_id))).json();
-    socket.receive({ type: "chat-event", event: { kind: "page", binding: "coordinator-fixture", revision: ++revision,
-      page: { ...conversation, history_id: "coordinator-fixture" } } });
-  }
   window.WebSocket = new Proxy(DemoSocket, { construct(Socket, [url]) {
-    if (new URL(url, location.href).searchParams.get("chat_stream") !== "1") {
-      const socket = new Socket(url);
-      const push = socket.push.bind(socket);
-      socket.push = frame => push(frame.type === "snapshot" ? { ...frame, features: [...frame.features, "chat-stream"] } : frame);
-      const send = socket.send.bind(socket);
-      socket.send = raw => {
-        const frame = JSON.parse(raw); // no-smell: Fixture captures frames emitted by this client.
-        send(raw);
-        if (frame.type !== "submit" || frame.pane_id !== "w1D:p1") return;
-        submitted.push(frame);
-        void coordinatorPane().then(pane => Promise.all(Array.from(chatStreams, chat => coordinatorPage(chat, pane))));
-      };
-      return socket;
-    }
-    const socket = {
-      OPEN: 1, readyState: 1,
-      receive(frame) { this.onmessage?.({ data: JSON.stringify(frame) }); },
-      async send(raw) {
-        const request = JSON.parse(raw); // no-smell: Fixture handles frames emitted by this client.
-        if (request.type === "ping") this.receive({ type: "pong", id: request.id });
-        if (request.type !== "chat-subscribe") return;
-        const target = await coordinatorPane();
-        if (request.pane_id !== target.pane_id) return;
-        chatStreams.add(this);
-        this.receive({ type: "chat-event", event: { kind: "binding", space: {
-          status: "bound", workspaceId: target.workspace_id, paneId: target.pane_id, binding: "coordinator-fixture",
-          title: "Coordinator", board: null, progress: null, recentAt: null, agent: target.agent, working: false,
-        } } });
-        await coordinatorPage(this, target);
-      },
-      close() { this.readyState = 3; chatStreams.delete(this); },
+    const socket = new Socket(url);
+    const send = socket.send.bind(socket);
+    socket.send = raw => {
+      const frame = JSON.parse(raw); // no-smell: Fixture captures frames emitted by this client.
+      send(raw);
+      if (frame.type === "submit" && frame.pane_id === "w1D:p1") submitted.push(frame);
     };
-    queueMicrotask(() => socket.receive({ type: "features", features: ["chat-stream"] }));
     return socket;
   } });
   const seen = [];
@@ -161,7 +127,7 @@ const patch = `(() => {
 declare global {
   interface Window {
     __mission: {
-      submitted: Array<{ pane_id: string; text: string; chat_guard?: { binding: string } }>;
+      submitted: Array<{ pane_id: string; text: string }>;
       coordinatorStarted(): boolean;
       coordinatorTarget(): Promise<string>;
       seen: Array<{ id: string; expect: { stage: string } }>;
@@ -227,19 +193,18 @@ async function check({ page, phone }: { page: Page; phone: boolean }) {
   assert.equal(await page.evaluate(() => window.__mission.coordinatorStarted()), false, "opening only reads status");
   await panel.getByRole("button", { name: "Start Coordinator" }).click();
   const paneForCoordinator = await page.evaluate(() => window.__mission.coordinatorTarget());
-  const chat = panel.locator(`[data-chat-pane="${paneForCoordinator}"][data-chat-status="ready"]`);
+  const chat = panel.locator(`.terminal-stack.is-chat[data-pane-owner="${paneForCoordinator}"]`);
   await chat.waitFor({ timeout: 7_000 });
   assert.equal(await page.evaluate(() => window.__mission.streamCount()), 1, "the board stays live while chatting");
   if (phone) assert(await dialog.locator(".mission-control").isHidden(), "the dashboard does not paint through the phone chat");
   else assert(await flow.evaluate(node => node.scrollWidth <= node.clientWidth + 1), "all six lanes fit beside Chat at desktop width");
   const prompt = "Summarize what needs my attention today.";
   await chat.getByRole("textbox", { name: /Message/ }).fill(prompt);
-  await chat.getByRole("button", { name: "Send", exact: true }).click();
-  await chat.getByText(prompt, { exact: true }).waitFor();
+  await chat.getByRole("button", { name: "Send message", exact: true }).click();
+  await chat.getByRole("log").getByText(prompt, { exact: true }).waitFor({ timeout: 7000 });
   const sent = await page.evaluate(() => window.__mission.submitted[0]);
   assert.equal(sent?.pane_id, paneForCoordinator);
   assert.equal(sent?.text, prompt);
-  assert.equal(sent?.chat_guard?.binding, "coordinator-fixture");
   if (evidence) await page.screenshot({ path: join(evidence, phone ? "coordinator-phone.png" : "coordinator-desktop.png"), animations: "disabled" });
   await panel.getByRole("button", { name: "Close Coordinator chat" }).click();
   await panel.waitFor({ state: "hidden" });
@@ -294,7 +259,7 @@ async function check({ page, phone }: { page: Page; phone: boolean }) {
   const pane = await page.evaluate(() => window.__mission.chatTarget());
   await building.click();
   await dialog.waitFor({ state: "hidden" });
-  await page.locator(`.terminal-stack.is-chat[data-pane-owner="${pane}"], [data-chat-pane="${pane}"]`).first().waitFor();
+  await page.locator(`.terminal-stack.is-chat[data-pane-owner="${pane}"]`).first().waitFor();
   assert.equal(await page.evaluate(() => window.__mission.streamCount()), 0);
 }
 
@@ -315,8 +280,8 @@ try {
       await context.addInitScript(theme => localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", theme, defaultView: "chat" })), phone ? "light" : "dark");
       try {
         const page = await context.newPage();
-        const selected = phone ? "" : "?pane=w1D%3Ap1&view=terminal";
-        await page.goto(`http://127.0.0.1:${server.port}/herdr-web-ui/demo/app/${selected}`);
+        const selected = phone ? "" : "&pane=w1D%3Ap1&view=terminal";
+        await page.goto(`http://127.0.0.1:${server.port}/herdr-web-ui/demo/app/?streamDemo=1${selected}`);
         await check({ page, phone });
         console.log(`PASS Mission Control ${phone ? "phone · light · reduced motion" : "desktop · dark"}`);
       } finally { await context.close(); }
@@ -324,7 +289,7 @@ try {
     const watch = await browser.newContext({ locale: "en" });
     try {
       const page = await watch.newPage();
-      await page.goto(`http://127.0.0.1:${server.port}/herdr-web-ui/demo/app/?demo_security=watch`);
+      await page.goto(`http://127.0.0.1:${server.port}/herdr-web-ui/demo/app/?streamDemo=1&demo_security=watch`);
       await page.getByRole("button", { name: "Mission Control", exact: true }).click();
       const coordinator = page.getByRole("button", { name: "Coordinator", exact: true });
       await coordinator.click();
@@ -333,8 +298,8 @@ try {
       assert.equal(await panel.getByRole("button", { name: "Start Coordinator" }).count(), 0);
       await panel.getByRole("button", { name: "Close Coordinator chat" }).click();
       await coordinator.click();
-      await panel.locator('[data-chat-status="ready"]').waitFor();
-      assert(await panel.getByRole("button", { name: "Send", exact: true }).isDisabled());
+      await panel.locator('.chat-view[role="log"]').waitFor();
+      assert.equal(await panel.getByRole("button", { name: "Send message", exact: true, disabled: false }).count(), 0);
       console.log("PASS Mission Control Coordinator watch-only");
     } finally { await watch.close(); }
   } finally { await browser.close(); server.stop(true); }

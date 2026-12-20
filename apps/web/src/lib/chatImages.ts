@@ -17,14 +17,14 @@ export function toolGalleryImage(machineId: string, paneId: string, image: WorkI
   };
 }
 
-const MENTION = /(?:^|\s)@((?:\/|[a-z]:[\\/])(?:(?:(?!\s(?:@\S|[\\/]|~[\\/]|[a-z]:[\\/]))[^\r\n\t]){0,1024}?[\\/]\.ovis[\\/][^\s\\/]*-\d{8}-\d{6}-[0-9a-f]{8}\.(?:png|jpe?g|gif|webp|svg)(?=\s|$)|(?:(?!\s(?:@\S|[\\/]|~[\\/]|[a-z]:[\\/])|\.(?:png|jpe?g|gif|webp|svg)\s)[^\r\n\t]){0,1024}?[\\/][^\s\\/]*-\d{8}-\d{6}-[0-9a-f]{8}\.(?:png|jpe?g|gif|webp|svg)(?=\s|$))|\S+\.(?:png|jpe?g|gif|webp|svg)(?=\s|$))/gi;
+const MENTION = /(?:^|\s)@((?:\/|[a-z]:[\\/])(?:(?:(?!\s(?:@\S|[\\/]|~[\\/]|[a-z]:[\\/]))[^\r\n\t]){0,1024}?[\\/]\.ovis[\\/][^\s\\/]*-\d{8}-\d{6}-[0-9a-f]{8}\.(?:png|jpe?g|gif|webp)(?=\s|$)|(?:(?!\s(?:@\S|[\\/]|~[\\/]|[a-z]:[\\/])|\.(?:png|jpe?g|gif|webp)\s)[^\r\n\t]){0,1024}?[\\/][^\s\\/]*-\d{8}-\d{6}-[0-9a-f]{8}\.(?:png|jpe?g|gif|webp)(?=\s|$))|\S+\.(?:png|jpe?g|gif|webp)(?=\s|$))/gi;
 const uploadsUnder = new Map<string, RegExp>();
 
 /** The folder is matched as its server wrote it, case and all: MENTION's `i` would let a different folder in. */
 function uploadPattern(folder: string): RegExp {
   let pattern = uploadsUnder.get(folder);
   if (pattern === undefined) {
-    pattern = new RegExp(String.raw`(^|\s)@(${folderPattern(folder)}[\\/][^\s\\/]*-\d{8}-\d{6}-[0-9a-f]{8}\.(?:png|jpe?g|gif|webp|svg))(?=\s|$)`, "g");
+    pattern = new RegExp(String.raw`(^|\s)@(${folderPattern(folder)}[\\/][^\s\\/]*-\d{8}-\d{6}-[0-9a-f]{8}\.(?:png|jpe?g|gif|webp))(?=\s|$)`, "g");
     uploadsUnder.set(folder, pattern);
   }
   return pattern;
@@ -55,15 +55,6 @@ export interface ImageMention { start: number; end: number; path: string; n: num
  * line break, the next mention or path (a folder's " @" followed by a space is part of it), as
  * lib/tabLabels.ts reads it, and is bounded so a long line stays quick to scan.
  */
-export function splitImageMentions({ text, folder }: { text: string; folder?: string | undefined }): { text: string; paths: string[] } {
-  const found = mentionedPaths(text, folder);
-  const prose = found.reduceRight((rest, { at, path }) => {
-    const start = text.indexOf("@", at);
-    return rest.slice(0, start) + rest.slice(start + path.length + 1);
-  }, text);
-  return { text: prose, paths: [...new Set(found.map(({ path }) => path))] };
-}
-
 export function imageMentions(machineId: string, text: string, attached = 0): ImageMention[] {
   const numbers = new Map<string, number>();
   return mentionedPaths(text, pasteFolder(machineId)).map(({ at, path }) => {

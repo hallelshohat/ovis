@@ -32,10 +32,10 @@ describe.skipIf(process.platform !== "linux")("foreground Claude selection", () 
   function write(id: string, sessionId = id, entrypoint = "cli") {
     writeFileSync(path(id), JSON.stringify({ type: "user", sessionId, entrypoint, message: { content: sessionId } }) + "\n");
   }
-  function select(sessionId: string, extra: Record<string, unknown> = {}, pid = front.pid) {
+  function select(sessionId: string, pid = front.pid) {
     const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
     const procStart = stat.slice(stat.lastIndexOf(") ") + 2).split(" ")[19];
-    writeFileSync(join(root, "sessions", `${pid}.json`), JSON.stringify({ pid, procStart, kind: "interactive", sessionId, ...extra }));
+    writeFileSync(join(root, "sessions", `${pid}.json`), JSON.stringify({ pid, procStart, kind: "interactive", sessionId }));
   }
 
   beforeEach(async () => {
@@ -590,29 +590,6 @@ describe.skipIf(process.platform !== "linux")("foreground Claude selection", () 
     expect(queue.list()).toMatchObject([{ state: step === "paste" ? "held" : "uncertain" }]);
   });
 
-  it("sends a queued message while Claude rewrites its PID record for the same session", async () => {
-    await foregroundChoice(pane);
-    const queue = claudeQueue(pane, Promise.resolve());
-    await queue.submit();
-    let n = 0;
-    spyOn(herdr, "paneRead").mockImplementation(async () => {
-      select(original, { status: n % 2 ? "idle" : "busy", updatedAt: ++n });
-      return { text: "", pane_id: pane, tab_id: "t", workspace_id: "w", revision: 0, truncated: false, source: "visible", format: "text" };
-    });
-    expect(await queue.drain()).toEqual(["paste", "Enter"]);
-    expect(queue.list()).toEqual([]);
-  });
-
-  it("sends a queued message after one unreadable read of the same session", async () => {
-    await foregroundChoice(pane);
-    const queue = claudeQueue(pane, Promise.resolve());
-    await queue.submit();
-    writeFileSync(join(root, "sessions", `${front.pid}.json`), "");
-    expect(await foregroundChoice(pane)).toBeNull();
-    select(original);
-    expect(await queue.drain()).toEqual(["paste", "Enter"]);
-  });
-
   const input = (text = "") => ["─".repeat(80), "❯ " + text, "─".repeat(80), "  ? for shortcuts"].join("\n");
   const approval = ["─".repeat(80), " Bash command", "╌".repeat(80), " │ touch other.txt", "╌".repeat(80),
     " Do you want to proceed?", " ❯ 1. Yes", "   2. No", " Esc to cancel · Tab to amend"].join("\n");
@@ -1139,7 +1116,7 @@ describe.skipIf(process.platform !== "linux")("foreground Claude selection", () 
     });
     try {
       await ready.promise;
-      select(original, {}, child.pid);
+      select(original, child.pid);
       spyOn(herdr, "paneProcessInfo").mockResolvedValue({
         pane_id: pane, foreground_processes: [{ pid: child.pid, name: "claude", argv: ["claude"] }],
       });
@@ -1183,7 +1160,7 @@ describe.skipIf(process.platform !== "linux")("foreground Claude selection", () 
     });
     try {
       await other.stdout.getReader().read();
-      select(session === "same" ? original : next, {}, other.pid);
+      select(session === "same" ? original : next, other.pid);
       let switched = false;
       const writes = await screenPermission(pane, { duringLastScreen: () => {
         switched = true;

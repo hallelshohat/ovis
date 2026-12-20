@@ -35,8 +35,7 @@ function text(value: unknown): string | null {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
 }
 
-/** A tool call's input as an object; `{}` when it is not a JSON object. */
-export function toolArgs(part: Pick<Tool, "input">): Record<string, unknown> {
+function args(part: Tool): Record<string, unknown> {
   try { return record(JSON.parse(part.input)); } catch { return {}; }
 }
 
@@ -82,7 +81,7 @@ export function todoSnapshot(part: Tool): TodoItem[] | null {
 export function todoCallSummary(part: Tool): string | null {
   const kind = toolKind(part.name);
   if (kind === null) return null;
-  const input = toolArgs(part);
+  const input = args(part);
   if (kind === "whole" || kind === "codex-plan") {
     const list = Array.isArray(input[kind === "whole" ? "todos" : "plan"]) ? input[kind === "whole" ? "todos" : "plan"] as unknown[] : [];
     const done = list.filter((entry) => record(entry)["status"] === "completed").length;

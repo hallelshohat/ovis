@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType } from "react";
+import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType } from "react";
 import { createPortal } from "react-dom";
 import { Brain, Check, ChevronDown, ChevronRight, Circle, CircleAlert, CircleCheck, CircleDot, CircleSlash, Copy, FilePenLine, FilePlus2, FileText, GitBranch, Globe, ListChecks, LoaderCircle, Search, SquareTerminal, Wrench, type LucideProps } from "lucide-react";
 
@@ -13,7 +13,7 @@ import type { GalleryImage } from "../lib/imageViewer.ts";
 import { imageMentionTokens, toolGalleryImage, userMessageImages } from "../lib/chatImages.ts";
 import { uploadedImagesChanged, uploadedImagesRevision } from "../lib/uploadedImages.ts";
 import { labelsUpload } from "../lib/imageLabels.ts";
-import { codexSessionCalls, codexLiveOutput, claudeLiveOutput, screenToolOutput, isCommandTool, formatWorkElapsed, todoGroups, visibleWorkParts, workFailed, workSummary, type TodoAttempt, type TodoGroup, type ToolPart as ToolPartType } from "../lib/workBlocks.ts";
+import { formatWorkElapsed, todoGroups, visibleWorkParts, workFailed, workSummary, type TodoAttempt, type TodoGroup, type ToolPart as ToolPartType } from "../lib/workBlocks.ts";
 import { phaseRows, planRows, taskRows, todoRows, type ChecklistRow } from "../lib/checklist.ts";
 import { isTodoTool, parseTodoAnswer, todoCallSummary, todoSnapshot, type TodoItem, type TodoStatus } from "../lib/todos.ts";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
@@ -27,7 +27,7 @@ import { patchText } from "../../../../packages/protocol/patch.ts";
 import { workRowLabel } from "../lib/workRowLabel.ts";
 import { toolDisplayName } from "../lib/toolVerbs.ts";
 import { machinePath } from "../../../../packages/protocol/machines.ts";
-import { useMachineApi, useMachineId } from "../lib/machineContext.tsx";
+import { useMachineId } from "../lib/machineContext.tsx";
 import { lineDiff } from "../lib/diff.ts";
 import { formatTokens } from "../lib/compose.ts";
 import { taskCallItems } from "../lib/omoTasks.ts";
@@ -596,86 +596,10 @@ function OutputCopyButton({ text }: { text: string }) {
   </button>;
 }
 
-
-const LIVE_OUTPUT_MS = 1000;
-const LIVE_OUTPUT_LINES = 40;
-
-/** The command a call runs, as its input names it, for finding its echo on the screen. */
-function callCommand(part: ToolPartType): string {
-  try {
-    const input = JSON.parse(part.input) as { command?: unknown; cmd?: unknown };
-    const command = input.command ?? input.cmd;
-    if (typeof command === "string") return command;
-    if (Array.isArray(command)) return command.join(" ");
-  } catch { /* free-form input: the summary names it */ }
-  return part.summary;
-}
-
-/**
- * A running command's output while it runs, and only its own: never the agent's screen around it.
- * Codex's polls record each chunk the command printed (codexLiveOutput), a chunk cut to the page's
- * length loaded whole; Claude Code streams it to a file its server route reads (claudeLiveOutput
- * picks this command's); any other agent's is the region under the command's own echo on its
- * screen (screenToolOutput). `parts` is the whole turn. Read again each second while the row is
- * open and the page shown. Nothing printed yet draws nothing: the row's spinner and "running"
- * already say it runs.
- */
-function LiveOutput({ paneId, part, parts, since }: { paneId: string; part: ToolPartType; parts: readonly ConversationPart[]; since: string | null }) {
+function WorkRow({ paneId, part, stateKey, state }: { paneId: string; part: ToolPartType; stateKey: string; state?: TodoAttempt["state"] }) {
   const t = useT();
-  const machineId = useMachineId();
-  const { fetchPaneLiveOutput, fetchPaneTranscript } = useMachineApi();
-  // the chunks a page carries cut, loaded whole once each: a call's output never changes
-  const cut = useMemo(() => (codexSessionCalls(parts, part) ?? []).flatMap((call) => call.output_ref === undefined ? [] : [call.output_ref]), [parts, part]);
-  const [whole, setWhole] = useState<ReadonlyMap<string, string>>(() => new Map());
-  const missing = cut.filter((ref) => !whole.has(ref)).join("\n");
-  useEffect(() => {
-    if (missing === "") return;
-    let stopped = false;
-    void Promise.all(missing.split("\n").map(async (ref) => {
-      const response = await fetch(machinePath(machineId, `pane/conversation/tool-output?${new URLSearchParams({ pane_id: paneId, ref }).toString()}`));
-      return response.ok ? [ref, await response.text()] as const : null;
-    })).then((loaded) => {
-      if (!stopped) setWhole((known) => new Map([...known, ...loaded.filter((entry) => entry !== null)]));
-    }, () => { /* the cut chunk stays read as far as it goes */ });
-    return () => { stopped = true; };
-  }, [missing, paneId, machineId]);
-  const codex = useMemo(() => codexLiveOutput(parts, part, whole), [parts, part, whole]);
-  const command = callCommand(part);
-  const fromCodex = codex !== null;
-  const [read, setRead] = useState<{ outputs: { id: string; text: string }[] } | { screen: string } | null>(null);
-  useEffect(() => {
-    if (fromCodex) return;
-    let stopped = false;
-    let busy = false;
-    const poll = async (): Promise<void> => {
-      if (busy || document.visibilityState === "hidden") return;
-      busy = true;
-      try {
-        const outputs = await fetchPaneLiveOutput(paneId, since);
-        const next = outputs !== null ? { outputs } : { screen: screenToolOutput((await fetchPaneTranscript(paneId, LIVE_OUTPUT_LINES)).text, command) };
-        if (!stopped) setRead(next);
-      } catch {
-        // a missed read leaves the last one up; the next tick tries again
-      } finally {
-        busy = false;
-      }
-    };
-    void poll();
-    const timer = setInterval(() => void poll(), LIVE_OUTPUT_MS);
-    return () => { stopped = true; clearInterval(timer); };
-  }, [paneId, since, command, fromCodex, fetchPaneLiveOutput, fetchPaneTranscript]);
-  const text = codex ?? (read === null ? null : "outputs" in read ? claudeLiveOutput(read.outputs, parts, part) : read.screen);
-  if (text === null || text.length === 0) return null;
-  return <section className="chat-tool-output is-live"><h4>{t("Live output (terminal)")}</h4><pre className="chat-tool-io">{text}</pre></section>;
-}
-
-function WorkRow({ paneId, part, stateKey, state, live = false, parts = [], since = null }: { paneId: string; part: ToolPartType; stateKey: string; state?: TodoAttempt["state"]; live?: boolean; parts?: readonly ConversationPart[]; since?: string | null }) {
-  const t = useT();
-  // a call of the running turn that has not answered: it runs now, as the terminal's spinner says
-  const running = live && part.state === "pending";
-  const watching = running && isCommandTool(part.name);
-  const [chosen, setOpen] = useChatRowToggle(stateKey, null);
-  const open = chosen ?? watching;
+  const [chosen, setOpen] = useChatRowToggle(stateKey, false);
+  const open = chosen === true;
   const focus = useRowFocus<HTMLButtonElement>(stateKey);
   const attempt = state !== undefined;
   const whole = useWholeOutput(part.output_ref);
@@ -696,7 +620,7 @@ function WorkRow({ paneId, part, stateKey, state, live = false, parts = [], sinc
   const iconKind = useMemo(() => toolIconKind(part.name, part.input), [part.name, part.input]);
   const ToolIcon = TOOL_ICONS[iconKind];
   const diffStats = useMemo(() => toolDiffStats(part), [part.name, part.input, part.edits]);
-
+  const running = !attempt && part.state === "pending" && !part.error;
   const isPathSummary = !narration && (iconKind === "read" || iconKind === "edit" || iconKind === "write") && !summary.includes(" ");
   const outputKey = whole.text !== null ? `whole:${part.output_ref ?? ""}` : null;
   const hasOutput = output.length > 0 || (clippedEdit && canLoad);
@@ -730,7 +654,6 @@ function WorkRow({ paneId, part, stateKey, state, live = false, parts = [], sinc
         {renamed && !named && <p className="work-row-tool m-0 px-[var(--space-3)] py-[var(--space-1)] text-text-dim font-mono text-meta wrap-anywhere">{part.name}</p>}
         {attempt ? <RawToolInput part={part} /> : <ToolInputView part={part} said={narration ? summary : null} />}
         <ToolImages paneId={paneId} part={part} />
-        {watching && <LiveOutput paneId={paneId} part={part} parts={parts} since={since} />}
         {hasOutput && <section className="chat-tool-output relative" aria-label={t(part.error ? "Error" : "Output")}>
           {output.length > 0 && <OutputCopyButton text={output} />}
           {/* each whole output folds on its own, whatever the preview or an earlier one was: another element, another key */}
@@ -806,9 +729,6 @@ export function PendingWorkHead({ title, className = "", reserved = false, start
 }
 
 interface TurnWork {
-  /** the turn's parts, every block's: a running command's earlier output may sit in another block */
-  parts: readonly ConversationPart[];
-  /** each part's index in the turn: rows are keyed and remembered by it, whichever block holds them */
   at: ReadonlyMap<ConversationPart, number>;
   groups: ReadonlyMap<ToolPartType, TodoGroup>;
   grouped: ReadonlySet<ConversationPart>;
@@ -817,7 +737,6 @@ interface TurnWork {
 export function turnWork(parts: ConversationPart[], rowKey: string): TurnWork {
   const groups = todoGroups(parts, rowKey);
   return {
-    parts,
     at: new Map(parts.map((part, index) => [part, index])),
     groups,
     grouped: new Set([...groups.values()].flatMap((group) => group.attempts.slice(1).map((attempt) => attempt.part))),
@@ -887,14 +806,8 @@ export function WorkBlockView({ paneId, parts, work, memoryKey, duration, starte
         part.kind === "thinking" ? <ThinkingRow key={`thinking:${at.get(part)}`} stateKey={`thinking:${at.get(part)}`} text={part.text} defaultOpen={expandThinking} />
           : part.kind === "text" ? <div key={`text:${at.get(part)}`} className={`work-narration pt-[var(--space-1)] pb-[var(--space-2)] ${live ? "text-text" : "text-text-dim"}`}><Markdown own>{part.text}</Markdown></div>
             : part.kind === "tool" ? groups.has(part) ? <TodoGroupRow key={groups.get(part)!.id} paneId={paneId} group={groups.get(part)!} stateKeyOf={toolKey} />
-              : grouped.has(part) ? null : <WorkRow key={toolKey(part)} stateKey={toolKey(part)} paneId={paneId} part={part} live={live} parts={work.parts} since={startedAt} /> : null)}
+              : grouped.has(part) ? null : <WorkRow key={toolKey(part)} stateKey={toolKey(part)} paneId={paneId} part={part} /> : null)}
       </div>
     </AnimatedHeight>
-    {!open && visible.map((part) => part.kind === "notice" && part.native
-      ? <WorkNotice key={`notice:${at.get(part)}`} notice={part} /> : null)}
   </section>;
-}
-
-function WorkNotice({ notice }: { notice: Extract<ConversationPart, { kind: "notice" }> }) {
-  return <pre className="chat-inline-state chat-native-notice">{notice.text}</pre>;
 }

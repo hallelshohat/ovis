@@ -7,6 +7,15 @@ const part = { kind: "tool", name: "Bash", summary: "Create PR", input: JSON.str
 const { state: _state, ...withoutState } = part;
 
 describe("PR creation evidence", () => {
+  it("recognizes successful native Codex PR creation without the Chat renderer", () => {
+    const item = { type: "CommandExecution", id: "1", cwd: "/repo", command: ["sh", "-c", "gh pr create --fill"],
+      parsed_cmd: [], status: "completed", aggregated_output: url, exit_code: 0 };
+    const urls = (command: typeof item) => creationRecordUrls({ value: { type: "event_msg", payload: { type: "item_completed", item: command } }, calls: new Map() });
+    expect(urls(item)).toEqual([url]);
+    expect(urls({ ...item, exit_code: 1 })).toEqual([]);
+    expect(urls({ ...item, status: "in_progress" })).toEqual([]);
+  });
+
   it("accepts a successful create and normalizes its one result URL", () => {
     expect(createdPrUrls({ part })).toEqual([url]);
     expect(createdPrUrls({ part: { ...withoutState, name: "exec_command", input: JSON.stringify({ cmd: "gh pr create --fill\n# execution stamp" }), output: `Process exited with code 0\nFinal output:\n${url}\n` } })).toEqual([url]);

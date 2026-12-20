@@ -1,5 +1,3 @@
-import { resolveLiveChat, readChatPage } from "../../chat-space.ts";
-import { sessionSnapshot } from "../../herdr/client.ts";
 import { afterAll, beforeAll, expect, it } from "bun:test";
 import { Database } from "bun:sqlite";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -70,14 +68,7 @@ const pane = async (label: string, command: string, cwd = root, owned = workspac
 
 const read = async (paneId: string): Promise<ConversationResponse> => {
   const response = await fetch(`http://127.0.0.1:${server.port}/api/pane/conversation?pane_id=${encodeURIComponent(paneId)}`);
-  expect(response.status).toBe(200);
   return await response.json() as ConversationResponse;
-};
-const pending = async (paneId: string): Promise<void> => {
-  const response = await fetch(`http://127.0.0.1:${server.port}/api/pane/conversation?pane_id=${encodeURIComponent(paneId)}`);
-  expect(response.status).toBe(503);
-  expect(response.headers.get("cache-control")).toBe("no-store");
-  expect(await response.json()).toMatchObject({ error: { code: "conversation_read_pending" } });
 };
 /** A thread row begun now in the panes' cwd, as /new starts one (or a subagent, or `codex exec`); returns its removal. */
 let rows = 10;
@@ -140,73 +131,6 @@ afterAll(async () => {
   rmSync(root, { recursive: true, force: true });
 });
 
-it("recovers a board space with a stale session ID and several worktree rollouts", async () => {
-  const worktree = join(root, "board-worktree");
-  mkdirSync(worktree);
-  const opened = workspaces.length;
-  const previousBoard = process.env["HERDR_PROJECTS_BIN"];
-  try {
-    const paneId = await pane("board-fallback", join(root, "bin", "codex"), worktree);
-    const targetPane = (await sessionSnapshot()).panes.find((entry) => entry.pane_id === paneId);
-    if (!targetPane) throw new Error("Missing board pane");
-    const board = join(worktree, "board");
-    writeFileSync(board, `#!/bin/sh\ncat '${join(worktree, "board.json")}'\n`, { mode: 0o755 });
-    writeFileSync(join(worktree, "board.json"), JSON.stringify({ tasks: [{
-      id: "repo/82", worktree, session: threads.resumed,
-      link: { workspace: targetPane.workspace_id, pane: paneId, terminal: targetPane.terminal_id },
-    }] }));
-    process.env["HERDR_PROJECTS_BIN"] = board;
-    const entries = [
-      { text: "Earlier interactive conversation", updated: 1 },
-      { text: "Current worktree conversation", updated: 2 },
-      { text: "Exec run", updated: 3, source: "exec" },
-      { text: "Subagent run", updated: 4, source: '{"subagent":"review"}' },
-      { text: "Archived conversation", updated: 5, archived: 1 },
-      { text: "Rollout from another worktree", updated: 6, headerCwd: root },
-      { text: "Rollout outside the store", updated: 7, outside: true },
-      { text: "Missing rollout", updated: 8, missing: true },
-    ];
-    using db = new Database(join(codexHome, "state_5.sqlite"));
-    const insert = db.query("INSERT INTO threads VALUES (?, ?, ?, ?, NULL, 1, ?, ?, NULL)");
-    for (const entry of entries) {
-      const id = `01a0c7a1-56d9-7e20-9f08-f7a2d973bf0${entry.updated}`;
-      const path = join(entry.outside ? worktree : join(codexHome, "sessions"), `rollout-2026-09-24T00-00-00-${id}.jsonl`);
-      if (!entry.missing) writeFileSync(path, [
-        { type: "session_meta", payload: { id, cwd: entry.headerCwd ?? worktree } },
-        { type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: "Open a conversation." }] } },
-        { type: "response_item", payload: { type: "message", role: "assistant", phase: "final_answer", content: [{ type: "output_text", text: entry.text }] } },
-      ].map((record) => JSON.stringify(record)).join("\n") + "\n");
-      insert.run(id, path, worktree, entry.archived ?? 0, entry.updated, entry.source ?? "cli");
-    }
-    await reportThread(paneId, threads.resumed);
-    const target = { workspaceId: targetPane.workspace_id };
-    const snapshot = () => sessionSnapshot();
-    const space = await resolveLiveChat({ target, snapshot });
-    if (space.status !== "bound") throw new Error(`Unexpected space status ${space.status}`);
-    const request = { paneId, binding: space.binding, stores: { codexHome }, snapshot };
-    expect(await readChatPage(request)).toEqual({ kind: "pending" });
-    expect(await readChatPage({ ...request, allowFallback: true })).toMatchObject({
-      kind: "page", page: { fallback: true, source: "codex-transcript", turns: [
-        { role: "user" }, { role: "assistant", parts: [{ text: "Current worktree conversation" }] },
-      ] },
-    });
-    const url = new URL("/api/chat/space", `http://127.0.0.1:${server.port}`);
-    url.searchParams.set("workspace_id", target.workspaceId);
-    const response = await fetch(url);
-    expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({ page: { fallback: true, source: "codex-transcript" } });
-    await pane("board-peer", join(root, "bin", "codex"), worktree);
-    expect(await readChatPage({ ...request, allowFallback: true })).toEqual({ kind: "unavailable" });
-    const unavailable = await fetch(url);
-    expect(unavailable.status).toBe(503);
-    expect(await unavailable.json()).toMatchObject({ reason: "unavailable" });
-  } finally {
-    if (previousBoard === undefined) delete process.env["HERDR_PROJECTS_BIN"];
-    else process.env["HERDR_PROJECTS_BIN"] = previousBoard;
-    for (const workspace of workspaces.splice(opened)) await workspaceClose(workspace);
-  }
-}, 12_000);
-
 it.each([false, true])("reads a resumed rollout by its interactive header (answer visible: %s) (#4691)", async (visible) => {
   const cwd = join(root, `classifier-${visible}`);
   mkdirSync(cwd);
@@ -241,12 +165,13 @@ it.each([false, true])("reads a resumed rollout by its interactive header (answe
       } else {
         paneId = await pane(`classifier-${id.slice(-4)}`, command, cwd);
       }
+      const conversation = await read(paneId);
       if (fixture.interactive) {
-        const conversation = await read(paneId);
         expect([fixture.name, conversation.source, lastAnswer(conversation)]).toEqual([fixture.name, "codex-transcript", answer]);
       } else {
         // no other rollout stands in for a refused one, its parent's included
-        await pending(paneId);
+        expect([fixture.name, conversation.source]).toEqual([fixture.name, "scrollback"]);
+        expect(lastAnswer(conversation)).not.toBe(answer);
       }
     }
   } finally {
@@ -374,7 +299,7 @@ it("reads the thread a Codex TUI was resumed on while none of its answers is on 
   // line no longer tells, and the chat says so rather than show the resumed thread
   const remove = newerThread();
   try {
-    await pending(paneId);
+    expect((await read(paneId)).source).toBe("scrollback");
   } finally {
     remove();
   }
@@ -392,7 +317,7 @@ it("keeps a matched rollout while tool output scrolls the answer away, and drops
   await herdrRpc("pane.send_keys", { pane_id: paneId, keys: ["ctrl+c"] });
   await herdrRpc("pane.send_text", { pane_id: paneId, text: `${join(root, "bin", "codex")}\n` });
   await codexRunning(paneId, first);
-  await pending(paneId);
+  expect((await read(paneId)).source).toBe("scrollback");
 }, 20_000);
 
 it("reads a thread whose answers are all short by its newest answers on screen, and never rebinds a matched pane by them", async () => {
@@ -421,7 +346,7 @@ it("reads a thread whose answers are all short by its newest answers on screen, 
       };
     };
     const gone = thread("01a0c7a1-56d9-7e20-9f08-f7a2d973bd01", join(codexHome, "sessions", "rollout-2026-09-24T00-00-00-01a0c7a1-56d9-7e20-9f08-f7a2d973bd01.jsonl"));
-    try { await pending(shortPane); } finally { gone(); }
+    try { expect((await read(shortPane)).source).toBe("scrollback"); } finally { gone(); }
     expect((await read(shortPane)).source).toBe("codex-transcript");
     const forkId = "01a0c7a1-56d9-7e20-9f08-f7a2d973bd02";
     const fork = join(codexHome, "sessions", `rollout-2026-09-24T00-00-00-${forkId}.jsonl`);
@@ -430,7 +355,7 @@ it("reads a thread whose answers are all short by its newest answers on screen, 
       { type: "response_item", timestamp: "2026-09-24T00:00:05Z", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "Done." }] } },
     ].map((entry) => JSON.stringify(entry)).join("\n"));
     const forked = thread(forkId, fork);
-    try { await pending(shortPane); } finally { forked(); }
+    try { expect((await read(shortPane)).source).toBe("scrollback"); } finally { forked(); }
     expect((await read(shortPane)).source).toBe("codex-transcript");
     const bound = await pane("bound-short", `FLOOD_ON_ENTER=1 THEN=short ${join(root, "bin", "codex")} --say`, root, owned);
     for (let attempt = 0; attempt < 30 && lastAnswer(await read(bound)) !== answers.matched; attempt++) await Bun.sleep(100);
@@ -455,7 +380,7 @@ it("reads a thread whose answers are all short by its newest answers on screen, 
         }
       })();
     } finally { db.close(); }
-    await pending(shortPane);
+    expect((await read(shortPane)).source).toBe("scrollback");
   } finally {
     const db = new Database(join(codexHome, "state_5.sqlite"));
     db.query("DELETE FROM threads WHERE id = ? OR first_user_message = 'later'").run(threads.short);
@@ -481,7 +406,7 @@ it("drops a matched rollout once a newer interactive thread begins in its cwd, a
     expect(lastAnswer(await read(paneId))).toBe(answers.matched);
     const remove = newerThread();
     try {
-      await pending(paneId);
+      expect((await read(paneId)).source).toBe("scrollback");
     } finally {
       remove();
     }
@@ -498,10 +423,10 @@ it("keeps a matched rollout when the newer thread shows in another Codex pane, w
   await floodedAway(paneId, answers.matched);
   const remove = newerThread("cli", threads.other, rollout("other"), "question for other");
   try {
-    await pending(paneId);
+    expect((await read(paneId)).source).toBe("scrollback");
     const quoting = await pane("quoting", `${join(root, "bin", "codex")} --quote other`);
     await onScreen(quoting, answers.other);
-    await pending(paneId);
+    expect((await read(paneId)).source).toBe("scrollback");
     const otherPane = await pane("theirs", `${join(root, "bin", "codex")} --say other`);
     await onScreen(otherPane, answers.other);
     expect(lastAnswer(await read(paneId))).toBe(answers.matched);
@@ -532,13 +457,13 @@ it("claims nothing for a pane whose screen matches this pane's thread as well, n
   try {
     const both = await pane("both", `${join(root, "bin", "codex")} --both fresh`);
     await onScreen(both, answers.fresh);
-    await pending(paneId);
+    expect((await read(paneId)).source).toBe("scrollback");
     await workspaceClose(workspaces.pop()!);
     const theirs = await pane("owner", `${join(root, "bin", "codex")} --say fresh`);
     await onScreen(theirs, answers.fresh);
     expect(lastAnswer(await read(paneId))).toBe(answers.matched);
     await workspaceClose(workspaces.pop()!);
-    await pending(paneId);
+    expect((await read(paneId)).source).toBe("scrollback");
   } finally {
     remove();
   }
@@ -557,7 +482,7 @@ it("takes the thread herdr has for a Codex pane as a hint: the shared daemon rep
     expect(lastAnswer(await read(resumed))).toBe(answers.resumed);
     const silent = await pane("silent", codex);
     await reportThread(silent, threads.resumed);
-    await pending(silent);
+    expect((await read(silent)).source).toBe("scrollback");
   } finally {
     remove();
   }
@@ -568,7 +493,7 @@ it("takes the thread herdr has for a Codex pane as a hint: the shared daemon rep
   db.close();
   const alone = await pane("hinted", codex);
   await reportThread(alone, threads.hinted);
-  await pending(alone);
+  expect((await read(alone)).source).toBe("scrollback");
   writeFileSync(join(root, "bin", "hinted.txt"), `${answers.hinted}\n`);
   const shown = await pane("hinted-shown", `${codex} --say hinted`);
   await reportThread(shown, threads.hinted);

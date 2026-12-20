@@ -1,6 +1,3 @@
-let legacyQueue = false;
-let delayAutoSteer = false, delayedAutoSteer: (() => void) | undefined;
-import { legacyQueuedSubmit } from "./legacy-queue-fixture.ts";
 /** Automatic follow-ups survive navigation and disconnect. Held copies need proof before Send now. */
 import { CLAUDE_RECORDER } from "./claude-recorder.ts";
 import assert from "node:assert/strict";
@@ -10,7 +7,7 @@ import { join } from "node:path";
 import { chromium, type Browser, type WebSocket as BrowserSocket, type WebSocketRoute } from "playwright-core";
 import { createServer } from "../apps/host/index.ts";
 import { UsageService } from "../apps/host/services/usage/usage.ts";
-import { herdrRpc, paneRead, paneSplit, tabCreate, tabRename, workspaceClose, workspaceCreate } from "../apps/host/herdr/client.ts";
+import { herdrRpc, paneSplit, tabCreate, tabRename, workspaceClose, workspaceCreate } from "../apps/host/herdr/client.ts";
 import type { ClientMessage, PendingMessage, ServerMessage } from "../packages/protocol/protocol.ts";
 import { openSettingsPage } from "./settings-page.ts";
 import { gotoFirstLoad } from "./browser-page.ts";
@@ -30,8 +27,7 @@ async function until(check: () => boolean | Promise<boolean>, label: string): Pr
     await Bun.sleep(25);
   }
 }
-const paste = ({ text, submit = "\r" }: { text: string; submit?: string }) => `\u001b[200~${text}\u001b[201~${submit}`;
-const ctrlEnter = "\u001b[27;5;13~";
+const paste = (text: string) => `\u001b[200~${text}\u001b[201~\r`;
 try {
   const owner = await workspaceCreate({ cwd: root, label: "ovis-test-pending-owner" });
   workspaces.push(owner.workspace.workspace_id);
@@ -43,8 +39,6 @@ try {
   const program = join(root, "claude");
   const script = join(root, "record.cjs");
   const log = join(root, "input.jsonl");
-  const screen = join(root, "screen.txt");
-  writeFileSync(screen, "");
   copyFileSync(process.execPath, program); chmodSync(program, 0o755);
   writeFileSync(script, `
     const fs = require("node:fs");
@@ -94,11 +88,9 @@ try {
       const frame = JSON.parse(String(data)) as ClientMessage;
       if (holdDiscard && frame.type === "pending-action" && frame.action === "discard") {
         delayedDiscard = () => upstream.send(data);
-      } else if (delayAutoSteer && frame.type === "pending-action" && frame.auto_steer) {
-        delayedAutoSteer = () => upstream.send(data);
       } else if (swallowResend && frame.type === "submit" && frame.resend_id !== undefined) {
         swallowedResend = true;
-      } else upstream.send(legacyQueue ? legacyQueuedSubmit({ raw: data }) : data);
+      } else upstream.send(data);
     });
   });
   page.on("websocket", (socket) => {
@@ -135,8 +127,8 @@ try {
     await herdrRpc("pane.report_agent", { pane_id: pane, source: "manual", agent: "claude", state });
     await until(() => state === "idle" ? ["idle", "done"].includes(statuses.get(pane) ?? "") : statuses.get(pane) === state, `the bridge reports ${state}`);
   };
-  const submit = async (message: string): Promise<PendingMessage> => {
-    const text = legacyQueue ? `/review ${message}` : message;
+  const queue = async (message: string, state = "queued"): Promise<PendingMessage> => {
+    const text = state === "queued" ? `/review ${message}` : message;
     await current(pane).locator('.composer-status[data-status="working"]').waitFor();
     await inputReady(pane);
     const after = received.length;
@@ -145,19 +137,9 @@ try {
     await until(() => received.slice(after).some(({ frame }) => frame.type === "submit-result" && frame.pane_id === pane && frame.ok && frame.pending?.text === text), "the server accepts one pending ID");
     const result = received.slice(after).find(({ frame }) => frame.type === "submit-result" && frame.pane_id === pane && frame.pending?.text === text)!.frame;
     assert.ok(result.type === "submit-result" && result.pending);
+    await rows().filter({ hasText: text }).waitFor();
+    assert.equal(await rows().filter({ hasText: text }).getAttribute("data-state"), state);
     return result.pending;
-  };
-  const queue = async (text: string, state = "queued"): Promise<PendingMessage> => {
-    legacyQueue = state === "queued";
-    try {
-      const pending = await submit(text);
-      const row = rows().filter({ hasText: text });
-      await row.waitFor();
-      assert.equal(await row.getAttribute("data-state"), state);
-      return pending;
-    } finally {
-      legacyQueue = false;
-    }
   };
   await gotoFirstLoad(page, `http://127.0.0.1:${server.port}/?pane=${encodeURIComponent(pane)}`, { waitFor: ".conn-live" });
   await current(pane).waitFor(); await inputReady(pane);
@@ -169,37 +151,6 @@ try {
     await current(pane).screenshot({ path: join(process.env.UI_EVIDENCE_DIR, `${name}.png`) });
   };
   let delivered = "";
-  {
-    await report("working");
-    const actionAt = sent.length;
-    const pending = await submit("steer the active turn");
-    delivered += paste({ text: pending.text, submit: ctrlEnter });
-    await until(() => bytes() === delivered, "normal Send steers Claude before the turn ends");
-    await rows().filter({ hasText: pending.text }).waitFor({ state: "detached" });
-    const actions = sent.slice(actionAt).flatMap(({ frame }) =>
-      frame.type === "pending-action" ? [[frame.pane_id, frame.pending_id, frame.action, frame.auto_steer]] : []);
-    assert.deepEqual(actions, [[pane, pending.id, "steer", true]]);
-
-    delayAutoSteer = true;
-    const followUp = await submit("follow up after the stopped turn");
-    await until(() => delayedAutoSteer !== undefined, "the automatic steer is delayed at the transport boundary");
-    const rule = "─".repeat(50);
-    writeFileSync(screen, `  ✻ Cooked for 1s\n${rule}\n❯ ${pending.text}\n${rule}\n  [Haiku 4.5] │ project\n`);
-    const terminal = async () => (await paneRead({ paneId: pane, source: "visible" })).text;
-    await until(async () => (await terminal()).includes(`❯ ${pending.text}`), "Claude's restored prompt is visible");
-    await report("idle");
-    delayAutoSteer = false;
-    delayedAutoSteer!();
-    const row = rows().filter({ hasText: followUp.text });
-    await row.locator(".pending-message-note", { hasText: "input box in the terminal is not empty" }).waitFor();
-    assert.equal(await row.getAttribute("data-state"), "held");
-    await noBytes(delivered, "the restored prompt receives no Escape, paste, or Enter");
-    assert.ok((await terminal()).includes(`❯ ${pending.text}`), "the stopped prompt is still visible");
-    await row.getByRole("button", { name: "Discard", exact: true }).click();
-    await row.waitFor({ state: "detached" });
-    writeFileSync(screen, "› Message\n");
-    await until(async () => (await terminal()).includes("› Message"), "the fixture returns to its empty prompt");
-  }
   const automatic = async (enabled: boolean): Promise<void> => {
     await page.keyboard.press("ControlOrMeta+Shift+Comma");
     await openSettingsPage(page, "Chat");
@@ -218,7 +169,7 @@ try {
     assert.equal(originalSocket.isClosed(), false, "navigation keeps the original connection");
     assert.equal(sockets.length, 1, "navigation shares one PC connection");
     await report("idle");
-    delivered += paste({ text: pending.text });
+    delivered += paste(pending.text);
     await until(() => bytes() === delivered, "the original pane receives its queued message while another pane is selected");
     assert.equal(sent.slice(sentAt).some(({ frame }) => frame.type === "pending-action" || frame.type === "submit"), false, "automatic delivery needs no browser replay or Send now");
     await report("working"); await report("idle");
@@ -240,7 +191,7 @@ try {
     for (const text of ["first native follow-up", "second native follow-up"]) {
       await composer().fill(text);
       await current(pane).getByRole("button", { name: "Send message", exact: true }).click();
-      delivered += paste({ text });
+      delivered += paste(text);
       await until(async () => bytes() === delivered && await composer().inputValue() === "", "Claude receives the follow-up while working");
       assert.equal(await rows().count(), 0);
     }
@@ -295,7 +246,7 @@ try {
     await noBytes(delivered, "returning to a ready agent does not resume automatic delivery");
     const actionAt = sent.length;
     await row.getByRole("button", { name: /^Send now:/ }).click();
-    delivered += paste({ text: pending.text });
+    delivered += paste(pending.text);
     await until(() => bytes() === delivered, "Send now delivers the same pending ID exactly once");
     await row.waitFor({ state: "detached" });
     const actions = sent.slice(actionAt).filter(({ frame }) => frame.type === "pending-action");
@@ -315,7 +266,7 @@ try {
     await rows().filter({ hasText: pending.text }).getByRole("button", { name: /^Edit queued message:/ }).click();
     await until(() => delayedDiscard !== undefined, "the Edit withdrawal waits at the transport boundary");
     await report("idle");
-    delivered += paste({ text: pending.text });
+    delivered += paste(pending.text);
     await until(() => bytes() === delivered, "automatic delivery wins before withdrawal");
     await rows().filter({ hasText: pending.text }).waitFor({ state: "detached" });
     holdDiscard = false; delayedDiscard!(); delayedDiscard = undefined;
@@ -361,7 +312,7 @@ try {
     await current(pane).locator(".terminal-banner-draft").waitFor({ state: "detached" });
     await toggle(/^Chat transcript \(.+\)$/);
     await row.getByRole("button", { name: /^Send now:/ }).click();
-    delivered += paste({ text: pending.text, submit: ctrlEnter });
+    delivered += paste(pending.text);
     await until(() => bytes() === delivered, "Send now after the draft is discarded delivers the message once");
     await row.waitFor({ state: "detached" });
     await report("idle");
@@ -416,7 +367,7 @@ try {
     assert.equal(await row.locator(".pending-message-send").count(), 0, "the unconfirmed copy cannot be sent again");
     assert.equal(bytes(), delivered, "the host waits for the end of the turn");
     await herdrRpc("pane.report_agent", { pane_id: pane, source: "manual", agent: "claude", state: "idle" });
-    delivered += paste({ text: pending.text });
+    delivered += paste(pending.text);
     await until(() => bytes() === delivered && !server!.context.services.core.holdsPending(pane), "the host finishes delivery before reconnect");
     assert.equal(await row.getAttribute("data-state"), "uncertain", "the browser still lacks a receipt");
     await reconnect();
@@ -470,7 +421,7 @@ try {
     assert.equal(await row.locator(".pending-message-send").count(), 1, `${label}: a proven held copy offers Send now`);
     await report("idle"); await noBytes(delivered, `${label}: readiness never sends a held copy without Send now`);
     await row.getByRole("button", { name: /^Send now:/ }).click();
-    delivered += paste({ text });
+    delivered += paste(text);
     await until(() => bytes() === delivered, `${label}: Send now delivers the held copy once`);
     await row.waitFor({ state: "detached" });
     await noBytes(delivered, `${label}: Send now delivers the held copy once`);

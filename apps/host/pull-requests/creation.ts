@@ -1,12 +1,11 @@
 import { z } from "zod";
 import { match } from "ts-pattern";
 import type { ConversationPart } from "../../../packages/protocol/protocol.ts";
-import { codexNativeItem } from "../codex-items.ts";
 import { outputText as grokOutputText } from "../agents/grok/grok-updates.ts";
 import type { GrokEvent } from "../agents/grok/grok.ts";
 import { piMessage, piResults, resultText } from "../agents/common/transcript-records.ts";
 
-type Tool = Extract<ConversationPart, { kind: "tool" }>;
+type Tool = Extract<ConversationPart, { kind: "tool" }> & { exit_code?: number };
 type CreationCall = Pick<Tool, "name" | "input"> & Partial<Pick<Tool, "output" | "exit_code" | "error">>;
 export type CreationCalls = Map<string, CreationCall>;
 
@@ -26,8 +25,11 @@ export function creationRecordUrls({ value, calls }: { value: unknown; calls: Cr
   if (!parsed.success) return [];
   return match(parsed.data)
     .with({ type: "event_msg" }, ({ payload }) => {
-      const part = codexNativeItem(payload.item)?.display?.part;
-      return part?.kind === "tool" ? createdPrUrls({ part }) : [];
+      const { command, parsed_cmd, aggregated_output, exit_code } = payload.item;
+      if (parsed_cmd.length && parsed_cmd.every(part => part.type === "read")) return [];
+      const cmd = command.length === 3 && /^-[a-z]*c$/.test(command[1]!) ? command[2]! : command.join(" ");
+      return createdPrUrls({ part: { kind: "tool", name: "exec_command", summary: "", input: JSON.stringify({ command: cmd }),
+        output: aggregated_output, state: "ok", ...(exit_code != null && { exit_code }) } });
     })
     .with({ type: "response_item" }, ({ payload }) => match(payload)
       .with({ type: "function_call" }, (call) => {
@@ -115,7 +117,11 @@ function result({ calls, id, output, error, state }: { calls: CreationCalls; id:
   return createdPrUrls({ part: { kind: "tool", summary: "", ...call, output, ...(error !== undefined && { error }), ...(state !== undefined && { state }) } });
 }
 
-const nativeSchema = z.object({ type: z.literal("item_completed"), item: z.unknown() });
+const nativeSchema = z.object({ type: z.literal("item_completed"), item: z.object({
+  type: z.literal("CommandExecution"), id: z.string().min(1), cwd: z.string(), command: z.array(z.string()).min(1),
+  parsed_cmd: z.array(z.object({ type: z.string() })), status: z.literal("completed"),
+  aggregated_output: z.string(), exit_code: z.number().int().nullish(),
+}) });
 const codexSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("function_call"), call_id: z.string(), name: z.string(), arguments: z.string() }),
   z.object({ type: z.literal("function_call_output"), call_id: z.string(), output: z.unknown() }),

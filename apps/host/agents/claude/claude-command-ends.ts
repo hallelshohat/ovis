@@ -8,9 +8,6 @@ export type Row = Record<string, unknown>;
 export const row = (value: unknown): Row | null => typeof value === "object" && value !== null && !Array.isArray(value) ? value as Row : null;
 export const stamp = (value: unknown): number | null => { const at = typeof value === "string" ? Date.parse(value) : NaN; return Number.isFinite(at) ? at : null; };
 
-const exitCodeOf = (summary: string): number | null => { const code = /\bexit code (\d+)\b/.exec(summary)?.[1]; return code === undefined ? null : Number(code); };
-const SUMMARY_KINDS: [string, import("../../../../packages/protocol/tasks.ts").BackgroundTaskKind][] = [['Agent "', "subagent"], ['Background command "', "command"], ['Monitor "', "monitor"], ['Workflow "', "workflow"]];
-
 export function taskNotification(content: string): TaskNotification | null {
   const block = content.trim();
   if (!block.startsWith("<task-notification>") || !block.endsWith("</task-notification>")) return null;
@@ -32,8 +29,6 @@ export function taskNotification(content: string): TaskNotification | null {
     result: from !== -1 && to > from ? block.slice(from + "<result>".length, to).trim() : "",
     agent: summary.startsWith('Agent "'),
     ...(interim ? { interim: true as const } : {}),
-    kind: SUMMARY_KINDS.find(([prefix]) => summary.startsWith(prefix))?.[1] ?? null,
-    exitCode: exitCodeOf(summary),
   };
 }
 

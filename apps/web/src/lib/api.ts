@@ -1,5 +1,4 @@
 import { boardCoordinatorSchema } from "../../../../packages/protocol/mission-control.ts";
-import type { PaneLiveOutputResponse, PaneBackgroundOutput } from "../../../../packages/protocol/protocol.ts";
 import type { BoardTaskList, BoardActionRequest, BoardActionResult } from "../../../../packages/protocol/board-tasks.ts";
 import type { PanePullRequests } from "../../../../packages/protocol/pull-requests.ts";
 import type { WorktreeRemote } from "../../../../packages/protocol/workspace-lifecycle.ts";
@@ -354,7 +353,6 @@ export function assertAttachable(file: Blob): void {
   if (file.size > MAX_ATTACHMENT_BYTES) throw new AttachmentTooLargeError(file instanceof File && file.name ? file.name : file.type || "file", file.size);
 }
 
-
 /** Any file: an image is stored as a paste, anything else under its own (sanitised) name. */
 export async function uploadPaneImage(paneId: string, file: Blob, machineId = "local"): Promise<string> {
   assertAttachable(file);
@@ -369,8 +367,8 @@ export async function fetchPaneCommands(paneId: string, machineId = "local"): Pr
   return withChatReadDeadline((signal) => host.panes.fetchPaneCommands(paneId, machineId, signal), 4 * chatReadDeadlineMs(machineId));
 }
 
-export async function fetchPanePrompt(paneId: string, machineId = "local", signal?: AbortSignal): Promise<InteractivePrompt | null> {
-  return (await fetchPanePromptState(paneId, machineId, signal)).prompt;
+export async function fetchPanePrompt(paneId: string, machineId = "local"): Promise<InteractivePrompt | null> {
+  return (await fetchPanePromptState(paneId, machineId)).prompt;
 }
 
 export function fetchPanePromptState(paneId: string, machineId = "local", signal?: AbortSignal) {
@@ -417,11 +415,6 @@ export function worktreeRemote(workspaceId: string, machineId = "local"): Promis
   return getJson<WorktreeRemote>(`${machinePath(machineId, "worktree/remote")}?workspace_id=${encodeURIComponent(workspaceId)}`);
 }
 
-export async function fetchPaneLiveOutput(paneId: string, since: string | null, machineId = "local"): Promise<PaneLiveOutputResponse["outputs"]> {
-  const query = new URLSearchParams({ pane_id: paneId, since: since ?? "" });
-  return (await withChatReadDeadline((signal) => getJson<PaneLiveOutputResponse>(machinePath(machineId, `pane/live-output?${query.toString()}`), { signal }), chatReadDeadlineMs(machineId))).outputs;
-}
-
 export async function fetchBoardTasks(machineId = "local"): Promise<BoardTaskList> {
   const listed = await getJson<Partial<BoardTaskList> & Pick<BoardTaskList, "tasks">>(machinePath(machineId, "board/tasks"), { cache: "no-store" });
   // a PC on an older Ovis lists no removals
@@ -441,11 +434,6 @@ export async function startBoardCoordinator(machineId: string) {
 export async function boardAction(request: BoardActionRequest, machineId = "local"): Promise<BoardActionResult> {
   const response = await sendJson(machinePath(machineId, "board/action"), "POST", request);
   return (await response.json()) as BoardActionResult;
-}
-
-export async function fetchPaneBackgroundOutput(paneId: string, taskId: string, offset: number | null, machineId = "local"): Promise<PaneBackgroundOutput> {
-  const query = new URLSearchParams({ pane_id: paneId, task_id: taskId, ...(offset === null ? {} : { offset: String(offset) }) });
-  return await getJson<PaneBackgroundOutput>(machinePath(machineId, `pane/background-output?${query.toString()}`));
 }
 
 export async function fetchPullRequests(paneId: string, fresh: boolean, machineId = "local"): Promise<PanePullRequests> {

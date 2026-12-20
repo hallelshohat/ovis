@@ -5,7 +5,7 @@
  * conversation moved to a background job that job's session (claudeMovedSession).
  */
 
-import { constants, type Dirent, lstatSync, readFileSync } from "node:fs";
+import { constants, type Dirent, lstatSync } from "node:fs";
 import { type FileHandle, lstat, open, readFile, readdir, readlink, realpath, stat } from "node:fs/promises";
 import nodePath, { basename, dirname, isAbsolute, join, normalize, type PlatformPath } from "node:path";
 import { directoryKey, withoutVerbatimPrefix } from "../../platform/directory-key.ts";
@@ -406,9 +406,8 @@ function fileTimeMs(text: string): number | null {
  * Claude's native PID record names the current session even without Herdr's hook.
  * The process's exact start (ticks on Linux, `ps` lstart text on macOS, the process table's
  * start to the millisecond on Windows) rejects leftovers after a PID is reused. Read again on
- * every request: /clear and resume can change sessions in the same process. On Linux and macOS a
- * record without procStart (Claude in a sandbox that denies `ps`) is proved by its startedAt against
- * the kernel's start. Other platforms and records with neither keep the hook-only path.
+ * every request: /clear and resume can change sessions in the same process. Other platforms and
+ * older records without procStart keep the hook-only path.
  */
 export async function claudeProcessSession(
   home: string,
@@ -482,12 +481,8 @@ export async function claudeProcessRecord(
   try {
     const path = join(configDir, "sessions", `${pid}.json`);
     let text: string | null;
-    let pinned: PinnedRecord | undefined;
-    // Claude rewrites its record on each status change (2.1.347): a moved stat alone is no switch while the record
-    // still names the same process and session.
-    const guard: RecordGuard | undefined = capture && ((unchanged, writtenAt) => capture(() => unchanged() || (pinned !== undefined && sameRecordSession(path, pinned)), writtenAt));
     try {
-      text = await readPidRecord(path, guard);
+      text = await readPidRecord(path, capture);
     } catch (error) {
       if (unreadable === "throw" && !absent(error)) throw new UnreadableClaudeRecord(path, { cause: error });
       throw error;
@@ -500,7 +495,6 @@ export async function claudeProcessRecord(
       const started = await processStartedAtAsync(pid);
       if (started === null || started > record.startedAt) return null;
     } else if (!await sameStart(pid, record.procStart, platform, table)) return null;
-    pinned = { pid, kind, procStart: record.procStart, startedAt: record.startedAt, sessionId: record.sessionId };
     const { sessionId, waitingFor, jobId, parkedJobId } = record;
     return { sessionId, waitingFor, jobId, parkedJobId };
   } catch (error) {
@@ -514,22 +508,6 @@ export async function claudeProcessRecord(
 
 /** `writtenAt`: when the file last changed, by the file system's clock, in ms. */
 export type RecordGuard = (unchanged: () => boolean, writtenAt: number) => void;
-
-interface PinnedRecord { pid: number; kind: string; procStart: string | null; startedAt: number | null; sessionId: string }
-
-/** Whether the PID record at `path` still names the process and session a validated read found; false on any error. */
-function sameRecordSession(path: string, pinned: PinnedRecord): boolean {
-  try {
-    const info = lstatSync(path);
-    if (!info.isFile() || info.size > 16 * 1024) return false;
-    const record: unknown = JSON.parse(readFileSync(path, "utf8"));
-    return record !== null && typeof record === "object" &&
-      "pid" in record && record.pid === pinned.pid && "kind" in record && record.kind === pinned.kind &&
-      ("procStart" in record ? record.procStart : null) === pinned.procStart &&
-      ("startedAt" in record ? record.startedAt : null) === pinned.startedAt &&
-      "sessionId" in record && record.sessionId === pinned.sessionId;
-  } catch { return false; }
-}
 
 /**
  * A small file Claude Code keeps (a PID record, a job's state), or null when it is no regular file or

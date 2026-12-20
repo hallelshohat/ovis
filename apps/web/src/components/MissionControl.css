@@ -404,11 +404,6 @@ button.mission-timeline-task { cursor: pointer; }
 .mission-coordinator-header h2 { margin: 0; font-size: var(--fs-md); color: var(--text-strong); }
 .mission-coordinator-header button { margin-inline-start: auto; }
 .mission-coordinator > .terminal-stack { min-height: 0; }
-.mission-coordinator:has(.next-chat) > .mission-coordinator-header { display: none; }
-.mission-coordinator:has(.next-chat) { grid-template-rows: minmax(0, 1fr); }
-.mission-coordinator .next-chat-header { padding-block-start: max(var(--space-2), env(safe-area-inset-top)); }
-.mission-coordinator-chat-title { display: inline-flex; align-items: center; gap: var(--space-2); }
-.mission-coordinator-chat-title svg { width: 1rem; color: var(--accent); flex: none; }
 
 .mission-coordinator-empty {
   display: grid;
