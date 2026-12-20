@@ -61,7 +61,7 @@ export function submitNotTyped(code: string): boolean {
     // Send it or Take it back was not sent to a PC that would paste the message again (wsSubmit)
     "withheld_unsupported",
     // a hold that must never go on its own was not sent to a bridge that cannot hold one (HerdrSocket)
-    "pending_hold_unsupported", "pending_auto_steer_unsupported", "pending_wait",
+    "pending_hold_unsupported",
     // Send it or Take it back on a withheld message found Claude Code's box changed, and pressed nothing
     "input_changed"].includes(code);
 }

@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 /**
  * Where Claude Code keeps a session's transcript: `<config dir>/projects/<project>/<session>.jsonl`,
  * the config dir being the process's `CLAUDE_CONFIG_DIR`, else `~/.claude`.
@@ -790,25 +789,6 @@ const claudeTempRoots = (): string[] => [...new Set([tmpdir(), "/tmp"])];
 /** The `claude-<uid>` folders every session's temp folder (`claudeSessionTempDir`) lies in; none on Windows, which has no uid. */
 export function claudeTempBases(uid: number | undefined = process.getuid?.()): string[] {
   return uid === undefined ? [] : claudeTempRoots().map((root) => join(root, `claude-${uid}`));
-}
-
-/**
- * The CLAUDE_CODE_TMPDIR a Claude process was started with: Claude keeps its session folders
- * (claudeSessionTempDir) under it instead of the system's temp folder. Null when it has none or
- * its environment cannot be read (another user's process, Windows).
- */
-export function processClaudeTmpDir(
-  pid: number,
-  platform: string = process.platform,
-  environ: (pid: number) => string | null = (id) => platform === "darwin" ? darwinProcess.environment(id) : readFileSyncOrNull(`/proc/${id}/environ`),
-): string | null {
-  if (platform !== "linux" && platform !== "darwin") return null;
-  const entry = environ(pid)?.split("\0").find((word) => word.startsWith("CLAUDE_CODE_TMPDIR="));
-  return entry?.slice("CLAUDE_CODE_TMPDIR=".length) || null;
-}
-
-function readFileSyncOrNull(path: string): string | null {
-  try { return readFileSync(path, "utf8"); } catch { return null; }
 }
 
 /**

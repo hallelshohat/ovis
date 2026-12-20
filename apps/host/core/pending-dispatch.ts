@@ -10,7 +10,7 @@ import { claudeWriteTarget, localClaude } from "../agents/claude/claude-selectio
 import { agentDriver } from "../agents/agent-driver.ts";
 import { codexDisagrees, confirmCodexMessage } from "../agents/codex/codex-send.ts";
 import { closeMention, type HarnessTask } from "../agents/common/command-driver.ts";
-import { claudeInputReady, claudePasteInBox, type ClaudePasteWatch, ClaudeDialogRefusal, closeBackslash, freeAgentInput, freeClaudeBox, freeHermesInput, InputDraftError, maskedPrompt, modelSwitchText, ompStartingUntil, pendingFault, refusedFirstWrite, untilOmpReported } from "./composer.ts";
+import { claudeInputReady, ClaudeDialogRefusal, closeBackslash, freeAgentInput, freeClaudeBox, freeHermesInput, InputDraftError, maskedPrompt, modelSwitchText, ompStartingUntil, pendingFault, refusedFirstWrite, untilOmpReported } from "./composer.ts";
 import { grokEcho, grokQueue, sendGrokQueuedNow } from "./grok-queue.ts";
 import type { Client } from "./connections.ts";
 import type { AgentStatus, HerdrPane } from "../../../packages/protocol/protocol.ts";
@@ -37,9 +37,6 @@ import { startOpenCodeWatch, openCodeSkillsToType, type OpenCodeWatch, skillsNot
 import { herdrSkillAttachIo, type PromptPiece, type SkillAttachIo, typeWithSkills } from "../agents/opencode/opencode-skill-attach.ts";
 import type { MessageWriter, createPendingDelivery, PendingItem, PendingLease, PendingOwner, SubmitReply } from "./pending.ts";
 
-/** How often an Enter refused only by its screen check is asked, and how long apart. */
-const ENTER_ATTEMPTS = 3;
-const ENTER_RETRY_MS = 150;
 const AGY_SEND_NOW_QUEUED_MESSAGE = "Agy did not show this message to send now. If Agy queued it, it sends it when it is ready.";
 /**
  * `agent_blocked` for one of Codex's own screens (dialogs/codex.ts codexOwnScreenOpen). herdr reports Codex at rest
@@ -91,7 +88,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
   async function dispatchPendingText(owner: Client, paneId: string, text: string, lease: PendingLease, identity: PendingIdentity,
     automatic: boolean, arrivedAt: number, committing: (working: boolean, restarting?: boolean, readMark?: number) => void = () => {}, interruptWorkingCodex = false,
     requestId = 0, agentOnly = false, queue: false | "next-turn" | "native" = false,
-    row: { autoSteer?: boolean; withdrawn?: () => boolean; waiting?: (waits: boolean) => void; uncertain?: () => void; started?: (task: HarnessTask) => void;
+    row: { withdrawn?: () => boolean; waiting?: (waits: boolean) => void; uncertain?: () => void; started?: (task: HarnessTask) => void;
       agyReceipt?: (anchor: AgyDeliveryAnchor, text: string) => void } = {}, nativeItem?: PendingItem): Promise<SubmitReply> {
     let currentPane: HerdrPane | undefined;
     const writer = messageWriter("pending", owner, paneId, identity, { agentOnly, pane: () => currentPane });
@@ -119,13 +116,6 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
     let watch = null as OpenCodeWatch | null;
     let piReservation: PiReceiptReservation<Client> | null = null;
     let mark = pending.mark(paneId);
-    const turnEnded = () => new HerdrError("pending_wait", "The agent's turn ended before steering. Press Send now to send the message.");
-    const newerRest = (): boolean => row.autoSteer === true && pending.mark(paneId) !== mark && pending.current(paneId) !== "working";
-    // an automatic Send now whose turn ended: Claude at rest takes the message as one sent to it idle (a plain Enter),
-    // another agent's steering keys would not fit it
-    const requireWorkingTurn = (context: { working: boolean; collapsed: boolean; identity: PendingIdentity }): void => {
-      if (row.autoSteer && context.identity.agent !== "claude" && (!context.working || context.collapsed || newerRest())) throw turnEnded();
-    };
     try {
       const typed = Date.now() - (lastTyped.get(paneId) ?? 0);
       // fixed wait: herdr holds a lone ESC typed into the pty ~150ms, so a Stop tapped just before reaches the pane first
@@ -137,7 +127,6 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
       mark = pending.mark(paneId);
       let context = await pendingContext(owner, paneId, lease, identity);
       currentPane = context.pane;
-      requireWorkingTurn(context);
       let changed = false;
       const claude = localClaude(identity.agent) ? claudeWriteTarget(paneId, identity.claudeSelection) : undefined;
       const currentCodex = () => {
@@ -289,7 +278,6 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
           const reply = await target.send(text, clientId, async () => {
             steerMark = pending.mark(paneId);
             const current = await pendingContext(owner, paneId, lease, identity, false, true);
-            requireWorkingTurn(current);
             if (!current.working || current.collapsed || codexDisagrees(current.pane, target.threadId))
               throw targetChanged("codex-steer-target-changed");
             await noMaskedPrompt(paneId, lease.cols(), identity);
@@ -341,10 +329,8 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
           return ok;
         }
         : undefined;
-      // every check of Claude's Enter, on every attempt, shares what the earlier ones saw of this paste
-      const pasteWatch: ClaudePasteWatch = { seen: false, moved: false };
       const confirm = (pasted: boolean, pane?: HerdrPane) => claude
-        ? () => claude.confirm(() => claudeInputReady(paneId, lease.cols(), pasted ? { pasted: closeMention(sent), watch: pasteWatch } : undefined)).catch(() => false)
+        ? () => claude.confirm(() => claudeInputReady(paneId, lease.cols(), pasted ? { pasted: closeMention(sent) } : undefined)).catch(() => false)
         : confirmCodex ?? confirmPi ?? confirmAgy ?? confirmFor(pane);
       // asked by the first write too, as herdr's connection opens: one that opened past the deadline types nothing.
       // Once something is typed, the rest of the message and its Enter go.
@@ -410,13 +396,6 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
         }
         throw error;
       };
-      // once its paste is in, a turn that ended leaves it in the input line: the user is told so
-      const requirePastedTurn = (context: PendingContextRead): void => {
-        try { requireWorkingTurn(context); } catch {
-          stranded = true;
-          throw new HerdrError("pasted_not_sent", PASTED_NOT_SENT_MESSAGE);
-        }
-      };
       // the pane's event count as the read before the Enter began: whether a status came since that read (committing)
       let enterMark = pending.mark(paneId);
       let beforeEnter = await pendingContext(owner, paneId, lease, identity, true, agentOnly).catch(enterRefused);
@@ -433,7 +412,6 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
         copilotWorking = prompt === "working";
       }
       currentPane = beforeEnter.pane;
-      requirePastedTurn(beforeEnter);
       if (automatic && (beforeEnter.working || queueHeld(paneId, false))) enterRefused(new HerdrError("pending_wait", "The agent started another turn before this queued message could be committed"));
       if ((automatic || queued) && cardWaiting(paneId)) enterRefused(new HerdrError("pending_wait", "The agent is waiting for an answer in the terminal"));
       authorizePending(owner, paneId, lease);
@@ -446,7 +424,6 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
         enterMark = pending.mark(paneId);
         beforeEnter = await pendingContext(owner, paneId, lease, identity, true, agentOnly).catch(enterRefused);
         currentPane = beforeEnter.pane;
-        requirePastedTurn(beforeEnter);
         if (automatic && (beforeEnter.working || queueHeld(paneId, false))) enterRefused(new HerdrError("pending_wait", "The agent started another turn before this queued message could be committed"));
         if ((automatic || queued) && cardWaiting(paneId)) enterRefused(new HerdrError("pending_wait", "The agent is waiting for an answer in the terminal"));
         await stillInFront(paneId, beforeCapturePid, identity, agentOnly, beforeEnter.pane).catch(enterRefused);
@@ -463,8 +440,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
       const refuseResumed = (): never => enterRefused(new HerdrError("pending_wait", "The agent started another turn before this queued message could be committed"));
       if (resumed()) refuseResumed();
       authorizePending(owner, paneId, lease);
-      // an automatic Send now that a rest overtook (newerRest) is no longer sent into a turn: a plain Enter at rest
-      const working = (copilotWorking ?? beforeEnter.working) && !newerRest();
+      const working = copilotWorking ?? beforeEnter.working;
       if (native && working && input === "unknown") enterRefused(new HerdrError("pending_wait", "Check the agent's input in the terminal"));
       const steering = !automatic && working;
       committing(steering, false, enterMark);
@@ -479,45 +455,22 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
       let refused = false;
       const steeringClaude = steering && beforeEnter.identity.agent === "claude" && !native;
       const keys = native && working && input !== "enter" ? (agent === "pi" ? [piFollowUpKey(lease.windows === true, { agentDir: identity.piSession?.agentDir })] : [...NATIVE_QUEUE_KEYS[agent]]) : [steeringClaude ? "ctrl+enter" : "Enter"];
-      const enterTarget = () => claude ? withFinalConfirm(writer, confirm(true, beforeEnter.pane)) : { writer, confirm: confirm(true, beforeEnter.pane) };
-      const pressEnter = (retry: boolean) => {
-        const target = enterTarget();
-        // a retry goes only while no status came since the Enter's read: the key was picked for that read
-        const unchanged = () => !retry || pending.mark(paneId) === enterMark;
-        return steeringClaude && lease.windows === true
-          ? inputController.sendText(target.writer, paneId, WINDOWS_CTRL_ENTER, { confirm: target.confirm, guard: () => allowed() && unchanged() && !(refused = resumed()) })
-          : inputController.sendKeys(target.writer, paneId, keys, { confirm: target.confirm, guard: () => {
-            if (!allowed() || !unchanged() || (refused = resumed())) return false;
-            if (agyAnchor) checkAgyDeliveryStart(agyAnchor);
-            return true;
-          } });
-      };
-      // a `cancelled` Enter was refused before anything was written (herdr/wire.ts): one whose own refusal still holds
-      // (a resumed turn, a lease, a target) stops as before. Claude's, refused only by its screen check (a box caught
-      // mid-redraw), is asked again a few times while its paste is still in the box and the pane's status stays as read;
-      // if it never goes, the paste sits unsent in the input line (or is gone) and the user is told so, never sent again
-      for (let attempt = 1; ; attempt++) {
-        try {
-          await pressEnter(attempt > 1);
-          break;
-        } catch (error) {
+      const enterTarget = claude ? withFinalConfirm(writer, confirm(true, beforeEnter.pane)) : { writer, confirm: confirm(true, beforeEnter.pane) };
+      await (steeringClaude && lease.windows === true
+        ? inputController.sendText(enterTarget.writer, paneId, WINDOWS_CTRL_ENTER, { confirm: enterTarget.confirm, guard: () => allowed() && !(refused = resumed()) })
+        : inputController.sendKeys(enterTarget.writer, paneId, keys, { confirm: enterTarget.confirm, guard: () => {
+          if (!allowed() || (refused = resumed())) return false;
+          if (agyAnchor) checkAgyDeliveryStart(agyAnchor);
+          return true;
+        } }))
+        .catch((error: unknown) => {
           if (refused) refuseResumed();
           if (refusedPi) enterRefused(refusedPi);
           if (omoChanged || identity.piConflict) enterRefused(targetChanged("omo-or-pi-conflict"));
           const targetRefusal = writerRefusal();
           if (targetRefusal) enterRefused(targetRefusal);
-          // only a refusal made here, before the hand-over (not herdr's own reply), proves nothing was written
-          if (!claude || !(error instanceof HerdrError && error.code === "cancelled" && !error.fromReply) || !allowed()) throw error;
-          if (attempt >= ENTER_ATTEMPTS || !inTime() || pending.mark(paneId) !== enterMark) {
-            // "press Enter there" only while the box holds this paste: another draft (or none) is not this message
-            if (!await claudePasteInBox(paneId, closeMention(sent), pasteWatch).catch(() => false)) throw error;
-            stranded = true;
-            throw new HerdrError("pasted_not_sent", PASTED_NOT_SENT_MESSAGE);
-          }
-          // fixed wait: a busy agent's next frame, so the screen check reads the box at rest again
-          await Bun.sleep(ENTER_RETRY_MS);
-        }
-      }
+          throw error;
+        });
       // the screen after its Enter says whether Grok queued the message, also from a Grok read at rest: another client
       // can start a turn before the Enter, and in minimal mode herdr does not tell a running turn. Compared with the
       // queue as read right before that Enter, with this delivery's paste in the prompt
@@ -570,7 +523,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
           },
         }
         : writer;
-      const steeringOutcome = await interruptCodexSteering(interruptWorkingCodex && beforeEnter.identity.agent !== "codex", closeMention(text), { agent: beforeEnter.identity.agent, working: beforeEnter.working, screen: beforeEnter.screen }, {
+      const steeringOutcome = await interruptCodexSteering(interruptWorkingCodex, closeMention(text), { agent: beforeEnter.identity.agent, working: beforeEnter.working, screen: beforeEnter.screen }, {
         read: async () => {
           const status = pending.current(paneId);
           const current = await pendingContext(owner, paneId, lease, identity, true);
@@ -639,7 +592,6 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
       if (stranded) return { ok: false, code: "pasted_not_sent", message: PASTED_NOT_SENT_MESSAGE };
       const fault = error instanceof HerdrError && error.code === "submit_changed" ? pendingFault(error, options.herdrFailure)
         : wrote ? { code: "submit_changed", message: "Pending-message delivery could not be confirmed. Check the terminal before sending again." } : pendingFault(error, options.herdrFailure);
-      if (fault.code === TARGET_CHANGED.code) logTargetChanged(error, identity.agent, wrote);
       const unannounced = !wrote && error instanceof CodexOwnScreenRefusal;
       if (automatic && !wrote && fault.code === "agent_blocked" && !unannounced) {
         const before = pending.current(paneId);
@@ -654,16 +606,4 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
     }
   }
   return dispatchPendingText;
-}
-
-/**
- * One line per queued send refused as "target changed", naming which check fired: `site` is the throw's first frame in
- * apps/host, `changes` the identity parts pendingContext found changed. No pane, session or message text.
- */
-function logTargetChanged(error: unknown, agent: string | null, wrote: boolean): void {
-  try {
-    const frame = error instanceof Error ? error.stack?.match(/(apps\/host\/[^\s():]+:\d+)/) : null;
-    const changes = error instanceof Error && Array.isArray(error.cause) && error.cause.every(part => typeof part === "string") ? error.cause : undefined;
-    console.info(JSON.stringify({ time: new Date().toISOString(), event: "pending.target_changed", agent, wrote, site: frame?.[1], changes }));
-  } catch { /* Diagnostics must not affect delivery. */ }
 }

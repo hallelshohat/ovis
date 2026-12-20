@@ -1,18 +1,3 @@
-import { sessionSnapshot } from "../herdr/client.ts";
-import { chatSubscribe } from "../../../packages/protocol/chat.ts";
-import { authorizeChatInput, readChatPage, resolveLiveChat } from "../chat-space.ts";
-import { createChatStream } from "./chat-stream.ts";
-/**
- * The core of the server: the terminals, input, pending messages and status of every browser connection,
- * and the WebSocket that carries them. createServer serves HTTP around it (server/index.ts), and reaches it
- * only through server/core/index.ts.
- *
- * Each part is made after the parts it uses, so the order is: the terminal registry, the input lane, the
- * composer, the pending messages, the connections, then the status hub, which opens the collector and then
- * starts OmO, gjc, Claude's agents and plans; last the socket that hands each frame to its owner. A part that
- * calls one made after it gets a same-named wrapper (`end`, `holdPending`, `authorizeSocket`, …). The server
- * listens once this returns, and calls `start` after that.
- */
 import type { WebSocketHandler } from "bun";
 import { setImmediate } from "node:timers/promises";
 import type { PaneContext, SessionSnapshot } from "../../../packages/protocol/protocol.ts";
@@ -33,7 +18,7 @@ import { ovisWriter } from "../terminal/input-ledger.ts";
 import { claudeInputEmpty } from "../agents/claude/claude-input.ts";
 import { isCustomAgyStatusRow } from "../dialogs/agy.ts";
 import { promptBoxEmpty, promptBoxHintOnly } from "../agents/common/start-screen.ts";
-import { type Client, createConnections, send, type SocketData } from "./connections.ts";
+import { type Client, createConnections, type SocketData } from "./connections.ts";
 import { createInputLane } from "./input.ts";
 import { createLeaseFrames } from "./lease-frames.ts";
 import { typingLeases } from "../terminal/typing-lease.ts";
@@ -92,23 +77,13 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
   let stopped = false;
   const nativeControl = process.platform === "win32" && capabilities().attach === "pty-cli" && options.terminalAttach === undefined
     ? (socket: string) => ping(socket).then(windowsControlBinary).catch(() => null) : undefined;
-  const { attachments, conversations, watchChat, notifyConversation, notifyConversationDelta, reconcileOutput, closeAttachments, paneMoved, detachClaimed, dropClaims, releaseFit, sight, poke, drainOutput, terminalFrames } = createTerminalRegistry({ options, clients, stopped: () => stopped, terminalAttach, nativeControl, holdFor, heldRetry, retryFor, relookupFor, holdPending: (owner, paneId) => holdPending(owner, paneId), holdPendingPane: (paneId, fault) => holdPendingPane(paneId, fault), attached: (client, paneId) => attached(client, paneId), transcriptChanged: (paneId) => { void Promise.all([reconcilePiDeliveries(paneId), reconcileCodexDeliveries(paneId), reconcileAgyDeliveries(paneId)]); }, inputReady: (paneId) => drainPending(paneId), end: (client, reason) => end(client, reason) });
+  const { attachments, conversations, notifyConversation, notifyConversationDelta, reconcileOutput, closeAttachments, paneMoved, detachClaimed, dropClaims, releaseFit, sight, poke, drainOutput, terminalFrames } = createTerminalRegistry({ options, clients, stopped: () => stopped, terminalAttach, nativeControl, holdFor, heldRetry, retryFor, relookupFor, holdPending: (owner, paneId) => holdPending(owner, paneId), holdPendingPane: (paneId, fault) => holdPendingPane(paneId, fault), attached: (client, paneId) => attached(client, paneId), transcriptChanged: (paneId) => { void Promise.all([reconcilePiDeliveries(paneId), reconcileCodexDeliveries(paneId), reconcileAgyDeliveries(paneId)]); }, inputReady: (paneId) => drainPending(paneId), end: (client, reason) => end(client, reason) });
   const stopConversationDeltas = onConversationDelta(notifyConversationDelta);
 
-  const chatSnapshot = async () => {
-    const before = currentHerdrLifetime();
-    const roster = await sessionSnapshot();
-    const lifetime = currentHerdrLifetime();
-    return lifetime && lifetime === before ? { ...roster, herdr_lifetime: lifetime } : roster;
-  };
-  const chatInput = ({ guard, paneId, interrupt = false }: { guard: unknown; paneId: string; interrupt?: boolean }) =>
-    authorizeChatInput({ guard, paneId, interrupt, snapshot: chatSnapshot });
-
-  const { serialize, laneBusy, settleAfterTyping, lastTyped, typedInto, personTyped, inputFrames } = createInputLane({ chatInput: (guard, paneId, interrupt) => chatInput({ guard, paneId, interrupt }), TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight, poke, terminalAttach, terminalAttachKnown, captureLifetime: sessions.captureLifetime, mayType: (client) => mayType(client), authorizeSocket: (client) => authorizeSocket(client) });
+  const { serialize, laneBusy, settleAfterTyping, lastTyped, typedInto, personTyped, inputFrames } = createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight, poke, terminalAttach, terminalAttachKnown, captureLifetime: sessions.captureLifetime, mayType: (client) => mayType(client), authorizeSocket: (client) => authorizeSocket(client) });
 
   const { pending, holdPending, holdPendingPane, movePendingPane, drainPending, pendingFrames, queueFirstMessage, askFirstMessage,
     attached, resumeQueued, closeConnection, stopPending, reconcilePiDeliveries, reconcileCodexDeliveries, reconcileAgyDeliveries } = agents.delivery({
-    chatInput: (guard, paneId) => chatInput({ guard, paneId }),
     clients, devices, attachments, sight, serialize, laneBusy, lastTyped, typedInto, terminalAttach,
     authorizeSocket: client => authorizeSocket(client),
     deliverySnapshot: () => status.deliverySnapshot(),
@@ -125,7 +100,7 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
   });
 
   const { mayType, chatConnected, authorizeSocket, admit, setRole, watchPane, unwatchPane, killWatches, end } = createConnections({ clients, present, pending: { close: closeConnection }, devices, detachClaimed,
-    dropClaims: (client) => { dropClaims(client); promptWatch.drop(client); chat.close(client); typingLeases.leave(client.data.connectionId); } });
+    dropClaims: (client) => { dropClaims(client); promptWatch.drop(client); typingLeases.leave(client.data.connectionId); } });
   // the one Ovis on its runtime: this server holds its herdr-core's lock (S3). On herdr, or a core another Ovis holds, none
   const leaseAuthority = () => heldCoreEndpoint() !== null;
   const leaseFrames = createLeaseFrames({ authority: leaseAuthority, clients, sight, mayType: (client) => mayType(client) });
@@ -169,12 +144,6 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
   }
   const clientSnapshot = batchUntilReadStarts(status.clientSnapshot);
   const passiveSnapshot = batchUntilReadStarts(status.passiveSnapshot);
-  const chat = createChatStream({
-    resolve: (target) => resolveLiveChat({ target, snapshot: chatSnapshot }),
-    read: (request) => readChatPage({ ...request, stores: options, snapshot: chatSnapshot }),
-    watch: watchChat,
-    emit: (client: Client, event) => { send(client, { type: "chat-event", event }); },
-  });
   const socketHandlers = createSocket({
     chatLeft: options.chatLeft,
     delegations: () => delegations.list(),
@@ -191,12 +160,6 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
     // each frame type by name, with the handler of the module that owns it: anything else on a frame object never
     // becomes a frame a client can send, and a type named twice fails the build instead of replacing a handler
     frames: {
-      "chat-subscribe": (client, message) => {
-        const request = chatSubscribe.safeParse(message);
-        if (!request.success) { send(client, { type: "chat-event", event: { kind: "problem", reason: "connection" } }); return; }
-        return chat.open({ socket: client, target: { workspaceId: request.data.workspace_id, paneId: request.data.pane_id }, resume: request.data.resume });
-      },
-      "chat-unsubscribe": (client) => { chat.close(client); },
       attach: terminalFrames.attach,
       "take-over": terminalFrames["take-over"],
       detach: terminalFrames.detach,
@@ -229,7 +192,7 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
 
   return {
     readPaneServices: () => { sessions.lifetime.observe(); return status; },
-    sessions, agents, delegations, nativeTasks, jobs, sidecar, serialize, settleAfterTyping, personTyped, push, alertWebhook, logPushError, clientSnapshot, chatSnapshot, passiveSnapshot, machines, broadcastAll, collector, websocket, queueFirstMessage, askFirstMessage, hookTurn,
+    sessions, agents, delegations, nativeTasks, jobs, sidecar, serialize, settleAfterTyping, personTyped, push, alertWebhook, logPushError, clientSnapshot, passiveSnapshot, machines, broadcastAll, collector, websocket, queueFirstMessage, askFirstMessage, hookTurn,
     chatConnected,
     /**
      * Readies an agent's input box before typing a command (such as Claude Code's `/model` switch).
@@ -281,7 +244,6 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
       jobs.stop();
       stopPending();
       stopConversationDeltas();
-      chat.stop();
       conversations.stop();
       promptWatch.stop();
       clearInterval(outputTimer);

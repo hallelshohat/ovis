@@ -15,7 +15,6 @@ import { ensureBuiltClient, runClientDir } from "./built-client.ts";
 await ensureBuiltClient("chat-browser-qa");
 await import("./test-herdr.ts"); // a herdr session of its own unless HERDR_TEST_LIVE=1: nothing shows in the user's
 const root = mkdtempSync(join(tmpdir(), "ovis-chat-browser-"));
-const evidence = process.env["UI_EVIDENCE_DIR"] ?? join(root, "evidence");
 const codexHome = join(root, "codex");
 const rollout = join(codexHome, "sessions", "rollout.jsonl");
 const answer = "The conversation is now clean. Native transcript records preserve the user request and final answer while internal instructions stay hidden.";
@@ -111,8 +110,6 @@ try {
   const work = log.locator(".work-block-head");
   const report = (state: "working" | "idle") => herdrRpc("pane.report_agent", { pane_id: paneId, source: "manual", agent: "codex", state });
   const head = (expanded: boolean, title: string) => log.locator(`.work-block-head[aria-expanded="${expanded}"]`).filter({ hasText: title });
-  const narration = log.getByText("I am checking the transcript.", { exact: true });
-  assert.equal(await narration.evaluate((node) => node.closest(".work-block") === null), true, "narration stays outside folded tool runs");
   await report("working");
   await head(true, "Working…").waitFor();
   assert.equal(await log.locator(".work-block.is-folded").count(), 0, "the running turn's work is open");
@@ -122,33 +119,33 @@ try {
   add(message("assistant", answer, "final_answer"), 8); persist();
   await log.getByText(answer, { exact: true }).waitFor();
   await report("idle");
-  await head(true, "2 commands").waitFor();
-  assert.match(await log.locator(".chat-turn-duration").innerText(), /Worked for 7s/);
+  await head(true, "Worked for 7s").waitFor();
   assert.equal(await toolRow.evaluate((node) => node === document.activeElement), true, "the row the reader opened keeps focus when the turn settles");
   await log.getByText("git status", { exact: true }).last().waitFor();
   await log.locator(".chat-activity, .chat-activity-reserved").waitFor({ state: "detached" });
   await work.click();
-  await head(false, "2 commands").waitFor();
-  // the agent works again with no new row yet (a turn it began by itself): the turn that ended on its
-  // answer stays finished, and the Working head under it stands for the new one
+  await head(false, "Worked for 7s").waitFor();
   await report("working");
   await log.locator(".chat-activity .work-block-title", { hasText: "Working…" }).waitFor();
-  assert.equal(await head(false, "2 commands").count(), 1, "the finished turn is not opened again");
+  assert.equal(await head(false, "Worked for 7s").count(), 1, "the finished turn is not opened again");
   await report("idle");
   await log.locator(".chat-activity").waitFor({ state: "detached" });
   console.log("PASS the running turn's work is open, stays open under a reader working inside it, and is not opened again once it ended on its answer");
   assert.equal(await work.getAttribute("aria-expanded"), "false", "a settled turn folds its work: only a running turn is open");
   assert.equal(await log.locator(".work-block.is-folded").count(), 1);
+  assert.equal(await log.getByText("I am checking the transcript.", { exact: true }).isVisible(), true, "the update stays visible when the commands fold");
+  assert.match(await work.innerText(), /Worked for 7s/);
   await work.click();
   assert.equal(await work.getAttribute("aria-expanded"), "true");
   const row = log.getByRole("button", { name: "Ran git status", exact: true });
   assert.equal(await row.getAttribute("title"), "exec_command · git status");
   assert.equal(await row.locator(".work-row-caret").isVisible(), true);
-  assert.equal(await row.locator(".work-row-icon, .work-row-sep").count(), 0);
-  // a failed call says so after its object, never between the verb and what it ran
-  const failedRow = log.getByRole("button", { name: /^Ran bun test failed/ });
+  assert.equal(await row.locator(".work-row-icon.is-run").isVisible(), true);
+  assert.equal(await row.locator(".work-row-sep").count(), 0);
+  const failedRow = log.getByRole("button", { name: "Ran bun test failed", exact: true });
+  assert.equal(await failedRow.locator(".work-row-failed").innerText(), "failed");
   assert.equal(await failedRow.getAttribute("title"), "exec_command · bun test");
-  assert.equal(await row.getAttribute("aria-expanded"), "true", "the previously opened tool stays open across its outer work fold");
+  if (await row.getAttribute("aria-expanded") !== "true") await row.click();
   assert.equal(await log.locator(".work-row-detail > :first-child").innerText(), "exec_command");
   await log.getByText("git status", { exact: true }).last().waitFor();
   assert.equal(await log.locator(".chat-agent-meta").count(), 1);
@@ -160,12 +157,11 @@ try {
   await work.click();
   assert.equal(await work.getAttribute("aria-expanded"), "false", "and so is folding it again");
   add(message("assistant", "Checking the second request.", "commentary"), 21); persist();
-  // words with no tools are no work: they stand as they were said
   await log.getByText("Checking the second request.", { exact: true }).waitFor();
-  assert.equal(await work.count(), 1, "a turn of words alone draws no work block");
   assert.equal(await work.first().getAttribute("aria-expanded"), "false", "manual folding is preserved");
+  assert.equal(await work.count(), 1, "a standalone update needs no extra work group");
   assert.equal(await log.locator(".chat-agent-meta").count(), 1, "commentary is not a final answer");
-  console.log("PASS manual state persists, commentary stands in the open");
+  console.log("PASS manual state persists and Codex updates stay visible outside folded commands");
 
   records.push({ type: "turn_context", payload: { model: "codex-updated-model", effort: "low" } }); persist();
   await modelInfo.getByText("codex-updated-model", { exact: true }).waitFor();
@@ -197,9 +193,7 @@ try {
   await placeholder.waitFor({ state: "detached" });
   assert.ok(Math.abs((await liveTitle.boundingBox())!.x - placeholderX) < 1, "the block's title starts where the activity line's did");
   await report("idle");
-  await log.locator(".work-block-title", { hasText: "1 command" }).last().waitFor();
-  // a running turn with only words so far: the activity is a line under them, not a head over
-  // them, so the words stay put when the turn ends and the line goes
+  await log.locator(".work-block-title", { hasText: "Worked" }).last().waitFor();
   add(message("user", "A third request."), 24);
   add(message("assistant", "Let me look first."), 25); persist();
   const words = log.getByText("Let me look first.", { exact: true });
@@ -250,10 +244,10 @@ try {
     const level = document.querySelector(".composer-reasoning");
     return level !== null && (level.scrollWidth <= level.clientWidth || level.getBoundingClientRect().width <= 1);
   }, undefined, { timeout: 5_000 });
-  mkdirSync(evidence, { recursive: true });
-  await page.screenshot({ path: join(evidence, "mobile.png"), fullPage: true, animations: "disabled" });
+  mkdirSync("evidence/chat-mode", { recursive: true });
+  await page.screenshot({ path: "evidence/chat-mode/mobile.png", fullPage: true, animations: "disabled" });
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page.screenshot({ path: join(evidence, "desktop.png"), fullPage: true, animations: "disabled" });
+  await page.screenshot({ path: "evidence/chat-mode/desktop.png", fullPage: true, animations: "disabled" });
   // Read back Chromium's actual clipboard from the secure loopback page. The copy itself
   // runs on an ordinary HTTP hostname, where navigator.clipboard genuinely does not exist.
   const secureOrigin = `http://127.0.0.1:${server.port}`;
@@ -317,7 +311,7 @@ try {
   assert.equal(await insecureLog.getByRole("alert").filter({ hasText: "Couldn't copy. Select the text and copy it manually." }).count(), 2);
   assert.equal(await insecureLog.getByRole("button", { name: "Code copied", exact: true }).count(), 0);
   assert.equal(await insecure.locator("body > textarea[readonly]").count(), 0, "temporary copy field is removed");
-  await insecure.screenshot({ path: join(evidence, "clipboard-refused.png"), fullPage: true, animations: "disabled" });
+  await insecure.screenshot({ path: "evidence/chat-mode/clipboard-refused.png", fullPage: true, animations: "disabled" });
   await insecure.close();
   console.log("PASS actual clipboard contents on HTTP, denied API fallback, and refused-copy feedback");
   rmSync(rollout);

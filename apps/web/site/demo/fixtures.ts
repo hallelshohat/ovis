@@ -129,8 +129,7 @@ export function agentSkillRows(agent: string): SlashCommand[] {
   }
 }
 
-type ToolPart = Extract<ConversationTurn["parts"][number], { kind: "tool" }>;
-const tool = (name: string, summary: string, input: unknown, output: string, background?: ToolPart["background"]): ToolPart => ({ ...(background === undefined ? {} : { background }), kind: "tool", name, summary, input: typeof input === "string" ? input : JSON.stringify(input, null, 2), output });
+const tool = (name: string, summary: string, input: unknown, output: string): ConversationTurn["parts"][number] => ({ kind: "tool", name, summary, input: typeof input === "string" ? input : JSON.stringify(input, null, 2), output });
 
 export const CHATS: Record<string, { turns: ConversationTurn[]; metadata: { model: string; reasoning_effort: string } }> = {
   api: {
@@ -144,8 +143,6 @@ export const CHATS: Record<string, { turns: ConversationTurn[]; metadata: { mode
         tool("Edit", "src/routes/payments.ts", { file_path: "src/routes/payments.ts" }, "Updated src/routes/payments.ts"),
         tool("Write", "src/lib/idempotency.ts", { file_path: "src/lib/idempotency.ts" }, "Created src/lib/idempotency.ts"),
         tool("Bash", "bun test payments", { command: "bun test payments" }, " 14 pass\n 0 fail\nRan 14 tests across 2 files. [412ms]"),
-        tool("Bash", "Check the PR's checklist", { command: "gh pr view 66 --json body,statusCheckRollup > /tmp/pr.json && python3 - <<'EOF'\nimport json, re\n\npr = json.load(open('/tmp/pr.json'))\nboxes = re.findall(r'^- \\[( |x)\\] (.+)$', pr['body'], re.M)\ndone = [item for mark, item in boxes if mark == 'x']\nprint(f'{len(done)} of {len(boxes)} checklist items done')\nfor mark, item in boxes:\n    if mark == ' ':\n        print('- [ ]', item)\nfailing = [c['name'] for c in pr['statusCheckRollup'] if c.get('conclusion') == 'FAILURE']\nprint('failing checks:', ', '.join(failing) or 'none')\nEOF", description: "Check the PR's checklist", timeout: 300000 }, "3 of 5 checklist items done\n- [ ] Screenshots\n- [ ] Changelog\nfailing checks: none"),
-        tool("Bash", "bun run typecheck", { command: "bun run typecheck" }, "Exit code 2\nsrc/routes/payments.ts(41,7): error TS2322: Type 'string | undefined' is not assignable to type 'string'."),
         { kind: "text" as const, text: "Done. Retries are now safe:\n\n- **`src/lib/idempotency.ts`** stores the first response per key for 24 h, scoped to the API client, so two clients can reuse a key without colliding.\n- **`POST /payments`** replays the stored response for a repeated key, and answers `409` while the first request with that key is still in flight.\n- A repeated key with a **different body** is rejected with `422`, instead of silently returning the old payment.\n\n```ts\nconst cached = await idempotency.lookup(client.id, key, body);\nif (cached) return cached.response;\n```\n\nTests: 14 pass, including concurrent retries and a key reused with a changed amount. See https://datatracker.ietf.org/doc/draft-ietf-httpapi-idempotency-key-header/ for the header's semantics." },
       ] },
       { role: "user" as const, ts: t(6), parts: [{ kind: "text" as const, text: "Nice. Now add a metric for replayed requests." }] },
@@ -183,14 +180,6 @@ export const CHATS: Record<string, { turns: ConversationTurn[]; metadata: { mode
         tool("Bash", "bun test retry --rerun-each 50", { command: "bun test retry --rerun-each 50" }, " 50 pass\n 0 fail"),
         { kind: "text" as const, text: "The test waited on the real clock, so a slow run let the backoff timer fire before the second attempt was counted. It now drives the timer with a fake clock: 50 runs out of 50 pass." },
       ] },
-      { role: "user" as const, ts: t(10), parts: [{ kind: "text" as const, text: "Lint it, run it twenty more times in the background, and watch CI." }] },
-      { role: "assistant" as const, ts: t(10, 4), end_ts: t(10, 30), parts: [
-        tool("Bash", "Lint the retry helper", { command: "bun run lint src/retry.ts", description: "Lint the retry helper", run_in_background: true }, "Command running in background with ID: demo-lint.", { task_id: "demo-lint", kind: "command" as const, status: "failed" as const, exit_code: 1 }),
-        tool("Bash", "Run the retry test twenty times", { command: "for i in $(seq 20); do bun test test/retry.test.ts || exit 1; done", description: "Run the retry test twenty times", run_in_background: true }, "Command running in background with ID: demo-flaky-run.", { task_id: "demo-flaky-run", kind: "command" as const }),
-        tool("Monitor", "CI finishes on the retry branch", { description: "CI finishes on the retry branch", command: "gh run watch --exit-status" }, "Monitor started (task demo-ci-watch, expires in 30m).", { task_id: "demo-ci-watch", kind: "monitor" as const }),
-        { kind: "text" as const, text: "Twenty runs and a CI watch are going in the background; I'll report when they finish." },
-      ] },
-      { role: "user" as const, ts: t(10, 20), parts: [{ kind: "notice" as const, text: 'Background command "Lint the retry helper" failed with exit code 1', source: "task-notification" }] },
     ],
   },
   omp: {

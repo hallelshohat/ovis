@@ -1,4 +1,3 @@
-import { legacyQueuedSubmit } from "./legacy-queue-fixture.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, realpathSync, rmdirSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -131,7 +130,8 @@ async function uiDesktopPage(s: UiSetup) {
   {
     const context = await appContext(browser, { viewport: { width: 1280, height: 800 } });
     await context.addInitScript((ids) => {
-      if (!localStorage.getItem("ovis:settings")) localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", voiceInput: "auto" }));
+      // The pending-input cases exercise automatic queue delivery, and the dictation cases the mic, both opt-in.
+      if (!localStorage.getItem("ovis:settings")) localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", autoSendQueued: true, voiceInput: "auto" }));
       for (const id of ids) localStorage.setItem(`ovis:view:${id}`, "chat");
     }, panes);
     await context.addInitScript(rewriteMachinesFrames);
@@ -147,7 +147,6 @@ async function uiDesktopPage(s: UiSetup) {
     let holdSubmitResult = false;
     let releaseSubmitResult: (() => void) | null = null;
     let holdSnapshot = false;
-    let legacyQueuePane: string | undefined;
     let releaseFeatures: (() => void) | null = null;
     let releaseSnapshot: (() => void) | null = null;
     const routed: Array<{ close: () => Promise<void> }> = [];
@@ -155,9 +154,6 @@ async function uiDesktopPage(s: UiSetup) {
     await page.routeWebSocket(/\/ws(?:\?|$)/, (socket) => {
       routed.push(socket);
       const upstream = socket.connectToServer();
-      socket.onMessage((raw) => upstream.send(legacyQueuePane === undefined
-        ? raw
-        : legacyQueuedSubmit({ raw, matches: (frame) => frame.pane_id === legacyQueuePane })));
       upstream.onMessage((raw) => {
         const message = JSON.parse(String(raw));
         if (message.type === "pending-messages" && Array.isArray(message.held)) heldReceipts.push(...message.held);

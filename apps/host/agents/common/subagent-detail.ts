@@ -8,10 +8,6 @@ export interface TaskNotification {
   result: string;
   /** whether it is a subagent's: a background command and a monitor use the same block */
   agent: boolean;
-  /** what kind of task the summary names (`Agent "…"`, `Background command "…"`, `Monitor "…"`, `Workflow "…"`), null for another */
-  kind: import("../../../../packages/protocol/tasks.ts").BackgroundTaskKind | null;
-  /** the exit code the summary gives (`… failed with exit code 2`), null when it gives none */
-  exitCode: number | null;
 }
 
 export interface SubagentDetail {

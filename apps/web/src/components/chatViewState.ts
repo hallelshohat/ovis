@@ -1,4 +1,3 @@
-import type { PrEventRowData } from "../lib/prEventRows.ts";
 import type { TranscriptMessage } from "../lib/transcript.ts";
 import type { CommandOutcome, ConversationResponse, ConversationTurn } from "../../../../packages/protocol/protocol.ts";
 
@@ -84,9 +83,8 @@ export function sameChatState(a: ChatState | null, b: ChatState): { state: ChatS
 }
 
 export type ChatRow = { key: string; beforeUser: boolean } & (
-  | { turn: ConversationTurn; index: number; outcome: CommandOutcome | null; pr?: undefined }
-  | { turn: null; outcome: CommandOutcome; pr?: undefined }
-  | { turn: null; outcome: null; pr: PrEventRowData }
+  | { turn: ConversationTurn; index: number; outcome: CommandOutcome | null }
+  | { turn: null; outcome: CommandOutcome }
 );
 
 export const EMPTY_LIVE_TURN: ConversationTurn = { role: "assistant", ts: null, parts: [] };
