@@ -1,5 +1,6 @@
 import { createMissionControlFeed } from "./mission-control/feed.ts";
-import { missionBoardDirectories } from "./mission-control/source.ts";
+import { createMissionSource, missionBoardDirectories } from "./mission-control/source.ts";
+import { createUnsentStartWatch } from "./mission-control/unsent-start.ts";
 import "./platform/adopt-legacy-env.ts";
 import { LAUNCHED_BY_RUST } from "./platform/launcher-channel.ts";
 import { launcherUpdates } from "./services/updates/launcher-updates.ts";
@@ -798,6 +799,7 @@ export function createServer(
   });
   const missionBoard = options.missionBoard;
   const missionControl = missionBoard ? createMissionControlFeed({ ...missionBoard, ...(options.codexHome ? { codexHome: options.codexHome } : {}), historyPath: join(stateDir, "mission-control-history.json") }) : null;
+  const unsentStart = missionBoard ? createUnsentStartWatch({ dataDir: missionBoard.dataDir, read: createMissionSource(missionBoard) }) : null;
   const services: RequestServices = {
   workerViews,
   stoppedSessions,
@@ -986,6 +988,7 @@ missionControl,
     },
     stop() {
       missionControl?.close();
+      unsentStart?.stop();
       services.runtimeMove?.stop();
       stoppedSessions.stop();
       // here, not in stopHost: a failed listen stops the host before the panels exist
