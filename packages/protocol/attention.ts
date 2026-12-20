@@ -5,17 +5,9 @@
  * terminal screen draw the same rows in the same order.
  */
 import type { AgentStatus, HerdrPane, PaneInfo, SessionSnapshot } from "./protocol.ts";
-import { isAgentAtRest, knownStatus, type KnownStatus } from "./agent-status.ts";
+import { isAgentAtRest, knownStatus } from "./agent-status.ts";
 
 export { knownStatus, rollupStatus, type KnownStatus } from "./agent-status.ts";
-
-/** Keep browser workspace activity visible until its last agent finishes. */
-export function rollupBrowserStatus(statuses: readonly (AgentStatus | undefined)[]): KnownStatus {
-  const priority: readonly KnownStatus[] = ["working", "blocked", "failed", "waiting", "idle", "unknown", "done"];
-  const known = statuses.map(knownStatus);
-  return priority.find((state) => known.includes(state)) ?? "unknown";
-}
-
 
 /**
  * The last turn a person looked at, shared by every Herdr client (herdr-app docs/labels.md): an

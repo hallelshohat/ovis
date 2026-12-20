@@ -96,7 +96,7 @@ export function useTerminalSends(deps: TerminalSendsDeps) {
     // its Enter would run the pty's line without the start a held draft keeps
     if (draftHeldForRef.current === pane) return Promise.resolve({ ok: false, code: "held_input", message: "send or discard the held input first" });
     // Take it back types nothing and sends nothing: none of a send's marks on the chat
-    if (withheld === "take_back") return socket.submit(pane, composerMessage(text), composerPayload(text, term.modes.bracketedPasteMode), false, "immediate", undefined, false, undefined, undefined, false, false, undefined, undefined, selection, withheld);
+    if (withheld === "take_back") return socket.submit(pane, composerMessage(text), composerPayload(text, term.modes.bracketedPasteMode), false, "immediate", undefined, false, undefined, undefined, false, false, undefined, undefined, selection, undefined, withheld);
     const epoch = session.epoch;
     // Chat stays open after its agent exits, and only the pane's shell is there to take the words then: such a message asks
     // the PC for an agent, which refuses it and types nothing. A message to a named agent asks only where its sender does:
@@ -105,7 +105,7 @@ export function useTerminalSends(deps: TerminalSendsDeps) {
     const sent = socket.submit(pane, composerMessage(text), composerPayload(text, term.modes.bracketedPasteMode), false, delivery, clearDraft, sendAnyway, resendId, generation, agentOnly, holdOnly, commandKey,
       delivery === "immediate" && !holdOnly ? () => {
         if (paneRef.current === pane && socketRef.current === socket && sessionRef.current?.epoch === epoch) onImmediateSubmit();
-      } : undefined, selection, withheld);
+      } : undefined, selection, undefined, withheld);
     if (sent === null) return null;
     const releaseSubmit = submitRetention?.retain(pane);
     const submission = delivery !== "immediate" ? { pane, socket, epoch } : null;
