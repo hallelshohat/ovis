@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inputLedger, typingOf } from "../terminal/input-ledger.ts";
@@ -43,6 +43,12 @@ describe("unsentBoardPrompt", () => {
   });
 });
 
+function scrolledScreen(text: string, shown = 12) {
+  const rows = text.split("\n").flatMap(line => line.match(/.{1,56}/gu) ?? [""]).slice(-shown);
+  return ["▐▛███▜▌ Claude Code", "Welcome", "", "─── ↑ 9 more " + "─".repeat(47),
+    ...rows.map(row => "  " + row), RULE, "  ? for shortcuts"].join("\n");
+}
+
 describe("MAIN-455: a start prompt scrolled out of Claude's box", () => {
   const ID = "main/455";
   const TERM = "term_66310b99b392160";
@@ -55,12 +61,6 @@ describe("MAIN-455: a start prompt scrolled out of Claude's box", () => {
   const prompt = ["Work board task main/455, role: planner.", TITLE, DESCRIPTION, FIRST].join("\n\n");
 
   const SAID_HEAD = prompt.replace(/\s+/g, " ").slice(0, 200);
-
-  function scrolledScreen(text: string, shown = 12) {
-    const rows = text.split("\n").flatMap(line => line.match(/.{1,56}/gu) ?? [""]).slice(-shown);
-    return ["▐▛███▜▌ Claude Code", "Welcome", "", "─── ↑ 9 more " + "─".repeat(47),
-      ...rows.map(row => "  " + row), RULE, "  ? for shortcuts"].join("\n");
-  }
 
   const base455 = (): UnsentInput => ({
     task: { id: ID, stage: "working", agent: "claude", pane: "wPK:p2", terminal: TERM, description: DESCRIPTION },
@@ -104,6 +104,7 @@ describe("createUnsentStartWatch", () => {
   let screen: string;
   let screenAfterReads: { after: number; screen: string } | null;
   let reads: number;
+  let typeOnRead: number | undefined;
   let calls: { method: string; params: Record<string, unknown> }[];
   let socketBefore: string | undefined;
   let clock: number;
@@ -122,6 +123,7 @@ describe("createUnsentStartWatch", () => {
     screen = claudeScreen(HEAD);
     screenAfterReads = null;
     reads = 0;
+    typeOnRead = undefined;
     calls = [];
     clock = T0 + UNSENT_MIN_AGE_MS;
     socketBefore = process.env["HERDR_SOCKET"];
@@ -137,7 +139,10 @@ describe("createUnsentStartWatch", () => {
           const request = JSON.parse(socket.data.buffer) as { id: string; method: string; params?: Record<string, unknown> };
           calls.push({ method: request.method, params: request.params ?? {} });
           const id = typeof request.params?.["pane_id"] === "string" ? request.params["pane_id"] : "";
-          if (request.method === "pane.read") reads++;
+          if (request.method === "pane.read") {
+            reads++;
+            if (reads === typeOnRead) inputLedger.record(id, typingOf("c1"));
+          }
           const shown = screenAfterReads && reads > screenAfterReads.after ? screenAfterReads.screen : screen;
           const result = request.method === "pane.get"
             ? { pane: { pane_id: id, workspace_id: "w", tab_id: "w:t1", terminal_id: "term_1", focused: false, revision: 0, agent: "claude", agent_status: "idle" } }
@@ -157,9 +162,9 @@ describe("createUnsentStartWatch", () => {
     rmSync(root, { recursive: true, force: true });
   });
 
-  const watch = () => createUnsentStartWatch({
+  const watch = (description: string | null = null) => createUnsentStartWatch({
     dataDir: root, now: () => clock, tickMs: 3_600_000,
-    read: async () => ({ tasks: [{ id: "main/430", stage: "working", agent: "claude", pane: "w:p1", terminal: "term_1", description: null }] }),
+    read: async () => ({ tasks: [{ id: "main/430", stage: "working", agent: "claude", pane: "w:p1", terminal: "term_1", description }] }),
   });
   const enters = () => calls.filter(call => call.method === "pane.send_keys");
   async function ticks(w: ReturnType<typeof watch>) {
@@ -199,13 +204,33 @@ describe("createUnsentStartWatch", () => {
     expect(enters()).toEqual([{ method: "pane.send_keys", params: { pane_id: "w:p1", keys: ["Enter"] } }]);
   });
 
+  it("leaves a scrolled start alone after typing and a long pause, but accepts a newer start", async () => {
+    const description = "Review the report and explain every difference in the results. ".repeat(20);
+    const prompt = `${HEAD}\n\n${description}\n\nWrite the plan and stop.`;
+    screen = scrolledScreen(prompt);
+    const w = watch(description);
+    await w.tick();
+    inputLedger.record("w:p1", typingOf("c1"));
+    screen = scrolledScreen(`${prompt}\nWAIT, I am still writing my instructions`);
+    await ticks(w);
+    expect(enters()).toEqual([]);
+
+    appendFileSync(join(root, "tasks", "main", "430", "said-by.jsonl"),
+      JSON.stringify({ by: "board", head: HEAD, at: clock, typed: true }) + "\n");
+    screen = scrolledScreen(prompt);
+    clock += UNSENT_MIN_AGE_MS;
+    await ticks(w);
+    w.stop();
+    expect(enters()).toHaveLength(1);
+  });
+
   it("never presses when the box changed between ticks", async () => {
     const w = watch();
     await w.tick();
     clock += 25_000;
     screen = claudeScreen(`${HEAD} and also`);
     await w.tick();
-    clock += 5_000;
+    clock += 25_000;
     await w.tick();
     w.stop();
     expect(enters()).toEqual([]);
@@ -217,8 +242,17 @@ describe("createUnsentStartWatch", () => {
     clock += 25_000;
     inputLedger.record("w:p1", typingOf("c1"));
     await w.tick();
-    clock += 5_000;
+    clock += 25_000;
     await w.tick();
+    w.stop();
+    expect(enters()).toEqual([]);
+  });
+
+  it("rejects typing during the final reread even when the screen still looks unchanged", async () => {
+    const w = watch();
+    typeOnRead = 3;
+    await ticks(w);
+    await ticks(w);
     w.stop();
     expect(enters()).toEqual([]);
   });
@@ -228,7 +262,9 @@ describe("createUnsentStartWatch", () => {
     await w.tick();
     clock += 25_000;
     screenAfterReads = { after: 2, screen: claudeScreen("") };
-    await w.tick().catch(() => {});
+    await w.tick();
+    screenAfterReads = null;
+    await ticks(w);
     w.stop();
     expect(enters()).toEqual([]);
   });

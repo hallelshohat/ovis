@@ -89,9 +89,17 @@ export function createUnsentStartWatch({ dataDir, read, now = Date.now, tickMs =
   tickMs?: number;
 }) {
   const seen = new Map<string, { key: number; box: string; since: number; mark: number }>();
-  const pressed = new Set<string>();
+  const retired = new Map<string, number>();
   const logged = new Set<string>();
   let running = false;
+
+  // Losing continuity ends this attempt. A pause cannot make an edited draft safe again.
+  function retire(id: string) {
+    const last = seen.get(id);
+    if (!last) return;
+    retired.set(id, last.key);
+    seen.delete(id);
+  }
 
   async function look(task: Candidate, said: { at: number; head: string }) {
     const pane = await paneGet(task.pane!);
@@ -103,31 +111,36 @@ export function createUnsentStartWatch({ dataDir, read, now = Date.now, tickMs =
   }
 
   async function check(task: Candidate): Promise<void> {
-    if (task.stage !== "working" || task.agent !== "claude" || !task.pane) { seen.delete(task.id); return; }
+    if (task.stage !== "working" || task.agent !== "claude" || !task.pane) { retire(task.id); return; }
     const said = await boardTypedSaid(dataDir, task.id);
-    const key = `${task.id}@${said?.at}`;
-    if (!said || pressed.has(key)) { seen.delete(task.id); return; }
+    const last = seen.get(task.id);
+    if (last && last.key !== said?.at) retire(task.id);
+    if (!said || said.at <= (retired.get(task.id) ?? 0)) return;
+    const mark = inputLedger.mark(task.pane);
     const { box, status, rows } = await look(task, said);
     if (box === null) {
-      seen.delete(task.id);
+      const key = `${task.id}@${said.at}`;
+      retire(task.id);
       if (rows > 0 && now() - said.at >= UNSENT_SKIP_LOG_MS && !logged.has(key)) {
         logged.add(key);
         console.info(`board: ${task.id}'s box holds text the unsent start watch does not press (agent ${status}, ${rows} row${rows === 1 ? "" : "s"})`);
       }
       return;
     }
-    const mark = inputLedger.mark(task.pane);
-    const last = seen.get(task.id);
-    if (!last || last.key !== said.at || last.box !== box || last.mark !== mark) {
+    if (!last || last.key !== said.at) {
       seen.set(task.id, { key: said.at, box, since: now(), mark });
       return;
     }
+    if (last.box !== box || last.mark !== mark) {
+      retire(task.id);
+      return;
+    }
     if (now() - last.since < UNSENT_STILL_MS) return;
-    seen.delete(task.id);
+    retire(task.id);
     await inputController.sendKeys(ovisWriter("board"), task.pane, ["Enter"], {
-      confirm: async () => inputLedger.mark(task.pane!) === mark && (await look(task, said)).box === box,
+      guard: () => inputLedger.mark(task.pane!) === mark,
+      confirm: async () => (await look(task, said)).box === box,
     });
-    pressed.add(key);
     console.info(`board: pressed Enter for ${task.id}'s unsent start prompt`);
   }
 
@@ -137,11 +150,10 @@ export function createUnsentStartWatch({ dataDir, read, now = Date.now, tickMs =
     try {
       const { tasks } = await read();
       const ids = new Set(tasks.map(task => task.id));
-      for (const id of seen.keys()) if (!ids.has(id)) seen.delete(id);
+      for (const id of seen.keys()) if (!ids.has(id)) retire(id);
       for (const task of tasks) {
         await check(task).catch((error: unknown) => {
-          // A herdr call that failed skips this task for one tick.
-          seen.delete(task.id);
+          retire(task.id);
           console.warn(`board: unsent start check for ${task.id} failed: ${error instanceof Error ? error.message : String(error)}`);
         });
       }
