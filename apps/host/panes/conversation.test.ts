@@ -357,7 +357,7 @@ describe("parseClaudeTranscript", () => {
       { role: "user", ts: "2026-09-19T08:00:00.000Z", parts: [{ kind: "text", text: "리팩터링 시작해줘" }] },
       { role: "assistant", ts: "2026-09-19T08:00:02.000Z", end_ts: "2026-09-19T08:00:05.000Z", parts: [
         { kind: "text", text: "먼저 상태를 확인하겠습니다." },
-        { kind: "tool", name: "Bash", summary: "check tree", input: expect.stringContaining("git status"), output: "M apps/web/src/app.ts", call_id: "toolu_1", state: "ok" },
+        { kind: "tool", name: "Bash", summary: "check tree", duration_ms: 1000, input: expect.stringContaining("git status"), output: "M apps/web/src/app.ts", call_id: "toolu_1", state: "ok" },
         { kind: "thinking", text: "internal reasoning stays private" },
         { kind: "text", text: "변경된 파일이 하나입니다." },
       ] },
@@ -805,7 +805,7 @@ describe("parseClaudeTranscript", () => {
   it("reads thinking the server tagged as narration as the text the terminal prints", () => {
     // Claude Code 2.1.310 entries with their real signatures: the first one's signature names
     // the block a narration, the second one's names it ordinary thinking
-    const fixture = readFileSync(new URL("./fixtures/claude-narration-2.1.310.jsonl", import.meta.url), "utf8");
+    const fixture = readFileSync(new URL("../fixtures/claude-narration-2.1.310.jsonl", import.meta.url), "utf8");
     const turns = parseClaudeTranscript(fixture);
     expect(turns[1]?.parts.filter((part) => part.kind !== "tool")).toEqual([
       { kind: "text", text: "Found the issue: the item points at a stale config. Clearing the link and re-running.\n\n", phase: "commentary" },
@@ -2046,7 +2046,7 @@ describe("transcript pages", () => {
       expect(transcriptPage("omo-transcript", path).turns.length).toBeGreaterThan(0);
       appendFileSync(path, `${omoUser(`2026-10-05T00:${String(10 + Math.floor(n / 60)).padStart(2, "0")}:${String(n % 60).padStart(2, "0")}.000Z`, `prompt ${n}`)}\n`);
     }
-    expect(transcriptPage("omo-transcript", path).turns[0]?.parts[0]).toEqual({ kind: "text", text: "prompt 40" });
+    expect(transcriptPage("omo-transcript", path).turns[0]?.parts[0]).toEqual({ kind: "text", text: "prompt 2" });
     appendFileSync(path, `${omoWake("2026-10-05T00:20:00.000Z", [completion({ task_id: "st_1", name: "st_1", status: "completed", agent_type: "explore", final_response: "done" })])}\n`);
     return endedTitles(transcriptPage("omo-transcript", path));
   };
@@ -2123,24 +2123,21 @@ describe("transcript pages", () => {
     writeFileSync(path, `${whole}\n`);
 
     const newest = transcriptPage("claude-transcript", path);
-    expect(newest.turns).toHaveLength(24);
-    expect(texts(newest.turns)[0]).toBe("prompt 108");
+    expect(newest.turns).toHaveLength(MAX_TURNS);
+    expect(texts(newest.turns)[0]).toBe("prompt 70");
     expect(newest.cursor).not.toBeNull();
     const middle = transcriptPage("claude-transcript", path, { before: newest.cursor! });
-    expect(middle.turns).toHaveLength(MAX_TURNS);
-    expect(texts(middle.turns)[0]).toBe("prompt 58");
+    expect(texts(middle.turns)[0]).toBe("prompt 20");
     const first = transcriptPage("claude-transcript", path, { before: middle.cursor! });
-    const beginning = transcriptPage("claude-transcript", path, { before: first.cursor! });
-    expect(beginning.cursor).toBeNull();
-    expect(texts([...beginning.turns, ...first.turns, ...middle.turns, ...newest.turns])).toEqual(texts(parseClaudeTranscript(whole, Infinity)));
-    expect(texts(middle.turns).at(-1)).toBe("[out 107] answer 107");
+    expect(first.cursor).toBeNull();
+    expect(texts([...first.turns, ...middle.turns, ...newest.turns])).toEqual(texts(parseClaudeTranscript(whole, Infinity)));
+    expect(texts(middle.turns).at(-1)).toBe("[out 69] answer 69");
   });
 
   it("keeps a held start while it is inside the newest page, then fills the turns it moved past a page at a time", () => {
     const path = join(temp(), "session.jsonl");
     writeFileSync(path, `${Array.from({ length: 60 }, (_, n) => claudeTurn(n)).join("\n")}\n`);
     const held = transcriptPage("claude-transcript", path).cursor!;
-    // while the last turn grows, the held start (prompt 48) is still inside the newest page
     const more = JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "still working" }] } });
     writeFileSync(path, `${Array.from({ length: 60 }, (_, n) => claudeTurn(n)).join("\n")}\n${more}\n`);
     const growing = transcriptPage("claude-transcript", path, { from: held });
@@ -2149,12 +2146,11 @@ describe("transcript pages", () => {
     appendFileSync(path, `${Array.from({ length: 10 }, (_, n) => claudeTurn(60 + n)).join("\n")}\n`);
     const newest = transcriptPage("claude-transcript", path, { from: held });
     expect(newest.cursor).not.toBe(held);
-    expect(texts(newest.turns)[0]).toBe("prompt 58");
-    // the turns in between come from `before` the newest page, `since` the held start
+    expect(texts(newest.turns)[0]).toBe("prompt 20");
     const gap = transcriptPage("claude-transcript", path, { before: newest.cursor!, since: held });
     expect(gap.cursor).toBe(held);
-    expect(texts(gap.turns)[0]).toBe("prompt 48");
-    expect(texts(gap.turns).at(-1)).toBe("[out 57] answer 57");
+    expect(texts(gap.turns)[0]).toBe("prompt 10");
+    expect(texts(gap.turns).at(-1)).toBe("[out 19] answer 19");
     for (const cursor of ["another-file:10", `${held.split(":")[0]}:999999999`, "garbage"]) {
       expect(() => transcriptPage("claude-transcript", path, { before: cursor })).toThrow(HistoryChanged);
     }
@@ -2206,8 +2202,7 @@ describe("transcript pages", () => {
     expect(() => transcriptPage("codex-transcript", live, { before: newest.cursor! }, home)).toThrow(HistoryChanged);
     expect(() => transcriptPage("codex-transcript", live, { from: newest.cursor! }, home)).toThrow(HistoryChanged);
     const again = transcriptPage("codex-transcript", live, {}, home);
-    const middle = transcriptPage("codex-transcript", live, { before: again.cursor! }, home);
-    const all = [...transcriptPage("codex-transcript", live, { before: middle.cursor! }, home).turns, ...middle.turns, ...again.turns];
+    const all = [...transcriptPage("codex-transcript", live, { before: again.cursor! }, home).turns, ...again.turns];
     expect(texts(all)[0]).toBe("prompt 0");
   });
 
@@ -2215,7 +2210,7 @@ describe("transcript pages", () => {
     const { home, parent, live } = codexChain();
     mkdirSync(join(home, "archived_sessions"), { recursive: true });
     const before = transcriptPage("codex-transcript", live, {}, home);
-    expect(texts(before.turns)[0]).toBe("prompt 71");
+    expect(texts(before.turns)[0]).toBe("prompt 33");
     expect(before.cursor).not.toBeNull();
     renameSync(parent, join(home, "archived_sessions", basename(parent)));
     const after = transcriptPage("codex-transcript", live, {}, home);
@@ -2263,13 +2258,13 @@ describe("transcript pages", () => {
 
   it("reads no replacement of a Codex parent rollout its remembered chain was resolved without", () => {
     const { home, parent, live, task } = codexChain();
-    const before = transcriptPage("codex-transcript", live, { prompts: 50 }, home);
-    expect(texts(before.turns)[0]).toBe("prompt 71");
+    const before = transcriptPage("codex-transcript", live, {}, home);
+    expect(texts(before.turns)[0]).toBe("prompt 33");
     const next = `${parent}.next`;
     writeFileSync(next, `${JSON.stringify({ type: "event_msg", payload: { type: "not_a_rollout" } })}\n${Array.from({ length: 80 }, (_, n) => task(n, "FOREIGN")).join("\n")}\n${"\n".repeat(256)}`);
     renameSync(next, parent);
     let after: unknown;
-    try { after = transcriptPage("codex-transcript", live, { prompts: 50 }, home); } catch (error) { after = error; }
+    try { after = transcriptPage("codex-transcript", live, {}, home); } catch (error) { after = error; }
     expect(JSON.stringify(after)).not.toContain("FOREIGN");
     expect(texts((after as { turns: ConversationTurn[] }).turns)).toEqual(["prompt 80", "answer 80", "prompt 81", "answer 81", "prompt 82", "answer 82"]);
   });
@@ -2279,11 +2274,10 @@ describe("transcript pages", () => {
     appendFileSync(parent, `${task(999)}\n`); // discarded when Codex backtracked
 
     const newest = transcriptPage("codex-transcript", live, {}, home);
-    expect(texts(newest.turns)[0]).toBe("prompt 58");
+    expect(texts(newest.turns)[0]).toBe("prompt 20");
     const older = transcriptPage("codex-transcript", live, { before: newest.cursor! }, home);
-    const first = transcriptPage("codex-transcript", live, { before: older.cursor! }, home);
-    expect(first.cursor).toBeNull();
-    const all = texts([...first.turns, ...older.turns, ...newest.turns]);
+    expect(older.cursor).toBeNull();
+    const all = texts([...older.turns, ...newest.turns]);
     expect(all).toEqual(Array.from({ length: 70 }, (_, n) => [`prompt ${n}`, `answer ${n}`]).flat());
   });
 });
@@ -4326,7 +4320,7 @@ describe("a Codex pane that reported no session yet", () => {
       // /status after it: the card, with the conversation scrolled above the screen
       screen = FRESH.replace(/^[\s\S]*?\n\n(?=\u203a)/u, `${card}\n\n`);
       expect(screen.startsWith(card)).toBeTrue();
-      expect(await ask()).toBeInstanceOf(ConversationUnavailable);
+      expect(await ask()).toBeInstanceOf(ConversationReadPending);
       // /status in a new session with nothing said: its own header stands above the card
       screen = FRESH.replace("\n\n\u203a", `\n\n${card}\n\n\u203a`);
       expect(await ask()).toMatchObject({ history_id: expect.stringMatching(/^unwritten:codex:/) });

@@ -126,7 +126,7 @@ export const SETTING_SCOPE = {
   theme: "shared", palette: "shared", darkTheme: "shared", lightTheme: "shared", markdownStyle: "shared", language: "shared", sidebarRows: "shared", agentOrder: "shared",
   agentMarks: "shared", agentLocks: "shared", lockedAgents: "shared", pinnedTabs: "shared", opencodeParentEnds: "shared", ompHeldFiles: "shared", restoreLostScreen: "shared", agentNamedGroups: "shared", agentGroupNames: "shared", agentGroupOf: "shared", autoSendQueued: "shared", autoTabNames: "shared", showThinking: "shared", quickReplies: "shared",
   showQuickReplies: "shared", showUsage: "shared", showPullRequests: "shared", usageCount: "shared",
-  usageGlance: "shared", usageSort: "shared", usageSource: "shared", usageOrder: "shared", usageHidden: "shared", machineOrder: "shared", defaultView: "device", suggestionChip: "device",
+  usageGlance: "shared", usageSort: "shared", usageSource: "shared", usageOrder: "shared", usageHidden: "shared", machineOrder: "device", defaultView: "device", suggestionChip: "device",
   terminalInputMode: "device", keyBarExtras: "device", keyBarItems: "device", keyBarCustomItems: "device", keyBarOwnKeys: "device", keyBarRevision: "device", keyBarCustomStyle: "device", shortcutOverrides: "device", herdrPrefixKeys: "device", density: "device", phoneTabs: "device",
   terminalFontSize: "device",
   terminalLineHeight: "device",

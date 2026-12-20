@@ -127,7 +127,7 @@ it("serves chat history and commands and returns bounded worktree errors beyond 
     expect(newest.status).toBe(200);
     expect(newest.body.turns.at(-1).parts).toContainEqual({ kind: "text", text: answer(119) });
     expect(history.status).toBe(200);
-    expect(history.body.turns.at(-1).parts).toContainEqual({ kind: "text", text: answer(107) });
+    expect(history.body.turns.at(-1).parts).toContainEqual({ kind: "text", text: answer(69) });
     expect(stalled.status).toBe(502);
     expect(stalled.body.error.code).toBe("timeout");
     expect(commands).toEqual({ status: 200, body: { commands: [] } });
