@@ -839,13 +839,6 @@ export const sameContent = (answered: string | undefined) => (prompt: Interactiv
  * check): the same panel, whatever its options say (the plan's feedback row shows the typed answer).
  * A screen no reader knows while Claude still waits (the fallback card) is the next step half drawn.
  */
-/** Two reads of one cut command (ParsedPrompt.approvalCutLines): as long, one body the end of the other. */
-function sameCutCommand(a: ParsedPrompt, b: ParsedPrompt): boolean {
-  if (a.approvalCutLines === undefined || a.approvalCutLines !== b.approvalCutLines || a.body === null || b.body === null) return false;
-  const [longer, shorter] = a.body.length >= b.body.length ? [a.body, b.body] : [b.body, a.body];
-  return longer.endsWith(`\n${shorter}`);
-}
-
 export function claudeStepStill(answered: ParsedPrompt): (prompt: InteractivePrompt | null) => boolean {
   return (prompt) => {
     if (prompt?.fallback === true) return true;
@@ -853,7 +846,7 @@ export function claudeStepStill(answered: ParsedPrompt): (prompt: InteractivePro
     if (!shown) return false;
     if (answered.responder === "claude-submit") return shown.responder === "claude-submit";
     if (answered.responder !== "claude-question") return shown.responder === answered.responder && shown.title === answered.title
-      && shown.question === answered.question && (shown.body === answered.body || sameCutCommand(shown, answered));
+      && shown.question === answered.question && shown.body === answered.body;
     return shown.responder === "claude-question" && shown.question === answered.question
       && JSON.stringify(shown.options) === JSON.stringify(answered.options);
   };

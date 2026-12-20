@@ -1,11 +1,6 @@
-import { z } from "zod";
 import { sessionSnapshot } from "../herdr/client.ts";
-import { chatImageResponse } from "../chat-images.ts";
-import type { PaneLiveOutputResponse } from "../../../packages/protocol/protocol.ts";
 import { paneTranscript } from "../panes/transcript-paths.ts";
 import { paneConversation } from "../panes/conversation.ts";
-import { paneClaudeTempFolder } from "./file-routes.ts";
-import { claudeRunningOutputs } from "../live-output.ts";
 import { ghMerge, ghView } from "../pull-requests/gh.ts";
 import { gitCheckoutOf, forgetPullRequest, panePullRequests, pullRequestDeps } from "../pull-requests/index.ts";
 import { conversationSources, fileChat, PER_CHAT_FILES, type Chat } from "../pull-requests/sources.ts";
@@ -14,7 +9,7 @@ import { canMerge, type PanePullRequests } from "../../../packages/protocol/pull
 import type { AgentController, AgentStores, PaneInput } from "../core/index.ts";
 import type { AgentRenameRequest, PaneDirection, PaneMoved, PaneResized, PaneSplit, PaneSwapped, PaneZoomed, ReadFormat, ReadSource, ServerMessage } from "../../../packages/protocol/protocol.ts";
 import { paneDocuments, paneFiles } from "../services/files/files.ts";
-import { crossSiteFileRead, FILE_POLICY } from "../services/files/file-view.ts";
+import { FILE_POLICY } from "../services/files/file-view.ts";
 import { badRequest, conflictResponse, isCount, isJsonObject, jsonResponse, readJsonObject, requestIdContext, setRequestRoute } from "../platform/http.ts";
 import { errorResponse, layoutResponse, requestFault, wordedHeaders } from "../herdr/worded-errors.ts";
 import { ConversationReadPending, ConversationUnavailable, HistoryChanged, toolOutput, type ConversationPage } from "../panes/conversation.ts";
@@ -34,13 +29,6 @@ import { CLAUDE_REWIND_OPEN_MESSAGE } from "../dialogs/claude.ts";
 import { expandedDirectory } from "../services/files/directories.ts";
 import { ConversationDiagnostics } from "../panes/conversation-diagnostics.ts";
 import type { ApprovalHub } from "../approvals/hub.ts";
-
-const chatImageQuery = z.object({
-  pane_id: z.string().min(1),
-  ref: z.string().min(1).max(1024).optional(),
-  path: z.string().min(1).max(4096).regex(/^[^\u0000-\u001f\u007f]+$/).optional(),
-  url: z.string().min(1).max(8192).optional(),
-}).refine(({ ref, path, url }) => [ref, path, url].filter((value) => value !== undefined).length === 1);
 
 const conversationDiagnostics = new ConversationDiagnostics();
 
@@ -229,16 +217,6 @@ export async function handlePaneRequest(request: Request, url: URL, pathname: st
     }
   }
 
-  if (pathname === "/api/pane/live-output") {
-    setRequestRoute(pathname);
-    if (request.method !== "GET") return badRequest("method_not_allowed", "use GET");
-    const paneId = url.searchParams.get("pane_id");
-    if (!paneId) return badRequest("missing_pane_id", "pane_id query parameter is required");
-    const since = Date.parse(url.searchParams.get("since") ?? "");
-    const folder = await paneClaudeTempFolder({ paneId });
-    return jsonResponse({ outputs: folder === null ? null : await claudeRunningOutputs(folder, Number.isFinite(since) ? since : 0) } satisfies PaneLiveOutputResponse);
-  }
-
   if (pathname === "/api/pane/find") {
     setRequestRoute(pathname);
     if (request.method !== "POST") return badRequest("method_not_allowed", "use POST");
@@ -353,15 +331,10 @@ export async function handlePaneRequest(request: Request, url: URL, pathname: st
 
   if (pathname === "/api/pane/conversation/image") {
     setRequestRoute(pathname);
-    if (request.method !== "GET") return badRequest("method_not_allowed", "use GET");
-    if (crossSiteFileRead(request)) return jsonResponse({ error: { code: "cross_site", message: "A conversation image is read from this app only" } }, 403);
-    const query = chatImageQuery.safeParse(Object.fromEntries(url.searchParams));
-    if (!query.success) return badRequest("missing_parameter", "pane_id and exactly one of ref, path, or url are required");
-    const { pane_id: paneId, ref, path, url: sourceUrl } = query.data;
+    const paneId = url.searchParams.get("pane_id");
+    const ref = url.searchParams.get("ref");
+    if (!paneId || !ref) return badRequest("missing_parameter", "pane_id and ref query parameters are required");
     try {
-      if (path !== undefined) return await chatImageResponse({ request, paneId, source: { path } });
-      if (sourceUrl !== undefined) return await chatImageResponse({ request, paneId, source: { url: sourceUrl } });
-      if (ref === undefined) return badRequest("missing_parameter", "ref is required");
       const image = await conversationImage(paneId, ref, options.codexHome, options.opencodeDb, options.grokHome);
       if (image === null) return jsonResponse({ error: { code: "image_not_found", message: "no such image in this pane's conversation" } }, 404);
       // Claude and pi embed immutable bytes, omp, Grok and Copilot name a picture by its digest, and Agy by its step's

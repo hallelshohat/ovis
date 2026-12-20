@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { MAX_PENDING_PER_OWNER, MAX_PENDING_PER_PANE, PendingInputs, PendingInputError, pendingIdentityChanges, samePendingIdentity, type PendingIdentity } from "./pending-input.ts";
+import { MAX_PENDING_PER_OWNER, MAX_PENDING_PER_PANE, PendingInputs, PendingInputError, samePendingIdentity, type PendingIdentity } from "./pending-input.ts";
 import { PendingMessageStore } from "../../web/src/lib/pendingMessages.ts";
 
 describe("pending target identity", () => {
@@ -17,13 +17,6 @@ describe("pending target identity", () => {
     expect(samePendingIdentity({ ...identity, claudeSession: "same" }, { ...identity, claudeSession: "same" })).toBe(true);
     expect(samePendingIdentity({ ...identity, claudeSession: null }, { ...identity, claudeSession: "learned" })).toBe(true);
     expect(samePendingIdentity({ ...identity, claudeSession: "known" }, { ...identity, claudeSession: null })).toBe(true); // control: record unreadable now (a send refuses it in pendingContext, #2125)
-  });
-
-  it("names the parts that changed, for the hold's log line", () => {
-    const base = { ...identity, claudeSession: "a" };
-    expect(pendingIdentityChanges(base, { ...base, claudeSession: "b" })).toEqual(["claudeSession"]);
-    expect(pendingIdentityChanges(base, base)).toEqual([]);
-    expect(pendingIdentityChanges(base, { ...base, processBirth: null })).toEqual(["processBirth"]);
   });
 
   it("permits identity parts that were unknown on either read (control #540)", () => {
@@ -392,6 +385,45 @@ describe("bridge pending input", () => {
     // right after the Enter, that rest may be the end of a turn the steer started by landing as the work ended (#4118)
     f.queue.status("p1", "done"); expect(f.queue.next("p1")).toBeNull();
     f.queue.status("p1", "working"); f.queue.status("p1", "done"); expect(f.queue.next("p1")).toBe(second);
+  });
+
+  for (const settleBeforeIdle of [true, false]) it(`keeps the interruption's ready state from draining the queue (${settleBeforeIdle ? "settled" : "in flight"})`, () => {
+    const f = fixture(); const first = f.enqueue(1); const second = f.enqueue(2);
+    f.queue.status("p1", "working"); f.queue.claim(first, false);
+    f.queue.committing(first, true, true);
+    if (settleBeforeIdle) f.queue.settle(first);
+    f.queue.status("p1", "idle");
+    if (!settleBeforeIdle) f.queue.settle(first);
+    expect(f.queue.next("p1")).toBeNull();
+    f.queue.status("p1", "done"); expect(f.queue.next("p1")).toBeNull();
+    f.queue.status("p1", "working"); expect(f.queue.next("p1")).toBeNull();
+    f.queue.status("p1", "done"); expect(f.queue.next("p1")).toBe(second);
+  });
+
+  it("holds remaining input when an interruption never exposes its ready transition", () => {
+    const f = fixture(); const first = f.enqueue(1); const second = f.enqueue(2);
+    f.queue.status("p1", "working"); f.queue.claim(first, false);
+    f.queue.committing(first, true, true); f.queue.settle(first);
+    f.queue.status("p1", "working"); f.queue.status("p1", "working"); f.advance(101);
+    expect(second.message.state).toBe("held");
+    f.queue.status("p1", "done"); expect(f.queue.next("p1")).toBeNull();
+  });
+
+  it("holds remaining input when the interrupted turn stops but its replacement never starts", () => {
+    const f = fixture(); const first = f.enqueue(1); const second = f.enqueue(2);
+    f.queue.status("p1", "working"); f.queue.claim(first, false);
+    f.queue.committing(first, true, true); f.queue.settle(first);
+    f.queue.status("p1", "idle"); f.advance(101);
+    expect(second.message.state).toBe("held");
+    expect(second.message.error?.code).toBe("pending_turn_unconfirmed");
+  });
+
+  it("retains a restarted turn's completion observed before the send settles", () => {
+    const f = fixture(); const first = f.enqueue(1); const second = f.enqueue(2);
+    f.queue.status("p1", "working"); f.queue.claim(first, false); f.queue.committing(first, true, true);
+    f.queue.status("p1", "idle"); f.queue.status("p1", "working"); f.queue.status("p1", "done");
+    expect(f.queue.next("p1")).toBeNull(); f.queue.settle(first);
+    expect(f.queue.next("p1")).toBe(second);
   });
 
   it("holds the remaining queue when no new turn was confirmed before its deadline", () => {

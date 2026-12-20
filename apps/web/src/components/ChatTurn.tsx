@@ -1,4 +1,3 @@
-import { ChatInputKind } from "./SentWaiting.tsx";
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type MouseEvent, type ReactNode } from "react";
 import { Bell, BookOpen, Check, ChevronDown, ChevronRight, Circle, CircleAlert, CircleCheck, CircleQuestionMark, Copy, FileDiff, Hourglass, GitBranch, SquareTerminal, Target, Users, type LucideProps } from "lucide-react";
 
@@ -711,7 +710,6 @@ export const Turn = memo(function Turn({ paneId, agent = null, turn, rowKey, liv
     return <article className={CHAT_TURN_USER_CLS} {...metaTap}>
       <UserBody paneId={paneId} parts={turn.parts} text={text} skills={userSkills}
         meta={<div className={`${CHAT_TURN_META_BASE_CLS} ${CHAT_USER_ROW_META_CLS}${touchHide}`}>{time}{text.length > 0 && <CopyButton text={text} className={`${CHAT_COPY_BTN_CLS} [@media(pointer:coarse)]:my-[calc((var(--chip-h)-var(--touch-target))/2)]`} label={t("Copy message")} onResult={copied} />}</div>} />
-      {turn.input_kind && <ChatInputKind kind={turn.input_kind} />}
       {copyError}
       {outcome !== null && <OutcomeChip outcome={outcome} actions={outcomeActions} />}
       {/* the skill this message invoked (omp, omo, pi): the runtime recorded its instructions with it */}
@@ -723,7 +721,6 @@ export const Turn = memo(function Turn({ paneId, agent = null, turn, rowKey, liv
   const goal = turnGoal(turn.parts);
   const segments = turnSegments(turn.parts, !(foldWork && foldUpdates));
   const runs = segments.filter((segment): segment is WorkSegment => segment.kind === "work");
-  const duration = live || (turn.native_turn_id && !turn.turn_complete) ? null : formatWorkDuration(turn.ts, turn.end_ts ?? null);
   const work = turnWork(turn.parts, rowKey);
   const drawn = (run: WorkSegment): boolean => visibleWorkParts(run.parts, showThinking).length > 0;
   const head = runs.filter(drawn).at(-1) ?? runs.at(-1);
@@ -750,7 +747,7 @@ export const Turn = memo(function Turn({ paneId, agent = null, turn, rowKey, liv
     const isHead = run === null || (!afterUpdate && run === head);
     const key = run === null ? `work:${turn.parts.length}` : names[runs.indexOf(run)]!;
     return <WorkBlockView key={key} paneId={paneId} parts={run?.parts ?? []} work={work} memoryKey={key}
-      duration={isHead ? duration : null} startedAt={isHead ? turn.ts : null} live={live && isHead} waiting={waiting && isHead}
+      duration={isHead ? formatWorkDuration(turn.ts, turn.end_ts ?? null) : null} startedAt={isHead ? turn.ts : null} live={live && isHead} waiting={waiting && isHead}
       defaultOpen={workBlockStartsOpen({ live: live && isHead, waiting: waiting && isHead, last: run !== null && run === last }, run?.parts ?? [], foldWork)}
       showThinking={showThinking} expandThinking={expandThinking} pendingHead={isHead && (afterUpdate || answer.length === 0)} />;
   };

@@ -74,9 +74,7 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
       && ((client.data.attached.has(paneId) && client.data.conversationInterests.has(paneId)) || client.data.conversationWatches.has(paneId));
   }
 
-  const chatWatches = new Map<string, Set<() => void>>();
   function notifyConversation(paneId: string, signature: string): void {
-    for (const changed of chatWatches.get(paneId) ?? []) changed();
     for (const client of clients) {
       if (follows(client, paneId)) send(client, { type: "conversation-changed", pane_id: paneId, signature });
     }
@@ -109,23 +107,8 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
     notifyConversation(paneId, signature);
   }, options.codexHome, options.devinDbPath, options.opencodeDb, options.hermesHome, options.grokHome, options.museData, notifyConversationDelta);
 
-  function watchChat(paneId: string, changed: () => void): () => void {
-    const listeners = chatWatches.get(paneId) ?? new Set<() => void>();
-    listeners.add(changed);
-    chatWatches.set(paneId, listeners);
-    conversations.watch(paneId, { liveChat: true });
-    return () => {
-      listeners.delete(changed);
-      if (!listeners.size) {
-        chatWatches.delete(paneId);
-        conversations.setLiveChat({ paneId, liveChat: false });
-      }
-      releaseConversation(paneId);
-    };
-  }
-
   function releaseConversation(paneId: string): void {
-    let followed = chatWatches.has(paneId);
+    let followed = false;
     for (const client of clients) {
       if (follows(client, paneId)) followed = true;
       else dirtyPreviews.get(client)?.delete(paneId);
@@ -1007,5 +990,5 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
   };
 
   const views: ReadonlyMap<string, AttachmentView> = attachments;
-  return { attachments: views, conversations, watchChat, notifyConversation, notifyConversationDelta, reconcileOutput, closeAttachment, closeAttachments, paneMoved, detachClaimed, dropClaims, releaseFit, sight, poke, drainOutput, terminalFrames };
+  return { attachments: views, conversations, notifyConversation, notifyConversationDelta, reconcileOutput, closeAttachment, closeAttachments, paneMoved, detachClaimed, dropClaims, releaseFit, sight, poke, drainOutput, terminalFrames };
 }

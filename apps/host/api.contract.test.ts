@@ -175,9 +175,6 @@ describe("Mission Control board stream", () => {
       const manager = { endpoint: () => ({ url: host, token: bridgeToken }), trackTerminal: () => () => {} } as unknown as MachineManager;
       const startRemote = new Request("http://localhost/api/machines/remote/board/coordinator", { method: "POST", headers: { "x-herdr-machine": "1" } });
       const proxied = await handleMachineRequest(startRemote, manager);
-      const proxiedChat = await handleMachineRequest(new Request("http://localhost/api/machines/remote/chat/space"), manager);
-      expect(proxiedChat.status).toBe(400);
-      expect(await proxiedChat.json()).toEqual({ reason: "invalid_target" });
       expect(await proxied.json()).toEqual({ state: "starting" });
     } finally {
       await app.stop();

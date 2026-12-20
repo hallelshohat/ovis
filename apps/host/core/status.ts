@@ -1,4 +1,5 @@
 
+
 import type { SshCandidatesOptions } from "../services/machines/ssh-candidates.ts";
 import { createAlertWebhook } from "../services/notify/alert-webhook.ts";
 import { isAgentAtRest, isAgentBusy, knownStatus } from "../../../packages/protocol/agent-status.ts";
@@ -103,7 +104,6 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     pcUpdateTimings?: { pollMs?: number; startMs?: number; checkMs?: number; offerMs?: number };
     sshCandidates?: SshCandidatesOptions;
     herdrProfiles?: () => Promise<HerdrMachineProfile[]>;
-    herdrRename?: (profileId: string, label: string) => Promise<void>;
     alertTiming?: Partial<AlertTiming>;
     serverId?: () => string | undefined;
     pushLoopbackHttp?: boolean;
@@ -511,7 +511,6 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     if (isTaskAgent(agent)) return taskAgents.countOf(paneId, agent);
     if (agent === "claude") return claudeAgents.countOf(paneId);
     if (agent === "opencode") return opencodeAgents.countOf(paneId);
-    if (agent === "codex") return plans.backgroundOf(paneId);
     return 0;
   };
   // Bind the read-only view to this runtime's plan, card and activity trackers.
@@ -585,7 +584,6 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     path: join(options.stateDir ?? defaultStateDir(), DESKTOP_ACTIVITY_FILE),
     counts: async () => desktopActivityCounts((await clientSnapshot()).panes),
   }) : null;
-  if (machines && options.herdrRename) machines.renameHerdrProfiles(options.herdrRename);
 
   function broadcastAll(message: ServerMessage): void {
     if (message.type === "pane-status" || message.type === "pane-exited" || message.type === "session-changed") desktopActivity?.changed();

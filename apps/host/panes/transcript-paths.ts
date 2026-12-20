@@ -1,5 +1,4 @@
 import { remember } from "../platform/remember.ts";
-import type { BoardCodexEvidence } from "../agents/codex/codex.ts";
 import { createHash } from "node:crypto";
 import { closeSync, readSync, realpathSync, statSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
@@ -879,7 +878,7 @@ export async function readCommandTranscript(paneId: string, codexHome?: string, 
   }
   const cleared = current.reduce((last, { entry }, index) => isContextClear(entry, source) ? index : last, 0);
   const answer = branch === "unresolved" ? null
-    : { end: stat.size, identity: `${identity}\0${branch}${selection ? `\0${selection.generation}` : ""}`, records: cleared > 0 ? current.slice(cleared) : current };
+    : { identity: `${identity}\0${branch}${selection ? `\0${selection.generation}` : ""}`, records: cleared > 0 ? current.slice(cleared) : current };
   remember(commandTranscripts, path, { signature, file, start, end: stat.size, digests, partialStart, records, identity, branch, leaf, answer, branches }, 4);
   return answer;
 }

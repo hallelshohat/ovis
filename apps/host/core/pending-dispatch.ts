@@ -95,7 +95,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
   async function dispatchPendingText(owner: Client, paneId: string, text: string, lease: PendingLease, identity: PendingIdentity,
     automatic: boolean, arrivedAt: number, committing: (working: boolean, restarting?: boolean, readMark?: number) => void = () => {}, interruptWorkingCodex = false,
     requestId = 0, agentOnly = false, queue: false | "next-turn" | "native" = false,
-    row: { autoSteer?: boolean; withdrawn?: () => boolean; waiting?: (waits: boolean) => void; uncertain?: () => void; started?: (task: HarnessTask) => void;
+    row: { withdrawn?: () => boolean; waiting?: (waits: boolean) => void; uncertain?: () => void; started?: (task: HarnessTask) => void;
       agyReceipt?: (anchor: AgyDeliveryAnchor, text: string) => void } = {}, nativeItem?: PendingItem): Promise<SubmitReply> {
     let currentPane: HerdrPane | undefined;
     const writer = messageWriter("pending", owner, paneId, identity, { agentOnly, pane: () => currentPane });
@@ -123,13 +123,6 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
     let watch = null as OpenCodeWatch | null;
     let piReservation: PiReceiptReservation<Client> | null = null;
     let mark = pending.mark(paneId);
-    const turnEnded = () => new HerdrError("pending_wait", "The agent's turn ended before steering. Press Send now to send the message.");
-    const newerRest = (): boolean => row.autoSteer === true && pending.mark(paneId) !== mark && pending.current(paneId) !== "working";
-    // an automatic Send now whose turn ended: Claude at rest takes the message as one sent to it idle (a plain Enter),
-    // another agent's steering keys would not fit it
-    const requireWorkingTurn = (context: { working: boolean; collapsed: boolean; identity: PendingIdentity }): void => {
-      if (row.autoSteer && context.identity.agent !== "claude" && (!context.working || context.collapsed || newerRest())) throw turnEnded();
-    };
     try {
       const typed = Date.now() - (lastTyped.get(paneId) ?? 0);
       // fixed wait: herdr holds a lone ESC typed into the pty ~150ms, so a Stop tapped just before reaches the pane first
@@ -141,7 +134,6 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
       mark = pending.mark(paneId);
       let context = await pendingContext(owner, paneId, lease, identity);
       currentPane = context.pane;
-      requireWorkingTurn(context);
       let changed = false;
       const claude = localClaude(identity.agent) ? claudeWriteTarget(paneId, identity.claudeSelection) : undefined;
       const currentCodex = () => {
@@ -298,7 +290,6 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
           const reply = await target.send(text, clientId, async () => {
             steerMark = pending.mark(paneId);
             const current = await pendingContext(owner, paneId, lease, identity, false, true);
-            requireWorkingTurn(current);
             if (!current.working || current.collapsed || codexDisagrees(current.pane, target.threadId))
               throw targetChanged("codex-steer-target-changed");
             await noMaskedPrompt(paneId, lease.cols(), identity);
@@ -432,13 +423,6 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
         }
         throw error;
       };
-      // once its paste is in, a turn that ended leaves it in the input line: the user is told so
-      const requirePastedTurn = (context: PendingContextRead): void => {
-        try { requireWorkingTurn(context); } catch {
-          stranded = true;
-          throw new HerdrError("pasted_not_sent", PASTED_NOT_SENT_MESSAGE);
-        }
-      };
       // the pane's event count as the read before the Enter began: whether a status came since that read (committing)
       let enterMark = pending.mark(paneId);
       let beforeEnter = await pendingContext(owner, paneId, lease, identity, true, agentOnly).catch(enterRefused);
@@ -455,7 +439,6 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
         copilotWorking = prompt === "working";
       }
       currentPane = beforeEnter.pane;
-      requirePastedTurn(beforeEnter);
       if (automatic && (beforeEnter.working || queueHeld(paneId, false))) enterRefused(new HerdrError("pending_wait", "The agent started another turn before this queued message could be committed"));
       if ((automatic || queued) && cardWaiting(paneId)) enterRefused(new HerdrError("pending_wait", "The agent is waiting for an answer in the terminal"));
       authorizePending(owner, paneId, lease);
@@ -468,7 +451,6 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
         enterMark = pending.mark(paneId);
         beforeEnter = await pendingContext(owner, paneId, lease, identity, true, agentOnly).catch(enterRefused);
         currentPane = beforeEnter.pane;
-        requirePastedTurn(beforeEnter);
         if (automatic && (beforeEnter.working || queueHeld(paneId, false))) enterRefused(new HerdrError("pending_wait", "The agent started another turn before this queued message could be committed"));
         if ((automatic || queued) && cardWaiting(paneId)) enterRefused(new HerdrError("pending_wait", "The agent is waiting for an answer in the terminal"));
         await stillInFront(paneId, beforeCapturePid, identity, agentOnly, beforeEnter.pane).catch(enterRefused);
@@ -485,8 +467,7 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
       const refuseResumed = (): never => enterRefused(new HerdrError("pending_wait", "The agent started another turn before this queued message could be committed"));
       if (resumed()) refuseResumed();
       authorizePending(owner, paneId, lease);
-      // an automatic Send now that a rest overtook (newerRest) is no longer sent into a turn: a plain Enter at rest
-      const working = (copilotWorking ?? beforeEnter.working) && !newerRest();
+      const working = copilotWorking ?? beforeEnter.working;
       if (native && working && input === "unknown") enterRefused(new HerdrError("pending_wait", "Check the agent's input in the terminal"));
       const steering = !automatic && working;
       committing(steering, false, enterMark);
@@ -669,7 +650,6 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
       if (stranded) return { ok: false, code: "pasted_not_sent", message: PASTED_NOT_SENT_MESSAGE };
       const fault = error instanceof HerdrError && error.code === "submit_changed" ? pendingFault(error, options.herdrFailure)
         : wrote ? { code: "submit_changed", message: "Pending-message delivery could not be confirmed. Check the terminal before sending again.", ...(error instanceof HerdrError && error.check !== undefined && { check: error.check }) } : pendingFault(error, options.herdrFailure);
-      if (fault.code === TARGET_CHANGED.code) logTargetChanged(error, identity.agent, wrote);
       const unannounced = !wrote && error instanceof CodexOwnScreenRefusal;
       if (automatic && !wrote && fault.code === "agent_blocked" && !unannounced) {
         const before = pending.current(paneId);
@@ -684,16 +664,4 @@ export function createPendingTextDispatch({ messageWriter, options, lastTyped, q
     }
   }
   return dispatchPendingText;
-}
-
-/**
- * One line per queued send refused as "target changed", naming which check fired: `site` is the throw's first frame in
- * apps/host, `changes` the identity parts pendingContext found changed. No pane, session or message text.
- */
-function logTargetChanged(error: unknown, agent: string | null, wrote: boolean): void {
-  try {
-    const frame = error instanceof Error ? error.stack?.match(/(apps\/host\/[^\s():]+:\d+)/) : null;
-    const changes = error instanceof Error && Array.isArray(error.cause) && error.cause.every(part => typeof part === "string") ? error.cause : undefined;
-    console.info(JSON.stringify({ time: new Date().toISOString(), event: "pending.target_changed", agent, wrote, site: frame?.[1], changes }));
-  } catch { /* Diagnostics must not affect delivery. */ }
 }

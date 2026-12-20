@@ -31,8 +31,6 @@ interface ObservationSlot {
   reads: number;
   since: number;
   choice: ClaudeChoice | null;
-  /** the choice an unreadable read set aside, taken back if the same process names the same session again */
-  aside: ClaudeChoice | null;
   choiceEpoch: number;
   latestStart: number;
   clearedAt: number;
@@ -50,7 +48,7 @@ export function observeClaude(paneId: string) {
   const startedEpoch = ++observationEpoch;
   let slot = observations.get(paneId);
   if (slot === undefined) {
-    slot = { reads: 0, since: 0, choice: null, aside: null, choiceEpoch: 0, latestStart: startedEpoch, clearedAt: 0, clearedReads: 0 };
+    slot = { reads: 0, since: 0, choice: null, choiceEpoch: 0, latestStart: startedEpoch, clearedAt: 0, clearedReads: 0 };
     observations.set(paneId, slot);
   } else {
     slot.latestStart = startedEpoch;
@@ -68,15 +66,7 @@ export function observeClaude(paneId: string) {
     slot.choiceEpoch = Math.max(slot.choiceEpoch, startedEpoch);
     if (same) return current;
     slot.since = slot.reads;
-    if (pid !== undefined && value) {
-      // A read that could not name the session is no switch: the same process naming the same session again is the same conversation.
-      const aside = slot.aside;
-      slot.choice = aside !== null && aside.pid === pid && aside.value === value ? aside : { pid, value, selection: crypto.randomUUID() };
-      slot.aside = null;
-    } else {
-      slot.aside = current;
-      slot.choice = null;
-    }
+    slot.choice = pid !== undefined && value ? { pid, value, selection: crypto.randomUUID() } : null;
     return slot.choice;
   };
 }
@@ -97,7 +87,6 @@ export function forgetAbsentClaudePanes(panes: readonly { agent?: string | null;
     slot.clearedAt = Math.max(slot.clearedAt, beforeEpoch);
     if (slot.choiceEpoch <= beforeEpoch) {
       slot.choice = null;
-      slot.aside = null;
       slot.clearedReads = slot.reads;
     }
   }
