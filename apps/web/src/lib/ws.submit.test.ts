@@ -310,7 +310,7 @@ it.each(["send", "take_back"] as const)("never repeats a withheld paste for %s w
     const { client, socket } = ready(features);
     try {
       const before = socket.sent.length;
-      const result = await client.submit("w1:p1", "text", "payload", false, "immediate", undefined, false, undefined, undefined, false, false, undefined, undefined, undefined, action);
+      const result = await client.submit("w1:p1", "text", "payload", false, "immediate", undefined, false, undefined, undefined, false, false, undefined, undefined, undefined, undefined, action);
       expect(result).toMatchObject({ ok: false, code: "withheld_unsupported" });
       expect(socket.sent.slice(before)).toEqual([]);
     } finally { client.close(); }
