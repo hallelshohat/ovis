@@ -730,7 +730,6 @@ export const Turn = memo(function Turn({ paneId, agent = null, turn, rowKey, liv
   const goal = turnGoal(turn.parts);
   const segments = turnSegments(turn.parts, !(foldWork && foldUpdates));
   const runs = segments.filter((segment): segment is WorkSegment => segment.kind === "work");
-  const head = runs.filter((run) => visibleWorkParts(run.parts, showThinking).length > 0).at(-1) ?? runs.at(-1);
   const duration = live || (turn.native_turn_id && !turn.turn_complete) ? null : formatWorkDuration(turn.ts, turn.end_ts ?? null);
   const work = turnWork(turn.parts, rowKey);
   const drawn = (run: WorkSegment): boolean => visibleWorkParts(run.parts, showThinking).length > 0;

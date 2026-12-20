@@ -565,7 +565,7 @@ export class PendingInputs<Owner, Lease> {
     // Escape may expose ready before the submitted steering starts its replacement turn.
     // Neither that readiness nor another old-working snapshot can drain the next message.
     if (gate.restart === "interruption") {
-      if (ready(status)) gate.restart = "working";
+      if (isAgentAtRest(status)) gate.restart = "working";
       return;
     }
     if (gate.restart === "working") {

@@ -569,7 +569,7 @@ export async function claudeInputReady(paneId: string, cols: number | undefined,
 }
 
 function claudePasteShown(screen: string, colors: string | null, pasted: string, folded?: string | null): boolean {
-  const trimmedPasted = protectiveSpaceTrimmed(pasted);
+  const trimmedPasted = rowEndTrimmed(pasted);
   return claudeRestoredDraft(screen, colors, pasted, true) !== null
     || (trimmedPasted !== undefined && claudeRestoredDraft(screen, colors, trimmedPasted, true) !== null)
     || claudeFoldedPasteMatches(screen, pasted, folded)
