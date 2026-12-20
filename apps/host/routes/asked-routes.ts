@@ -1,5 +1,4 @@
-import { BACKGROUND_OUTPUT_PATH, handleBackgroundOutputRequest } from "../background-output.ts";
-import { handleChatSpace, listChatSpaces } from "../chat-space.ts";
+import { herdrSocketPath } from "../herdr/client.ts";
 import { handleBoardCoordinator, handleBoardRequest } from "../board-routes.ts";
 import { sameOrigin } from "../services/access/machine-security.ts";
 import { createAgentModelsHandler } from "../panes/agent-models.ts";
@@ -11,14 +10,14 @@ import { handleIntegrationsRequest } from "./integrations-routes.ts";
 import { handleAgentSkillsRequest } from "./agent-skills-routes.ts";
 import { appBuild } from "../services/updates/app-revision.ts";
 import { homedir } from "node:os";
-import { paneClaudeTempFolder, handleFileRequest } from "./file-routes.ts";
+import { handleFileRequest } from "./file-routes.ts";
 import { handleWorkspaceRequest } from "./workspace-routes.ts";
 import { serverFileScope } from "../services/files/file-view.ts";
 import { handlePluginRequest } from "./plugin-routes.ts";
 import { handlePaneRequest } from "./pane-routes.ts";
-import { codexPaneOutput, handleTasksRequest } from "./tasks-routes.ts";
+import { handleTasksRequest } from "./tasks-routes.ts";
 import { BACKGROUND_AGENT_PATH, handleBackgroundAgentRequest } from "../panes/background-agent.ts";
-import { herdrSocketPath, paneGet } from "../herdr/client.ts";
+import { paneGet } from "../herdr/client.ts";
 import { handlePlanRequest } from "./plan-routes.ts";
 import { handleArtifactsRequest } from "../agents/claude/claude-artifacts.ts";
 import { handleBtwRequest } from "../agents/omp/omp-btw.ts";
@@ -62,10 +61,6 @@ export async function askedRoutes(route: RouteRequest): Promise<RouteAnswer> {
   const integrationsResponse = await handleIntegrationsRequest(request, pathname);
   if (integrationsResponse) return integrationsResponse;
 
-  const { chatSnapshot, clientSnapshot } = ctx.services.core;
-  if (pathname === "/api/chat/spaces" && request.method === "GET") return listChatSpaces({ snapshot: chatSnapshot });
-  if (pathname === "/api/chat/space") return handleChatSpace({ request, url, snapshot: chatSnapshot, stores: options });
-
   if (pathname === "/api/board/mission-control") {
     setRequestRoute(pathname);
     if (request.method !== "GET") return badRequest("method_not_allowed", "use GET");
@@ -78,14 +73,10 @@ export async function askedRoutes(route: RouteRequest): Promise<RouteAnswer> {
   }
 
   if (pathname === "/api/board/coordinator") {
-    return handleBoardCoordinator({ request, socket: herdrSocketPath(), snapshot: clientSnapshot });
+    return handleBoardCoordinator({ request, socket: herdrSocketPath(), snapshot: ctx.services.core.clientSnapshot });
   }
   const boardResponse = await handleBoardRequest(request, pathname);
   if (boardResponse) return boardResponse;
-
-  if (pathname === BACKGROUND_OUTPUT_PATH) {
-    return handleBackgroundOutputRequest(request, url, { claudeFolder: (paneId) => paneClaudeTempFolder({ paneId }), codexOutput: codexPaneOutput });
-  }
 
   const agentSkillsResponse = await handleAgentSkillsRequest(request, pathname, () => ({
     ...options.agentSkillsUser ?? { home: homedir(), env: process.env }, version: appBuild.version(),

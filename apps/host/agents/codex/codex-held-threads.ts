@@ -269,7 +269,7 @@ async function execRuns(pids: readonly string[]): Promise<Set<string>> {
  * thread's `source`: the picker resumes an exec run's thread in a TUI too
  * (`--include-non-interactive`), and its row still says exec.
  */
-export const execRun = (argv: readonly string[]) => argv[1] === "exec" || argv[1] === "e";
+const execRun = (argv: readonly string[]) => argv[1] === "exec" || argv[1] === "e";
 
 /**
  * The record types a rollout keeps what it said in (messages, tool calls, reasoning, completed items)

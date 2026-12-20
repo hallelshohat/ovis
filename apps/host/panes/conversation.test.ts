@@ -357,7 +357,7 @@ describe("parseClaudeTranscript", () => {
       { role: "user", ts: "2026-09-19T08:00:00.000Z", parts: [{ kind: "text", text: "리팩터링 시작해줘" }] },
       { role: "assistant", ts: "2026-09-19T08:00:02.000Z", end_ts: "2026-09-19T08:00:05.000Z", parts: [
         { kind: "text", text: "먼저 상태를 확인하겠습니다." },
-        { kind: "tool", name: "Bash", summary: "check tree", duration_ms: 1000, input: expect.stringContaining("git status"), output: "M apps/web/src/app.ts", call_id: "toolu_1", state: "ok" },
+        { kind: "tool", name: "Bash", summary: "check tree", input: expect.stringContaining("git status"), output: "M apps/web/src/app.ts", call_id: "toolu_1", state: "ok" },
         { kind: "thinking", text: "internal reasoning stays private" },
         { kind: "text", text: "변경된 파일이 하나입니다." },
       ] },
@@ -799,18 +799,6 @@ describe("parseClaudeTranscript", () => {
     expect(turns[1]?.parts.filter((part) => part.kind !== "tool")).toEqual([
       { kind: "text", text: "The padding stays; measuring it next.", phase: "commentary" },
       { kind: "thinking", text: "private reasoning" },
-    ]);
-  });
-
-  it("reads thinking the server tagged as narration as the text the terminal prints", () => {
-    // Claude Code 2.1.310 entries with their real signatures: the first one's signature names
-    // the block a narration, the second one's names it ordinary thinking
-    const fixture = readFileSync(new URL("../fixtures/claude-narration-2.1.310.jsonl", import.meta.url), "utf8");
-    const turns = parseClaudeTranscript(fixture);
-    expect(turns[1]?.parts.filter((part) => part.kind !== "tool")).toEqual([
-      { kind: "text", text: "Found the issue: the item points at a stale config. Clearing the link and re-running.\n\n", phase: "commentary" },
-      { kind: "thinking", text: "The rerun passed; checking the timing before answering." },
-      { kind: "text", text: "The simulation ran in 46s.", phase: "final_answer" },
     ]);
   });
 
@@ -4188,7 +4176,7 @@ describe("a Codex pane that reported no session yet", () => {
     "  ? for shortcuts              ⚠ 3 warnings · f2 to view",
   ].join("\n");
 
-  it("keeps an unproved Codex lookup retryable, including a scrolled or incomplete screen", async () => {
+  it("stands in with the terminal, carrying the model Codex's own status line states", async () => {
     const root = mkdtempSync(join(tmpdir(), "herdr-codex-fresh-"));
     const pane = { pane_id: "codex-fresh", cwd: root, foreground_cwd: root, agent: "codex", agent_status: "idle" } as HerdrPane;
     let screen = FRESH;
@@ -4199,16 +4187,27 @@ describe("a Codex pane that reported no session yet", () => {
       : { process_info: { foreground_processes: [{ argv: ["codex"] }] } }) as never);
     const read = spyOn(herdr, "paneRead").mockImplementation(async () => ({ text: screen }) as never);
     try {
-      const ask = () => paneConversation(pane.pane_id, join(root, ".codex"));
-      await expect(ask()).rejects.toBeInstanceOf(ConversationReadPending);
+      await expect(paneConversation(pane.pane_id, join(root, ".codex"))).rejects.toMatchObject({
+        name: "ConversationUnavailable", screen: { model: "gpt-6.1-sol", reasoning_effort: "low" },
+      });
       screen = FRESH.replace("GPT-6.1-Sol low", "GPT-6-Sol high");
-      await expect(ask()).rejects.toBeInstanceOf(ConversationReadPending);
+      await expect(paneConversation(pane.pane_id, join(root, ".codex"))).rejects.toMatchObject({ screen: { model: "gpt-6-sol", reasoning_effort: "high" } });
       scrolledUp = 3;
-      await expect(ask()).rejects.toBeInstanceOf(ConversationReadPending);
+      const scrolled = await paneConversation(pane.pane_id, join(root, ".codex")).catch((error: unknown) => error);
+      expect(scrolled).toBeInstanceOf(ConversationUnavailable);
+      expect((scrolled as ConversationUnavailable).screen).toBeUndefined();
       scrolledUp = 0;
+      screen = "  >_ OpenAI Codex (v0.163.0)\n  Select Model and Effort\n› 1. GPT-6.1-Sol (default) (current)\n  GPT-6-Sol high · /tmp/project";
+      const picker = await paneConversation(pane.pane_id, join(root, ".codex")).catch((error: unknown) => error);
+      expect(picker).toBeInstanceOf(ConversationUnavailable);
+      expect((picker as ConversationUnavailable).screen).toBeUndefined();
       screen = "$ ";
-      await expect(ask()).rejects.toBeInstanceOf(ConversationReadPending);
-      await expect(paneConversation(pane.pane_id, join(root, ".codex"), { before: "x:0" })).rejects.toBeInstanceOf(HistoryChanged);
+      const unknown = await paneConversation(pane.pane_id, join(root, ".codex")).catch((error: unknown) => error);
+      expect(unknown).toBeInstanceOf(ConversationUnavailable);
+      expect((unknown as ConversationUnavailable).screen).toBeUndefined();
+      screen = FRESH;
+      const page = await paneConversation(pane.pane_id, join(root, ".codex"), { before: "x:0" }).catch((error: unknown) => error);
+      expect((page as ConversationUnavailable).screen).toBeUndefined();
     } finally { snapshot.mockRestore(); rpc.mockRestore(); read.mockRestore(); forgetTranscriptState(); rmSync(root, { recursive: true, force: true }); }
   });
 
@@ -4238,30 +4237,30 @@ describe("a Codex pane that reported no session yet", () => {
       above = "";
       scrolledUp = 3;
       const scrolled = await ask();
-      expect(scrolled).toBeInstanceOf(ConversationReadPending);
+      expect(scrolled).toBeInstanceOf(ConversationUnavailable);
+      expect((scrolled as ConversationUnavailable).screen).toBeUndefined();
       scrolledUp = 0;
       const db = new Database(join(home, "state_5.sqlite"));
       db.exec("CREATE TABLE threads (id TEXT, rollout_path TEXT, cwd TEXT, source TEXT, created_at INTEGER, updated_at INTEGER, archived INTEGER DEFAULT 0, agent_role TEXT)");
       db.query("INSERT INTO threads (id, rollout_path, cwd, source, created_at, updated_at) VALUES ('old', '/nowhere.jsonl', ?, 'cli', 1, 2)").run(root);
       expect(await ask()).toMatchObject({ history_id: greeting.history_id });
       argv = ["codex", "resume"];
-      expect(await ask()).toBeInstanceOf(ConversationReadPending);
+      expect(await ask()).toBeInstanceOf(ConversationUnavailable);
       argv = ["codex", "fork", "--last"];
-      expect(await ask()).toBeInstanceOf(ConversationReadPending);
+      expect(await ask()).toBeInstanceOf(ConversationUnavailable);
       argv = ["codex"];
       screen = FRESH.replace("\u203a Ask Codex", "\u203a hello\n\n\u2022 Hi there\n\n\u203a Ask Codex");
-      expect(await ask()).toBeInstanceOf(ConversationReadPending);
+      expect(await ask()).toBeInstanceOf(ConversationUnavailable);
       screen = FRESH;
       pane.agent_status = "working";
-      expect(await ask()).toBeInstanceOf(ConversationReadPending);
+      expect(await ask()).toBeInstanceOf(ConversationUnavailable);
       pane.agent_status = "done";
       const now = Math.floor(Date.now() / 1000);
       db.query("UPDATE threads SET updated_at = ? WHERE id = 'old'").run(now);
-      expect(await ask()).toBeInstanceOf(ConversationReadPending);
+      expect(await ask()).toBeInstanceOf(ConversationUnavailable);
       db.query("UPDATE threads SET updated_at = 2").run();
       db.query("INSERT INTO threads (id, rollout_path, cwd, source, created_at, updated_at) VALUES ('new', '/nowhere-2.jsonl', ?, 'cli', ?, ?)").run(root, now, now);
-      expect(await ask()).toBeInstanceOf(ConversationReadPending);
-      // one in another folder, a subagent's or a `codex exec` run's says nothing about this one
+      expect(await ask()).toBeInstanceOf(ConversationUnavailable);
       db.query("UPDATE threads SET cwd = '/elsewhere' WHERE id = 'new'").run();
       db.query("INSERT INTO threads (id, rollout_path, cwd, source, created_at, updated_at, agent_role) VALUES ('sub', '/sub.jsonl', ?, 'cli', ?, ?, 'worker')").run(root, now, now);
       db.query("INSERT INTO threads (id, rollout_path, cwd, source, created_at, updated_at) VALUES ('exec', '/exec.jsonl', ?, 'exec', ?, ?)").run(root, now, now);
@@ -4270,28 +4269,28 @@ describe("a Codex pane that reported no session yet", () => {
       db.query("UPDATE threads SET cwd = ?, first_user_message = '' WHERE id = 'new'").run(root);
       expect(await ask()).toMatchObject({ history_id: greeting.history_id });
       db.query("UPDATE threads SET first_user_message = 'hi' WHERE id = 'new'").run();
-      expect(await ask()).toBeInstanceOf(ConversationReadPending);
+      expect(await ask()).toBeInstanceOf(ConversationUnavailable);
       // the pane's folder named through a link: Codex stored the folder it resolves to
       const alias = join(tmpdir(), `herdr-codex-greet-alias-${process.pid}`);
       symlinkSync(root, alias);
       try {
         pane.cwd = alias;
         pane.foreground_cwd = alias;
-        expect(await ask()).toBeInstanceOf(ConversationReadPending);
+        expect(await ask()).toBeInstanceOf(ConversationUnavailable);
       } finally { pane.cwd = root; pane.foreground_cwd = root; rmSync(alias, { force: true }); }
       const elsewhere = mkdtempSync(join(tmpdir(), "herdr-codex-greet-fg-"));
       try {
         db.query("UPDATE threads SET cwd = ? WHERE id = 'new'").run(elsewhere);
         expect(await ask()).toMatchObject({ history_id: greeting.history_id });
         pane.foreground_cwd = elsewhere;
-        expect(await ask()).toBeInstanceOf(ConversationReadPending);
+        expect(await ask()).toBeInstanceOf(ConversationUnavailable);
       } finally { pane.foreground_cwd = root; rmSync(elsewhere, { recursive: true, force: true }); }
       db.close();
       writeFileSync(join(home, "state_5.sqlite"), "not a database");
-      expect(await ask()).toBeInstanceOf(ConversationReadPending);
+      expect(await ask()).toBeInstanceOf(ConversationUnavailable);
       rmSync(join(home, "state_5.sqlite"));
       symlinkSync(join(home, "state_5.sqlite"), join(home, "state_5.sqlite"));
-      expect(await ask()).toBeInstanceOf(ConversationReadPending);
+      expect(await ask()).toBeInstanceOf(ConversationUnavailable);
     } finally { snapshot.mockRestore(); rpc.mockRestore(); read.mockRestore(); forgetTranscriptState(); rmSync(root, { recursive: true, force: true }); }
   });
 
@@ -4320,7 +4319,7 @@ describe("a Codex pane that reported no session yet", () => {
       // /status after it: the card, with the conversation scrolled above the screen
       screen = FRESH.replace(/^[\s\S]*?\n\n(?=\u203a)/u, `${card}\n\n`);
       expect(screen.startsWith(card)).toBeTrue();
-      expect(await ask()).toBeInstanceOf(ConversationReadPending);
+      expect(await ask()).toBeInstanceOf(ConversationUnavailable);
       // /status in a new session with nothing said: its own header stands above the card
       screen = FRESH.replace("\n\n\u203a", `\n\n${card}\n\n\u203a`);
       expect(await ask()).toMatchObject({ history_id: expect.stringMatching(/^unwritten:codex:/) });
@@ -4381,24 +4380,22 @@ describe("a Codex pane that reported no session yet", () => {
       };
       begun(relative);
       await started("rel");
-      expect(await ask()).toBeInstanceOf(ConversationReadPending);
-      // a CODEX_HOME that is no directory, or a second Codex whose home cannot be placed
+      expect(await ask()).toBeInstanceOf(ConversationUnavailable);
       await started(join(root, "missing"));
-      expect(await ask()).toBeInstanceOf(ConversationReadPending);
+      expect(await ask()).toBeInstanceOf(ConversationUnavailable);
       await started(own, "rel");
-      expect(await ask()).toBeInstanceOf(ConversationReadPending);
+      expect(await ask()).toBeInstanceOf(ConversationUnavailable);
       // no CODEX_HOME: the store is .codex in the HOME the Codex runs with, never the server's own
       const user = join(root, "user");
       mkdirSync(join(user, ".codex"), { recursive: true });
       await started({ CODEX_HOME: undefined, HOME: user });
       expect(await ask()).toMatchObject({ history_id: expect.stringMatching(/^unwritten:codex:/) });
       begun(join(user, ".codex"));
-      expect(await ask()).toBeInstanceOf(ConversationReadPending);
-      // with no HOME, or a relative one, there is no telling where it is
+      expect(await ask()).toBeInstanceOf(ConversationUnavailable);
       await started({ CODEX_HOME: undefined, HOME: undefined });
-      expect(await ask()).toBeInstanceOf(ConversationReadPending);
+      expect(await ask()).toBeInstanceOf(ConversationUnavailable);
       await started({ CODEX_HOME: undefined, HOME: "user" });
-      expect(await ask()).toBeInstanceOf(ConversationReadPending);
+      expect(await ask()).toBeInstanceOf(ConversationUnavailable);
     } finally {
       if (serverHome === undefined) delete process.env["CODEX_HOME"]; else process.env["CODEX_HOME"] = serverHome;
       for (const child of children) child.kill();
@@ -4457,19 +4454,17 @@ describe("a model drawn only in the history above the live screen", () => {
   it("names no model from an older Codex footer above a cleared live screen", async () => {
     const id = shown("codex", "working", "  >_ OpenAI Codex (v0.163.0)\n\n\u203a Ask Codex to do anything\n\n  GPT-6-Luna medium \u00b7 /tmp/project\n  ? for shortcuts\n", "\n\n\n\n\n\n\n");
     const answer = await paneConversation(id, join(root, ".codex")).catch((error: unknown) => error);
-    expect(answer).toBeInstanceOf(ConversationReadPending);
-    expect(answer).not.toHaveProperty("screen");
+    expect(answer).toBeInstanceOf(ConversationUnavailable);
+    expect((answer as ConversationUnavailable).screen).toBeUndefined();
   });
 
   it("names the model only when the viewport stayed at the bottom, with the same history, around its read", async () => {
     const frame = "  >_ OpenAI Codex (v0.163.0)\n\n\u203a Ask Codex to do anything\n\n  GPT-6.1-Sol low \u00b7 /tmp/project\n  ? for shortcuts\n";
     const named = async (scrolls: ([number, number] | null | "fail")[]) => {
-      const id = shown("codex", "idle", "", frame, scrolls);
-      launchedAgents.launched(id, "codex");
-      const answer = await paneConversation(id, join(root, ".codex"));
-      launchedAgents.forget(id);
+      const id = shown("codex", "working", "", frame, scrolls);
+      const answer = await paneConversation(id, join(root, ".codex")).catch((error: unknown) => error);
       for (const mock of mocks.splice(0)) mock.mockRestore();
-      return answer.metadata?.model ?? null;
+      return (answer as ConversationUnavailable).screen?.model ?? null;
     };
     expect(await named([[0, 30], [0, 30]])).toBe("gpt-6.1-sol");
     expect(await named([[3, 30], [0, 30]])).toBeNull();
@@ -4504,8 +4499,8 @@ describe("a model drawn only in the history above the live screen", () => {
     }
     const terminal = shown("codex", "working", "", codex, [null]);
     const answer = await paneConversation(terminal, join(root, ".codex")).catch((error: unknown) => error);
-    expect(answer).toBeInstanceOf(ConversationReadPending);
-    expect(answer).not.toHaveProperty("screen");
+    expect(answer).toBeInstanceOf(ConversationUnavailable);
+    expect((answer as ConversationUnavailable).screen).toBeUndefined();
   });
 });
 

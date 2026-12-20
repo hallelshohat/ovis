@@ -652,7 +652,7 @@ try {
         const sent = await page.evaluate(async (paneId) => await (await fetch(`/api/pane/conversation?pane_id=${encodeURIComponent(paneId)}`)).json(), panes.api);
         assert.equal(JSON.stringify(sent).split(text).length - 1, 1, "Send now delivers it once");
       });
-      // A follow-up queued by an older client and held untyped as its connection closes comes
+      // With automatic sending on, a follow-up is queued. One the bridge holds untyped as its connection closes comes
       // back held on the bridge's receipt, sent only by an explicit Send now on the new connection. Past the receipt's
       // ten minutes it proves nothing: the copy is uncertain and never offers an automatic or explicit retry.
       if (own) for (const held of [false, true]) await withCard(browser, 390, { agent: "codex", model: "gpt-5.6", autoSend: true }, async (page) => {

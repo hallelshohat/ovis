@@ -1,4 +1,3 @@
-import type { ChatInputGuard } from "../../../../packages/protocol/chat.ts";
 import type { ClientMessage } from "../../../../packages/protocol/protocol.ts";
 import { promptSet } from "../../../../packages/protocol/secret-prompt.ts";
 import { missingSubmitFeature, submitFrame, SUBMIT_TIMEOUT_MS } from "../../../../packages/protocol/submit.ts";
@@ -47,7 +46,7 @@ function untilInput(conn: SocketState, ports: SocketPorts, socket: NonNullable<S
   })();
 }
 
-export function submit(conn: SocketState, ports: SocketPorts, paneId: string, text: string, payload: string, typed = false, delivery: SubmitDelivery = "immediate", clearDraft?: string, sendAnyway = false, resendId?: string, generation?: number, agentOnly = false, holdOnly = false, commandKey?: string, onSent?: () => void, selection?: SubmitSelection, chatGuard?: ChatInputGuard, withheld?: "send" | "take_back", asked: () => boolean = () => true): Promise<SubmitResult> | null {
+export function submit(conn: SocketState, ports: SocketPorts, paneId: string, text: string, payload: string, typed = false, delivery: SubmitDelivery = "immediate", clearDraft?: string, sendAnyway = false, resendId?: string, generation?: number, agentOnly = false, holdOnly = false, commandKey?: string, onSent?: () => void, selection?: SubmitSelection, withheld?: "send" | "take_back", asked: () => boolean = () => true): Promise<SubmitResult> | null {
   const socket = conn.socket;
   if (!ports.connected() || socket === null || conn.mode === "observe") return null;
   if (resendId !== undefined && sendAnyway) return Promise.resolve({ ok: false, code: "invalid_delivery", message: "Use a held-copy resend id only for an immediate chat message" });
@@ -80,7 +79,6 @@ export function submit(conn: SocketState, ports: SocketPorts, paneId: string, te
       pendingTarget: delivery !== "immediate" || resendId !== undefined ? selection?.expectedTarget : undefined,
     };
     const missing = missingSubmitFeature(conn.features, options);
-    if (chatGuard && (!conn.features.has("chat-stream") || missing)) return NOT_TRANSMITTED;
     if (missing && selection?.expectedTarget !== undefined) return { ok: false, code: "session_target_unsupported", message: "This PC cannot send to the selected conversation. Nothing was sent." };
     if (missing && delivery === "queue" && missing !== "agent-only") return { ok: false, code: "pending_input_unsupported", message: "Update this PC to queue messages." };
     // an older bridge ignores agent_only and would type the message into whatever is in front, a shell too
@@ -91,20 +89,19 @@ export function submit(conn: SocketState, ports: SocketPorts, paneId: string, te
       onSent?.();
       return { ok: true, unconfirmed: true };
     }
-    return submitRequest(conn, ports, { ...submitFrame(conn.nextSubmit++, paneId, text, options), ...(chatGuard && { chat_guard: chatGuard }) }, onSent);
+    return submitRequest(conn, ports, submitFrame(conn.nextSubmit++, paneId, text, options), onSent);
   });
 }
 
-export function pendingAction(conn: SocketState, ports: SocketPorts, paneId: string, pendingId: string, action: "steer" | "discard", generation?: number, withdrawalOnly = false, autoSteer = false, onSent?: () => void, chatGuard?: ChatInputGuard, withheld?: "send" | "take_back"): Promise<SubmitResult> | null {
+export function pendingAction(conn: SocketState, ports: SocketPorts, paneId: string, pendingId: string, action: "steer" | "discard", generation?: number, withdrawalOnly = false, onSent?: () => void): Promise<SubmitResult> | null {
   const socket = conn.socket;
   if (!ports.connected() || socket === null || conn.mode === "observe") return null;
   return owned(conn, async (): Promise<SubmitResult> => {
     await Promise.race([conn.featuresSeen, new Promise((resolve) => window.setTimeout(resolve, FEATURES_WAIT_MS))]);
     if (!(await ports.probeSettled(socket))) return NOT_TRANSMITTED;
     if (conn.mode === "observe") return { ok: false, code: "read_only", message: "Observe connections cannot change pending messages." };
-    if ((autoSteer && !conn.features.has("pending-auto-steer")) || (chatGuard && !conn.features.has("chat-stream"))) return NOT_TRANSMITTED;
     if (!ports.canQueueMessages()) return { ok: false, code: "pending_input_unsupported", message: "Update this PC to manage pending messages." };
-    return submitRequest(conn, ports, { type: "pending-action", id: conn.nextSubmit++, pane_id: paneId, pending_id: pendingId, action, ...(chatGuard && { chat_guard: chatGuard }), ...(autoSteer && { auto_steer: true as const }),
+    return submitRequest(conn, ports, { type: "pending-action", id: conn.nextSubmit++, pane_id: paneId, pending_id: pendingId, action,
       ...(generation !== undefined ? { resend_generation: generation } : {}), launch_ended: true, ...(withdrawalOnly ? { withdrawal_only: true as const } : {}) }, onSent);
   });
 }

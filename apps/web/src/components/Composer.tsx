@@ -855,10 +855,7 @@ export function Composer({
       }
     });
   }, [connected, draftKey, sending]);
-  const sendQuick = useCallback((reply: string) => {
-    tally(() => usageCounters.paneUse("composer_quick_reply", machineId));
-    return sendBeside(() => sendAsIs(reply));
-  }, [machineId, sendAsIs, sendBeside]);
+  const sendQuick = useCallback((reply: string) => sendBeside(() => sendAsIs(reply)), [sendAsIs, sendBeside]);
   const sendDraft = useCallback((draft: string) => sendBeside(() => sendAsIs(draft, draft), draft), [sendAsIs, sendBeside]);
   // Send it and Take it back act on the message Claude Code's box holds, which the PC checks, never on what this box holds
   // now: it may have been edited, or a quick reply never put the message here
@@ -992,7 +989,7 @@ export function Composer({
   useShownCount("composer", true, machineId);
   useShownCount("composer_stop", !sendShown, machineId);
   useShownCount("composer_paste_send", settings.composerPasteSend && !viewOnly, machineId);
-  useShownCount("composer_quick_reply", settings.showQuickReplies && quickReplyButtons(settings).length > 0, machineId);
+  useShownCount("composer_quick_reply", quickOpen && quickReplies.length > 0, machineId);
   useShownCount("composer_suggestion", settings.suggestionChip && offered !== null && text === "", machineId);
   const hint = composerStatusHint({ uploading, connected, text: outgoing, noRoom: roomless !== undefined });
   const hintText = hint === null ? null
@@ -1090,9 +1087,7 @@ export function Composer({
               setTimeout(sendCommitted);
             }
             // in a frame after the input that commits the candidate, which WebKit sends after compositionend
-            setTimeout(() => {
-              if (mounted.current) requestAnimationFrame(() => { if (mounted.current) placeWaitingMentions(); });
-            }, 0);
+            setTimeout(() => requestAnimationFrame(() => { if (mounted.current) placeWaitingMentions(); }), 0);
           }}
           className={COMPOSER_TEXT_CLS}
           rows={1}

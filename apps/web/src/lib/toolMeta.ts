@@ -23,7 +23,7 @@ export interface TurnChangedFile {
 export function toolIconKind(name: string, input = ""): ToolIconKind {
   if (isTodoTool(name)) return "todo";
   const verb = toolVerbKind(name, input);
-  if (verb !== null) return verb === "view" ? "read" : verb;
+  if (verb !== null) return verb;
   const lower = name.toLowerCase();
   if (/^(grep|glob|find|search|ripgrep|rg|ls|list|list_dir|find_by_name|grep_search)$/.test(lower)) return "search";
   if (/^(read|read_file|view_file|cat|open_file)$/.test(lower)) return "read";
@@ -71,7 +71,7 @@ function parsePatchEntries(patch: string): PatchFileEntry[] {
   return entries;
 }
 
-export function parseJsonObject(input: string): Record<string, unknown> | null {
+function parseJsonObject(input: string): Record<string, unknown> | null {
   try {
     const parsed: unknown = JSON.parse(input);
     return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)

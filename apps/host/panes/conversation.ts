@@ -1,9 +1,3 @@
-import { resolveAgent } from "../agents/common/pane-context.ts";
-import { sameDirectory } from "../platform/directory-key.ts";
-import { codexPeersIn } from "../agents/codex/codex-rollout-paths.ts";
-import { boardCodexCandidate, type BoardCodexEvidence } from "../agents/codex/codex.ts";
-const CODEX_SESSION_UNVERIFIED = "Ovis could not verify which Codex session this pane is showing.";
-import { codexNativeItem } from "../codex-items.ts";
 /**
  * The recognized stores are provider-native and read-only:
  * - Codex: native rollout JSONL, resolved by session metadata/open descriptors
@@ -198,33 +192,7 @@ export async function paneConversation(...args: Parameters<typeof readPaneConver
   return { ...conversation, turns: withHcNotes(conversation.turns) };
 }
 
-export async function readBoardCodexConversation({ paneId, terminalId, worktree, codexHome, page }: {
-  paneId: string; terminalId: string; worktree: string; codexHome?: string; page: ConversationPage;
-}): Promise<RecognizedConversation> {
-  const socket = herdrSocketPath();
-  const live = () => herdrSocketPath() === socket;
-  const candidate = await resolve();
-  if (!candidate) throw new ConversationUnavailable("no_session_path");
-  const { home, path, processes } = candidate;
-  const settled = await readSettled({ path, checkWindow: false, live }, () => transcriptPage("codex-transcript", path, page, home));
-  const fresh = settled && await resolve();
-  if (!settled || !fresh || fresh.path !== path || fresh.home !== home || fresh.processes !== processes || !live()) {
-    throw new ConversationUnavailable("no_session_path");
-  }
-  return { ...settled.value, turns: withHcNotes(settled.value.turns) };
-
-  async function resolve() {
-    const { panes } = await sessionSnapshot(socket);
-    const pane = panes.find((entry) => entry.pane_id === paneId && entry.terminal_id === terminalId);
-    if (!pane?.cwd || resolveAgent(pane).agent !== "codex" || !sameDirectory(pane.cwd, worktree)) return null;
-    if (codexPeersIn(panes, paneId, worktree).length > 0) return null;
-    return boardCodexCandidate({ paneId, cwd: pane.cwd, configured: codexHome });
-  }
-}
-
-async function readPaneConversation(
-  paneId: string, codexHome?: string, page: ConversationPage = {},
-  opencodeDb?: string, hermesHome?: string, grokHome?: string, signal?: AbortSignal): Promise<RecognizedConversation> {
+async function readPaneConversation(paneId: string, codexHome?: string, page: ConversationPage = {}, opencodeDb?: string, hermesHome?: string, grokHome?: string, signal?: AbortSignal): Promise<RecognizedConversation> {
   const socket = herdrSocketPath();
   const snapshot = await sessionSnapshot();
   let resolved: NativeTranscript;
@@ -298,12 +266,7 @@ async function readPaneConversation(
           const fresh = await codexFreshSession(paneId, [pane.cwd ?? "", pane.foreground_cwd ?? ""], codexHome, text);
           if (fresh !== null) return await notBegun("codex-transcript", fresh, screen);
         }
-        if (screen.model !== null && error.message !== "no_session_path" && error.message !== "no_session_id") throw new ConversationUnavailable(error.message, screen);
-      }
-      // A missing binding can recover on the next lookup; only the proven fresh session above is empty.
-      if (pane.agent === "codex" && (error.message === "no_session_path" || error.message === "no_session_id")) {
-        if (page.before !== undefined || page.since !== undefined || page.from !== undefined) throw new HistoryChanged();
-        throw new ConversationReadPending(CODEX_SESSION_UNVERIFIED);
+        if (screen.model !== null) throw new ConversationUnavailable(error.message, screen);
       }
       if (pane.agent === "agy" && error.message === "no_session_path" && page.before === undefined && page.since === undefined && page.from === undefined && !isAgentBusy(pane.agent_status)) {
         // the model comes from the frame proven to be the unused start screen, not a later read
@@ -429,9 +392,6 @@ async function readPaneConversation(
     );
   } catch (error) {
     if (error instanceof ConversationNotStarted) return await onNotStarted(error);
-    // Tool output may change during the read; an unproved Codex recheck is not an empty chat.
-    if (resolved.source === "codex-transcript" && page.before === undefined
-      && error instanceof ConversationUnavailable && error.message === "no_session_path") throw new ConversationReadPending(CODEX_SESSION_UNVERIFIED);
     throw error;
   }
   if (fresh.source !== transcript.source || fresh.path !== transcript.path || !live()) throw new ConversationUnavailable("no_session_id");
@@ -731,12 +691,8 @@ function outputInText(source: RecognizedConversation["source"], text: string, re
         else if (native.length === 0) native = virtualCallOutput(entry) ?? native;
       }
     } else if (source === "codex-transcript") {
-      const payload = entry.payload as { type?: unknown; call_id?: unknown; output?: unknown; item?: unknown } | undefined;
+      const payload = entry.payload as { type?: unknown; call_id?: unknown; output?: unknown } | undefined;
       if ((payload?.type === "function_call_output" || payload?.type === "custom_tool_call_output") && payload.call_id === ref) output = codexOutputText(payload.output);
-      if (payload?.type === "item_completed") {
-        const display = codexNativeItem(payload.item)?.display;
-        if (display?.id === ref && display.part.kind === "tool") output = display.part.output;
-      }
     } else {
       const message = piMessage(entry);
       if (message) output = piResults(message).find((result) => result.id === ref)?.text ?? null;

@@ -81,28 +81,17 @@ export function sameProcessBirth(before: number, after: number, platform: NodeJS
  * PID that can no longer be read is no match either: the process may have ended and another taken its PID.
  */
 export function samePendingIdentity(before: PendingIdentity, after: PendingIdentity, platform: NodeJS.Platform = process.platform): boolean {
-  return pendingIdentityChanges(before, after, platform).length === 0;
-}
-
-/** The parts of samePendingIdentity that disagree, by name: what a "target changed" hold logs. */
-export function pendingIdentityChanges(before: PendingIdentity, after: PendingIdentity, platform: NodeJS.Platform = process.platform): string[] {
   const changed = <T>(a: T | null | undefined, b: T | null | undefined) => a != null && b != null && a !== b;
-  const checks: [string, boolean][] = [
-    ["agent", before.agent === after.agent],
-    ["terminal", before.terminalId === after.terminalId],
-    ["codexSelection", before.codexSelection === undefined || before.codexSelection === after.codexSelection],
-    ["agySelection", before.agySelection === undefined || before.agySelection === after.agySelection],
-    ["agyVisit", before.agyVisit === undefined || before.agyVisit === after.agyVisit],
-    ["claudeSelection", before.claudeSelection === after.claudeSelection],
-    ["session", !changed(before.session, after.session)],
-    ["omoSession", !changed(before.omoSession, after.omoSession)],
-    ["claudeSession", !changed(before.claudeSession, after.claudeSession)],
-    ["processPid", !changed(before.processPid, after.processPid)],
-    ["farPid", !changed(before.farPid, after.farPid)],
-    ["processBirth", before.processBirth == null
-      || (after.processBirth == null ? before.processPid == null || before.processPid !== after.processPid : sameProcessBirth(before.processBirth, after.processBirth, platform))],
-  ];
-  return checks.filter(([, same]) => !same).map(([name]) => name);
+  return before.agent === after.agent && before.terminalId === after.terminalId
+    && (before.codexSelection === undefined || before.codexSelection === after.codexSelection)
+    && (before.agySelection === undefined || before.agySelection === after.agySelection)
+    && (before.agyVisit === undefined || before.agyVisit === after.agyVisit)
+    && before.claudeSelection === after.claudeSelection
+    && !changed(before.session, after.session) && !changed(before.omoSession, after.omoSession)
+    && !changed(before.claudeSession, after.claudeSession)
+    && !changed(before.processPid, after.processPid) && !changed(before.farPid, after.farPid)
+    && (before.processBirth == null
+      || (after.processBirth == null ? before.processPid == null || before.processPid !== after.processPid : sameProcessBirth(before.processBirth, after.processBirth, platform)));
 }
 /**
  * A create request's first message from the request on, while its workspace is made, its agent launched and herdr
@@ -135,8 +124,12 @@ type Removed = { id: string; outcome: "sent" | "discarded" | "consumed" | "dismi
  * `mark`: the turn mark (turn-mark.ts) of the last look at rest, at first of the one asked as the Enter was committed.
  * `told`: what was told since herdr was last asked something it answered, for `byEvents`: a look got no answer the queue can go
  * by (`unanswered`), so herdr's events count for this wait as they come.
+ * `passed`: during a Codex restart's `interruption`, a look showed work under another mark: the agent left its work since the
+ * Escape, for a rest or for a question. `asked`: something other than work or rest was told since the Enter.
  */
-interface TurnGate { by: string; committed: boolean; sawWorking: boolean; completed: boolean; deadline: number | null; joined?: number; lenient?: true; since?: number; sending?: true; marks?: true; wants?: true; looking?: { evidence: boolean; told: number }; mark?: number | null; told?: { status: AgentStatus; at: number }[]; byEvents?: true; restart?: "interruption" | "working" }
+interface TurnGate { by: string; committed: boolean; sawWorking: boolean; completed: boolean; deadline: number | null; restart?: "interruption" | "working"; joined?: number; lenient?: true; since?: number;
+  sending?: true; marks?: true; wants?: true; looking?: { evidence: boolean; told: number }; mark?: number | null; passed?: true; asked?: true;
+  told?: { status: AgentStatus; at: number }[]; byEvents?: true }
 export const PENDING_START_TIMEOUT_MS = 10_000;
 /** How long herdr may take to answer a look, which it does in about 10 ms. The wait goes by herdr's events from then on. */
 export const LOOK_TIMEOUT_MS = 1_000;
@@ -419,6 +412,7 @@ export class PendingInputs<Owner, Lease> {
       ...(!steeringWorkingTurn && restarting.restart === "interruption" ? { restart: "working" as const } : {}) };
     else if (steeringWorkingTurn) gate = { by, committed: true, sawWorking: true, completed: false, deadline: null, joined: now + this.startTimeoutMs, since: now };
     else gate = { by, committed: true, sawWorking: false, completed: false, deadline: now + this.startTimeoutMs, since: now };
+    delete gate.wants; delete gate.looking; delete gate.mark; delete gate.passed; delete gate.asked; delete gate.told; delete gate.byEvents;
     this.awaitSent(item.paneId, gate);
   }
 
@@ -577,9 +571,10 @@ export class PendingInputs<Owner, Lease> {
     this.statuses.set(paneId, status);
     const gate = this.gates.get(paneId);
     if (!gate?.committed || gate.completed) return;
+    if (status !== "working" && !isAgentAtRest(status)) gate.asked = true;
     if (gate.byEvents) { this.evidence(paneId, status, this.now()); return; }
     // the others change nothing of the wait as it stands
-    const wanted = isAgentAtRest(status) || (gate.sawWorking ? status === "unknown" : status === "working");
+    const wanted = isAgentAtRest(status) || (gate.sawWorking ? status === "unknown" : status === "working" && gate.restart !== "interruption");
     if (wanted || gate.told) (gate.told ??= []).push({ status, at: this.now() });
     if (!wanted) return;
     gate.wants = true;
@@ -627,8 +622,8 @@ export class PendingInputs<Owner, Lease> {
     delete gate.looking;
     if (gate.completed) return;
     const moved = mark !== null && gate.mark !== undefined && mark !== gate.mark;
-    // work read before the Enter was there is of another turn, whose end must not pass for this one's
-    if (gate.mark === undefined && isAgentAtRest(status)) gate.mark = mark;
+    // work read before the Enter was there is of another turn, whose end must not pass for this one's; what an Escape ends is that work
+    if (gate.mark === undefined && (isAgentAtRest(status) || (gate.restart === "interruption" && mark !== null))) gate.mark = mark;
     if (!evidence) return;
     // answered: what was told before it was asked counts for nothing more
     gate.told?.splice(0, told);
@@ -636,12 +631,13 @@ export class PendingInputs<Owner, Lease> {
     if (status === "working" && !gate.wants) this.statuses.set(paneId, status);
     // a submit's read under way across what this one tells is older than it, as across an event
     const overtakes = (): void => { this.events.set(paneId, this.mark(paneId) + 1); };
-    const { sawWorking, completed } = gate;
+    if (gate.restart === "interruption" && status === "working") { if (moved) { gate.passed = true; overtakes(); } return; }
+    const { restart, sawWorking, completed } = gate;
     const at = this.now();
-    if (moved && !sawWorking && (isAgentAtRest(status) || status === "blocked")) this.evidence(paneId, "working", at);
+    if (moved && !sawWorking && restart !== "interruption" && (isAgentAtRest(status) || status === "blocked")) this.evidence(paneId, "working", at);
     this.evidence(paneId, status, at);
     if (isAgentAtRest(status)) gate.mark = mark;
-    if (gate.sawWorking !== sawWorking || gate.completed !== completed) overtakes();
+    if (gate.restart !== restart || gate.sawWorking !== sawWorking || gate.completed !== completed) overtakes();
   }
 
   /**
@@ -702,7 +698,7 @@ export class PendingInputs<Owner, Lease> {
     this.statuses.set(paneId, status);
     const gate = this.gates.get(paneId);
     // it stands behind what herdr's events told and no look has answered yet; the turn it shows at work is still to end after all of that
-    if (gate?.told) { if (status === "working") delete gate.told; else gate.told.push({ status, at }); }
+    if (gate?.told) { if (status === "working" && gate.restart !== "interruption") delete gate.told; else gate.told.push({ status, at }); }
     this.evidence(paneId, status, at);
   }
 
@@ -712,9 +708,19 @@ export class PendingInputs<Owner, Lease> {
     if (!gate?.committed) return;
     // a look under way may have been answered before this reading was: it is taken again
     if (gate.looking) { gate[gate.looking.evidence ? "wants" : "marks"] = true; delete gate.looking; }
+    // Escape may expose ready before the submitted steering starts its replacement turn.
+    // Neither that readiness nor another old-working snapshot can drain the next message.
+    if (gate.restart === "interruption") {
+      if (isAgentAtRest(status)) { gate.restart = "working"; delete gate.mark; }
+      return;
+    }
+    if (gate.restart === "working") {
+      if (status !== "working") return;
+      delete gate.restart;
+    }
     if (status === "working") { gate.sawWorking = true; gate.deadline = null; delete gate.lenient; }
-  // the agent left the pane (herdr reads no agent): its turn's end may never be read, so the start timeout decides again
-  else if (status === "unknown" && gate.sawWorking && gate.deadline === null) gate.deadline = this.now() + this.startTimeoutMs;
+    // the agent left the pane (herdr reads no agent): its turn's end may never be read, so the start timeout decides again
+    else if (status === "unknown" && gate.sawWorking && gate.deadline === null) gate.deadline = this.now() + this.startTimeoutMs;
     if (isAgentAtRest(status) && gate.sawWorking) {
       if (gate.joined !== undefined && at < gate.joined) {
         delete gate.joined; delete gate.mark;
@@ -800,9 +806,17 @@ export class PendingInputs<Owner, Lease> {
       const looks = gate.wants || gate.looking ? LOOK_TIMEOUT_MS : 0;
       if (gate.deadline !== null && this.now() >= gate.deadline + looks && !gate.sending && !this.turns.has(paneId)
         && ![...this.records.values()].some((item) => item.paneId === paneId && item.inFlight)) {
+        // by now every event herdr sent has come (the start timeout assumes it): the agent left its work since the Escape and no
+        // question was told, so it was the interruption's rest, passed between two reads, and what runs is the restarted turn
+        const restarted = gate.passed && !gate.asked && gate.restart !== undefined;
+        if (restarted && gate.restart === "interruption") {
+          delete gate.restart;
+          Object.assign(gate, { sawWorking: true, deadline: null });
+          continue;
+        }
         // a Send now still waiting for review may not have started its turn yet: its pane's queue waits for the user
         const reviewing = [...this.records.values()].some((item) => item.paneId === paneId && this.reviewOnly.has(item) && item.message.state === "uncertain");
-        if (gate.lenient && !reviewing) released.push(paneId);
+        if ((gate.lenient || restarted) && !reviewing) released.push(paneId);
         else this.holdPane(paneId, { code: "pending_turn_unconfirmed", message: "The next turn did not start in time; review and send the remaining messages explicitly" });
         this.gates.delete(paneId);
       }

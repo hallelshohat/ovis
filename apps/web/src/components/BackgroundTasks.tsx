@@ -1,5 +1,3 @@
-import { ansiLines } from "../lib/ansi.ts";
-import { onOpenBackgroundTask } from "../lib/backgroundTaskLink.ts";
 import { Fragment, useCallback, useContext, useEffect, useId, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { ChevronDown, ChevronRight, Circle, CircleAlert, CircleCheck, CircleDot, CircleMinus, CircleSlash, CircleX, Layers, ListChecks, Workflow, type LucideProps } from "lucide-react";
 
@@ -27,7 +25,6 @@ import type { AgentStatus, OmoRun, OmoRunNode, OmoTask, PlanStep, PlanSummary } 
 
 const POLL_MS = 3000;
 const pollPause = () => POLL_MS;
-const taskKey = (task: OmoTask) => `${task.id}\0${task.started_at ?? ""}`;
 
 function LiveTaskElapsed({ startMs }: { startMs: number }) {
   const ref = useLiveElapsedRef(startMs, formatElapsed);
@@ -60,27 +57,20 @@ const NODE_ICONS: Record<OmoRunNode["state"], ComponentType<LucideProps>> = {
  * keeps (Claude Code's task list, Codex's checklist: `plan`, read again while open) and its
  * background tasks. A Claude Code, OpenCode, pi or agy pane's tasks are its subagents or background tasks (`subagents`).
  */
-export function BackgroundTasks({ paneId, count, placement = "composer", omo = false, subagents = false, plan = null, agentStatus, backgroundWait = false }: { paneId: string; count: number; placement?: "composer" | "chat-header"; omo?: boolean; subagents?: boolean; plan?: PlanSummary | null; agentStatus?: AgentStatus | undefined; backgroundWait?: boolean }) {
+export function BackgroundTasks({ paneId, count, omo, subagents = false, plan = null, agentStatus, backgroundWait = false }: { paneId: string; count: number; omo: boolean; subagents?: boolean; plan?: PlanSummary | null; agentStatus?: AgentStatus | undefined; backgroundWait?: boolean }) {
   const t = useT();
-  const inHeader = placement === "chat-header";
   const { fetchPaneOmoActivity, fetchPanePlan } = useMachineApi();
   const machineId = useMachineId();
   const [open, setOpen] = useState(false);
   const paneShown = useContext(PaneShownContext);
   const [detail, setDetail] = useState<{ task: OmoTask; key: string } | null>(null);
-  // a chat card asked for a task the list has not read yet: opened once the list has it
-  const [wanted, setWanted] = useState<string | null>(null);
   const detailUp = useRef(false);
   detailUp.current = detail !== null;
   const closeDetail = useCallback(() => setDetail(null), []);
   usePhoneSheetBack(() => setOpen(false), open && paneShown && detail === null);
   useEffect(() => { if (!paneShown) setOpen(false); }, [paneShown]);
   useEffect(() => { if (!open) setDetail(null); }, [open]);
-  useEffect(() => { setDetail(null); setWanted(null); }, [paneId, machineId]);
-  useEffect(() => inHeader ? undefined : onOpenBackgroundTask((pane, task) => {
-    if (pane !== paneId) return;
-    setSeen(true); setOpen(true); setWanted(task);
-  }), [inHeader, paneId]);
+  useEffect(() => { setDetail(null); }, [paneId, machineId]);
   const [seen, setSeen] = useState(count > 0 || backgroundWait);
   useEffect(() => { if (count > 0 || backgroundWait) setSeen(true); }, [count, backgroundWait]);
   useEffect(() => {
@@ -110,7 +100,7 @@ export function BackgroundTasks({ paneId, count, placement = "composer", omo = f
   useEffect(() => { if (!open) setShowEnded(false); }, [open]);
 
   const tasksShown = count > 0 || backgroundWait || seen || omo;
-  const readTasks = useCallback(() => fetchPaneOmoActivity(paneId), [fetchPaneOmoActivity, paneId, inHeader]);
+  const readTasks = useCallback(() => fetchPaneOmoActivity(paneId), [fetchPaneOmoActivity, paneId]);
   const gotTasks = useCallback((next: Awaited<ReturnType<typeof readTasks>>) => {
     setTasks(next.tasks); setRuns(next.runs); setMoreRunning(next.moreRunning); setFailed(false); setOffset(clockOffsetMs(next.serverTime, Date.now()));
   }, []);
@@ -128,11 +118,6 @@ export function BackgroundTasks({ paneId, count, placement = "composer", omo = f
   const planReadFailed = useCallback(() => setPlanFailed(true), []);
   useServerStatus({ read: readPlan, delay: pollPause, enabled: open && planShown, onSuccess: gotPlan, onError: planReadFailed });
 
-  useEffect(() => {
-    if (wanted === null || tasks === null) return;
-    const found = tasks.find((task) => task.id === wanted);
-    if (found !== undefined) { setDetail({ task: found, key: taskKey(found) }); setWanted(null); setShowEnded(found.status !== "running"); }
-  }, [wanted, tasks]);
   const running = tasks?.filter((task) => task.status === "running") ?? [];
   const ended = tasks?.filter((task) => task.status !== "running") ?? [];
   const words: Record<OmoTask["status"], string> = {
@@ -159,12 +144,9 @@ export function BackgroundTasks({ paneId, count, placement = "composer", omo = f
     ]);
     const main = <span className="bg-task-main">
       <span className="bg-task-title">{task.title}<span className="sr-only"> ({words[task.status]})</span></span>
-      {inHeader && task.command && task.command !== task.title && <code className="bg-task-command">{task.command}</code>}
-      {inHeader && task.output_tail && <code className="bg-task-preview">{ansiLines(task.output_tail).lines.map((line) => line.map((span) => span.text).join("")).join("\n")}</code>}
       {meta.length > 0 && <span title={task.model ?? undefined} className="bg-task-meta">{meta}</span>}
     </span>;
-    // a task opens its detail: a Claude subagent's conversation, a command's output, or why this PC cannot say
-    if (task.status === "running" || (task.detail_kind !== undefined && task.detail_kind !== null)) {
+    if (task.status === "running") {
       return <li key={key} className={`bg-task is-${task.status} is-openable`}>
         <button type="button" className="bg-task-open" aria-haspopup="dialog" aria-expanded={detail?.key === key} onClick={(event) => { event.currentTarget.focus(); tally(() => usageCounters.paneUse("subagent_open", machineId)); setDetail({ task, key }); }}>
           <Icon className={taskIconClass(task.status)} aria-hidden="true" />
@@ -182,7 +164,7 @@ export function BackgroundTasks({ paneId, count, placement = "composer", omo = f
   const rows = (list: readonly OmoTask[]) => {
     const seenKeys = new Map<string, number>();
     return list.map((task) => {
-      const base = taskKey(task);
+      const base = `${task.id}\0${task.started_at ?? ""}`;
       const countForBase = seenKeys.get(base) ?? 0;
       seenKeys.set(base, countForBase + 1);
       return row(task, countForBase === 0 ? base : `${base}\0${countForBase}`);
@@ -301,15 +283,15 @@ export function BackgroundTasks({ paneId, count, placement = "composer", omo = f
       <UiPopoverContent
         id={id}
         anchor={surfaceAnchor ?? undefined}
-        side={inHeader ? "bottom" : "top"}
-        align={inHeader ? "end" : "start"}
+        side="top"
+        align="start"
         sideOffset={8}
         role="dialog"
         aria-live="off"
         aria-label={planShown && tasksShown ? t("Plan and background tasks") : planShown ? t("Plan") : t("Background tasks")}
         className={cn(
           "menu bg-tasks-menu flex flex-col [&.bg-tasks-menu]:shadow-menu static inset-auto p-1 whitespace-normal overflow-y-auto max-h-[max(var(--row-h),min(calc(var(--row-h)*9),var(--available-height,100dvh)))]",
-          inHeader ? "w-[min(25rem,var(--available-width))]" : surfaceAnchor !== null ? "w-[var(--anchor-width)]" : "min-w-[var(--menu-w)]",
+          surfaceAnchor !== null ? "w-[var(--anchor-width)]" : "min-w-[var(--menu-w)]",
         )}
       >
         {planShown && <>
@@ -360,6 +342,6 @@ export function BackgroundTasks({ paneId, count, placement = "composer", omo = f
         </>}
       </UiPopoverContent>
     </UiPopover>
-    {detail !== null && <BackgroundAgentDetail key={`${machineId}\0${paneId}\0${detail.key}`} paneId={paneId} task={detail.task} onClose={closeDetail} clockOffset={offset} />}
+    {detail !== null && <BackgroundAgentDetail key={`${machineId}\0${paneId}\0${detail.key}`} paneId={paneId} task={detail.task} onClose={closeDetail} />}
   </span>;
 }

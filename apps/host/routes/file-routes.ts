@@ -1,5 +1,3 @@
-import { processClaudeTmpDir } from "../agents/claude/claude-store.ts";
-import { tmpdir } from "node:os";
 /**
  * The dispatcher in index.ts runs the access gate first and hands over who asks: a page's media
  * plays only for the client and device that rendered it (file-page.ts).
@@ -26,17 +24,13 @@ export interface FileRequester { requestHost: string | null; forwarded: boolean;
 
 const mayBeClaudeTemp = (path: string): boolean => claudeTempBases().some((base) => path.startsWith(base + sep));
 
-/** The temp folder of the Claude Code session in a pane, or null when the pane runs none or it has none. */
-export async function paneClaudeTempFolder({ paneId, expected }: { paneId: string; expected?: { path: string; startedAt: number | null } }): Promise<string | null> {
+async function claudeTempFolder(paneId: string): Promise<string | null> {
   try {
     const pane = await paneGet(paneId);
     if (resolveAgent(pane).agent !== "claude") return null;
     const session = await claudePaneSession(pane);
-    if (session === null) return null;
-    if (expected && (session.path !== expected.path || session.startedAt !== expected.startedAt)) return null;
-    const own = session.pid === null ? null : processClaudeTmpDir(session.pid);
-    return await claudeSessionTempDir(session.path, [...new Set([own, tmpdir(), "/tmp"].filter((root) => root !== null))]);
-  } catch { return null; /* herdr busy or the pane gone: the path stays not found */ }
+    return session === null ? null : await claudeSessionTempDir(session.path);
+  } catch { return null; }
 }
 
 export async function handleFileRequest(request: Request, url: URL, pathname: string, { requestHost, forwarded, client, access }: FileRequester, scope: FileSafetyScope = {}): Promise<Response | null> {
@@ -122,7 +116,7 @@ async function fileRoute(request: Request, url: URL, pathname: string, { request
     input: path,
     cwd,
     paneUnread,
-    scratchFolder: () => paneId ? paneClaudeTempFolder({ paneId }) : Promise.resolve(null),
+    scratchFolder: () => paneId ? claudeTempFolder(paneId) : Promise.resolve(null),
     mayBeScratch: paneId ? mayBeClaudeTemp : undefined,
     download: url.searchParams.get("download") === "1",
     render: url.searchParams.get("render") === "1",
