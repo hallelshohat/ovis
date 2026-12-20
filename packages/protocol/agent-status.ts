@@ -63,6 +63,13 @@ export function rollupStatus(statuses: readonly (AgentStatus | undefined)[]): Kn
   return statuses.reduce<KnownStatus>(moreUrgentStatus, "unknown");
 }
 
+/** Keep browser workspace activity visible until its last agent finishes. */
+export function rollupBrowserStatus(statuses: readonly (AgentStatus | undefined)[]): KnownStatus {
+  const priority: readonly KnownStatus[] = ["working", "blocked", "failed", "waiting", "idle", "unknown", "done"];
+  const known = statuses.map(knownStatus);
+  return priority.find((state) => known.includes(state)) ?? "unknown";
+}
+
 /**
  * Only for continuity of a turn. A foreground lookup can add a selection
  * to a report that already named the same conversation. Two distinct known

@@ -657,7 +657,7 @@ it("keeps only supported choices and falls back to each setting's default", () =
     ["usageCount", "left", ["used"], ["half"]],
     ["usageGlance", "session", ["week"], ["nearest"]],
     ["usageSort", "manual", ["remaining", "used"], ["alphabetical"]],
-    ["defaultView", "auto", ["chat", "terminal"], ["split"]],
+    ["defaultView", "chat", ["auto", "terminal"], ["split"]],
     ["fileOpen", "split", ["popup"], ["tab", "panel"]],
     ["webLinks", "tab", ["panel"], ["popup"]],
     ["markdownStyle", "editorial", ["tinted", "colorful", "plain"], ["Editorial", "classic"]],
