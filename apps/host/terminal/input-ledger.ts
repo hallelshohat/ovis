@@ -4,7 +4,7 @@ import type { WriteStamp } from "../../../packages/protocol/input-ledger.ts";
 import { ownWrite, type Pass, typingLeases, type TypingLeases } from "./typing-lease.ts";
 
 /** The server's own writers, none of them a browser's typing. */
-export type OvisSource = "composer" | "pending" | "card" | "http" | "agent";
+export type OvisSource = "composer" | "pending" | "card" | "http" | "agent" | "board";
 
 /**
  * Transport-boundary target verification carried on an Ovis writer so every write sink
