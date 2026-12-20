@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inputLedger, typingOf } from "../terminal/input-ledger.ts";
-import { createUnsentStartWatch, unsentBoardPrompt, UNSENT_MIN_AGE_MS, type UnsentInput } from "./unsent-start.ts";
+import { createUnsentStartWatch, unsentBoardPrompt, UNSENT_MIN_AGE_MS, UNSENT_SKIP_LOG_MS, type UnsentInput } from "./unsent-start.ts";
 
 const RULE = "─".repeat(60);
 const HEAD = "Work board task main/430, role: agent. Inferred regression: access snapshots, drop the job";
@@ -107,8 +107,12 @@ describe("createUnsentStartWatch", () => {
   let calls: { method: string; params: Record<string, unknown> }[];
   let socketBefore: string | undefined;
   let clock: number;
+  const info = console.info;
+  let logs: string[];
 
   beforeEach(() => {
+    logs = [];
+    console.info = (line: string) => { logs.push(line); };
     root = mkdtempSync(join(tmpdir(), "ovis-unsent-start-"));
     mkdirSync(join(root, "tasks", "main", "430"), { recursive: true });
     writeFileSync(join(root, "tasks", "main", "430", "said-by.jsonl"), [
@@ -146,6 +150,7 @@ describe("createUnsentStartWatch", () => {
   });
 
   afterEach(() => {
+    console.info = info;
     listener.stop(true);
     if (socketBefore === undefined) delete process.env["HERDR_SOCKET"];
     else process.env["HERDR_SOCKET"] = socketBefore;
@@ -164,6 +169,28 @@ describe("createUnsentStartWatch", () => {
     clock += 15_000;
     await w.tick();
   }
+
+  it("logs startup and one skip per message without logging the draft", async () => {
+    clock = T0 + UNSENT_SKIP_LOG_MS;
+    screen = claudeScreen("fix the tests");
+    const w = watch();
+    expect(logs).toEqual([`board: unsent start watch on (${root}, every 3600s)`]);
+    await w.tick();
+    await w.tick();
+    w.stop();
+    expect(logs.slice(1)).toEqual(["board: main/430's box holds text the unsent start watch does not press (agent idle, 1 row)"]);
+  });
+
+  it("does not log skips for an empty box or Claude's tip", async () => {
+    clock = T0 + UNSENT_SKIP_LOG_MS;
+    const w = watch();
+    screen = claudeScreen("");
+    await w.tick();
+    screen = claudeScreen('Try "write a test for index.ts"');
+    await w.tick();
+    w.stop();
+    expect(logs).toHaveLength(1);
+  });
 
   it("reproduces a lost Enter and submits it once", async () => {
     const w = watch();

@@ -13,6 +13,7 @@ import type { SourceTask } from "./source.ts";
  * unchanged in the box while the agent is idle and nothing else of Ovis wrote to the pane.
  */
 export const UNSENT_TICK_MS = 10_000;
+export const UNSENT_SKIP_LOG_MS = 60_000;
 export const UNSENT_STILL_MS = 20_000;
 export const UNSENT_MIN_AGE_MS = 15_000;
 export const UNSENT_MAX_AGE_MS = 6 * 60 * 60_000;
@@ -31,12 +32,15 @@ export interface UnsentInput {
 const flat = (text: string) => text.replace(/[\s"'\\]/g, "");
 
 /** A long start prompt can scroll its head away, leaving the end of the task description visible. */
-export function unsentBoardPrompt({ task, said, pane, screen, now }: UnsentInput): string | null {
+export function unsentBoardPrompt(input: UnsentInput): string | null {
+  return matchBox(input, input.screen === null ? null : claudeInputBoxContent(input.screen));
+}
+
+function matchBox({ task, said, pane, screen, now }: UnsentInput, box: string | null): string | null {
   if (task.stage !== "working" || task.agent !== "claude" || !task.pane || !said || !pane || screen === null) return null;
   if (pane.terminal_id !== task.terminal || (pane.agent_status !== "idle" && pane.agent_status !== "done")) return null;
   const age = now - said.at;
   if (age < UNSENT_MIN_AGE_MS || age > UNSENT_MAX_AGE_MS) return null;
-  const box = claudeInputBoxContent(screen);
   if (!box || claudeRewindOpen(screen)) return null;
   const sent = flat(said.head);
   const head = sent.slice(0, HEAD_CHARS);
@@ -86,20 +90,32 @@ export function createUnsentStartWatch({ dataDir, read, now = Date.now, tickMs =
 }) {
   const seen = new Map<string, { key: number; box: string; since: number; mark: number }>();
   const pressed = new Set<string>();
+  const logged = new Set<string>();
   let running = false;
 
-  async function look(task: Candidate, said: { at: number; head: string }): Promise<string | null> {
+  async function look(task: Candidate, said: { at: number; head: string }) {
     const pane = await paneGet(task.pane!);
     const screen = (await paneRead({ paneId: task.pane!, source: "detection", format: "text" })).text;
-    return unsentBoardPrompt({ task, said, pane, screen, now: now() });
+    const content = claudeInputBoxContent(screen);
+    const box = matchBox({ task, said, pane, screen, now: now() }, content);
+    const rows = content && !/^❯?\s*(?:$|Try ")/.test(content) ? content.split("\n").length : 0;
+    return { box, status: pane.agent_status, rows };
   }
 
   async function check(task: Candidate): Promise<void> {
     if (task.stage !== "working" || task.agent !== "claude" || !task.pane) { seen.delete(task.id); return; }
     const said = await boardTypedSaid(dataDir, task.id);
-    if (!said || pressed.has(`${task.id}@${said.at}`)) { seen.delete(task.id); return; }
-    const box = await look(task, said);
-    if (box === null) { seen.delete(task.id); return; }
+    const key = `${task.id}@${said?.at}`;
+    if (!said || pressed.has(key)) { seen.delete(task.id); return; }
+    const { box, status, rows } = await look(task, said);
+    if (box === null) {
+      seen.delete(task.id);
+      if (rows > 0 && now() - said.at >= UNSENT_SKIP_LOG_MS && !logged.has(key)) {
+        logged.add(key);
+        console.info(`board: ${task.id}'s box holds text the unsent start watch does not press (agent ${status}, ${rows} row${rows === 1 ? "" : "s"})`);
+      }
+      return;
+    }
     const mark = inputLedger.mark(task.pane);
     const last = seen.get(task.id);
     if (!last || last.key !== said.at || last.box !== box || last.mark !== mark) {
@@ -109,9 +125,9 @@ export function createUnsentStartWatch({ dataDir, read, now = Date.now, tickMs =
     if (now() - last.since < UNSENT_STILL_MS) return;
     seen.delete(task.id);
     await inputController.sendKeys(ovisWriter("board"), task.pane, ["Enter"], {
-      confirm: async () => inputLedger.mark(task.pane!) === mark && await look(task, said) === box,
+      confirm: async () => inputLedger.mark(task.pane!) === mark && (await look(task, said)).box === box,
     });
-    pressed.add(`${task.id}@${said.at}`);
+    pressed.add(key);
     console.info(`board: pressed Enter for ${task.id}'s unsent start prompt`);
   }
 
@@ -136,5 +152,6 @@ export function createUnsentStartWatch({ dataDir, read, now = Date.now, tickMs =
 
   const timer = setInterval(() => { void tick().catch(() => {}); }, tickMs);
   timer.unref?.();
+  console.info(`board: unsent start watch on (${dataDir}, every ${tickMs / 1000}s)`);
   return { tick, stop: () => clearInterval(timer) };
 }
