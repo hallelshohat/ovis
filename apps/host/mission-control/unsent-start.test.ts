@@ -13,7 +13,7 @@ const T0 = 1_800_000_000_000;
 
 describe("unsentBoardPrompt", () => {
   const base = (): UnsentInput => ({
-    task: { id: "main/430", stage: "working", agent: "claude", pane: "w:p1", terminal: "term_1" },
+    task: { id: "main/430", stage: "working", agent: "claude", pane: "w:p1", terminal: "term_1", description: null },
     said: { at: T0, head: HEAD },
     pane: { terminal_id: "term_1", agent_status: "idle" },
     screen: claudeScreen(HEAD),
@@ -40,6 +40,61 @@ describe("unsentBoardPrompt", () => {
     expect(unsentBoardPrompt({ ...base(), pane: { terminal_id: "term_2", agent_status: "idle" } })).toBeNull();
     expect(unsentBoardPrompt({ ...base(), now: T0 + 1_000 })).toBeNull();
     expect(unsentBoardPrompt({ ...base(), said: null })).toBeNull();
+  });
+});
+
+describe("MAIN-455: a start prompt scrolled out of Claude's box", () => {
+  const ID = "main/455";
+  const TERM = "term_66310b99b392160";
+  const AT = 1797773401048;
+  const TITLE = "Compare two simulation reports";
+  // Preserve the long, wrapped description without publishing the private task.
+  const DESCRIPTION = "Compare the results of each run. ".repeat(28)
+    + 'Send questions and your closing summary to the parent with: herdr-projects tell main/448 "From <your id>: …".';
+  const FIRST = "This task starts with a plan (your rules say how): write the plan and stop. Change nothing yet.";
+  const prompt = ["Work board task main/455, role: planner.", TITLE, DESCRIPTION, FIRST].join("\n\n");
+
+  const SAID_HEAD = prompt.replace(/\s+/g, " ").slice(0, 200);
+
+  function scrolledScreen(text: string, shown = 12) {
+    const rows = text.split("\n").flatMap(line => line.match(/.{1,56}/gu) ?? [""]).slice(-shown);
+    return ["▐▛███▜▌ Claude Code", "Welcome", "", "─── ↑ 9 more " + "─".repeat(47),
+      ...rows.map(row => "  " + row), RULE, "  ? for shortcuts"].join("\n");
+  }
+
+  const base455 = (): UnsentInput => ({
+    task: { id: ID, stage: "working", agent: "claude", pane: "wPK:p2", terminal: TERM, description: DESCRIPTION },
+    said: { at: AT, head: SAID_HEAD },
+    pane: { terminal_id: TERM, agent_status: "idle" },
+    screen: scrolledScreen(prompt),
+    now: AT + 20_000,
+  });
+
+  it("returns the box for the MAIN-455 screen, its first line scrolled away", () => {
+    const box = unsentBoardPrompt(base455());
+    expect(box).not.toBeNull();
+    expect(box?.replace(/\n  /g, "")).toContain(FIRST);
+    expect(box).not.toContain("Work board task");
+  });
+  it("null for a scrolled draft that does not end with the board's description", () => {
+    const draft = Array.from({ length: 30 }, (_, i) => `my own notes line ${i}`).join("\n");
+    expect(unsentBoardPrompt({ ...base455(), screen: scrolledScreen(draft) })).toBeNull();
+  });
+  it("ignores an ordinary draft quoting the description's last line", () => {
+    expect(unsentBoardPrompt({ ...base455(), screen: claudeScreen("My notes", DESCRIPTION.slice(-80)) })).toBeNull();
+  });
+  it("description proof only for the task's start prompt", () => {
+    expect(unsentBoardPrompt({ ...base455(), said: { at: AT, head: "Review findings for main/455: …" } })).toBeNull();
+    expect(unsentBoardPrompt({ ...base455(), said: { at: AT, head: SAID_HEAD.replace("main/455", "main/456") } })).toBeNull();
+  });
+  it("null for a description shorter than 40 chars", () => {
+    const short = "Fix the report.";
+    const screen = scrolledScreen(["Work board task main/455, role: planner.", TITLE, "x\n".repeat(30) + short, FIRST].join("\n\n"));
+    expect(unsentBoardPrompt({ ...base455(), task: { ...base455().task, description: short }, screen })).toBeNull();
+  });
+  it("still null while Claude works or for another terminal", () => {
+    expect(unsentBoardPrompt({ ...base455(), pane: { terminal_id: TERM, agent_status: "working" } })).toBeNull();
+    expect(unsentBoardPrompt({ ...base455(), pane: { terminal_id: "term_x", agent_status: "idle" } })).toBeNull();
   });
 });
 
@@ -99,7 +154,7 @@ describe("createUnsentStartWatch", () => {
 
   const watch = () => createUnsentStartWatch({
     dataDir: root, now: () => clock, tickMs: 3_600_000,
-    read: async () => ({ tasks: [{ id: "main/430", stage: "working", agent: "claude", pane: "w:p1", terminal: "term_1" }] }),
+    read: async () => ({ tasks: [{ id: "main/430", stage: "working", agent: "claude", pane: "w:p1", terminal: "term_1", description: null }] }),
   });
   const enters = () => calls.filter(call => call.method === "pane.send_keys");
   async function ticks(w: ReturnType<typeof watch>) {

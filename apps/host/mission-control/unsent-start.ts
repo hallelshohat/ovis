@@ -20,7 +20,7 @@ const HEAD_CHARS = 40;
 const SAID_TAIL_BYTES = 64 * 1024;
 
 export interface UnsentInput {
-  task: { id: string; stage: string; agent: string | null; pane: string | null; terminal: string | null };
+  task: { id: string; stage: string; agent: string | null; pane: string | null; terminal: string | null; description: string | null };
   said: { at: number; head: string } | null;
   pane: { terminal_id: string; agent_status: string } | null;
   screen: string | null;
@@ -30,7 +30,7 @@ export interface UnsentInput {
 /** Text compared as the board does: no whitespace, quotes or backslashes, which wraps and escapes change. */
 const flat = (text: string) => text.replace(/[\s"'\\]/g, "");
 
-/** The box text when Claude's input box holds the board's typed start text, unsent; else null. */
+/** A long start prompt can scroll its head away, leaving the end of the task description visible. */
 export function unsentBoardPrompt({ task, said, pane, screen, now }: UnsentInput): string | null {
   if (task.stage !== "working" || task.agent !== "claude" || !task.pane || !said || !pane || screen === null) return null;
   if (pane.terminal_id !== task.terminal || (pane.agent_status !== "idle" && pane.agent_status !== "done")) return null;
@@ -38,8 +38,13 @@ export function unsentBoardPrompt({ task, said, pane, screen, now }: UnsentInput
   if (age < UNSENT_MIN_AGE_MS || age > UNSENT_MAX_AGE_MS) return null;
   const box = claudeInputBoxContent(screen);
   if (!box || claudeRewindOpen(screen)) return null;
-  const head = flat(said.head).slice(0, HEAD_CHARS);
-  return head.length > 0 && flat(box).includes(head) ? box : null;
+  const sent = flat(said.head);
+  const head = sent.slice(0, HEAD_CHARS);
+  const visible = flat(box);
+  if (head && visible.includes(head)) return box;
+  if (box.startsWith("❯") || !sent.startsWith(flat(`Work board task ${task.id},`))) return null;
+  const tail = flat(task.description ?? "").slice(-HEAD_CHARS);
+  return tail.length === HEAD_CHARS && visible.includes(tail) ? box : null;
 }
 
 const saidLine = z.object({ by: z.string(), at: z.number(), head: z.string(), typed: z.boolean().optional() });
@@ -71,7 +76,7 @@ async function tail(path: string): Promise<string> {
   }
 }
 
-type Candidate = Pick<SourceTask, "id" | "stage" | "agent" | "pane" | "terminal">;
+type Candidate = Pick<SourceTask, "id" | "stage" | "agent" | "pane" | "terminal" | "description">;
 
 export function createUnsentStartWatch({ dataDir, read, now = Date.now, tickMs = UNSENT_TICK_MS }: {
   dataDir: string;

@@ -10,11 +10,13 @@ import { missionHistorySchema, updateMissionHistory } from "./history.ts";
 const base = { id: "test/1", repo: "test", n: 1, title: "Ship", stage: "working", at: 1_000, created: 500 };
 
 test("projects only public board fields and tolerates newer stages", () => {
-  const task = readMissionControlTask({ ...base, stage: "next-version", plan: { text: "private" }, events: ["private"], msg: "Line one\nLine two", pr: "javascript:alert(1)" });
+  const task = readMissionControlTask({ ...base, stage: "next-version", description: "private", plan: { text: "private" }, events: ["private"], msg: "Line one\nLine two", pr: "javascript:alert(1)" });
   expect(task?.lane).toBe("building");
   expect(task?.reason).toBe("Line one");
   expect(task?.pr).toBeNull();
-  expect(JSON.stringify(task)).not.toContain("private");
+  expect(task?.description).toBe("private");
+  expect(task).not.toHaveProperty("events");
+  expect(task).not.toHaveProperty("plan");
   expect(readMissionControlTask({ ...base, id: "../../other" })).toBeNull();
 });
 
@@ -41,7 +43,7 @@ test("shares one scan across viewers and observes atomic replacements and new re
   mkdirSync(firstDir, { recursive: true });
   mkdirSync(configDir);
   const now = Date.now();
-  writeFileSync(join(firstDir, "task.json"), JSON.stringify({ ...base, at: now, created: now }));
+  writeFileSync(join(firstDir, "task.json"), JSON.stringify({ ...base, description: "private", at: now, created: now }));
   const read = createMissionSource({ dataDir, configDir });
   const source = mock(read);
   const historyPath = join(dir, "history.json");
@@ -50,7 +52,9 @@ test("shares one scan across viewers and observes atomic replacements and new re
   const first = feed.respond(new Request(url)).body!.getReader();
   const second = feed.respond(new Request(url)).body!.getReader();
   try {
-    const opened = await readSnapshot(first);
+    const message = await readMessage(first);
+    expect(JSON.stringify(message)).not.toContain("private");
+    const opened = missionSnapshotSchema.parse(message);
     expect(opened.tasks[0]?.lane).toBe("building");
     expect(await readSnapshot(second)).toEqual(opened);
     expect(source).toHaveBeenCalledTimes(1);

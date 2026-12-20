@@ -71,7 +71,7 @@ export function createMissionControlFeed({ dataDir, configDir, historyPath, code
       if (closed || subscribers.size === 0) return;
       if (hasMore) changed();
       const snapshot: MissionControlSnapshot = {
-        tasks: visible.map(({ transcripts: _transcripts, occupiesSlot: _occupiesSlot, attempt: _attempt, pane: _pane, ...task }) => task),
+        tasks: visible.map(({ transcripts: _transcripts, occupiesSlot: _occupiesSlot, attempt: _attempt, pane: _pane, description: _description, ...task }) => task),
         events: latest.events.filter(event => ids.has(event.id)),
         usage, usagePartialRepos: partialRepos, slotsTotal,
         slotsUsed: tasks.filter(task => task.occupiesSlot).length, coverageFrom: latest.coverageFrom,
