@@ -71,7 +71,7 @@ export function createMissionControlFeed({ dataDir, configDir, historyPath, code
       if (closed || subscribers.size === 0) return;
       if (hasMore) changed();
       const snapshot: MissionControlSnapshot = {
-        tasks: visible.map(({ transcripts: _transcripts, occupiesSlot: _occupiesSlot, attempt: _attempt, ...task }) => task),
+        tasks: visible.map(({ transcripts: _transcripts, occupiesSlot: _occupiesSlot, attempt: _attempt, pane: _pane, ...task }) => task),
         events: latest.events.filter(event => ids.has(event.id)),
         usage, usagePartialRepos: partialRepos, slotsTotal,
         slotsUsed: tasks.filter(task => task.occupiesSlot).length, coverageFrom: latest.coverageFrom,
@@ -92,7 +92,7 @@ export function createMissionControlFeed({ dataDir, configDir, historyPath, code
     }
   }
 
-  function watchPath({ path, recursive, relevant }: { path: string; recursive: boolean; relevant(name: string): boolean }) {
+  function watchPath({ path, recursive, relevant }: { path: string; recursive: boolean; relevant: (name: string) => boolean }) {
     try {
       const watcher = watch(path, { recursive, persistent: false }, (_event, name) => {
         if (name === null || relevant(name.replaceAll("\\", "/"))) changed();
