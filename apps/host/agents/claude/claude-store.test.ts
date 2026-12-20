@@ -1,4 +1,3 @@
-import { processClaudeTmpDir } from "./claude-store.ts";
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import * as fsSync from "node:fs";
@@ -2162,14 +2161,5 @@ describe("claudeRestoredPaste (#3563)", () => {
     expect(await claudeRestoredPaste([...claude, ...claude], "❯ [Pasted text #2 +2 lines]", SENT, home)).toBe(false);
     rmSync(join(home, ".claude", "sessions"), { recursive: true });
     expect(await claudeRestoredPaste(claude, "❯ [Pasted text #2 +2 lines]", SENT, home)).toBe(false);
-  });
-});
-describe("processClaudeTmpDir", () => {
-  it("reads CLAUDE_CODE_TMPDIR from the process's environment", () => {
-    expect(processClaudeTmpDir(7, "linux", () => "A=1\0CLAUDE_CODE_TMPDIR=/x/t\0")).toBe("/x/t");
-    expect(processClaudeTmpDir(7, "darwin", () => "A=1\0CLAUDE_CODE_TMPDIR=/x/t")).toBe("/x/t");
-    expect(processClaudeTmpDir(7, "linux", () => "A=1\0")).toBeNull();
-    expect(processClaudeTmpDir(7, "linux", () => null)).toBeNull();
-    expect(processClaudeTmpDir(7, "win32", () => "CLAUDE_CODE_TMPDIR=/x/t")).toBeNull();
   });
 });

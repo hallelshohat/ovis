@@ -73,27 +73,17 @@ export function sameProcessBirth(before: number, after: number, platform: NodeJS
  * PID that can no longer be read is no match either: the process may have ended and another taken its PID.
  */
 export function samePendingIdentity(before: PendingIdentity, after: PendingIdentity, platform: NodeJS.Platform = process.platform): boolean {
-  return pendingIdentityChanges(before, after, platform).length === 0;
-}
-
-/** The parts of samePendingIdentity that disagree, by name: what a "target changed" hold logs. */
-export function pendingIdentityChanges(before: PendingIdentity, after: PendingIdentity, platform: NodeJS.Platform = process.platform): string[] {
   const changed = <T>(a: T | null | undefined, b: T | null | undefined) => a != null && b != null && a !== b;
-  const checks: [string, boolean][] = [
-    ["agent", before.agent === after.agent],
-    ["terminal", before.terminalId === after.terminalId],
-    ["codexSelection", before.codexSelection === undefined || before.codexSelection === after.codexSelection],
-    ["agySelection", before.agySelection === undefined || before.agySelection === after.agySelection],
-    ["agyVisit", before.agyVisit === undefined || before.agyVisit === after.agyVisit],
-    ["claudeSelection", before.claudeSelection === after.claudeSelection],
-    ["session", !changed(before.session, after.session)],
-    ["omoSession", !changed(before.omoSession, after.omoSession)],
-    ["claudeSession", !changed(before.claudeSession, after.claudeSession)],
-    ["processPid", !changed(before.processPid, after.processPid)],
-    ["processBirth", before.processBirth == null
-      || (after.processBirth == null ? before.processPid == null || before.processPid !== after.processPid : sameProcessBirth(before.processBirth, after.processBirth, platform))],
-  ];
-  return checks.filter(([, same]) => !same).map(([name]) => name);
+  return before.agent === after.agent && before.terminalId === after.terminalId
+    && (before.codexSelection === undefined || before.codexSelection === after.codexSelection)
+    && (before.agySelection === undefined || before.agySelection === after.agySelection)
+    && (before.agyVisit === undefined || before.agyVisit === after.agyVisit)
+    && before.claudeSelection === after.claudeSelection
+    && !changed(before.session, after.session) && !changed(before.omoSession, after.omoSession)
+    && !changed(before.claudeSession, after.claudeSession)
+    && !changed(before.processPid, after.processPid)
+    && (before.processBirth == null
+      || (after.processBirth == null ? before.processPid == null || before.processPid !== after.processPid : sameProcessBirth(before.processBirth, after.processBirth, platform)));
 }
 /**
  * A create request's first message from the request on, while its workspace is made, its agent launched and herdr

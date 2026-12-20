@@ -1,6 +1,6 @@
 import { paneSessionKey } from "../../../../packages/protocol/live-session.ts";
 import { MessageCircle, X } from "lucide-react";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { BoardCoordinator } from "../../../../packages/protocol/mission-control.ts";
 import type { SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
 import { fetchBoardCoordinator, startBoardCoordinator } from "../lib/api.ts";
@@ -28,9 +28,6 @@ export function MissionCoordinator({ machineId, roster, watching, narrow, termin
   const t = useT();
   const heading = useId();
   const close = useRef<HTMLButtonElement>(null);
-  const chatClose = useCallback((button: HTMLButtonElement | null) => {
-    if (button && (document.activeElement === document.body || document.activeElement === close.current)) button.focus({ preventScroll: true });
-  }, []);
   const panel = useFocusTrap<HTMLElement>(narrow, { initialFocus: close });
   usePhoneSheetBack(onClose, narrow);
   const [lookup, setLookup] = useState(0);
@@ -78,22 +75,19 @@ export function MissionCoordinator({ machineId, roster, watching, narrow, termin
   else if (trying) message = t("Starting Coordinator…");
   else if (startable) message = t("The Coordinator is stopped.");
   else if (state === "timeout") message = t("The Coordinator is taking longer to start.");
-  const dismiss = (ref: typeof close | typeof chatClose) => <button className="icon-button" type="button"
-    ref={ref} aria-label={t("Close Coordinator chat")} onClick={onClose}><X aria-hidden="true" /></button>;
   return (
     <section className="mission-coordinator" ref={panel} aria-labelledby={heading}
       role={narrow ? "dialog" : undefined} aria-modal={narrow || undefined} tabIndex={-1}>
       <header className="mission-coordinator-header">
         <MessageCircle aria-hidden="true" />
         <h2 id={heading}>{t("Coordinator")}</h2>
-        {dismiss(close)}
+        <button className="icon-button" type="button" ref={close} aria-label={t("Close Coordinator chat")} onClick={onClose}><X aria-hidden="true" /></button>
       </header>
       {pane ? <MachineSessionsProvider machineIds={[machineId]}>
         <PaneTerminal {...terminal} key={pane.terminal_id}
-        paneId={pane.pane_id} terminalId={pane.terminal_id} workspaceId={pane.workspace_id}
-        title={t("Coordinator")} agent={pane.agent} agentStatus={pane.agent_status} agentSession={paneSessionKey(pane)}
-        cwd={pane.cwd ?? null} view="chat" role={watching ? "observe" : "interact"} deviceWatching={watching}
-        chatHeader={{ title: <span className="mission-coordinator-chat-title"><MessageCircle aria-hidden="true" />{t("Coordinator")}</span>, action: dismiss(chatClose) }} />
+          paneId={pane.pane_id} terminalId={pane.terminal_id}
+          title={t("Coordinator")} agent={pane.agent ?? null} agentStatus={pane.agent_status} agentSession={paneSessionKey(pane)}
+          cwd={pane.cwd ?? null} view="chat" role={watching ? "observe" : "interact"} deviceWatching={watching} />
         </MachineSessionsProvider>
         : <div className="mission-coordinator-empty">
           <p role="status">{message}</p>

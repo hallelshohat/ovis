@@ -123,19 +123,19 @@ it("fetches only referenced raster images within the retained history and bounds
   const ref = codexImageParts(record)[0]!.ref;
   const inlineRef = codexImageParts(response("", data))[0]!.ref;
   const segment = { path, end: Buffer.byteLength(first) };
-  const found = await codexTranscriptImage({ segments: [segment], ref: ref, cwd: root });
+  const found = await codexTranscriptImage([segment], ref, root);
   expect(found?.mediaType).toBe("image/png");
   expect(Buffer.from(found!.bytes)).toEqual(png);
-  expect(await codexTranscriptImage({ segments: [segment], ref: inlineRef, cwd: root })).toBeNull();
-  expect(await codexTranscriptImage({ segments: [{ path, end: Buffer.byteLength(first + jsonl(response("", data))) }], ref: inlineRef, cwd: root })).toEqual(found);
-  expect(await codexTranscriptImage({ segments: [segment], ref: "../../etc/passwd", cwd: root })).toBeNull();
-  expect(await codexTranscriptImage({ segments: [segment], ref: `codex-${"0".repeat(64)}`, cwd: root })).toBeNull();
+  expect(await codexTranscriptImage([segment], inlineRef, root)).toBeNull();
+  expect(await codexTranscriptImage([{ path, end: Buffer.byteLength(first + jsonl(response("", data))) }], inlineRef, root)).toEqual(found);
+  expect(await codexTranscriptImage([segment], "../../etc/passwd", root)).toBeNull();
+  expect(await codexTranscriptImage([segment], `codex-${"0".repeat(64)}`, root)).toBeNull();
   writeFileSync(join(root, "assets", "shot.png"), "<html>not an image</html>");
-  expect(await codexTranscriptImage({ segments: [segment], ref: ref, cwd: root })).toBeNull();
+  expect(await codexTranscriptImage([segment], ref, root)).toBeNull();
   writeFileSync(join(root, "assets", "shot.png"), Buffer.alloc(8 * 1024 * 1024 + 1));
-  expect(await codexTranscriptImage({ segments: [segment], ref: ref, cwd: root })).toBeNull();
+  expect(await codexTranscriptImage([segment], ref, root)).toBeNull();
   rmSync(join(root, "assets", "shot.png"));
-  expect(await codexTranscriptImage({ segments: [segment], ref: ref, cwd: root })).toBeNull();
+  expect(await codexTranscriptImage([segment], ref, root)).toBeNull();
 }));
 
 it("serves no picture from another rollout that a folder swap puts at a later rollout's path once the lookup has begun", async () => withTempDir("herdr-codex-images-swap-", async (root) => {
@@ -155,9 +155,9 @@ it("serves no picture from another rollout that a folder swap puts at a later ro
   writeFileSync(path, own);
   writeFileSync(join(elsewhere, "rollout.jsonl"), other);
   const segments = [{ path: parent, end: Buffer.byteLength(jsonl(event("before", []))) }, { path, end: Buffer.byteLength(own) }];
-  expect((await codexTranscriptImage({ segments: segments, ref: ownRef, cwd: root }))?.mediaType).toBe("image/png");
-  expect(await codexTranscriptImage({ segments: segments, ref: otherRef, cwd: root })).toBeNull();
-  const pending = codexTranscriptImage({ segments: segments, ref: otherRef, cwd: root });
+  expect((await codexTranscriptImage(segments, ownRef, root))?.mediaType).toBe("image/png");
+  expect(await codexTranscriptImage(segments, otherRef, root)).toBeNull();
+  const pending = codexTranscriptImage(segments, otherRef, root);
   renameSync(folder, join(root, "away"));
   renameSync(elsewhere, folder);
   let image: Awaited<ReturnType<typeof codexTranscriptImage>>;
@@ -470,7 +470,7 @@ it("serves no local attachment from another folder swapped in around the attachm
   const segments = [{ path, end: Buffer.byteLength(`${jsonl(record)}\n`) }];
   const ref = codexImageParts(record)[0]!.ref;
   const cwd = join(root, "cwd");
-  expect(Buffer.from((await codexTranscriptImage({ segments: segments, ref: ref, cwd: cwd }))!.bytes).equals(png)).toBe(true);
+  expect(Buffer.from((await codexTranscriptImage(segments, ref, cwd))!.bytes).equals(png)).toBe(true);
   const attachment = join(assets, "shot.png");
   const away = join(root, "away");
   let swaps = 0;
@@ -489,7 +489,7 @@ it("serves no local attachment from another folder swapped in around the attachm
     try { return await open(...args); } finally { swapBack(); }
   }) as typeof fsp.open);
   let image: Awaited<ReturnType<typeof codexTranscriptImage>>;
-  try { image = await codexTranscriptImage({ segments: segments, ref: ref, cwd: cwd }); } finally { opens.mockRestore(); asyncOpens.mockRestore(); }
+  try { image = await codexTranscriptImage(segments, ref, cwd); } finally { opens.mockRestore(); asyncOpens.mockRestore(); }
   expect(swaps).toBe(1);
   expect(image !== null && Buffer.from(image.bytes).equals(otherPng) ? "FOREIGN" : image).toBeNull();
 }));
@@ -514,11 +514,11 @@ it("serves a local attachment only whole: short reads are read on, and an early 
   };
   const short = shortReads(false);
   let whole: Awaited<ReturnType<typeof codexTranscriptImage>>;
-  try { whole = await codexTranscriptImage({ segments: segments, ref: ref, cwd: root }); } finally { short.mockRestore(); }
+  try { whole = await codexTranscriptImage(segments, ref, root); } finally { short.mockRestore(); }
   expect(whole === null ? null : Buffer.from(whole.bytes).length).toBe(png.length);
   const ended = shortReads(true);
   let cut: Awaited<ReturnType<typeof codexTranscriptImage>>;
-  try { cut = await codexTranscriptImage({ segments: segments, ref: ref, cwd: root }); } finally { ended.mockRestore(); }
+  try { cut = await codexTranscriptImage(segments, ref, root); } finally { ended.mockRestore(); }
   expect(cut === null ? null : Buffer.from(cut.bytes).length).toBeNull();
 }));
 

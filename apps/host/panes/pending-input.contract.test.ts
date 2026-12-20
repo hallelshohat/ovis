@@ -10,16 +10,38 @@ const { setup, holdConnect, nativeRecord } = await pendingInputFixture();
 describe("connection-owned pending input", () => {
   it("withholds Codex Escape when its sender's lease lapses while the key RPC connects", async () => {
     const f = await setup("codex-guard-escape", "codex"); const message = await f.queue(1, "send this now");
-    const hold = holdConnect("keys");
     f.socket.send({ type: "pending-action", id: 10, pane_id: f.pane, pending_id: message.id, action: "steer" });
-    await hold.reached;
+    await f.waitBytes("\r");
+    const hold = holdConnect("keys"); await f.showScreen(codexSteering()); await hold.reached;
     f.socket.send({ type: "role", mode: "observe" }); await f.socket.wait((frame) => frame.type === "role-ack" && frame.mode === "observe");
     f.socket.send({ type: "role", mode: "interact" }); await f.socket.wait((frame) => frame.type === "role-ack" && frame.mode === "interact");
     hold.release();
     expect(await f.socket.action(10)).toMatchObject({ ok: false, code: "submit_changed" });
-    await f.waitBytes("\u001b[201~");
-    expect(f.bytes()).toBe(paste("send this now"));
+    expect(f.bytes()).toBe(`${paste("send this now")}\r`);
     expect((await f.socket.wait((frame) => frame.type === "pending-messages" && frame.messages.some((item: any) => item.id === message.id && item.state === "uncertain"))).messages[0].state).toBe("uncertain");
+  }, 30_000);
+
+  it("withholds Codex Escape when its deadline passes while the key RPC connects", async () => {
+    const f = await setup("codex-guard-deadline", "codex"); const message = await f.queue(1, "send this now");
+    f.socket.send({ type: "pending-action", id: 10, pane_id: f.pane, pending_id: message.id, action: "steer" });
+    await f.waitBytes("\r");
+    const hold = holdConnect("keys"); await f.showScreen(codexSteering()); await hold.reached;
+    await Bun.sleep(1_600);
+    hold.release();
+    expect(await f.socket.action(10)).toMatchObject({ ok: false, code: "submit_changed" });
+    expect(f.bytes()).toBe(`${paste("send this now")}\r`);
+  }, 30_000);
+
+  it("withholds Codex Escape when the pane's status moves while the key RPC connects", async () => {
+    const f = await setup("codex-guard-status", "codex"); const message = await f.queue(1, "send this now");
+    f.socket.send({ type: "pending-action", id: 10, pane_id: f.pane, pending_id: message.id, action: "steer" });
+    await f.waitBytes("\r");
+    const hold = holdConnect("keys"); await f.showScreen(codexSteering()); await hold.reached;
+    // the turn ended on its own: Escape would now cancel whatever Codex opened next
+    await f.state("idle");
+    hold.release();
+    expect(await f.socket.action(10)).toMatchObject({ ok: false, code: "submit_changed" });
+    expect(f.bytes()).toBe(`${paste("send this now")}\r`);
   }, 30_000);
 
   it("never interrupts an ordinary queue submit that races from idle into working Codex", async () => {
@@ -31,21 +53,21 @@ describe("connection-owned pending input", () => {
     expect(f.bytes()).toBe(`${paste("ordinary send")}\r`);
   }, 30_000);
 
-  it("withholds Enter when a Codex approval opens after the steering paste", async () => {
-    const f = await setup("codex-menu-after-paste", "codex", "› Message\n", { submitDelayMs: 500 }); const message = await f.queue(1, "send this now");
+  it("does not send Escape when a Codex approval opens after the steering Enter", async () => {
+    const f = await setup("codex-menu-after-enter", "codex"); const message = await f.queue(1, "send this now");
     f.socket.send({ type: "pending-action", id: 10, pane_id: f.pane, pending_id: message.id, action: "steer" });
-    await f.waitBytes("\u001b[201~"); await f.showScreen(approval);
+    await f.waitBytes("\r"); await f.showScreen(approval);
     expect(await f.socket.action(10)).toMatchObject({ ok: false, code: "submit_changed" });
-    expect(f.bytes()).toBe(paste("send this now"));
+    expect(f.bytes()).toBe(`${paste("send this now")}\r`);
     expect((await f.socket.wait((frame) => frame.type === "pending-messages" && frame.messages.some((item: any) => item.id === message.id && item.state === "uncertain"))).messages[0].state).toBe("uncertain");
   }, 30_000);
 
-  it("withholds Enter after the pending message's pane was detached", async () => {
-    const f = await setup("codex-detach-after-paste", "codex", "› Message\n", { submitDelayMs: 500 }); const message = await f.queue(1, "send this now");
+  it("does not send Escape after the pending message's pane was detached", async () => {
+    const f = await setup("codex-detach-after-enter", "codex"); const message = await f.queue(1, "send this now");
     f.socket.send({ type: "pending-action", id: 10, pane_id: f.pane, pending_id: message.id, action: "steer" });
-    await f.waitBytes("\u001b[201~"); f.socket.send({ type: "detach", pane_id: f.pane });
+    await f.waitBytes("\r"); f.socket.send({ type: "detach", pane_id: f.pane });
     expect(await f.socket.action(10)).toMatchObject({ ok: false, code: "submit_changed" });
-    expect(f.bytes()).toBe(paste("send this now"));
+    expect(f.bytes()).toBe(`${paste("send this now")}\r`);
   }, 30_000);
 
   it("delivers successive native queue messages to a working Claude with plain Enter, once each", async () => {

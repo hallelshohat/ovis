@@ -1,6 +1,5 @@
 import { useContext, useEffect, useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { CircleAlert, Clock, X } from "lucide-react";
-import type { ConversationTurn } from "../../../../packages/protocol/protocol.ts";
 
 import type { ConversationPart } from "../../../../packages/protocol/protocol.ts";
 import { agentDisplayLabel } from "../lib/compose.ts";
@@ -20,16 +19,6 @@ import {
 } from "./chatClasses.ts";
 import { ImageChip } from "./Markdown.tsx";
 import { clearMachineWaitingSends, currentWaitingSends, dismissWaitingSend, expireWaitingSends, markUnanswered, restingSince, subscribeWaitingSends, WAITING_HINT_MS, WAITING_SEND_MS, WAITING_STUCK_MS, waitingKey, type WaitingSend } from "../lib/sentWaiting.ts";
-
-export function ChatInputKind({ kind }: { kind: NonNullable<ConversationTurn["input_kind"]> }) {
-  const t = useT();
-  const labels = {
-    steering: t("Steering · current turn"),
-    queued: t("Queued · next turn"),
-    interrupted: t("Sent after interruption"),
-  } satisfies Record<NonNullable<ConversationTurn["input_kind"]>, string>;
-  return <p className="chat-input-kind">{labels[kind]}</p>;
-}
 
 /**
  * The sends this browser made to a pane that its transcript does not hold yet. A lost connection
@@ -110,11 +99,10 @@ export function SentWaitingList({ sends, paneKey, resting = false, agent = null,
       </div>;
       return <div key={send.id} className={`${CHAT_TURN_USER_CLS} chat-turn-waiting`} data-timed-send={send.timing === undefined ? undefined : send.id}>
         <SentMessage text={send.text} capped={capped} waiting>
-          {send.native === undefined && now - send.at >= WAITING_HINT_MS && <div className={`${CHAT_TURN_META_WAITING_CLS} ${CHAT_USER_ROW_META_CLS}`}>
+          {now - send.at >= WAITING_HINT_MS && <div className={`${CHAT_TURN_META_WAITING_CLS} ${CHAT_USER_ROW_META_CLS}`}>
             <span className="chat-sent-late inline-flex text-text-dim text-[length:var(--chat-fs-xs)] [&_svg]:w-[1em] [&_svg]:h-[1em]" role="img" aria-label={late} title={late}><Clock aria-hidden="true" /></span>
           </div>}
         </SentMessage>
-        {send.native && <ChatInputKind kind={send.native} />}
       </div>;
     })}
   </div>;

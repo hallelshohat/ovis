@@ -107,7 +107,6 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     tailnetPcs?: TailnetPcsOptions;
     sshCandidates?: SshCandidatesOptions;
     herdrProfiles?: () => Promise<HerdrMachineProfile[]>;
-    herdrRename?: (profileId: string, label: string) => Promise<void>;
     alertTiming?: Partial<AlertTiming>;
     serverId?: () => string | undefined;
     pushLoopbackHttp?: boolean;
@@ -508,7 +507,6 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     if (isTaskAgent(agent)) return taskAgents.countOf(paneId, agent);
     if (agent === "claude") return claudeAgents.countOf(paneId);
     if (agent === "opencode") return opencodeAgents.countOf(paneId);
-    if (agent === "codex") return plans.backgroundOf(paneId);
     return 0;
   };
   // Bind the read-only view to this runtime's plan, card and activity trackers.
@@ -582,7 +580,6 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     path: join(options.stateDir ?? defaultStateDir(), DESKTOP_ACTIVITY_FILE),
     working: async () => busyPanes((await clientSnapshot()).panes),
   }) : null;
-  if (machines && options.herdrRename) machines.renameHerdrProfiles(options.herdrRename);
 
   function broadcastAll(message: ServerMessage): void {
     if (message.type === "pane-status" || message.type === "pane-exited" || message.type === "session-changed") desktopActivity?.changed();

@@ -14,9 +14,6 @@ export { awaitingReply as awaitingClaudeReply, awaitingReply as awaitingCodexRep
 
 /** One turn of a structured agent conversation (the chat lens source). */
 export interface ConversationTurn {
-  native_turn_id?: string;
-  input_kind?: "steering" | "queued" | "interrupted";
-  turn_complete?: boolean;
   role: "user" | "assistant";
   ts: string | null;
   /** Last recorded assistant activity, never the next user's timestamp. */
@@ -42,13 +39,11 @@ export type ConversationPart =
    *  A later part of the same turn is a later request; nothing records whether it was an automatic retry. */
   | { kind: "text"; text: string; phase?: "commentary" | "final_answer"; failed?: true }
   /** the agent's reasoning block; the client folds it and shows it only on request */
-  | { kind: "thinking"; text: string; completed?: true; duration_ms?: number; native?: true }
+  | { kind: "thinking"; text: string }
   | { kind: "skill"; skill: SkillActivity }
   /** `error`: the call failed (the agent recorded it so, or its output says a command exited non-zero) */
   | {
-    kind: "tool"; native?: true; native_wrapper?: true; started_at_ms?: number; duration_ms?: number; exit_code?: number;
-    background?: { task_id: string; kind: import("./tasks.ts").BackgroundTaskKind; status?: "completed" | "failed" | "cancelled"; exit_code?: number | null };
-    name: string; summary: string; input: string; output: string; error?: boolean;
+    kind: "tool"; name: string; summary: string; input: string; output: string; error?: boolean;
     /** Hermes could not load a tool-call list whose arguments exceeded its page limit. */
     arguments_omitted?: true;
     /** File changes reported by ACP, separate from the call arguments and text output. */
@@ -76,7 +71,7 @@ export type ConversationPart =
   | { kind: "compact"; text: string; tokens_before?: number; tokens_after?: number; tokens_saved?: number }
   /** a message the agent's runtime put in the user's seat (gjc's background-job result): it starts a turn, nobody typed it.
    * `source`: the runtime's name for it (pi's customType, e.g. "async-result", "irc:incoming", "omo-model-profile:unavailable") */
-  | { kind: "notice"; text: string; source?: string; native?: true }
+  | { kind: "notice"; text: string; source?: string }
   /** a shell command the user ran without the model (Claude Code's `!` bash mode), and what it printed: no stdout or
    * stderr until the agent records them */
   | { kind: "shell"; command: string; stdout?: string; stderr?: string }

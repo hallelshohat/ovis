@@ -27,7 +27,7 @@ import { commandDataRoute, sendCommandAsData } from "../panes/command-data-send.
 import { processStartedAt } from "../platform/process-start.ts";
 import { isOmpProcess, ompLoadsIntegration } from "../agents/omp/omp.ts";
 import { processEnviron } from "../platform/process-env.ts";
-import { CLAUDE_CLEAR_INPUT_KEYS, claudeBoxRows, sameClaudeBox, claudeClearableDraft, claudeDraftRows, claudeFoldedPasteId, claudeFoldedPasteMatches, claudeWrappedPasteMatches, claudeInputBoxContent, claudeInputDraft, isClaudeHeld, foldedPlaceholder, claudeInputEmpty, claudeRestoredDraft, claudeRewindOpen, claudeSendAnywayBox, claudeSendAnywayMatches, historyEndShowsLive, sameAnsiBottom, viewportShowsLive } from "../agents/claude/claude-input.ts";
+import { CLAUDE_CLEAR_INPUT_KEYS, claudeBoxRows, claudeClearableDraft, claudeDraftRows, claudeFoldedPasteMatches, claudeWrappedPasteMatches, claudeInputBoxContent, claudeInputDraft, isClaudeHeld, foldedPlaceholder, claudeInputEmpty, claudeRestoredDraft, claudeRewindOpen, claudeSendAnywayBox, claudeSendAnywayMatches, historyEndShowsLive, sameAnsiBottom, samePlainBottom, viewportShowsLive } from "../agents/claude/claude-input.ts";
 import { hermesInputDraft } from "../agents/hermes/hermes-input.ts";
 import { bindCommandProcess, heldCandidate, lastChatSubmitted, noteCommandEvidence, noteSubmitted, prepareCommandSend } from "../panes/command-sends.ts";
 import { codexQuestionsCollapsed, parseInteractivePrompt } from "../panes/prompt-read.ts";
@@ -435,13 +435,10 @@ export const CLAUDE_DIALOG_POLL_MS = 2_000;
 export const CLAUDE_DIALOG_WAIT_MS = 10 * 60_000;
 
 /**
- * The box check both chat sends share: a Claude Code input box that is not known to be empty is
- * refused, except the chat's own last message, which Claude puts back as typed text when the send
- * right after it is cancelled. That copy, while the agent is not working, two Esc presses empty
- * again — never Ctrl+C, which would arm "press Ctrl-C again to exit" — then the box is read once
- * more before the send. Every other draft, and a box still not empty after them, refuses as before.
- * An `automatic` send (queued delivery or an automatic steer) refuses over that copy too.
- * The composer recovers the stopped draft on its next prompt read.
+ * Claude puts the chat's last message back as typed text when the send right after it is cancelled.
+ * Two Esc presses empty that copy; Ctrl+C would arm "press Ctrl-C again to exit".
+ * An `automatic` send (a queued message, whether the drain or its own request types it) refuses over that copy too: the user stopped
+ * that send, and the composer gets it back only from its next prompt read, seconds after the drain.
  * `authorize` throws once the sender may no longer send: it is asked before each Esc, and again
  * right before herdr is written to. A send with less than RESTORED_CLEAR_RESERVE_MS left before its
  * `deadline` clears nothing: it would erase the copy, then time out without sending. The Esc presses are `writer`'s, the
@@ -497,23 +494,8 @@ async function claudeInputFault(pane: HerdrPane): Promise<HerdrError | undefined
   return new HerdrError("agent_not_ready", "Wait for Claude to finish starting before sending.");
 }
 
-/**
- * What the reads of one delivery's Enter saw of its paste, shared by every check of that Enter and only ever tightened:
- * `seen` once the box showed this paste, `moved` once the screen moved between a check's reads (a busy Claude's spinner,
- * compared by its box alone), `folded` the first placeholder Claude folded it into. Once seen or moved, an empty box is
- * no longer this paste waiting, and once folded, no other placeholder is this paste.
- */
-export type ClaudePasteWatch = { seen: boolean; moved: boolean; folded?: string };
-
 /** `withheld`: the paste must still be there, as Send it and Take it back require; an empty box is not ready for them */
-type ClaudeInput = { restored: string } | { box: string } | { clear: string } | { pasted: string; over?: string | null | undefined; withheld?: true; watch?: ClaudePasteWatch };
-
-/** Notes in `watch` what `screen` shows of `pasted`. */
-export function observeClaudePaste(watch: ClaudePasteWatch, screen: string, colors: string | null, pasted: string): void {
-  const id = watch.folded === undefined && claudeFoldedPasteMatches(screen, pasted) ? claudeFoldedPasteId(screen) : null;
-  if (id !== null) watch.folded = id;
-  if (!watch.seen && claudePasteShown(screen, colors, pasted, watch.folded ?? null)) watch.seen = true;
-}
+type ClaudeInput = { restored: string } | { box: string } | { clear: string } | { pasted: string; over?: string | null | undefined; withheld?: true };
 
 /** Whitespace that ends a paste is cut from the row that shows it: hc's text read drops it at the row's end. */
 const rowEndTrimmed = (pasted: string): string | undefined => {
@@ -524,13 +506,8 @@ const rowEndTrimmed = (pasted: string): string | undefined => {
 export async function claudeInputReady(paneId: string, cols: number | undefined, expected?: ClaudeInput, requireBox = false): Promise<boolean> {
   const [before, colors] = await claudeBoxReads(paneId);
   const screen = (await paneRead({ paneId, source: "detection", format: "text" })).text;
-  const watch = expected && "watch" in expected ? expected.watch : undefined;
-  if (watch && expected && "pasted" in expected) {
-    if (before !== screen) watch.moved = true;
-    observeClaudePaste(watch, before, colors, expected.pasted);
-    observeClaudePaste(watch, screen, colors, expected.pasted);
-  }
-  if (!sameClaudeBox(before, screen) || maskedPrompt(screen, cols) || registry.waits("claude", screen) || claudeRewindOpen(screen)) return false;
+  const boxStable = screen === before || samePlainBottom(before, screen, claudeBoxRows(screen));
+  if (!boxStable || maskedPrompt(screen, cols) || registry.waits("claude", screen) || claudeRewindOpen(screen)) return false;
   const pasted = expected && "pasted" in expected ? expected.pasted : undefined;
   const trimmedPasted = pasted !== undefined ? rowEndTrimmed(pasted) : undefined;
   const prompt = parseInteractivePrompt("claude", screen);
@@ -547,26 +524,14 @@ export async function claudeInputReady(paneId: string, cols: number | undefined,
   if (expected?.over) {
     return draft && claudeSendAnywayMatches(screen, expected.over, expected.pasted);
   }
-  // an empty box takes the key only on a still screen, and never once this delivery saw its paste or a moving screen:
-  // the box may have been emptied without sending
-  if (!draft) return !expected || (!("withheld" in expected && expected.withheld) && !watch?.seen && !watch?.moved && before === screen && (claudeInputBoxContent(screen) ?? "❯") === "❯");
+  if (!draft) return !expected || (!("withheld" in expected && expected.withheld) && (claudeInputBoxContent(screen) ?? "❯") === "❯");
   if (!expected) return false;
-  if (expected.withheld) return claudeRestoredDraft(screen, colors, expected.pasted, true) !== null;
-  return claudePasteShown(screen, colors, expected.pasted, watch?.folded);
-}
-
-function claudePasteShown(screen: string, colors: string | null, pasted: string, folded?: string | null): boolean {
-  const trimmedPasted = rowEndTrimmed(pasted);
-  return claudeRestoredDraft(screen, colors, pasted, true) !== null
-    || (trimmedPasted !== undefined && claudeRestoredDraft(screen, colors, trimmedPasted, true) !== null)
-    || claudeFoldedPasteMatches(screen, pasted, folded)
-    || (colors !== null && claudeWrappedPasteMatches(screen, pasted));
-}
-
-/** Whether Claude's box holds `pasted` (as the placeholder `watch` saw, when it was folded) right now: what an unsent paste's notice may say. */
-export async function claudePasteInBox(paneId: string, pasted: string, watch: ClaudePasteWatch): Promise<boolean> {
-  const [screen, colors] = await claudeBoxReads(paneId);
-  return claudeInputDraft(screen, colors) && claudePasteShown(screen, colors, pasted, watch.folded ?? null);
+  if (claudeRestoredDraft(screen, colors, expected.pasted, true) !== null) return true;
+  // A later draft can have the same visible wrap or folded placeholder.
+  // Never use those as evidence to clear it or accept a withheld Enter.
+  if (expected.withheld) return false;
+  return claudeFoldedPasteMatches(screen, expected.pasted)
+    || (colors !== null && claudeWrappedPasteMatches(screen, expected.pasted));
 }
 
 /** The chat's own last message, which Claude put back folded into one paste placeholder, by Claude's own records (#3563). */

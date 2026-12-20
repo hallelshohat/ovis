@@ -8,7 +8,7 @@ import type { ConversationSearchResponse } from "../protocol/conversation-search
 import type { PaneModelChange, PaneModelChanged, PaneModelState } from "../protocol/pane-model.ts";
 import type { PaneDocuments } from "../protocol/files.ts";
 import { machinePath } from "../protocol/machines.ts";
-import type { CodexDisplay, AgentKind, AgentRenameRequest, CommandOutcome, FocusPaneRequest, IntegrationsResponse, InteractivePrompt, OmoActivity, ClaudeArtifact, OmpBtwHistory, SideQuestionAnswer, PaneBackgroundAgentDetail, PaneDirection, PaneInfo, PanePlan, PaneReadResult, PaneResized, PaneSwapped, PaneZoomed, PaneFindRequest, PaneFindResponse, PlanStep, PromptAnswer, ResizePaneRequest, SessionSnapshot, SetSplitRatioRequest, SlashCommand, SplitPaneDirection, SwapPaneRequest, MovePaneRequest, PaneMoved, PluginActionRequest, PluginActionResult, PluginActions, PluginActionsResponse, ZoomPaneRequest } from "../protocol/protocol.ts";
+import type { AgentKind, AgentRenameRequest, CommandOutcome, FocusPaneRequest, IntegrationsResponse, InteractivePrompt, OmoActivity, ClaudeArtifact, OmpBtwHistory, SideQuestionAnswer, PaneBackgroundAgentDetail, PaneDirection, PaneInfo, PanePlan, PaneReadResult, PaneResized, PaneSwapped, PaneZoomed, PaneFindRequest, PaneFindResponse, PlanStep, PromptAnswer, ResizePaneRequest, SessionSnapshot, SetSplitRatioRequest, SlashCommand, SplitPaneDirection, SwapPaneRequest, MovePaneRequest, PaneMoved, PluginActionRequest, PluginActionResult, PluginActions, PluginActionsResponse, ZoomPaneRequest } from "../protocol/protocol.ts";
 import { SUPPORTED_AGENT_KINDS } from "../protocol/supported-agents.ts";
 import type { PaneScrollInfo } from "../protocol/runtime-api.ts";
 import { ApiError, type HostHttp } from "./host-http.ts";
@@ -241,11 +241,10 @@ export function createPanesRequests(http: HostHttp) {
     return getJson<PaneDocuments>(machinePath(machineId, `pane/docs?pane_id=${encodeURIComponent(paneId)}`), { signal } as RequestInit);
   }
 
-  async function fetchPanePromptState(paneId: string, machineId = "local", signal?: AbortSignal): Promise<{ prompt: InteractivePrompt | null; codex_display?: CodexDisplay | null; suggestion: string | null; restored: string | null; outcomes: CommandOutcome[] }> {
+  async function fetchPanePromptState(paneId: string, machineId = "local", signal?: AbortSignal): Promise<{ prompt: InteractivePrompt | null; suggestion: string | null; restored: string | null; outcomes: CommandOutcome[] }> {
     const body = await promptState(getJson, machineId, paneId, signal);
     return {
       prompt: body.prompt,
-      ...(body.codex_display !== undefined && { codex_display: body.codex_display }),
       suggestion: typeof body.suggestion === "string" && body.suggestion !== "" ? body.suggestion : null,
       restored: typeof body.restored === "string" && body.restored !== "" ? body.restored : null,
       outcomes: Array.isArray(body.outcomes) ? body.outcomes : [],

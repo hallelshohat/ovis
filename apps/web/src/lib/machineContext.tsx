@@ -37,7 +37,6 @@ export function useMachineApi() {
   const id = useMachineId();
   return useMemo(() => ({
     fetchPaneTranscript: (pane: string, lines: number, signal?: AbortSignal) => api.fetchPaneTranscript(pane, lines, id, signal),
-    fetchPaneLiveOutput: (pane: string, since: string | null) => api.fetchPaneLiveOutput(pane, since, id),
     fetchPaneConversation: (pane: string, page?: api.ConversationPageQuery) => api.fetchPaneConversation(pane, id, page),
     peekPaneConversation: (pane: string, prompts?: number) => api.peekPaneConversation(pane, id, prompts),
     searchPaneConversation: (pane: string, query: string, page?: Parameters<typeof api.searchPaneConversation>[3]) => api.searchPaneConversation(pane, query, id, page),
@@ -52,9 +51,8 @@ export function useMachineApi() {
     findPane: (request: Parameters<typeof api.findPane>[0]) => api.findPane(request, id),
     fetchPaneScroll: (pane: string) => api.fetchPaneScroll(pane, id),
     scrollPane: (pane: string, offset: number) => api.scrollPane(pane, offset, id),
-    fetchPaneOmoActivity: (paneId: string) => api.fetchPaneOmoActivity(paneId, id),
+    fetchPaneOmoActivity: (pane: string) => api.fetchPaneOmoActivity(pane, id),
     fetchPaneBackgroundAgent: (pane: string, agent: string) => api.fetchPaneBackgroundAgent(pane, agent, id),
-    fetchPaneBackgroundOutput: (pane: string, task: string, offset: number | null) => api.fetchPaneBackgroundOutput(pane, task, offset, id),
     fetchPanePlan: (pane: string) => api.fetchPanePlan(pane, id),
     fetchPaneArtifacts: (pane: string) => api.fetchPaneArtifacts(pane, id),
     fetchPaneBtw: (pane: string, signal?: AbortSignal) => api.fetchPaneBtw(pane, id, signal),

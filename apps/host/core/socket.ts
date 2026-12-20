@@ -14,7 +14,7 @@ import type { Delegation } from "../../../packages/protocol/delegation.ts";
 import { hostConnection } from "./connection-kinds.ts";
 import { connectionAudit } from "../services/access/audit-log.ts";
 
-const SERVER_FEATURES: ServerFeature[] = ["chat-stream", "pending-auto-steer", "submit", "pending-input", "pending-hold", "secret-input", "input-ready", "take-over", "watch", "conversation-watch", "ping", "terminal-insert", "agent-only", "session-target", "pending-target", "input-receipt", "keys-receipt", "conversation-search", "conversation-watch-detached", "prompt-watch", "secret-prompts-2", "secret-prompts-3", "input-ledger", "withheld-enter"];
+const SERVER_FEATURES: ServerFeature[] = ["submit", "pending-input", "pending-hold", "secret-input", "input-ready", "take-over", "watch", "conversation-watch", "ping", "terminal-insert", "agent-only", "session-target", "pending-target", "input-receipt", "keys-receipt", "conversation-search", "conversation-watch-detached", "prompt-watch", "secret-prompts-2", "secret-prompts-3", "input-ledger", "withheld-enter"];
 
 type Frame<K extends ClientMessage["type"]> = Extract<ClientMessage, { type: K }>;
 
@@ -166,7 +166,7 @@ export function createSocket({ typingLease = () => false, clients, present, stop
     const lifetime = herdrLifetime();
     // a folder OVIS_PASTE_DIR names lets the page read an upload's path whole through it (#2771); a
     // watch-only connection, which may list no folder, is not told where it is
-    const pasteDir = client.data.readOnly || client.data.chatOnly ? undefined : pasteDirectoryForAll();
+    const pasteDir = client.data.readOnly ? undefined : pasteDirectoryForAll();
     send(client, { type: "features", features, connection: client.data.connectionId, server_time: Date.now(), ...(lifetime === undefined ? {} : { herdr_lifetime: lifetime }), ...(pasteDir === undefined ? {} : { paste_dir: pasteDir }) });
   };
 
@@ -188,7 +188,6 @@ export function createSocket({ typingLease = () => false, clients, present, stop
       if (client.data.relay) { client.data.relay.bind(relayClient(client)); return; }
       clients.add(client);
       sendFeatures(client, featuresOf(client));
-      if (client.data.chatOnly) return;
       const snapshot = clientSnapshot();
       if (!hostConnection(client.data)) countVisit(snapshot, { surface: client.data.surface, ingress: client.data.ingress });
       try {
@@ -224,7 +223,6 @@ export function createSocket({ typingLease = () => false, clients, present, stop
         // JSON that is no object (null, a list, a number) is a frame of no known type: nothing to do
         if (typeof message !== "object" || message === null || Array.isArray(message)) return;
         // an older app's acknowledgement of a notice: this PC keeps no notices, so it decides and records nothing
-        if (client.data.chatOnly && message.type !== "chat-subscribe" && message.type !== "chat-unsubscribe" && message.type !== "ping") return;
         if (message.type === "notice-seen") return;
         if (message.type === "notice-answer") {
           // An older app may acknowledge a retired notification. Only Not me needs a final named receipt.

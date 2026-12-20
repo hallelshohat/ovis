@@ -11,7 +11,7 @@ import { tableToCsv, tableToMarkdown } from "../lib/tableCopy.ts";
 import { classifyExternalLink, isBareUrlLink, linkHasVisibleText, type ExternalLinkKind } from "../lib/linkMeta.ts";
 import { extractMarkdownAlert, type MarkdownAlertKind } from "../lib/markdownAlerts.ts";
 import { codeIsFilePath, OpenFileContext, splitFilePaths } from "../lib/filePaths.ts";
-import { FileChipRootContext, CodeFileName, FilePathLink, linkFilePaths, MARKDOWN_FILE_CLS } from "./FilePathLink.tsx";
+import { CodeFileName, FilePathLink, linkFilePaths, MARKDOWN_FILE_CLS } from "./FilePathLink.tsx";
 import { fileUriPath } from "../../../../packages/protocol/fileUri.ts";
 import { shouldOpenWebPage, WebPanelContext } from "../lib/webPanel.ts";
 import { MachineContext } from "../lib/machineContext.tsx";
@@ -221,13 +221,9 @@ export type MarkdownImageResolver = ((src: string) => Promise<MarkdownImagePrevi
 export const MarkdownImageContext = createContext<MarkdownImageResolver | null>(null);
 export const MarkdownImageOpenContext = createContext<((image: GalleryImage) => void) | null>(null);
 export const MarkdownImageRetryContext = createContext(0);
-export const MarkdownImageRenderContext = createContext<{
-  render: (source: { src: string; alt?: string; destination?: boolean; explicit?: boolean; interactive: boolean }) => ReactNode;
-  splitPaths: (text: string) => (string | { path: string })[];
-} | null>(null);
 
-export function ReservedImage({ src: address, alt, failureLabel, width, className, slot, slotStyle, fallback, onError, retry = 0, renderImage, size, onDecoded }: {
-  src: string | null; alt: string; failureLabel?: string | undefined; width?: number | undefined; className?: string; slot: boolean; slotStyle?: CSSProperties | undefined; fallback?: ReactNode; onError?: () => void; retry?: number;
+export function ReservedImage({ src: address, alt, width, className, slot, slotStyle, fallback, onError, retry = 0, renderImage, size, onDecoded }: {
+  src: string | null; alt: string; width?: number | undefined; className?: string; slot: boolean; slotStyle?: CSSProperties | undefined; fallback?: ReactNode; onError?: () => void; retry?: number;
   renderImage?: ((image: ReactNode) => ReactNode) | undefined; size?: ImageSize | undefined; onDecoded?: ((size: ImageSize) => void) | undefined;
 }) {
   const t = useT();
@@ -260,7 +256,7 @@ export function ReservedImage({ src: address, alt, failureLabel, width, classNam
   } as CSSProperties;
   const content = !slot ? image : phase === "failed"
     ? <span className="image-slot is-failed" style={slotStyle}>
-      <span className="image-slot-note"><ImageOff aria-hidden="true" /><span>{t("Image unavailable")}</span>{(failureLabel ?? alt) !== "" && <span>{failureLabel ?? alt}</span>}</span>
+      <span className="image-slot-note"><ImageOff aria-hidden="true" /><span>{t("Image unavailable")}</span>{alt !== "" && <span>{alt}</span>}</span>
     </span>
     : phase === "loading"
       ? <span className={`image-slot is-loading${size === undefined ? "" : " is-sized"}`} style={sized} role="status" aria-label={t("Loading image")}>{image}</span>
@@ -334,11 +330,9 @@ function MarkdownFileButton({ path, open, children }: { path: string; open: (pat
  * `interactive` is false inside a link or file label: nothing clickable nests in another.
  */
 function Inline({ nodes, interactive = true, standalone = false }: { nodes: InlineNode[]; interactive?: boolean; standalone?: boolean }) {
-  const chipRoot = useContext(FileChipRootContext);
   const context = useContext(OpenFileContext);
   const open = interactive ? context : null;
   const imageResolver = useContext(MarkdownImageContext);
-  const chatImages = useContext(MarkdownImageRenderContext);
   const skillMatcher = useContext(SkillMatcherContext);
   const images = useContext(InlineImagesContext);
   const openWebPage = useContext(WebPanelContext);
@@ -369,12 +363,10 @@ function Inline({ nodes, interactive = true, standalone = false }: { nodes: Inli
         if (open !== null && file !== null) return <FilePathLink key={key} path={file} code open={open} />;
         if (interactive && /^https?:\/\/\S+$/i.test(node.value)) return <ExternalLink kind="link" key={key} className="markdown-code-link no-underline [&_code]:text-accent [&_code]:underline [&_code]:decoration-dotted [&_code]:decoration-text-dim [&_code]:underline-offset-[0.2em] focus-visible:[&_code]:decoration-solid focus-visible:[&_code]:decoration-current hover:[&_code]:decoration-solid hover:[&_code]:decoration-current" href={node.value} onClick={webClick(node.value)}><code>{node.value}</code></ExternalLink>;
         if (open === null || !codeIsFilePath(node.value)) return <code key={key}>{node.value}</code>;
-        return node.value.includes("/") ? <FilePathLink key={key} path={node.value} code open={open} chipRoot={chipRoot} /> : <CodeFileName key={key} name={node.value} open={open} chipRoot={chipRoot} />;
+        return node.value.includes("/") ? <FilePathLink key={key} path={node.value} code open={open} /> : <CodeFileName key={key} name={node.value} open={open} />;
       }
       case "math": return <MathExpression key={key} value={node.value} dollar={node.dollar} />;
       case "image": {
-        const image = chatImages?.render({ src: node.src, alt: node.alt, destination: true, explicit: true, interactive });
-        if (image != null) return <Fragment key={key}>{image}</Fragment>;
         return <span key={key}>{imageResolver === null
           ? <Inline key={key} nodes={node.fallback} interactive={interactive} />
           : <MarkdownImage src={node.src} alt={node.alt} width={node.width} resolve={imageResolver} interactive={interactive} standalone={standalone} fallback={<Inline nodes={node.fallback} interactive={interactive} />} />}</span>;
@@ -394,8 +386,6 @@ function Inline({ nodes, interactive = true, standalone = false }: { nodes: Inli
         </ExternalLink>;
       }
       case "file": {
-        const image = interactive ? chatImages?.render({ src: node.path, interactive }) : null;
-        if (image != null) return <Fragment key={key}>{image}</Fragment>;
         const label = <Inline nodes={node.children} interactive={false} />;
         return open !== null
           ? <MarkdownFileButton key={key} path={node.path} open={open}>{label}</MarkdownFileButton>

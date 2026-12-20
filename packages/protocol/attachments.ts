@@ -7,5 +7,3 @@
  */
 export const MAX_ATTACHMENT_BYTES = 32 * 1024 * 1024;
 export const imageMention = (path: string): string => `@${path} `;
-
-export const MAX_COMPOSER_ATTACHMENTS = 100;
