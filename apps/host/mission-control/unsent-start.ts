@@ -1,0 +1,135 @@
+import { z } from "zod";
+import { open } from "node:fs/promises";
+import { join } from "node:path";
+import { claudeInputBoxContent, claudeRewindOpen } from "../agents/claude/claude-input.ts";
+import { paneGet, paneRead } from "../herdr/client.ts";
+import { inputController, inputLedger, ovisWriter } from "../terminal/input-ledger.ts";
+import type { SourceTask } from "./source.ts";
+
+/**
+ * The board types a task's start prompt into Claude Code and presses Enter. A Claude still starting can keep the
+ * text and drop the Enter, and the board then takes the prompt on screen as delivered, so the task sits "working"
+ * with its prompt unsent. This watch presses that Enter once: only for the board's own newest typed text, left
+ * unchanged in the box while the agent is idle and nothing else of Ovis wrote to the pane.
+ */
+export const UNSENT_TICK_MS = 10_000;
+export const UNSENT_STILL_MS = 20_000;
+export const UNSENT_MIN_AGE_MS = 15_000;
+export const UNSENT_MAX_AGE_MS = 6 * 60 * 60_000;
+const HEAD_CHARS = 40;
+const SAID_TAIL_BYTES = 64 * 1024;
+
+export interface UnsentInput {
+  task: { id: string; stage: string; agent: string | null; pane: string | null; terminal: string | null };
+  said: { at: number; head: string } | null;
+  pane: { terminal_id: string; agent_status: string } | null;
+  screen: string | null;
+  now: number;
+}
+
+/** Text compared as the board does: no whitespace, quotes or backslashes, which wraps and escapes change. */
+const flat = (text: string) => text.replace(/[\s"'\\]/g, "");
+
+/** The box text when Claude's input box holds the board's typed start text, unsent; else null. */
+export function unsentBoardPrompt({ task, said, pane, screen, now }: UnsentInput): string | null {
+  if (task.stage !== "working" || task.agent !== "claude" || !task.pane || !said || !pane || screen === null) return null;
+  if (pane.terminal_id !== task.terminal || (pane.agent_status !== "idle" && pane.agent_status !== "done")) return null;
+  const age = now - said.at;
+  if (age < UNSENT_MIN_AGE_MS || age > UNSENT_MAX_AGE_MS) return null;
+  const box = claudeInputBoxContent(screen);
+  if (!box || claudeRewindOpen(screen)) return null;
+  const head = flat(said.head).slice(0, HEAD_CHARS);
+  return head.length > 0 && flat(box).includes(head) ? box : null;
+}
+
+const saidLine = z.object({ by: z.string(), at: z.number(), head: z.string(), typed: z.boolean().optional() });
+
+/** The newest said-by entry when it is the board's typed text: anything newer by someone else means it was not left alone. */
+export async function boardTypedSaid(dataDir: string, id: string): Promise<{ at: number; head: string } | null> {
+  const lines = (await tail(join(dataDir, "tasks", id, "said-by.jsonl"))).split("\n").filter(Boolean);
+  for (let index = lines.length - 1; index >= 0; index--) {
+    let raw: unknown;
+    try { raw = JSON.parse(lines[index]!); } catch { continue; } // no-smell: A torn or foreign line is skipped.
+    const entry = saidLine.safeParse(raw);
+    if (!entry.success) continue;
+    return entry.data.by === "board" && entry.data.typed === true ? { at: entry.data.at, head: entry.data.head } : null;
+  }
+  return null;
+}
+
+async function tail(path: string): Promise<string> {
+  const file = await open(path, "r").catch(() => null);
+  if (!file) return "";
+  try {
+    const { size } = await file.stat();
+    const length = Math.min(size, SAID_TAIL_BYTES);
+    const buffer = Buffer.alloc(length);
+    await file.read(buffer, 0, length, size - length);
+    return buffer.toString("utf8");
+  } finally {
+    await file.close();
+  }
+}
+
+type Candidate = Pick<SourceTask, "id" | "stage" | "agent" | "pane" | "terminal">;
+
+export function createUnsentStartWatch({ dataDir, read, now = Date.now, tickMs = UNSENT_TICK_MS }: {
+  dataDir: string;
+  read: () => Promise<{ tasks: Candidate[] }>;
+  now?: () => number;
+  tickMs?: number;
+}) {
+  const seen = new Map<string, { key: number; box: string; since: number; mark: number }>();
+  const pressed = new Set<string>();
+  let running = false;
+
+  async function look(task: Candidate, said: { at: number; head: string }): Promise<string | null> {
+    const pane = await paneGet(task.pane!);
+    const screen = (await paneRead({ paneId: task.pane!, source: "detection", format: "text" })).text;
+    return unsentBoardPrompt({ task, said, pane, screen, now: now() });
+  }
+
+  async function check(task: Candidate): Promise<void> {
+    if (task.stage !== "working" || task.agent !== "claude" || !task.pane) { seen.delete(task.id); return; }
+    const said = await boardTypedSaid(dataDir, task.id);
+    if (!said || pressed.has(`${task.id}@${said.at}`)) { seen.delete(task.id); return; }
+    const box = await look(task, said);
+    if (box === null) { seen.delete(task.id); return; }
+    const mark = inputLedger.mark(task.pane);
+    const last = seen.get(task.id);
+    if (!last || last.key !== said.at || last.box !== box || last.mark !== mark) {
+      seen.set(task.id, { key: said.at, box, since: now(), mark });
+      return;
+    }
+    if (now() - last.since < UNSENT_STILL_MS) return;
+    seen.delete(task.id);
+    await inputController.sendKeys(ovisWriter("board"), task.pane, ["Enter"], {
+      confirm: async () => inputLedger.mark(task.pane!) === mark && await look(task, said) === box,
+    });
+    pressed.add(`${task.id}@${said.at}`);
+    console.info(`board: pressed Enter for ${task.id}'s unsent start prompt`);
+  }
+
+  async function tick(): Promise<void> {
+    if (running) return;
+    running = true;
+    try {
+      const { tasks } = await read();
+      const ids = new Set(tasks.map(task => task.id));
+      for (const id of seen.keys()) if (!ids.has(id)) seen.delete(id);
+      for (const task of tasks) {
+        await check(task).catch((error: unknown) => {
+          // A herdr call that failed skips this task for one tick.
+          seen.delete(task.id);
+          console.warn(`board: unsent start check for ${task.id} failed: ${error instanceof Error ? error.message : String(error)}`);
+        });
+      }
+    } finally {
+      running = false;
+    }
+  }
+
+  const timer = setInterval(() => { void tick().catch(() => {}); }, tickMs);
+  timer.unref?.();
+  return { tick, stop: () => clearInterval(timer) };
+}
