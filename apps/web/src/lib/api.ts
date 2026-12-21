@@ -447,4 +447,3 @@ export async function fetchPullRequests(paneId: string, fresh: boolean, machineI
 export async function mergePullRequest(paneId: string, url: string, machineId = "local"): Promise<void> {
   await sendJson(machinePath(machineId, "pane/pull-requests/merge"), "POST", { pane_id: paneId, url });
 }
-

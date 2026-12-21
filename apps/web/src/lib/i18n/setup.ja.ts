@@ -63,7 +63,7 @@ export const SETUP_JA: Record<string, string> = {
   "Old record": "古い記録",
   "Install another agent ({count})": "別のエージェントをインストール ({count})",
   "Expired": "期限切れ",
-  "On: pi runs each shell command without asking, here and in its terminal. Applies from the next start.": "オン: pi はシェルコマンドを確認せずに実行します(ここでも端末でも)。次の起動から適用されます。",,
+  "On: pi runs each shell command without asking, here and in its terminal. Applies from the next start.": "オン: pi はシェルコマンドを確認せずに実行します(ここでも端末でも)。次の起動から適用されます。",
   "Apply": "適用",
   "Groups accounts by provider and orders each provider's accounts by saved order, most remaining, or most used.": "プロバイダーごとにアカウントをまとめ、各グループ内を保存順・残量が多い順・使用量が多い順で並べ替えます。",
   "Agent skills": "エージェントスキル",
