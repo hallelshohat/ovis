@@ -226,6 +226,41 @@ describe("createUnsentStartWatch", () => {
   const description = "Review the report and explain every difference in the results. ".repeat(20);
   const prompt = `${HEAD}\n\n${description}\n\n${FIRST}`;
 
+  for (const [when, after] of [["from the first read", 0], ["after two clean reads", 2], ["during final confirmation", 3]] as const) {
+    it(`retires a prompt with hidden rows below ${when}`, async () => {
+      screen = scrolledScreen(prompt);
+      const w = watch(description);
+      screenAfterReads = { after, screen: screen.replace(RULE, "─── ↓ 1 more " + "─".repeat(47)) };
+      for (const seconds of [10, 20, 30, 40]) {
+        clock = T0 + seconds * 1_000;
+        await w.tick();
+      }
+      screenAfterReads = null;
+      await ticks(w);
+      w.stop();
+      expect(enters()).toEqual([]);
+    });
+  }
+
+  it("also rejects a visible board head with hidden rows below", async () => {
+    const w = watch();
+    screen = screen.replace(`${RULE}\n  ?`, `─── ↓ 2 more ${"─".repeat(47)}\n  ?`);
+    await ticks(w);
+    w.stop();
+    expect(enters()).toEqual([]);
+  });
+
+  for (const [name, separator, expected] of [["a paragraph break", "\n\n", 1], ["an extra blank row", "\n", 0]] as const) {
+    it(`checks a viewport beginning with ${name}`, async () => {
+      const lines = Array.from({ length: 7 }, (_, i) => `Complete description row ${i}`).join("\n");
+      const w = watch(`Previous paragraph${separator}${lines}`);
+      screen = scrolledScreen(`Previous paragraph\n\n${lines}\n\n${FIRST}`, 11);
+      await ticks(w);
+      w.stop();
+      expect(enters()).toHaveLength(expected);
+    });
+  }
+
   it("rejects a visible edit made before the first read", async () => {
     const w = watch(description);
     clock = T0 + 5_000;

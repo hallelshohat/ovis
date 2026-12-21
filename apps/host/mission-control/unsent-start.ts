@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { open } from "node:fs/promises";
 import { join } from "node:path";
-import { claudeDraftRows, claudeInputBoxContent, claudeRewindOpen, claudeScrolledSuffixMatches } from "../agents/claude/claude-input.ts";
+import { claudeInputBoxView, claudeRewindOpen, claudeScrolledSuffixMatches } from "../agents/claude/claude-input.ts";
 import { paneGet, paneRead } from "../herdr/client.ts";
 import { inputController, inputLedger, ovisWriter } from "../terminal/input-ledger.ts";
 import type { SourceTask } from "./source.ts";
@@ -35,16 +35,17 @@ const flat = (text: string) => text.replace(/[\s"'\\]/g, "");
 /** A long start prompt can scroll its head away, leaving the end of the task description visible. */
 export function unsentBoardPrompt(input: UnsentInput): string | null {
   if (!input.said || input.now - input.said.at < UNSENT_MIN_AGE_MS) return null;
-  return matchBox(input, input.screen === null ? null : claudeInputBoxContent(input.screen));
+  return matchBox(input, input.screen === null ? null : claudeInputBoxView(input.screen));
 }
 
-function matchBox({ task, said, pane, screen, now }: UnsentInput, box: string | null): string | null {
+function matchBox({ task, said, pane, screen, now }: UnsentInput, view: ReturnType<typeof claudeInputBoxView>): string | null {
   if (task.stage !== "working" || task.agent !== "claude" || !task.pane || !said || !pane || screen === null) return null;
   if (pane.terminal_id !== task.terminal || (pane.agent_status !== "idle" && pane.agent_status !== "done")) return null;
   const age = now - said.at;
   if (age < 0 || age > UNSENT_MAX_AGE_MS) return null;
-  if (!box || claudeRewindOpen(screen)) return null;
-  if (box.startsWith("❯") && claudeDraftRows(screen)?.startsWith("❯")) {
+  if (!view?.content || view.hiddenBelow || claudeRewindOpen(screen)) return null;
+  const box = view.content;
+  if (view.startsAtPrompt) {
     const head = flat(said.head).slice(0, HEAD_CHARS);
     return head && flat(box.slice(1)).startsWith(head) ? box : null;
   }
@@ -107,10 +108,11 @@ export function createUnsentStartWatch({ dataDir, read, now = Date.now, tickMs =
   async function look(task: Candidate, said: { at: number; head: string }) {
     const pane = await paneGet(task.pane!);
     const screen = (await paneRead({ paneId: task.pane!, source: "detection", format: "text" })).text;
-    const content = claudeInputBoxContent(screen);
-    const box = matchBox({ task, said, pane, screen, now: now() }, content);
+    const view = claudeInputBoxView(screen);
+    const content = view?.content;
+    const box = matchBox({ task, said, pane, screen, now: now() }, view);
     const rows = content && !/^❯?\s*(?:$|Try ")/.test(content) ? content.split("\n").length : 0;
-    return { box, status: pane.agent_status, rows };
+    return { box, status: pane.agent_status, rows, hiddenBelow: view?.hiddenBelow };
   }
 
   async function check(task: Candidate): Promise<void> {
@@ -131,10 +133,10 @@ export function createUnsentStartWatch({ dataDir, read, now = Date.now, tickMs =
       retire(task.id);
       return;
     }
-    const { box, status, rows } = await look(task, said);
+    const { box, status, rows, hiddenBelow } = await look(task, said);
     if (box === null) {
       const key = `${task.id}@${said.at}`;
-      if (match) retire(task.id);
+      if (match || hiddenBelow) retire(task.id);
       if (rows > 0 && now() - said.at >= UNSENT_SKIP_LOG_MS && !logged.has(key)) {
         logged.add(key);
         console.info(`board: ${task.id}'s box holds text the unsent start watch does not press (agent ${status}, ${rows} row${rows === 1 ? "" : "s"})`);
