@@ -27,7 +27,6 @@ export type TurnSegment =
   | { kind: "answer"; start: number; parts: TextPart[] };
 export type WorkSegment = Extract<TurnSegment, { kind: "work" }>;
 
-
 export function turnSegments(parts: ConversationPart[], separateUpdates = false): TurnSegment[] {
   const segments: TurnSegment[] = [];
   parts.forEach((part, index) => {

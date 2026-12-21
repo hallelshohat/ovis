@@ -1080,7 +1080,7 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
           </span>}
           <span className={PANE_META_CLASS}>
             <span className="visually-hidden">{markName(pane)}</span>
-            {online && pane.restore_error ? <RestoreErrorBadge reason={pane.restore_error} /> : <StatusBadge compact status={online ? rollupAgentStatus({ panes: live, agentRows, statusOf: (candidate) => sidebarStatus(machineId, candidate) }) : undefined} />}
+            {online && pane.restore_error ? <RestoreErrorBadge reason={pane.restore_error} /> : <StatusBadge compact status={rowStatus} />}
           </span>
         </div>;
         }}</RosterPanes>
