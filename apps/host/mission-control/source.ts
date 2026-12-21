@@ -13,7 +13,7 @@ const transcriptRef = z.object({ kind: z.string(), file: boardText, session: boa
 export type MissionTranscript = z.infer<typeof transcriptRef>;
 const rawTask = z.object({
   id: z.string(), repo: z.string().refine(isBoardRepoName), n: z.union([z.number().int(), z.string()]), title: z.string(), stage: z.string(),
-  kind: boardText, msg: boardText, agent: boardText, model: boardText, worktree: boardText, reviewedHead: boardText, pr: boardText,
+  description: boardText, kind: boardText, msg: boardText, agent: boardText, model: boardText, worktree: boardText, reviewedHead: boardText, pr: boardText,
   root: boardText, transcript: boardText, session: boardText, reviewSession: boardText,
   spent: z.object({ owed: z.array(transcriptRef).default([]), files: z.record(z.string(), z.unknown()).default({}) }).nullish().catch(null),
   prState: boardText, checkShort: boardText, checkFails: boardNumber, reviewRounds: boardNumber, retried: boardNumber,
@@ -33,7 +33,7 @@ const SLOT_STAGES = new Set(["starting", "setup", "working", "checking", "pushin
 const MAX_TASK_BYTES = 2 * 1024 * 1024;
 const SCAN_BATCH = 16;
 
-export type SourceTask = MissionControlTask & { transcripts: MissionTranscript[]; occupiesSlot: boolean; attempt: boolean; pane: string | null };
+export type SourceTask = MissionControlTask & { transcripts: MissionTranscript[]; occupiesSlot: boolean; attempt: boolean; pane: string | null; description: string | null };
 
 export function missionBoardDirectories(env = process.env) {
   const home = env["HERDR_PROJECTS_HOME"] || join(homedir(), ".herdr-projects");
@@ -63,7 +63,7 @@ export function readMissionControlTask(raw: unknown): SourceTask | null {
     progress: percent(task.progress ?? task.watch?.progress), eta: task.eta ?? task.watch?.eta ?? null,
     rounds: task.reviewRounds ?? 0, retries: task.retried ?? 0, reviewFailed: task.review?.pass === false,
     transcripts: taskTranscripts(task), occupiesSlot: !task.archivedAt && !task.autoMerge && SLOT_STAGES.has(task.stage),
-    attempt: Boolean(task.attemptOf), pane: task.link?.pane || null,
+    description: task.description || null, attempt: Boolean(task.attemptOf), pane: task.link?.pane || null,
   };
 }
 

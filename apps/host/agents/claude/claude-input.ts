@@ -132,7 +132,7 @@ const boxRowText = (line: string) => Bun.stripANSI(line);
  * its rule). "clipped" when only the bottom rule is on screen, as under a draft taller than the
  * pane; null when the screen has no rule at all.
  */
-function claudeInputBox(screen: string): { plain: string[]; raw: string[]; width: number } | "clipped" | null {
+function claudeInputBox(screen: string): { plain: string[]; raw: string[]; width: number; hiddenAbove: string | null; hiddenBelow: boolean } | "clipped" | null {
   const raw = screen.split("\n").map((line) => line.replace(/\r$/, ""));
   const plain = raw.map(line => boxRowText(line).trimEnd());
   const rule = (line: string): boolean => SOLID_RULE_RE.test(line.trim()) || BOX_LABELED_RULE_RE.test(line.trim());
@@ -144,7 +144,11 @@ function claudeInputBox(screen: string): { plain: string[]; raw: string[]; width
   let start = end - 1;
   while (start >= 0 && !boxRule(plain[start]!)) start--;
   if (start < 0) return "clipped";
-  return { plain: plain.slice(start + 1, end), raw: raw.slice(start + 1, end), width };
+  return {
+    plain: plain.slice(start + 1, end), raw: raw.slice(start + 1, end), width,
+    hiddenAbove: /^─+\s+↑ (\d+) more\s+─+$/u.exec(plain[start]!)?.[1] ?? null,
+    hiddenBelow: !SOLID_RULE_RE.test(plain[end]!.trim()),
+  };
 }
 
 const CLAUDE_TIP_ROW_RE = /^Try "[^"]+"$/;
@@ -244,9 +248,17 @@ export const INPUT_BOX_SHOWN_CHARS = 200;
  * whole (none on screen, or clipped by the pane): such a box cannot be compared, so nothing is sent over it.
  */
 export function claudeInputBoxContent(live: string): string | null {
+  return claudeInputBoxView(live)?.content ?? null;
+}
+
+export function claudeInputBoxView(live: string) {
   const box = claudeInputBox(live);
   if (box === null || box === "clipped") return null;
-  return box.plain.map((row) => row.replace(/\u00a0/g, " ").trimEnd()).join("\n").trim();
+  const content = box.plain.map((row) => row.replace(/\u00a0/g, " ").trimEnd()).join("\n").trim();
+  const startsAtPrompt = box.plain[0]?.startsWith("❯") === true;
+  const empty = startsAtPrompt && box.plain.length === 1 && !box.hiddenAbove && !box.hiddenBelow
+    && (content === "❯" || CLAUDE_TIP_ROW_RE.test(content.slice(1).trim()));
+  return { content, hiddenAbove: box.hiddenAbove, hiddenBelow: box.hiddenBelow, startsAtPrompt, empty };
 }
 
 /** Preserve blank rows and trailing spaces when deciding whether another key may act on this box. */
@@ -346,6 +358,58 @@ function rowsSpell(rows: readonly string[], widths: readonly number[], boxWidth:
     const rest = text.slice(from);
     return rest.trim() === "" && (!droppedColumn || rest.length > 0);
   });
+}
+
+/** A suffix inside a hard line must begin where Claude could have wrapped the hidden prefix. */
+function startsAtWrap(prefix: string, firstRow: string, width: number): boolean {
+  if (width < 1) return false;
+  const columns = displayWidth(prefix);
+  if (columns > 0 && columns % width === 0) return true;
+  if (columns % width === width - 1 && firstGraphemeWidth(firstRow) === 2) return true;
+  const firstWord = firstRow.match(/^\S+/)?.[0];
+  if (!prefix.endsWith(" ") || !firstWord) return false;
+  // Replay word wrapping from the hard break, not just the last hidden word.
+  let used = 0;
+  for (const word of prefix.slice(0, -1).split(" ")) {
+    const size = displayWidth(word);
+    if (!size || size > width) return false;
+    used = used && used + 1 + size <= width ? used + 1 + size : size;
+  }
+  return used + 1 + displayWidth(firstWord) > width;
+}
+
+/** Locate the visible suffix by non-space count, then verify the actual characters and wraps. */
+export function claudeScrolledSuffixMatches(live: string, text: string, precedingRows: number): boolean {
+  const box = claudeInputBox(live);
+  if (!box || box === "clipped" || box.hiddenAbove === null || box.hiddenBelow) return false;
+  const first = box.plain.findIndex(row => row !== "");
+  if (first < 0 || !box.plain[first]!.startsWith("  ")) return false;
+  const rows = box.plain.map(row => row.replace(/\u00a0/g, " "));
+  const firstText = rows[first]!.slice(2);
+  if (first === 0) rows[0] = firstText;
+  let remaining = rows.join("").replace(/\s/g, "").length;
+  let start = text.length;
+  while (start > 0 && remaining > 0) {
+    if (!/\s/.test(text[--start]!)) remaining--;
+  }
+  start -= firstText.length - firstText.trimStart().length;
+  // Each leading blank row must be a real empty line, including the break before it.
+  if (first > 0 && !text.slice(0, start).endsWith("\n".repeat(first + 1))) return false;
+  start -= first;
+  if (remaining || start < 0) return false;
+  const width = box.width - CLAUDE_RIGHT_MARGIN - 2;
+  let available = Number(box.hiddenAbove) - precedingRows;
+  if (width < 1 || !Number.isSafeInteger(available) || available < 0) return false;
+  const prefix = text.slice(0, start).split("\n");
+  const partial = prefix.at(-1)!;
+  if (partial && !startsAtWrap(partial, firstText, width)) return false;
+  // Count complete lines (including blank ones) and the hidden part of a wrapped line.
+  if (!partial) prefix.pop();
+  for (const line of prefix) {
+    available -= Math.max(1, Math.ceil(displayWidth(line.trimEnd()) / width));
+    if (available < 0) return false;
+  }
+  return rowsSpell(rows, box.plain.map(displayWidth), box.width, text.slice(start).replace(/\u00a0/g, " "), false);
 }
 
 /** Whether `live` holds `over + pasted` after Claude echoes a Send anyway paste, as rowsSpell reads a box. */
