@@ -132,7 +132,7 @@ const boxRowText = (line: string) => Bun.stripANSI(line);
  * its rule). "clipped" when only the bottom rule is on screen, as under a draft taller than the
  * pane; null when the screen has no rule at all.
  */
-function claudeInputBox(screen: string): { plain: string[]; raw: string[]; width: number; scrolled: boolean; hiddenBelow: boolean } | "clipped" | null {
+function claudeInputBox(screen: string): { plain: string[]; raw: string[]; width: number; hiddenAbove: string | null; hiddenBelow: boolean } | "clipped" | null {
   const raw = screen.split("\n").map((line) => line.replace(/\r$/, ""));
   const plain = raw.map(line => boxRowText(line).trimEnd());
   const rule = (line: string): boolean => SOLID_RULE_RE.test(line.trim()) || BOX_LABELED_RULE_RE.test(line.trim());
@@ -146,7 +146,7 @@ function claudeInputBox(screen: string): { plain: string[]; raw: string[]; width
   if (start < 0) return "clipped";
   return {
     plain: plain.slice(start + 1, end), raw: raw.slice(start + 1, end), width,
-    scrolled: /^─+\s+↑ \d+ more\s+─+$/u.test(plain[start]!),
+    hiddenAbove: /^─+\s+↑ (\d+) more\s+─+$/u.exec(plain[start]!)?.[1] ?? null,
     hiddenBelow: !SOLID_RULE_RE.test(plain[end]!.trim()),
   };
 }
@@ -255,7 +255,7 @@ export function claudeInputBoxView(live: string) {
   const box = claudeInputBox(live);
   if (box === null || box === "clipped") return null;
   const content = box.plain.map((row) => row.replace(/\u00a0/g, " ").trimEnd()).join("\n").trim();
-  return { content, hiddenBelow: box.hiddenBelow, startsAtPrompt: box.plain[0]?.startsWith("❯") };
+  return { content, hiddenAbove: box.hiddenAbove, hiddenBelow: box.hiddenBelow, startsAtPrompt: box.plain[0]?.startsWith("❯") };
 }
 
 /** Preserve blank rows and trailing spaces when deciding whether another key may act on this box. */
@@ -360,7 +360,7 @@ function rowsSpell(rows: readonly string[], widths: readonly number[], boxWidth:
 /** Locate the visible suffix by non-space count, then verify the actual characters and wraps. */
 export function claudeScrolledSuffixMatches(live: string, text: string): boolean {
   const box = claudeInputBox(live);
-  if (!box || box === "clipped" || !box.scrolled || box.hiddenBelow) return false;
+  if (!box || box === "clipped" || box.hiddenAbove === null || box.hiddenBelow) return false;
   const first = box.plain.findIndex(row => row !== "");
   if (first < 0 || !box.plain[first]!.startsWith("  ")) return false;
   const rows = box.plain.map(row => row.replace(/\u00a0/g, " "));

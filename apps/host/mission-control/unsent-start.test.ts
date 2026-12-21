@@ -226,6 +226,27 @@ describe("createUnsentStartWatch", () => {
   const description = "Review the report and explain every difference in the results. ".repeat(20);
   const prompt = `${HEAD}\n\n${description}\n\n${FIRST}`;
 
+  for (const [when, after, count, expected] of [
+    ["increases between ticks", 1, 14, 0],
+    ["decreases between ticks", 1, 12, 0],
+    ["increases only at final confirmation", 2, 14, 0],
+    ["stays unchanged", 2, 13, 1],
+  ] as const) {
+    it(`checks the hidden row count when it ${when} with identical visible text`, async () => {
+      screen = scrolledScreen(prompt).replace("↑ 9 more", "↑ 13 more");
+      const w = watch(description);
+      screenAfterReads = { after, screen: screen.replace("↑ 13 more", `↑ ${count} more`) };
+      await w.tick();
+      clock += 25_000;
+      await w.tick();
+      expect(reads).toBeGreaterThan(after);
+      screenAfterReads = null;
+      await ticks(w);
+      w.stop();
+      expect(enters()).toHaveLength(expected);
+    });
+  }
+
   for (const [when, after] of [["from the first read", 0], ["after two clean reads", 2], ["during final confirmation", 3]] as const) {
     it(`retires a prompt with hidden rows below ${when}`, async () => {
       screen = scrolledScreen(prompt);

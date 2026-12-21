@@ -92,7 +92,7 @@ export function createUnsentStartWatch({ dataDir, read, now = Date.now, tickMs =
   now?: () => number;
   tickMs?: number;
 }) {
-  const seen = new Map<string, { key: number; pane: string; mark: number; match?: { box: string; since: number | null } }>();
+  const seen = new Map<string, { key: number; pane: string; mark: number; match?: { box: string; hiddenAbove: string | null; since: number | null } }>();
   const retired = new Map<string, number>();
   const logged = new Set<string>();
   let running = false;
@@ -112,7 +112,7 @@ export function createUnsentStartWatch({ dataDir, read, now = Date.now, tickMs =
     const content = view?.content;
     const box = matchBox({ task, said, pane, screen, now: now() }, view);
     const rows = content && !/^❯?\s*(?:$|Try ")/.test(content) ? content.split("\n").length : 0;
-    return { box, status: pane.agent_status, rows, hiddenBelow: view?.hiddenBelow };
+    return { box, status: pane.agent_status, rows, hiddenAbove: view?.hiddenAbove ?? null, hiddenBelow: view?.hiddenBelow };
   }
 
   async function check(task: Candidate): Promise<void> {
@@ -133,7 +133,7 @@ export function createUnsentStartWatch({ dataDir, read, now = Date.now, tickMs =
       retire(task.id);
       return;
     }
-    const { box, status, rows, hiddenBelow } = await look(task, said);
+    const { box, status, rows, hiddenAbove, hiddenBelow } = await look(task, said);
     if (box === null) {
       const key = `${task.id}@${said.at}`;
       if (match || hiddenBelow) retire(task.id);
@@ -143,21 +143,24 @@ export function createUnsentStartWatch({ dataDir, read, now = Date.now, tickMs =
       }
       return;
     }
-    if (match && match.box !== box) {
+    // An edit above the visible suffix can change only Claude's hidden row count.
+    const sameBox = (other: { box: string | null; hiddenAbove: string | null }) =>
+      other.box === box && other.hiddenAbove === hiddenAbove;
+    if (match && !sameBox(match)) {
       retire(task.id);
       return;
     }
     // Remember the box immediately, but only count stillness after the minimum age.
     const time = now();
     if (match?.since == null) {
-      observation.match = { box, since: time - said.at >= UNSENT_MIN_AGE_MS ? time : null };
+      observation.match = { box, hiddenAbove, since: time - said.at >= UNSENT_MIN_AGE_MS ? time : null };
       return;
     }
     if (time - match.since < UNSENT_STILL_MS) return;
     retire(task.id);
     await inputController.sendKeys(ovisWriter("board"), pane, ["Enter"], {
       guard: unchanged,
-      confirm: async () => (await look(task, said)).box === box,
+      confirm: async () => sameBox(await look(task, said)),
     });
     console.info(`board: pressed Enter for ${task.id}'s unsent start prompt`);
   }
