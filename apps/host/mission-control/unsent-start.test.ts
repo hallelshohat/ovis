@@ -204,9 +204,52 @@ describe("createUnsentStartWatch", () => {
     expect(enters()).toEqual([{ method: "pane.send_keys", params: { pane_id: "w:p1", keys: ["Enter"] } }]);
   });
 
+  const description = "Review the report and explain every difference in the results. ".repeat(20);
+  const prompt = `${HEAD}\n\n${description}\n\nWrite the plan and stop.`;
+
+  for (const [name, start, initial, draft] of [
+    ["an early start", 10_000, scrolledScreen(prompt), `${prompt}\nWAIT, I am still writing my instructions`],
+    ["an empty box", 60_000, claudeScreen(""), `${"My notes\n".repeat(20)}${description.slice(-80)}`],
+    ["a nonmatching box", 60_000, claudeScreen("My notes"), prompt],
+  ] as const) {
+    it(`rejects typing after reading ${name} and before the first eligible match`, async () => {
+      const w = watch(description);
+      clock = T0 + start;
+      screen = initial;
+      await w.tick();
+      expect(reads).toBe(1);
+      clock += 2_000;
+      inputLedger.record("w:p1", typingOf("c1"));
+      screen = scrolledScreen(draft);
+      clock += 8_000;
+      await w.tick();
+      clock += 20_000;
+      await w.tick();
+      w.stop();
+      expect(enters()).toEqual([]);
+    });
+  }
+
+  it("starts the stillness timer only when an untouched prompt becomes eligible", async () => {
+    const w = watch(description);
+    clock = T0 + 5_000;
+    screen = claudeScreen("");
+    await w.tick();
+    clock += 5_000;
+    screen = scrolledScreen(prompt);
+    await w.tick();
+    clock += 10_000;
+    await w.tick();
+    clock += 10_000;
+    await w.tick();
+    expect(enters()).toEqual([]);
+    clock += 10_000;
+    await w.tick();
+    w.stop();
+    expect(enters()).toHaveLength(1);
+  });
+
   it("leaves a scrolled start alone after typing and a long pause, but accepts a newer start", async () => {
-    const description = "Review the report and explain every difference in the results. ".repeat(20);
-    const prompt = `${HEAD}\n\n${description}\n\nWrite the plan and stop.`;
     screen = scrolledScreen(prompt);
     const w = watch(description);
     await w.tick();

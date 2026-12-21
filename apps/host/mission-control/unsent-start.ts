@@ -88,7 +88,7 @@ export function createUnsentStartWatch({ dataDir, read, now = Date.now, tickMs =
   now?: () => number;
   tickMs?: number;
 }) {
-  const seen = new Map<string, { key: number; box: string; since: number; mark: number }>();
+  const seen = new Map<string, { key: number; pane: string; mark: number; match?: { box: string; since: number } }>();
   const retired = new Map<string, number>();
   const logged = new Set<string>();
   let running = false;
@@ -113,32 +113,43 @@ export function createUnsentStartWatch({ dataDir, read, now = Date.now, tickMs =
   async function check(task: Candidate): Promise<void> {
     if (task.stage !== "working" || task.agent !== "claude" || !task.pane) { retire(task.id); return; }
     const said = await boardTypedSaid(dataDir, task.id);
-    const last = seen.get(task.id);
-    if (last && last.key !== said?.at) retire(task.id);
+    if (seen.get(task.id)?.key !== said?.at) retire(task.id);
     if (!said || said.at <= (retired.get(task.id) ?? 0)) return;
-    const mark = inputLedger.mark(task.pane);
+    // Track writes from the first read, even while the box is empty or the prompt is too young.
+    const pane = task.pane;
+    let observation = seen.get(task.id);
+    if (!observation) {
+      observation = { key: said.at, pane, mark: inputLedger.mark(pane) };
+      seen.set(task.id, observation);
+    }
+    const { mark, match } = observation;
+    const unchanged = () => inputLedger.mark(pane) === mark;
+    if (observation.pane !== pane || !unchanged()) {
+      retire(task.id);
+      return;
+    }
     const { box, status, rows } = await look(task, said);
     if (box === null) {
       const key = `${task.id}@${said.at}`;
-      retire(task.id);
+      if (match) retire(task.id);
       if (rows > 0 && now() - said.at >= UNSENT_SKIP_LOG_MS && !logged.has(key)) {
         logged.add(key);
         console.info(`board: ${task.id}'s box holds text the unsent start watch does not press (agent ${status}, ${rows} row${rows === 1 ? "" : "s"})`);
       }
       return;
     }
-    if (!last || last.key !== said.at) {
-      seen.set(task.id, { key: said.at, box, since: now(), mark });
+    if (!match) {
+      observation.match = { box, since: now() };
       return;
     }
-    if (last.box !== box || last.mark !== mark) {
+    if (match.box !== box) {
       retire(task.id);
       return;
     }
-    if (now() - last.since < UNSENT_STILL_MS) return;
+    if (now() - match.since < UNSENT_STILL_MS) return;
     retire(task.id);
-    await inputController.sendKeys(ovisWriter("board"), task.pane, ["Enter"], {
-      guard: () => inputLedger.mark(task.pane!) === mark,
+    await inputController.sendKeys(ovisWriter("board"), pane, ["Enter"], {
+      guard: unchanged,
       confirm: async () => (await look(task, said)).box === box,
     });
     console.info(`board: pressed Enter for ${task.id}'s unsent start prompt`);
