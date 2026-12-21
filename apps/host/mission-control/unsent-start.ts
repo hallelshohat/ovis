@@ -32,15 +32,19 @@ export interface UnsentInput {
 /** Text compared as the board does: no whitespace, quotes or backslashes, which wraps and escapes change. */
 const flat = (text: string) => text.replace(/[\s"'\\]/g, "");
 
+function canSubmit(status: string, age: number): boolean {
+  return (status === "idle" || status === "done") && age >= UNSENT_MIN_AGE_MS && age <= UNSENT_MAX_AGE_MS;
+}
+
 /** A long start prompt can scroll its head away, leaving the end of the task description visible. */
 export function unsentBoardPrompt(input: UnsentInput): string | null {
-  if (!input.said || input.now - input.said.at < UNSENT_MIN_AGE_MS) return null;
+  if (!input.said || !input.pane || !canSubmit(input.pane.agent_status, input.now - input.said.at)) return null;
   return matchBox(input, input.screen === null ? null : claudeInputBoxView(input.screen));
 }
 
 function matchBox({ task, said, pane, screen, now }: UnsentInput, view: ReturnType<typeof claudeInputBoxView>): string | null {
   if (task.stage !== "working" || task.agent !== "claude" || !task.pane || !said || !pane || screen === null) return null;
-  if (pane.terminal_id !== task.terminal || (pane.agent_status !== "idle" && pane.agent_status !== "done")) return null;
+  if (pane.terminal_id !== task.terminal) return null;
   const age = now - said.at;
   if (age < 0 || age > UNSENT_MAX_AGE_MS) return null;
   if (!view?.content || view.hiddenBelow || claudeRewindOpen(screen)) return null;
@@ -134,33 +138,39 @@ export function createUnsentStartWatch({ dataDir, read, now = Date.now, tickMs =
       return;
     }
     const { box, status, rows, hiddenAbove, hiddenBelow } = await look(task, said);
-    if (box === null) {
+    const time = now();
+    const eligible = canSubmit(status, time - said.at);
+    if (box === null || !eligible) {
       const key = `${task.id}@${said.at}`;
-      if (match || hiddenBelow) retire(task.id);
-      if (rows > 0 && now() - said.at >= UNSENT_SKIP_LOG_MS && !logged.has(key)) {
+      if (rows > 0 && time - said.at >= UNSENT_SKIP_LOG_MS && !logged.has(key)) {
         logged.add(key);
         console.info(`board: ${task.id}'s box holds text the unsent start watch does not press (agent ${status}, ${rows} row${rows === 1 ? "" : "s"})`);
       }
+    }
+    if (box === null) {
+      if (match || hiddenBelow) retire(task.id);
       return;
     }
     // An edit above the visible suffix can change only Claude's hidden row count.
     const sameBox = (other: { box: string | null; hiddenAbove: string | null }) =>
       other.box === box && other.hiddenAbove === hiddenAbove;
-    if (match && !sameBox(match)) {
+    if (match && (!sameBox(match) || (match.since !== null && !eligible))) {
       retire(task.id);
       return;
     }
-    // Remember the box immediately, but only count stillness after the minimum age.
-    const time = now();
+    // Even a busy pane can reveal an edit before the stillness timer starts.
     if (match?.since == null) {
-      observation.match = { box, hiddenAbove, since: time - said.at >= UNSENT_MIN_AGE_MS ? time : null };
+      observation.match = { box, hiddenAbove, since: eligible ? time : null };
       return;
     }
     if (time - match.since < UNSENT_STILL_MS) return;
     retire(task.id);
     await inputController.sendKeys(ovisWriter("board"), pane, ["Enter"], {
       guard: unchanged,
-      confirm: async () => sameBox(await look(task, said)),
+      confirm: async () => {
+        const current = await look(task, said);
+        return canSubmit(current.status, now() - said.at) && sameBox(current);
+      },
     });
     console.info(`board: pressed Enter for ${task.id}'s unsent start prompt`);
   }

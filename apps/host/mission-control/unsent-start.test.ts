@@ -123,6 +123,7 @@ describe("createUnsentStartWatch", () => {
   let screen: string;
   let screenAfterReads: { after: number; screen: string } | null;
   let reads: number;
+  let agentStatus: () => string;
   let typeOnRead: number | undefined;
   let calls: { method: string; params: Record<string, unknown> }[];
   let socketBefore: string | undefined;
@@ -142,6 +143,7 @@ describe("createUnsentStartWatch", () => {
     screen = claudeScreen(HEAD);
     screenAfterReads = null;
     reads = 0;
+    agentStatus = () => "idle";
     typeOnRead = undefined;
     calls = [];
     clock = T0 + UNSENT_MIN_AGE_MS;
@@ -164,7 +166,7 @@ describe("createUnsentStartWatch", () => {
           }
           const shown = screenAfterReads && reads > screenAfterReads.after ? screenAfterReads.screen : screen;
           const result = request.method === "pane.get"
-            ? { pane: { pane_id: id, workspace_id: "w", tab_id: "w:t1", terminal_id: "term_1", focused: false, revision: 0, agent: "claude", agent_status: "idle" } }
+            ? { pane: { pane_id: id, workspace_id: "w", tab_id: "w:t1", terminal_id: "term_1", focused: false, revision: 0, agent: "claude", agent_status: agentStatus() } }
             : request.method === "pane.read" ? { read: { text: shown } }
             : {};
           socket.end(`${JSON.stringify({ id: request.id, result })}\n`);
@@ -225,6 +227,45 @@ describe("createUnsentStartWatch", () => {
 
   const description = "Review the report and explain every difference in the results. ".repeat(20);
   const prompt = `${HEAD}\n\n${description}\n\n${FIRST}`;
+
+  for (const [initial, count, expected] of [
+    ["working", 22, 0], ["unknown", 22, 0], ["working", 21, 1],
+  ] as const) {
+    it(`tracks 21 then ${count} hidden rows while ${initial} before Claude becomes idle`, async () => {
+      const w = watch(description);
+      agentStatus = () => clock < T0 + 30_000 ? initial : "idle";
+      for (const seconds of [10, 20, 30, 50]) {
+        clock = T0 + seconds * 1_000;
+        screen = scrolledScreen(prompt).replace("↑ 9 more", `↑ ${seconds === 10 ? 21 : count} more`);
+        await w.tick();
+        if (seconds < 50) expect(enters()).toEqual([]);
+      }
+      w.stop();
+      expect(enters()).toHaveLength(expected);
+    });
+  }
+
+  it("retires a visible edit while working even if the original returns before idle", async () => {
+    const w = watch(description);
+    agentStatus = () => clock < T0 + 30_000 ? "working" : "idle";
+    for (const seconds of [10, 20, 30, 50]) {
+      clock = T0 + seconds * 1_000;
+      screen = scrolledScreen(seconds === 20 ? `${prompt}\nWAIT` : prompt);
+      await w.tick();
+    }
+    w.stop();
+    expect(enters()).toEqual([]);
+  });
+
+  it("refuses Enter if Claude starts working at final confirmation", async () => {
+    const w = watch(description);
+    screen = scrolledScreen(prompt);
+    agentStatus = () => reads === 2 ? "working" : "idle";
+    await ticks(w);
+    w.stop();
+    expect(reads).toBe(3);
+    expect(enters()).toEqual([]);
+  });
 
   for (const [when, after, count, expected] of [
     ["increases between ticks", 1, 14, 0],
