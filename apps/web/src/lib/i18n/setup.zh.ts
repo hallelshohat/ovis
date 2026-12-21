@@ -63,7 +63,7 @@ export const SETUP_ZH: Record<string, string> = {
   "Old record": "旧记录",
   "Install another agent ({count})": "安装其他代理（{count}）",
   "Expired": "已过期",
-  "On: pi runs each shell command without asking, here and in its terminal. Applies from the next start.": "开启后,pi 会不经询问直接运行每条 shell 命令(此处和终端中均如此)。下次启动时生效。",,
+  "On: pi runs each shell command without asking, here and in its terminal. Applies from the next start.": "开启后,pi 会不经询问直接运行每条 shell 命令(此处和终端中均如此)。下次启动时生效。",
   "Apply": "应用",
   "Groups accounts by provider and orders each provider's accounts by saved order, most remaining, or most used.": "按订阅提供商分组账号，并在每组内按默认顺序、剩余最多或用量最高排序。",
   "Agent skills": "智能体技能",

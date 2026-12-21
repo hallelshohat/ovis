@@ -20,6 +20,7 @@ export interface WorkspacePullRequestPanelProps {
   prNumber?: number | undefined;
   prRepo?: string | undefined;
   machineName?: string | undefined;
+  embedded?: boolean | undefined;
 }
 
 type Load = { status: "pending" } | { status: "failed"; error: unknown } | { status: "ready"; view: PullRequestView };
@@ -36,7 +37,7 @@ const STATE_ICON: Record<PullRequestCheckState, typeof CircleCheck> = { pass: Ci
  * a review comment, into the pane's draft and sends nothing. Merge asks first, and merges only the
  * head that was shown, with the repository's default method.
  */
-export function WorkspacePullRequestPanel({ paneId, directory, prNumber, prRepo, machineName }: WorkspacePullRequestPanelProps) {
+export function WorkspacePullRequestPanel({ paneId, directory, prNumber, prRepo, machineName, embedded = false }: WorkspacePullRequestPanelProps) {
   const t = useT();
   const locale = useLocale();
   const machineId = useMachineId();
@@ -98,12 +99,12 @@ export function WorkspacePullRequestPanel({ paneId, directory, prNumber, prRepo,
     : `${pcPrefix}${directory || t("Pull request")}`;
 
   return (
-    <div className="pull-request" role="group" aria-label={t("Pull request")} aria-busy={load.status === "pending"}>
+    <div className={embedded ? "pull-request is-embedded" : "pull-request"} role="group" aria-label={t("Pull request")} aria-busy={load.status === "pending"}>
       <div className="pull-request-bar">
         {view === null
           ? <span className="pull-request-heading" title={directory || undefined}><span dir="ltr">{fallbackHeading}</span></span>
           : <ExternalLink kind="link" className="pull-request-heading pull-request-title" href={view.url} title={view.title}>
-            <span className="pull-request-number">#{view.number}</span> <span>{view.title}</span>
+            {!embedded && <span className="pull-request-number">#{view.number}</span>} <span className="pull-request-title-text">{view.title}</span>
             <ExternalLinkIcon aria-hidden="true" />
           </ExternalLink>}
         <button type="button" className="icon-button" aria-label={t("Refresh pull request")} title={t("Refresh pull request")} disabled={load.status === "pending"} onClick={read}>

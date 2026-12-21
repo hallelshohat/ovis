@@ -8,6 +8,12 @@
   overflow: hidden;
 }
 
+.pull-request.is-embedded {
+  border: 0;
+  background: transparent;
+  overflow: visible;
+}
+
 .pull-request-bar {
   display: flex;
   align-items: center;
@@ -34,7 +40,7 @@
   text-decoration: none;
 }
 
-.pull-request-title > span:nth-child(2) {
+.pull-request-title-text {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

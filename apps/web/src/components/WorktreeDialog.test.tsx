@@ -128,7 +128,7 @@ describe("WorktreeDialog", () => {
   it("starts the selected worktree agent on this launch's model", async () => {
     page.window.localStorage.setItem("ovis:new-session-agent", "codex");
     await page.render(<SettingsProvider>
-      <WorktreeDialog mode="create" workspace={workspace} onClose={() => {}} onOpened={() => {}} />
+      <WorktreeDialog mode="create" workspace={workspace} workspaces={[workspace]} onClose={() => {}} onOpened={() => {}} />
     </SettingsProvider>);
     await act(async () => { document.querySelector<HTMLButtonElement>("button#worktree-model")!.click(); });
     await act(async () => { document.querySelector<HTMLButtonElement>('[data-model-id="gpt-6-mini"]')!.click(); });
@@ -145,7 +145,7 @@ describe("WorktreeDialog", () => {
     page.window.localStorage.setItem("ovis:new-session-agent", "codex");
     page.window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ codexLaunchModel: "custom", codexLaunchEffort: "high" }));
     await page.render(<SettingsProvider>
-      <WorktreeDialog mode="create" workspace={workspace} onClose={() => {}} onOpened={() => {}} />
+      <WorktreeDialog mode="create" workspace={workspace} workspaces={[workspace]} onClose={() => {}} onOpened={() => {}} />
     </SettingsProvider>);
     const submit = () => act(async () => {
       document.querySelector("form.worktree-modal")!.dispatchEvent(new page.window.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event);

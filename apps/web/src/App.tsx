@@ -987,7 +987,7 @@ export function App() {
             roster={machines.find(machine => machine.id === missionMachineId)?.snapshot ?? null}
             terminal={{
               mirrored: herdrOn(missionMachineId)?.terminal_attach === false || herdrOn(missionMachineId)?.terminal_mirror === true,
-              terminalFontSize: settings.terminalFontSize, terminalWheelSpeed: settings.terminalWheelSpeed,
+              terminalFontSize: resolvedTerminalFontSize, terminalWheelSpeed: settings.terminalWheelSpeed,
               terminalFontFamily: settings.terminalFontFamily, colors: resolvedEntry.terminal,
             }}
             watching={viewOnly(missionMachineId)} onClose={() => setMissionMachineId(null)}

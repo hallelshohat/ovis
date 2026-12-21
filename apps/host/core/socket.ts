@@ -229,7 +229,6 @@ export function createSocket({ typingLease = () => false, clients, present, stop
         }
         // JSON that is no object (null, a list, a number) is a frame of no known type: nothing to do
         if (typeof message !== "object" || message === null || Array.isArray(message)) return;
-        if (client.data.chatOnly && message.type !== "chat-subscribe" && message.type !== "chat-unsubscribe" && message.type !== "ping") return;
         try {
           const frame = typeof message.type === "string" && Object.hasOwn(handlers, message.type)
             ? handlers[message.type as keyof FrameHandlers] as (client: Client, message: ClientMessage) => void | Promise<void> : undefined;
