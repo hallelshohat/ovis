@@ -939,7 +939,7 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
       onDrop={(event) => onDrop(event, workspace.workspace_id)}
     >
       <div inert={boardPending !== undefined} className={cn(
-        "workspace-header group/wh relative flex items-center min-w-0 pr-[var(--space-6)] rounded-md transition-[background-color] duration-[var(--dur-fast)] ease-out motion-reduce:transition-none",
+        "workspace-header group/wh relative flex items-center min-w-0 [@media(max-width:768px)]:flex-wrap pr-[var(--space-6)] rounded-md transition-[background-color] duration-[var(--dur-fast)] ease-out motion-reduce:transition-none",
         twoLine ? "min-h-[var(--side-row-2)]" : "min-h-[var(--side-row)]",
         nested && "pl-[var(--worktree-indent)]",
         selected && "[&_.sidebar-mark]:text-text",
@@ -992,7 +992,7 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
           const saysPane = syncedPaneTitle !== null || (shownPaneTitle !== pane.pane_id && (Boolean(pane.label?.trim()) || !isHomeTitle(shownPaneTitle)));
           const place = twoLine ? unsaidLine(rowTitle, [saysPane ? shownPaneTitle : null, secondaryBranch, pane.cwd ? folderName(pane.cwd) : null]) : null;
           return <div
-          className="pane-select workspace-select flex flex-auto items-center self-stretch min-w-0 px-0 py-[var(--space-1)] bg-transparent border-0 rounded-md text-text text-left cursor-pointer focus-visible:[outline:var(--ring)] focus-visible:outline-offset-[var(--ring-offset)] focus-visible:scroll-my-[calc(var(--ring-offset)+var(--space-1))] [@media(hover:none)_and_(pointer:coarse)]:active:opacity-100"
+          className="pane-select workspace-select flex flex-auto [@media(max-width:768px)]:basis-[8rem] items-center self-stretch min-w-0 px-0 py-[var(--space-1)] bg-transparent border-0 rounded-md text-text text-left cursor-pointer focus-visible:[outline:var(--ring)] focus-visible:outline-offset-[var(--ring-offset)] focus-visible:scroll-my-[calc(var(--ring-offset)+var(--space-1))] [@media(hover:none)_and_(pointer:coarse)]:active:opacity-100"
           role="button"
           tabIndex={0}
           draggable={!coarsePointer && !editingWorkspace && !placed}
