@@ -255,7 +255,10 @@ export function claudeInputBoxView(live: string) {
   const box = claudeInputBox(live);
   if (box === null || box === "clipped") return null;
   const content = box.plain.map((row) => row.replace(/\u00a0/g, " ").trimEnd()).join("\n").trim();
-  return { content, hiddenAbove: box.hiddenAbove, hiddenBelow: box.hiddenBelow, startsAtPrompt: box.plain[0]?.startsWith("❯") };
+  const startsAtPrompt = box.plain[0]?.startsWith("❯") === true;
+  const empty = startsAtPrompt && box.plain.length === 1 && !box.hiddenAbove && !box.hiddenBelow
+    && (content === "❯" || CLAUDE_TIP_ROW_RE.test(content.slice(1).trim()));
+  return { content, hiddenAbove: box.hiddenAbove, hiddenBelow: box.hiddenBelow, startsAtPrompt, empty };
 }
 
 /** Preserve blank rows and trailing spaces when deciding whether another key may act on this box. */

@@ -228,6 +228,29 @@ describe("createUnsentStartWatch", () => {
   const description = "Review the report and explain every difference in the results. ".repeat(20);
   const prompt = `${HEAD}\n\n${description}\n\n${FIRST}`;
 
+  const tail = Array.from({ length: 11 }, (_, i) => `Complete description row ${i}`).join("\n");
+  const ending = `${tail}\n\n${FIRST}`;
+  for (const [name, initial, expected] of [
+    ["resizing hides a note", scrolledScreen(`My unfinished notes. Do not send.\n${ending}`, 15), 0],
+    ["splitting a line hides a note", scrolledScreen(`My notes. ${ending}`, 14), 0],
+    ["a draft starts like a tip", claudeScreen('Try "this"', "my notes"), 0],
+    ["a tip-like row scrolls away", scrolledScreen('Try "this"'), 0],
+    ["an empty box fills", claudeScreen(""), 1],
+    ["a placeholder disappears", claudeScreen('Try "write a test"'), 1],
+  ] as const) {
+    it(`remembers the first read when ${name}`, async () => {
+      const w = watch(`Previous paragraph\n${tail}`);
+      for (const seconds of [20, 30, 50]) {
+        clock = T0 + seconds * 1_000;
+        screen = seconds === 20 ? initial.replace("↑ 9 more", "↑ 19 more")
+          : scrolledScreen(ending, 14).replace("↑ 9 more", "↑ 20 more");
+        await w.tick();
+      }
+      w.stop();
+      expect(enters()).toHaveLength(expected);
+    });
+  }
+
   for (const [initial, count, expected] of [
     ["working", 22, 0], ["unknown", 22, 0], ["working", 21, 1],
   ] as const) {

@@ -113,10 +113,9 @@ export function createUnsentStartWatch({ dataDir, read, now = Date.now, tickMs =
     const pane = await paneGet(task.pane!);
     const screen = (await paneRead({ paneId: task.pane!, source: "detection", format: "text" })).text;
     const view = claudeInputBoxView(screen);
-    const content = view?.content;
     const box = matchBox({ task, said, pane, screen, now: now() }, view);
-    const rows = content && !/^❯?\s*(?:$|Try ")/.test(content) ? content.split("\n").length : 0;
-    return { box, status: pane.agent_status, rows, hiddenAbove: view?.hiddenAbove ?? null, hiddenBelow: view?.hiddenBelow };
+    const rows = view && !view.empty ? view.content.split("\n").length : 0;
+    return { box, status: pane.agent_status, rows, hiddenAbove: view?.hiddenAbove ?? null };
   }
 
   async function check(task: Candidate): Promise<void> {
@@ -137,7 +136,7 @@ export function createUnsentStartWatch({ dataDir, read, now = Date.now, tickMs =
       retire(task.id);
       return;
     }
-    const { box, status, rows, hiddenAbove, hiddenBelow } = await look(task, said);
+    const { box, status, rows, hiddenAbove } = await look(task, said);
     const time = now();
     const eligible = canSubmit(status, time - said.at);
     if (box === null || !eligible) {
@@ -148,7 +147,8 @@ export function createUnsentStartWatch({ dataDir, read, now = Date.now, tickMs =
       }
     }
     if (box === null) {
-      if (match || hiddenBelow) retire(task.id);
+      // A mismatching row can scroll out of sight before the first match.
+      if (match || rows > 0) retire(task.id);
       return;
     }
     // An edit above the visible suffix can change only Claude's hidden row count.
