@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { open } from "node:fs/promises";
 import { join } from "node:path";
-import { claudeInputBoxContent, claudeRewindOpen } from "../agents/claude/claude-input.ts";
+import { claudeDraftRows, claudeInputBoxContent, claudeRewindOpen, claudeScrolledSuffixMatches } from "../agents/claude/claude-input.ts";
 import { paneGet, paneRead } from "../herdr/client.ts";
 import { inputController, inputLedger, ovisWriter } from "../terminal/input-ledger.ts";
 import type { SourceTask } from "./source.ts";
@@ -18,6 +18,7 @@ export const UNSENT_STILL_MS = 20_000;
 export const UNSENT_MIN_AGE_MS = 15_000;
 export const UNSENT_MAX_AGE_MS = 6 * 60 * 60_000;
 const HEAD_CHARS = 40;
+const PLANNER_END = "This task starts with a plan (your rules say how): write the plan and stop. Change nothing yet.";
 const SAID_TAIL_BYTES = 64 * 1024;
 
 export interface UnsentInput {
@@ -33,6 +34,7 @@ const flat = (text: string) => text.replace(/[\s"'\\]/g, "");
 
 /** A long start prompt can scroll its head away, leaving the end of the task description visible. */
 export function unsentBoardPrompt(input: UnsentInput): string | null {
+  if (!input.said || input.now - input.said.at < UNSENT_MIN_AGE_MS) return null;
   return matchBox(input, input.screen === null ? null : claudeInputBoxContent(input.screen));
 }
 
@@ -40,15 +42,16 @@ function matchBox({ task, said, pane, screen, now }: UnsentInput, box: string | 
   if (task.stage !== "working" || task.agent !== "claude" || !task.pane || !said || !pane || screen === null) return null;
   if (pane.terminal_id !== task.terminal || (pane.agent_status !== "idle" && pane.agent_status !== "done")) return null;
   const age = now - said.at;
-  if (age < UNSENT_MIN_AGE_MS || age > UNSENT_MAX_AGE_MS) return null;
+  if (age < 0 || age > UNSENT_MAX_AGE_MS) return null;
   if (!box || claudeRewindOpen(screen)) return null;
-  const sent = flat(said.head);
-  const head = sent.slice(0, HEAD_CHARS);
-  const visible = flat(box);
-  if (head && visible.includes(head)) return box;
-  if (box.startsWith("❯") || !sent.startsWith(flat(`Work board task ${task.id},`))) return null;
-  const tail = flat(task.description ?? "").slice(-HEAD_CHARS);
-  return tail.length === HEAD_CHARS && visible.includes(tail) ? box : null;
+  if (box.startsWith("❯") && claudeDraftRows(screen)?.startsWith("❯")) {
+    const head = flat(said.head).slice(0, HEAD_CHARS);
+    return head && flat(box.slice(1)).startsWith(head) ? box : null;
+  }
+  if (!said.head.startsWith(`Work board task ${task.id}, role: planner.`) || !task.description) return null;
+  if (flat(box).length < HEAD_CHARS + flat(PLANNER_END).length) return null;
+  const expected = `${task.description.trimEnd()}\n\n${PLANNER_END}`;
+  return claudeScrolledSuffixMatches(screen, expected) ? box : null;
 }
 
 const saidLine = z.object({ by: z.string(), at: z.number(), head: z.string(), typed: z.boolean().optional() });
@@ -88,7 +91,7 @@ export function createUnsentStartWatch({ dataDir, read, now = Date.now, tickMs =
   now?: () => number;
   tickMs?: number;
 }) {
-  const seen = new Map<string, { key: number; pane: string; mark: number; match?: { box: string; since: number } }>();
+  const seen = new Map<string, { key: number; pane: string; mark: number; match?: { box: string; since: number | null } }>();
   const retired = new Map<string, number>();
   const logged = new Set<string>();
   let running = false;
@@ -138,15 +141,17 @@ export function createUnsentStartWatch({ dataDir, read, now = Date.now, tickMs =
       }
       return;
     }
-    if (!match) {
-      observation.match = { box, since: now() };
-      return;
-    }
-    if (match.box !== box) {
+    if (match && match.box !== box) {
       retire(task.id);
       return;
     }
-    if (now() - match.since < UNSENT_STILL_MS) return;
+    // Remember the box immediately, but only count stillness after the minimum age.
+    const time = now();
+    if (match?.since == null) {
+      observation.match = { box, since: time - said.at >= UNSENT_MIN_AGE_MS ? time : null };
+      return;
+    }
+    if (time - match.since < UNSENT_STILL_MS) return;
     retire(task.id);
     await inputController.sendKeys(ovisWriter("board"), pane, ["Enter"], {
       guard: unchanged,

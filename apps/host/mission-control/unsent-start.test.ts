@@ -5,8 +5,9 @@ import { join } from "node:path";
 import { inputLedger, typingOf } from "../terminal/input-ledger.ts";
 import { createUnsentStartWatch, unsentBoardPrompt, UNSENT_MIN_AGE_MS, UNSENT_SKIP_LOG_MS, type UnsentInput } from "./unsent-start.ts";
 
+const FIRST = "This task starts with a plan (your rules say how): write the plan and stop. Change nothing yet.";
 const RULE = "─".repeat(60);
-const HEAD = "Work board task main/430, role: agent. Inferred regression: access snapshots, drop the job";
+const HEAD = "Work board task main/430, role: planner. Inferred regression: access snapshots, drop the job";
 /** Claude Code's screen with `rows` in its input box, the first behind its `❯`. */
 const claudeScreen = (...rows: string[]) => ["● Claude Code", "", RULE, ...rows.map((row, index) => (index === 0 ? `❯ ${row}` : `  ${row}`)), RULE, "  ? for shortcuts"].join("\n");
 const T0 = 1_800_000_000_000;
@@ -57,7 +58,6 @@ describe("MAIN-455: a start prompt scrolled out of Claude's box", () => {
   // Preserve the long, wrapped description without publishing the private task.
   const DESCRIPTION = "Compare the results of each run. ".repeat(28)
     + 'Send questions and your closing summary to the parent with: herdr-projects tell main/448 "From <your id>: …".';
-  const FIRST = "This task starts with a plan (your rules say how): write the plan and stop. Change nothing yet.";
   const prompt = ["Work board task main/455, role: planner.", TITLE, DESCRIPTION, FIRST].join("\n\n");
 
   const SAID_HEAD = prompt.replace(/\s+/g, " ").slice(0, 200);
@@ -75,6 +75,25 @@ describe("MAIN-455: a start prompt scrolled out of Claude's box", () => {
     expect(box).not.toBeNull();
     expect(box?.replace(/\n  /g, "")).toContain(FIRST);
     expect(box).not.toContain("Work board task");
+  });
+  for (const [name, edited] of [
+    ["extra text after the instruction", prompt + "\nWAIT, I have not finished editing this draft."],
+    ["edited description", prompt.replace("closing summary", "unfinished draft")],
+    ["inserted quote", prompt.replace("closing summary", 'closing "summary')],
+    ["missing space", prompt.replace("closing summary", "closingsummary")],
+    ["unrecognized ending", prompt.replace(FIRST, "Write the plan and stop.")],
+    ["a quoted board head", prompt + "\n" + SAID_HEAD],
+  ] as const) {
+    it(`rejects a scrolled box with ${name}`, () => {
+      expect(unsentBoardPrompt({ ...base455(), screen: scrolledScreen(edited) })).toBeNull();
+    });
+  }
+  it("does not mistake a scrolled quote of the prompt marker and head for the first row", () => {
+    const screen = scrolledScreen(`${"notes\n".repeat(20)}❯ ${SAID_HEAD.slice(0, 50)}\nWAIT`, 2);
+    expect(unsentBoardPrompt({ ...base455(), screen })).toBeNull();
+  });
+  it("only recognizes the planner ending on a planner start", () => {
+    expect(unsentBoardPrompt({ ...base455(), said: { at: AT, head: SAID_HEAD.replace("planner", "agent") } })).toBeNull();
   });
   it("null for a scrolled draft that does not end with the board's description", () => {
     const draft = Array.from({ length: 30 }, (_, i) => `my own notes line ${i}`).join("\n");
@@ -205,7 +224,36 @@ describe("createUnsentStartWatch", () => {
   });
 
   const description = "Review the report and explain every difference in the results. ".repeat(20);
-  const prompt = `${HEAD}\n\n${description}\n\nWrite the plan and stop.`;
+  const prompt = `${HEAD}\n\n${description}\n\n${FIRST}`;
+
+  it("rejects a visible edit made before the first read", async () => {
+    const w = watch(description);
+    clock = T0 + 5_000;
+    inputLedger.record("w:p1", typingOf("c1"));
+    screen = scrolledScreen(`${prompt}\nWAIT, I have not finished editing this draft.`);
+    for (const seconds of [10, 20, 40]) {
+      clock = T0 + seconds * 1_000;
+      await w.tick();
+    }
+    w.stop();
+    expect(enters()).toEqual([]);
+  });
+
+  it("retires an early match on an unrecorded edit even if the original returns", async () => {
+    const w = watch(description);
+    clock = T0 + 5_000;
+    screen = scrolledScreen(prompt);
+    await w.tick();
+    screen = scrolledScreen(`${prompt}\nWAIT, I have not finished editing this draft.`);
+    clock = T0 + 15_000;
+    await w.tick();
+    clock = T0 + 35_000;
+    await w.tick();
+    screen = scrolledScreen(prompt);
+    await ticks(w);
+    w.stop();
+    expect(enters()).toEqual([]);
+  });
 
   for (const [name, start, initial, draft] of [
     ["an early start", 10_000, scrolledScreen(prompt), `${prompt}\nWAIT, I am still writing my instructions`],

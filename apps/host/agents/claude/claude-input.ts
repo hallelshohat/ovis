@@ -132,7 +132,7 @@ const boxRowText = (line: string) => Bun.stripANSI(line);
  * its rule). "clipped" when only the bottom rule is on screen, as under a draft taller than the
  * pane; null when the screen has no rule at all.
  */
-function claudeInputBox(screen: string): { plain: string[]; raw: string[]; width: number } | "clipped" | null {
+function claudeInputBox(screen: string): { plain: string[]; raw: string[]; width: number; scrolled: boolean } | "clipped" | null {
   const raw = screen.split("\n").map((line) => line.replace(/\r$/, ""));
   const plain = raw.map(line => boxRowText(line).trimEnd());
   const rule = (line: string): boolean => SOLID_RULE_RE.test(line.trim()) || BOX_LABELED_RULE_RE.test(line.trim());
@@ -144,7 +144,7 @@ function claudeInputBox(screen: string): { plain: string[]; raw: string[]; width
   let start = end - 1;
   while (start >= 0 && !boxRule(plain[start]!)) start--;
   if (start < 0) return "clipped";
-  return { plain: plain.slice(start + 1, end), raw: raw.slice(start + 1, end), width };
+  return { plain: plain.slice(start + 1, end), raw: raw.slice(start + 1, end), width, scrolled: /^─+\s+↑ \d+ more\s+─+$/u.test(plain[start]!) };
 }
 
 const CLAUDE_TIP_ROW_RE = /^Try "[^"]+"$/;
@@ -346,6 +346,22 @@ function rowsSpell(rows: readonly string[], widths: readonly number[], boxWidth:
     const rest = text.slice(from);
     return rest.trim() === "" && (!droppedColumn || rest.length > 0);
   });
+}
+
+/** Locate the visible suffix by non-space count, then verify the actual characters and wraps. */
+export function claudeScrolledSuffixMatches(live: string, text: string): boolean {
+  const box = claudeInputBox(live);
+  if (!box || box === "clipped" || !box.scrolled || !box.plain[0]?.startsWith("  ")) return false;
+  const rows = box.plain.map(row => row.replace(/\u00a0/g, " "));
+  rows[0] = rows[0]!.slice(2);
+  let remaining = rows.join("").replace(/\s/g, "").length;
+  let start = text.length;
+  while (start > 0 && remaining > 0) {
+    if (!/\s/.test(text[--start]!)) remaining--;
+  }
+  start -= rows[0].length - rows[0].trimStart().length;
+  if (remaining || start < 0) return false;
+  return rowsSpell(rows, box.plain.map(displayWidth), box.width, text.slice(start).replace(/\u00a0/g, " "), false);
 }
 
 /** Whether `live` holds `over + pasted` after Claude echoes a Send anyway paste, as rowsSpell reads a box. */
