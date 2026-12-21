@@ -141,7 +141,7 @@ export function createUnsentStartWatch({ dataDir, read, now = Date.now, tickMs =
     const eligible = canSubmit(status, time - said.at);
     if (box === null || !eligible) {
       const key = `${task.id}@${said.at}`;
-      if (rows > 0 && time - said.at >= UNSENT_SKIP_LOG_MS && !logged.has(key)) {
+      if (rows > 0 && (box === null || time - said.at >= UNSENT_SKIP_LOG_MS) && !logged.has(key)) {
         logged.add(key);
         console.info(`board: ${task.id}'s box holds text the unsent start watch does not press (agent ${status}, ${rows} row${rows === 1 ? "" : "s"})`);
       }

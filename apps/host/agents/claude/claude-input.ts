@@ -360,6 +360,24 @@ function rowsSpell(rows: readonly string[], widths: readonly number[], boxWidth:
   });
 }
 
+/** A suffix inside a hard line must begin where Claude could have wrapped the hidden prefix. */
+function startsAtWrap(prefix: string, firstRow: string, width: number): boolean {
+  if (width < 1) return false;
+  const columns = displayWidth(prefix);
+  if (columns > 0 && columns % width === 0) return true;
+  if (columns % width === width - 1 && firstGraphemeWidth(firstRow) === 2) return true;
+  const firstWord = firstRow.match(/^\S+/)?.[0];
+  if (!prefix.endsWith(" ") || !firstWord) return false;
+  // Replay word wrapping from the hard break, not just the last hidden word.
+  let used = 0;
+  for (const word of prefix.slice(0, -1).split(" ")) {
+    const size = displayWidth(word);
+    if (!size || size > width) return false;
+    used = used && used + 1 + size <= width ? used + 1 + size : size;
+  }
+  return used + 1 + displayWidth(firstWord) > width;
+}
+
 /** Locate the visible suffix by non-space count, then verify the actual characters and wraps. */
 export function claudeScrolledSuffixMatches(live: string, text: string): boolean {
   const box = claudeInputBox(live);
@@ -379,6 +397,8 @@ export function claudeScrolledSuffixMatches(live: string, text: string): boolean
   if (first > 0 && !text.slice(0, start).endsWith("\n".repeat(first + 1))) return false;
   start -= first;
   if (remaining || start < 0) return false;
+  const lineStart = text.lastIndexOf("\n", start - 1) + 1;
+  if (start > lineStart && !startsAtWrap(text.slice(lineStart, start), firstText, box.width - CLAUDE_RIGHT_MARGIN - 2)) return false;
   return rowsSpell(rows, box.plain.map(displayWidth), box.width, text.slice(start).replace(/\u00a0/g, " "), false);
 }
 

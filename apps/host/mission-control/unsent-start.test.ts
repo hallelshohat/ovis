@@ -207,6 +207,18 @@ describe("createUnsentStartWatch", () => {
     expect(logs.slice(1)).toEqual(["board: main/430's box holds text the unsent start watch does not press (agent idle, 1 row)"]);
   });
 
+  it("delays the skip log for a matching prompt while Claude is busy", async () => {
+    const w = watch();
+    agentStatus = () => "working";
+    clock = T0 + UNSENT_SKIP_LOG_MS - 1;
+    await w.tick();
+    expect(logs).toHaveLength(1);
+    clock++;
+    await w.tick();
+    w.stop();
+    expect(logs).toHaveLength(2);
+  });
+
   it("does not log skips for an empty box or Claude's tip", async () => {
     clock = T0 + UNSENT_SKIP_LOG_MS;
     const w = watch();
@@ -230,6 +242,32 @@ describe("createUnsentStartWatch", () => {
 
   const tail = Array.from({ length: 11 }, (_, i) => `Complete description row ${i}`).join("\n");
   const ending = `${tail}\n\n${FIRST}`;
+  for (const [name, original, visible, expected] of [
+    ["untouched hard line", "Disregard the outdated draft", "Disregard the outdated draft", 1],
+    ["deleted first word", "Disregard the outdated draft", "the outdated draft", 0],
+    ["replaced first word", "Disregard the outdated draft", "Use the outdated draft", 0],
+    ["deleted word after a full row", "x".repeat(56) + "Disregard the outdated draft", "the outdated draft", 0],
+    ["character wrap", "x".repeat(56) + "the outdated draft", "the outdated draft", 1],
+    ["word wrap", "x".repeat(54) + " the outdated draft", "the outdated draft", 1],
+    ["second word wrap", "a".repeat(54) + " " + "x".repeat(54) + " the outdated draft", "the outdated draft", 1],
+    ["short second row", "a".repeat(54) + " Disregard the outdated draft", "the outdated draft", 0],
+    ["wide character wrap", "x".repeat(55) + "界 draft", "界 draft", 1],
+  ] as const) {
+    it(`checks the first visible row before the first poll (${name})`, async () => {
+      const w = watch(`Earlier paragraph\n${original}\n${tail}`);
+      screen = scrolledScreen(`${visible}\n${ending}`, 15).replace("↑ 9 more", "↑ 23 more");
+      for (const seconds of [20, 40, 70]) {
+        clock = T0 + seconds * 1_000;
+        await w.tick();
+      }
+      w.stop();
+      expect(enters()).toHaveLength(expected);
+      if (!expected) expect(logs.slice(1)).toEqual([
+        "board: main/430's box holds text the unsent start watch does not press (agent idle, 15 rows)",
+      ]);
+    });
+  }
+
   for (const [name, initial, expected] of [
     ["resizing hides a note", scrolledScreen(`My unfinished notes. Do not send.\n${ending}`, 15), 0],
     ["splitting a line hides a note", scrolledScreen(`My notes. ${ending}`, 14), 0],
