@@ -819,7 +819,6 @@ export function createServer(
     bridgeChannel: channelKey !== undefined,
     tailscaleBinary: options.tailscaleBinary,
     get portalStartupResult() { return portalStartupResult; },
-  windowSecret,
   missionControl,
   };
   ovisRelay.resume(services, server.port ?? DEFAULT_PORT);

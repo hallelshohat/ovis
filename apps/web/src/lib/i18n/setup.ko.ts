@@ -63,7 +63,7 @@ export const SETUP_KO: Record<string, string> = {
   "Old record": "오래된 기록",
   "Install another agent ({count})": "다른 에이전트 설치 ({count})",
   "Expired": "만료됨",
-  "On: pi runs each shell command without asking, here and in its terminal. Applies from the next start.": "켜면 pi가 셸 명령을 묻지 않고 실행합니다(여기와 터미널 모두). 다음 시작부터 적용됩니다.",,
+  "On: pi runs each shell command without asking, here and in its terminal. Applies from the next start.": "켜면 pi가 셸 명령을 묻지 않고 실행합니다(여기와 터미널 모두). 다음 시작부터 적용됩니다.",
   "Apply": "적용",
   "Groups accounts by provider and orders each provider's accounts by saved order, most remaining, or most used.": "구독 제공업체별로 계정을 묶고, 각 그룹 안의 계정을 기본 순서·여유 순·사용량 순으로 정렬합니다.",
   "Agent skills": "에이전트 스킬",

@@ -195,6 +195,7 @@ export function MachineSidebar(props: Props) {
       sidebarFilter: s.sidebarFilter,
       agentGroups: s.agentGroups,
       sidebarRows: s.sidebarRows,
+      machineOrder: s.machineOrder,
     }),
     shallowEqual,
   );

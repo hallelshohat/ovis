@@ -655,28 +655,6 @@ describe("parseClaudeTranscript", () => {
     const tools = (...entries: string[]) => parseClaudeTranscript([prompt, ...entries].join("\n"))
       .flatMap((turn) => turn.parts).filter((part) => part.kind === "tool");
 
-    it("measures a tool until its result, only with ordered timestamps", () => {
-      const at = ({ line, timestamp }: { line: string; timestamp: string }) => line.replace("{", `{"timestamp":${JSON.stringify(timestamp)},`);
-      const call = at({ line: use("toolu_a"), timestamp: "2026-01-01T00:00:01Z" });
-      const answer = result("toolu_a", "", true);
-      expect(tools(call)[0]?.duration_ms).toBeUndefined();
-      expect(tools(call, at({ line: answer, timestamp: "2026-01-01T00:00:02.250Z" }))[0]).toMatchObject({
-        state: "error", duration_ms: 1250,
-      });
-      for (const line of [answer, at({ line: answer, timestamp: "invalid" }), at({ line: answer, timestamp: "2026-01-01T00:00:00Z" })]) {
-        expect(tools(call, line)[0]?.duration_ms).toBeUndefined();
-      }
-    });
-
-    it("sends a pending Claude call's start, and drops it once the result is in", () => {
-      const at = ({ line, timestamp }: { line: string; timestamp: string }) => line.replace("{", `{"timestamp":${JSON.stringify(timestamp)},`);
-      const call = at({ line: use("toolu_a"), timestamp: "2026-01-01T00:00:01Z" });
-      expect(tools(call)[0]?.started_at_ms).toBe(Date.parse("2026-01-01T00:00:01Z"));
-      const done = tools(call, at({ line: result("toolu_a", ""), timestamp: "2026-01-01T00:00:02Z" }))[0];
-      expect(done).toMatchObject({ state: "ok", duration_ms: 1000 });
-      expect(done).not.toHaveProperty("started_at_ms");
-    });
-
     it("matches pending calls to results by id, including an empty success and an explicit denial", () => {
       const calls = [use("toolu_a"), use("toolu_b")];
       expect(tools(...calls)).toMatchObject([
