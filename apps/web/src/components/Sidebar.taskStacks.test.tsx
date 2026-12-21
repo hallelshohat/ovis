@@ -122,6 +122,12 @@ describe("task stacks in the sidebar", () => {
     for (const name of names) {
       expect(name.className).not.toMatch(/\b(truncate|whitespace-nowrap|text-ellipsis)\b/);
       expect(name.className).toContain("wrap-anywhere");
+      // On a phone the PR chip moves to a second line before the title gets squeezed.
+      const select = name.closest(".workspace-select");
+      if (select) {
+        expect(select.className).toContain("[@media(max-width:768px)]:basis-[8rem]");
+        expect(name.closest(".workspace-header")!.className).toContain("[@media(max-width:768px)]:flex-wrap");
+      }
     }
   });
 
