@@ -379,7 +379,7 @@ function startsAtWrap(prefix: string, firstRow: string, width: number): boolean 
 }
 
 /** Locate the visible suffix by non-space count, then verify the actual characters and wraps. */
-export function claudeScrolledSuffixMatches(live: string, text: string): boolean {
+export function claudeScrolledSuffixMatches(live: string, text: string, precedingRows: number): boolean {
   const box = claudeInputBox(live);
   if (!box || box === "clipped" || box.hiddenAbove === null || box.hiddenBelow) return false;
   const first = box.plain.findIndex(row => row !== "");
@@ -397,8 +397,18 @@ export function claudeScrolledSuffixMatches(live: string, text: string): boolean
   if (first > 0 && !text.slice(0, start).endsWith("\n".repeat(first + 1))) return false;
   start -= first;
   if (remaining || start < 0) return false;
-  const lineStart = text.lastIndexOf("\n", start - 1) + 1;
-  if (start > lineStart && !startsAtWrap(text.slice(lineStart, start), firstText, box.width - CLAUDE_RIGHT_MARGIN - 2)) return false;
+  const width = box.width - CLAUDE_RIGHT_MARGIN - 2;
+  let available = Number(box.hiddenAbove) - precedingRows;
+  if (width < 1 || !Number.isSafeInteger(available) || available < 0) return false;
+  const prefix = text.slice(0, start).split("\n");
+  const partial = prefix.at(-1)!;
+  if (partial && !startsAtWrap(partial, firstText, width)) return false;
+  // Count complete lines (including blank ones) and the hidden part of a wrapped line.
+  if (!partial) prefix.pop();
+  for (const line of prefix) {
+    available -= Math.max(1, Math.ceil(displayWidth(line.trimEnd()) / width));
+    if (available < 0) return false;
+  }
   return rowsSpell(rows, box.plain.map(displayWidth), box.width, text.slice(start).replace(/\u00a0/g, " "), false);
 }
 

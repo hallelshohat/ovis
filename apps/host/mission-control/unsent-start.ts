@@ -56,7 +56,8 @@ function matchBox({ task, said, pane, screen, now }: UnsentInput, view: ReturnTy
   if (!said.head.startsWith(`Work board task ${task.id}, role: planner.`) || !task.description) return null;
   if (flat(box).length < HEAD_CHARS + flat(PLANNER_END).length) return null;
   const expected = `${task.description.trimEnd()}\n\n${PLANNER_END}`;
-  return claudeScrolledSuffixMatches(screen, expected) ? box : null;
+  // The task line and title each occupy at least one row followed by a blank line.
+  return claudeScrolledSuffixMatches(screen, expected, 4) ? box : null;
 }
 
 const saidLine = z.object({ by: z.string(), at: z.number(), head: z.string(), typed: z.boolean().optional() });

@@ -44,10 +44,10 @@ describe("unsentBoardPrompt", () => {
   });
 });
 
-function scrolledScreen(text: string, shown = 12) {
-  const rows = text.split("\n").flatMap(line => line.match(/.{1,56}/gu) ?? [""]).slice(-shown);
-  return ["▐▛███▜▌ Claude Code", "Welcome", "", "─── ↑ 9 more " + "─".repeat(47),
-    ...rows.map(row => "  " + row), RULE, "  ? for shortcuts"].join("\n");
+function scrolledScreen(text: string, shown = 12, hidden?: number) {
+  const rows = text.split("\n").flatMap(line => line.match(/.{1,56}/gu) ?? [""]);
+  return ["▐▛███▜▌ Claude Code", "Welcome", "", `─── ↑ ${hidden ?? rows.length - shown} more `.padEnd(60, "─"),
+    ...rows.slice(-shown).map(row => "  " + row), RULE, "  ? for shortcuts"].join("\n");
 }
 
 describe("MAIN-455: a start prompt scrolled out of Claude's box", () => {
@@ -75,6 +75,9 @@ describe("MAIN-455: a start prompt scrolled out of Claude's box", () => {
     expect(box).not.toBeNull();
     expect(box?.replace(/\n  /g, "")).toContain(FIRST);
     expect(box).not.toContain("Work board task");
+  });
+  it("rejects a marker that cannot fit the hidden part of the wrapped description", () => {
+    expect(unsentBoardPrompt({ ...base455(), screen: scrolledScreen(prompt, 12, 9) })).toBeNull();
   });
   for (const [name, edited] of [
     ["extra text after the instruction", prompt + "\nWAIT, I have not finished editing this draft."],
@@ -244,7 +247,36 @@ describe("createUnsentStartWatch", () => {
   });
 
   const description = "Review the report and explain every difference in the results. ".repeat(20);
-  const prompt = `${HEAD}\n\n${description}\n\n${FIRST}`;
+  const header = HEAD.replace("planner. ", "planner.\n\n");
+  const prompt = `${header}\n\n${description}\n\n${FIRST}`;
+
+  for (const [hidden, expected] of [[14, 0], [43, 0], [44, 1]] as const) {
+    it(`checks ${hidden} hidden rows against 40 preceding description lines on the first poll`, async () => {
+      const lines = Array.from({ length: 49 }, (_, i) => `Review description line ${i + 1}`);
+      const w = watch(lines.join("\n"));
+      const draft = hidden === 14 ? [...lines.slice(0, 9), "My unfinished note", ...lines.slice(40)] : lines;
+      screen = scrolledScreen(`${header}\n\n${draft.join("\n")}\n\n${FIRST}`, 12, hidden === 43 ? 43 : undefined);
+      expect(screen).toContain(`↑ ${hidden} more`);
+      for (const seconds of [20, 40, 70]) {
+        clock = T0 + seconds * 1_000;
+        await w.tick();
+      }
+      w.stop();
+      expect(enters()).toHaveLength(expected);
+    });
+  }
+
+  for (const [hidden, expected] of [[8, 0], [9, 1]] as const) {
+    it(`counts hidden blank lines and wraps before a visible continuation (${hidden} rows)`, async () => {
+      const prefix = `${"界".repeat(29)}\n\n${"x".repeat(112)}`;
+      const visible = "Review every difference in the original test results.";
+      const w = watch(prefix + visible);
+      screen = scrolledScreen(`${visible}\n\n${FIRST}`, 12, hidden);
+      await ticks(w);
+      w.stop();
+      expect(enters()).toHaveLength(expected);
+    });
+  }
 
   for (const layout of ["visible head", "scrolled"] as const) {
     it(`retries the first failed pane lookup and waits for 20 seconds of matching reads (${layout})`, async () => {
@@ -318,7 +350,7 @@ describe("createUnsentStartWatch", () => {
   ] as const) {
     it(`checks the first visible row before the first poll (${name})`, async () => {
       const w = watch(`Earlier paragraph\n${original}\n${tail}`);
-      screen = scrolledScreen(`${visible}\n${ending}`, 15).replace("↑ 9 more", "↑ 23 more");
+      screen = scrolledScreen(`${visible}\n${ending}`, 15, 23);
       for (const seconds of [20, 40, 70]) {
         clock = T0 + seconds * 1_000;
         await w.tick();
@@ -332,10 +364,10 @@ describe("createUnsentStartWatch", () => {
   }
 
   for (const [name, initial, expected] of [
-    ["resizing hides a note", scrolledScreen(`My unfinished notes. Do not send.\n${ending}`, 15), 0],
-    ["splitting a line hides a note", scrolledScreen(`My notes. ${ending}`, 14), 0],
+    ["resizing hides a note", scrolledScreen(`My unfinished notes. Do not send.\n${ending}`, 15, 19), 0],
+    ["splitting a line hides a note", scrolledScreen(`My notes. ${ending}`, 14, 19), 0],
     ["a draft starts like a tip", claudeScreen('Try "this"', "my notes"), 0],
-    ["a tip-like row scrolls away", scrolledScreen('Try "this"'), 0],
+    ["a tip-like row scrolls away", scrolledScreen('Try "this"', 1, 19), 0],
     ["an empty box fills", claudeScreen(""), 1],
     ["a placeholder disappears", claudeScreen('Try "write a test"'), 1],
   ] as const) {
@@ -343,8 +375,7 @@ describe("createUnsentStartWatch", () => {
       const w = watch(`Previous paragraph\n${tail}`);
       for (const seconds of [20, 30, 50]) {
         clock = T0 + seconds * 1_000;
-        screen = seconds === 20 ? initial.replace("↑ 9 more", "↑ 19 more")
-          : scrolledScreen(ending, 14).replace("↑ 9 more", "↑ 20 more");
+        screen = seconds === 20 ? initial : scrolledScreen(ending, 14, 20);
         await w.tick();
       }
       w.stop();
@@ -360,7 +391,7 @@ describe("createUnsentStartWatch", () => {
       agentStatus = () => clock < T0 + 30_000 ? initial : "idle";
       for (const seconds of [10, 20, 30, 50]) {
         clock = T0 + seconds * 1_000;
-        screen = scrolledScreen(prompt).replace("↑ 9 more", `↑ ${seconds === 10 ? 21 : count} more`);
+        screen = scrolledScreen(prompt, 12, seconds === 10 ? 21 : count);
         await w.tick();
         if (seconds < 50) expect(enters()).toEqual([]);
       }
@@ -392,15 +423,15 @@ describe("createUnsentStartWatch", () => {
   });
 
   for (const [when, after, count, expected] of [
-    ["increases between ticks", 1, 14, 0],
-    ["decreases between ticks", 1, 12, 0],
-    ["increases only at final confirmation", 2, 14, 0],
-    ["stays unchanged", 2, 13, 1],
+    ["increases between ticks", 1, 20, 0],
+    ["decreases between ticks", 1, 18, 0],
+    ["increases only at final confirmation", 2, 20, 0],
+    ["stays unchanged", 2, 19, 1],
   ] as const) {
     it(`checks the hidden row count when it ${when} with identical visible text`, async () => {
-      screen = scrolledScreen(prompt).replace("↑ 9 more", "↑ 13 more");
+      screen = scrolledScreen(prompt, 12, 19);
       const w = watch(description);
-      screenAfterReads = { after, screen: screen.replace("↑ 13 more", `↑ ${count} more`) };
+      screenAfterReads = { after, screen: scrolledScreen(prompt, 12, count) };
       await w.tick();
       clock += 25_000;
       await w.tick();
@@ -440,7 +471,7 @@ describe("createUnsentStartWatch", () => {
     it(`checks a viewport beginning with ${name}`, async () => {
       const lines = Array.from({ length: 7 }, (_, i) => `Complete description row ${i}`).join("\n");
       const w = watch(`Previous paragraph${separator}${lines}`);
-      screen = scrolledScreen(`Previous paragraph\n\n${lines}\n\n${FIRST}`, 11);
+      screen = scrolledScreen(`Previous paragraph\n\n${lines}\n\n${FIRST}`, 11, 5);
       await ticks(w);
       w.stop();
       expect(enters()).toHaveLength(expected);
