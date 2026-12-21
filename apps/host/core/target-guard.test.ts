@@ -7,12 +7,15 @@
  * #6671, #6646, #6647, #6651, #6654, #6659, #6667, #6691, #6665.
  */
 import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
+import { withTempDir } from "../../../packages/protocol/fs-test-helpers.ts";
 import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as herdr from "../herdr/client.ts";
 import * as processStart from "../platform/process-start.ts";
+import * as processEnv from "../platform/process-env.ts";
 import * as windowsProcesses from "../platform/windows-processes.ts";
+import { recentProcessTable } from "../agents/common/agent-processes.ts";
 import { FALLBACK_ENTER_WITHHELD_MESSAGE } from "../../../packages/protocol/submit-outcome.ts";
 import * as codexApprovals from "../approvals/codex.ts";
 import * as codexMod from "../agents/codex/codex.ts";
@@ -33,7 +36,7 @@ import { agySteeringPending, interruptCodexSteering } from "../agents/codex/code
 import { connectionData, type Client } from "./connections.ts";
 import { createSubmitText } from "./composer.ts";
 import { createPendingDelivery, type Frame } from "./pending.ts";
-import { captureSubmittedTarget, createTargetWriter, isKnownShellForeground, verifyAgyArrival, verifyCodexArrival, verifyOmoArrival, windowsShellIdle, type SubmittedTarget } from "./target-guard.ts";
+import { captureSubmittedTarget, createTargetWriter, isKnownShellForeground, TARGET_CHANGED_FAULT, verifyAgyArrival, verifyCodexArrival, verifyOmoArrival, windowsShellIdle, type SubmittedTarget } from "./target-guard.ts";
 
 afterEach(() => {
   mock.restore();
@@ -44,9 +47,9 @@ const FACTS = {
   claimed: true, member: true, ready: true, held: false, currentHeld: false, mirror: false, cols: 80,
 };
 
-function submission({ attach = false, clearWait = 10, clearPoll = 5 } = {}) {
+function submission({ attach = false, clearWait = 10, clearPoll = 5, omoEvidenceMs = undefined as number | undefined } = {}) {
   return createSubmitText({
-    options: { submitDelayMs: 0 }, lastTyped: new Map(), attachments: new Map(),
+    options: { submitDelayMs: 0, ...(omoEvidenceMs === undefined ? {} : { omoEvidenceMs }) }, lastTyped: new Map(), attachments: new Map(),
     terminalAttach: async () => attach, SUBMIT_DEADLINE_MS: 5_000, SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0,
     DRAFT_CLEAR_WAIT_MS: clearWait, DRAFT_CLEAR_POLL_MS: clearPoll,
   });
@@ -292,55 +295,50 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
     expect(reply.pending?.error?.code).toBe("pending_target_changed");
   });
 
-  it("#6651 (AGENT-GAP): fails closed on transitional no-agent snapshot while Agy owns pane, but allows new sends after Agy exits to another agent or shell", async () => {
-    const root = mkdtempSync(join(tmpdir(), "agy-reuse-"));
+  it("#6651 (AGENT-GAP): fails closed on transitional no-agent snapshot while Agy owns pane, but allows new sends after Agy exits to another agent or shell", () => withTempDir("agy-reuse-", async (root) => {
     const session = "00000000-0000-4000-8000-000000000009";
     const presenceDir = join(root, "presence");
     const logsDir = join(root, "brain", session, ".system_generated", "logs");
     const lockPath = join(presenceDir, `${session}.lock`);
     const ledgerPath = join(logsDir, "transcript_full.jsonl");
     const paneId = `p-reuse-${crypto.randomUUID()}`;
-    try {
-      mkdirSync(presenceDir, { recursive: true });
-      mkdirSync(logsDir, { recursive: true });
-      writeFileSync(lockPath, "");
-      writeFileSync(ledgerPath, '{"step_index":0,"type":"USER_INPUT"}\n');
+    mkdirSync(presenceDir, { recursive: true });
+    mkdirSync(logsDir, { recursive: true });
+    writeFileSync(lockPath, "");
+    writeFileSync(ledgerPath, '{"step_index":0,"type":"USER_INPUT"}\n');
 
-      // 1. Agy actively owns the pane.
-      let agyAlive = true;
-      spyOn(herdr, "paneProcessInfo").mockResolvedValue({
-        pane_id: paneId, shell_pid: 1000, foreground_processes: [{ pid: process.pid, name: "agy", argv: ["agy"] }],
-      } as Awaited<ReturnType<typeof herdr.paneProcessInfo>>);
-      spyOn(agyPresence, "heldPaths").mockResolvedValue([lockPath]);
-      spyOn(agyPresence, "processIdentity").mockImplementation(() => {
-        if (!agyAlive) throw Object.assign(new Error("process exited"), { code: "ESRCH" });
-        return { started: "1000" };
-      });
-      if (process.platform === "linux" || process.platform === "darwin") {
-        expect(await agyStore.resolveAgyStore({ agent: "agy", pane_id: paneId })).not.toBeNull();
-        expect(agyStore.agyOwnsPane(paneId)).toBe(true);
+    // 1. Agy actively owns the pane.
+    let agyAlive = true;
+    spyOn(herdr, "paneProcessInfo").mockResolvedValue({
+      pane_id: paneId, shell_pid: 1000, foreground_processes: [{ pid: process.pid, name: "agy", argv: ["agy"] }],
+    } as Awaited<ReturnType<typeof herdr.paneProcessInfo>>);
+    spyOn(agyPresence, "heldPaths").mockResolvedValue([lockPath]);
+    spyOn(agyPresence, "processIdentity").mockImplementation(() => {
+      if (!agyAlive) throw Object.assign(new Error("process exited"), { code: "ESRCH" });
+      return { started: "1000" };
+    });
+    if (process.platform === "linux" || process.platform === "darwin") {
+      expect(await agyStore.resolveAgyStore({ agent: "agy", pane_id: paneId })).not.toBeNull();
+      expect(agyStore.agyOwnsPane(paneId)).toBe(true);
 
-        // Transitional agent: null snapshot while Agy is still alive must fail closed!
-        const duringAgy = captureSubmittedTarget(paneId, false, () => null, false);
-        expect(duringAgy.agyOwned).toBe(true);
-        expect(() => verifyAgyArrival(duringAgy, { agent: null })).toThrow(/terminal or agent session changed/);
+      // Transitional agent: null snapshot while Agy is still alive must fail closed!
+      const duringAgy = captureSubmittedTarget(paneId, false, () => null, false);
+      expect(duringAgy.agyOwned).toBe(true);
+      expect(() => verifyAgyArrival(duringAgy, { agent: null })).toThrow(/terminal or agent session changed/);
 
-        // A later submission can use the pane after Agy exits.
-        agyAlive = false;
-        const afterExit = captureSubmittedTarget(paneId, false, () => null, false);
-        expect(afterExit.agyOwned).toBe(false);
-        expect(() => verifyAgyArrival(afterExit, { agent: "codex" }, true)).not.toThrow();
-        expect(() => verifyAgyArrival(afterExit, { agent: null }, true)).not.toThrow();
-      } else {
-        spyOn(agyStore, "agyOwnsPane").mockReturnValue(true);
-        spyOn(agyStore, "agyVisit").mockReturnValue("visit-A");
-        const submitted = captureSubmittedTarget(paneId, false, () => null, false);
-        expect(() => verifyAgyArrival(submitted, { agent: null })).toThrow(/terminal or agent session changed/);
-      }
-    } finally {
-      rmSync(root, { recursive: true, force: true });
+      // A later submission can use the pane after Agy exits.
+      agyAlive = false;
+      const afterExit = captureSubmittedTarget(paneId, false, () => null, false);
+      expect(afterExit.agyOwned).toBe(false);
+      expect(() => verifyAgyArrival(afterExit, { agent: "codex" }, true)).not.toThrow();
+      expect(() => verifyAgyArrival(afterExit, { agent: null }, true)).not.toThrow();
+    } else {
+      spyOn(agyStore, "agyOwnsPane").mockReturnValue(true);
+      spyOn(agyStore, "agyVisit").mockReturnValue("visit-A");
+      const submitted = captureSubmittedTarget(paneId, false, () => null, false);
+      expect(() => verifyAgyArrival(submitted, { agent: null })).toThrow(/terminal or agent session changed/);
     }
-  });
+  }));
 
   it("rejects a delayed Codex image-path submission when the thread switches while awaiting the serialized lane", async () => {
     spyOn(piMod, "piTranscriptPath").mockResolvedValue(null);
@@ -416,8 +414,7 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
     expect(steerResult()).toMatchObject({ ok: false, code: "pending_target_changed" });
   });
 
-  it.skipIf(process.platform !== "linux" && process.platform !== "darwin")("#6651 (LEDGER-ABA): mints a new Agy visit when transcript inode is swapped A -> B -> A", async () => {
-    const root = mkdtempSync(join(tmpdir(), "agy-aba-"));
+  it.skipIf(process.platform !== "linux" && process.platform !== "darwin")("#6651 (LEDGER-ABA): mints a new Agy visit when transcript inode is swapped A -> B -> A", () => withTempDir("agy-aba-", async (root) => {
     const session = "00000000-0000-4000-8000-000000000001";
     const presenceDir = join(root, "presence");
     const logsDir = join(root, "brain", session, ".system_generated", "logs");
@@ -425,49 +422,45 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
     const ledgerPath = join(logsDir, "transcript_full.jsonl");
     const backupA = join(logsDir, "backup-a.jsonl");
     const otherB = join(logsDir, "other-b.jsonl");
-    try {
-      mkdirSync(presenceDir, { recursive: true });
-      mkdirSync(logsDir, { recursive: true });
-      writeFileSync(lockPath, "");
-      writeFileSync(ledgerPath, '{"step_index":0,"type":"USER_INPUT"}\n');
-      writeFileSync(otherB, '{"step_index":0,"type":"USER_INPUT"}\n');
+    mkdirSync(presenceDir, { recursive: true });
+    mkdirSync(logsDir, { recursive: true });
+    writeFileSync(lockPath, "");
+    writeFileSync(ledgerPath, '{"step_index":0,"type":"USER_INPUT"}\n');
+    writeFileSync(otherB, '{"step_index":0,"type":"USER_INPUT"}\n');
 
-      const paneId = `p-aba-${crypto.randomUUID()}`;
-      spyOn(herdr, "paneProcessInfo").mockResolvedValue({
-        pane_id: paneId, shell_pid: 1000, foreground_processes: [{ pid: process.pid, name: "agy", argv: ["agy"] }],
-      } as Awaited<ReturnType<typeof herdr.paneProcessInfo>>);
-      spyOn(agyPresence, "heldPaths").mockResolvedValue([lockPath]);
-      spyOn(agyPresence, "processIdentity").mockReturnValue({ started: "1000" });
+    const paneId = `p-aba-${crypto.randomUUID()}`;
+    spyOn(herdr, "paneProcessInfo").mockResolvedValue({
+      pane_id: paneId, shell_pid: 1000, foreground_processes: [{ pid: process.pid, name: "agy", argv: ["agy"] }],
+    } as Awaited<ReturnType<typeof herdr.paneProcessInfo>>);
+    spyOn(agyPresence, "heldPaths").mockResolvedValue([lockPath]);
+    spyOn(agyPresence, "processIdentity").mockReturnValue({ started: "1000" });
 
-      const pane = { agent: "agy", pane_id: paneId };
-      // 1. Observe inode A
-      const s1 = await agyStore.resolveAgyStore(pane);
-      expect(s1).not.toBeNull();
-      const visit1 = agyStore.agyVisit(paneId);
-      expect(visit1).toBeDefined();
+    const pane = { agent: "agy", pane_id: paneId };
+    // 1. Observe inode A
+    const s1 = await agyStore.resolveAgyStore(pane);
+    expect(s1).not.toBeNull();
+    const visit1 = agyStore.agyVisit(paneId);
+    expect(visit1).toBeDefined();
 
-      // 2. Replace ledger with another regular file (inode B) and observe
-      renameSync(ledgerPath, backupA);
-      renameSync(otherB, ledgerPath);
-      const s2 = await agyStore.resolveAgyStore(pane);
-      expect(s2).not.toBeNull();
-      const visit2 = agyStore.agyVisit(paneId);
-      expect(visit2).toBeDefined();
-      expect(visit2).not.toBe(visit1);
+    // 2. Replace ledger with another regular file (inode B) and observe
+    renameSync(ledgerPath, backupA);
+    renameSync(otherB, ledgerPath);
+    const s2 = await agyStore.resolveAgyStore(pane);
+    expect(s2).not.toBeNull();
+    const visit2 = agyStore.agyVisit(paneId);
+    expect(visit2).toBeDefined();
+    expect(visit2).not.toBe(visit1);
 
-      // Restoring the original file must not restore its old visit.
-      renameSync(ledgerPath, otherB);
-      renameSync(backupA, ledgerPath);
-      const s3 = await agyStore.resolveAgyStore(pane);
-      expect(s3).not.toBeNull();
-      const visit3 = agyStore.agyVisit(paneId);
-      expect(visit3).toBeDefined();
-      expect(visit3).not.toBe(visit2);
-      expect(visit3).not.toBe(visit1);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
+    // Restoring the original file must not restore its old visit.
+    renameSync(ledgerPath, otherB);
+    renameSync(backupA, ledgerPath);
+    const s3 = await agyStore.resolveAgyStore(pane);
+    expect(s3).not.toBeNull();
+    const visit3 = agyStore.agyVisit(paneId);
+    expect(visit3).toBeDefined();
+    expect(visit3).not.toBe(visit2);
+    expect(visit3).not.toBe(visit1);
+  }));
 
   it("#6667: agy steering withholds Alt+M on late log append during screen refresh and does not report silent success on idle without receipt", async () => {
     const BAR = "─".repeat(40);
@@ -965,8 +958,7 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
     expect(parsePrompt("pi", staleScreen)).toBeNull();
   });
 
-  it("#6691: verifies both the conversation and input focus around the last lookup", async () => {
-    const root = mkdtempSync(join(tmpdir(), "codex-queued-guard-"));
+  it("#6691: verifies both the conversation and input focus around the last lookup", () => withTempDir("codex-queued-guard-", async (root) => {
     const home = join(root, "codex");
     const rolloutA = join(home, "sessions", "rollout-a.jsonl");
     const rolloutB = join(home, "sessions", "rollout-b.jsonl");
@@ -975,54 +967,50 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
     const openMenu = (at: number) => `\n• ${said}\n• Queued follow-up inputs\n  1 of 1\n  Which split?\n  ${at === 0 ? "›" : " "} 1. train\n  ${at === 1 ? "›" : " "} 2. test\n  ${at === 2 ? "›" : " "} 3. Other\n  enter submit   ctrl+] skip   alt+↓ main prompt\n`;
     const item = (payload: unknown) => `${JSON.stringify({ type: "response_item", payload })}\n`;
     const ask = (call: string) => item({ type: "function_call", name: "request_user_input_async", call_id: call, arguments: JSON.stringify({ questions: [{ title: "Which split?", options: ["train", "test"] }] }) });
-    try {
-      mkdirSync(join(home, "sessions"), { recursive: true });
-      writeFileSync(rolloutA, `${JSON.stringify({ type: "session_meta", payload: { id: "thread-a", source: "cli" } })}\n${item({ type: "message", role: "assistant", content: [{ type: "output_text", text: said }] })}${ask("call_1")}`);
-      writeFileSync(rolloutB, `${JSON.stringify({ type: "session_meta", payload: { id: "thread-b", source: "cli" } })}\n${item({ type: "message", role: "assistant", content: [{ type: "output_text", text: said }] })}${ask("call_2")}`);
+    mkdirSync(join(home, "sessions"), { recursive: true });
+    writeFileSync(rolloutA, `${JSON.stringify({ type: "session_meta", payload: { id: "thread-a", source: "cli" } })}\n${item({ type: "message", role: "assistant", content: [{ type: "output_text", text: said }] })}${ask("call_1")}`);
+    writeFileSync(rolloutB, `${JSON.stringify({ type: "session_meta", payload: { id: "thread-b", source: "cli" } })}\n${item({ type: "message", role: "assistant", content: [{ type: "output_text", text: said }] })}${ask("call_2")}`);
 
-      let activeScreen = collapsed;
-      let activeRollout = rolloutA;
-      let pathReads = 0;
-      let moveCursorAt = 0;
-      let switchRolloutAt = 0;
-      let screenReads = 0;
+    let activeScreen = collapsed;
+    let activeRollout = rolloutA;
+    let pathReads = 0;
+    let moveCursorAt = 0;
+    let switchRolloutAt = 0;
+    let screenReads = 0;
 
-      spyOn(codexMod, "paneCodexHomePlaced").mockResolvedValue({ placed: true, home });
-      spyOn(codexMod, "codexTranscriptPath").mockImplementation(async () => {
-        pathReads++;
-        if (pathReads === moveCursorAt) activeScreen = openMenu(1);
-        return { path: activeRollout } as Awaited<ReturnType<typeof codexMod.codexTranscriptPath>>;
-      });
-      spyOn(herdr, "paneRead").mockImplementation(async () => {
-        screenReads++;
-        if (screenReads === switchRolloutAt) activeRollout = rolloutB;
-        return { text: activeScreen } as Awaited<ReturnType<typeof herdr.paneRead>>;
-      });
+    spyOn(codexMod, "paneCodexHomePlaced").mockResolvedValue({ placed: true, home });
+    spyOn(codexMod, "codexTranscriptPath").mockImplementation(async () => {
+      pathReads++;
+      if (pathReads === moveCursorAt) activeScreen = openMenu(1);
+      return { path: activeRollout } as Awaited<ReturnType<typeof codexMod.codexTranscriptPath>>;
+    });
+    spyOn(herdr, "paneRead").mockImplementation(async () => {
+      screenReads++;
+      if (screenReads === switchRolloutAt) activeRollout = rolloutB;
+      return { text: activeScreen } as Awaited<ReturnType<typeof herdr.paneRead>>;
+    });
 
-      const read = await readKnownPrompt("p", { cwd: root, agent_status: "working", agent_session: null }, "codex", home);
-      expect(read.prompt).not.toBeNull();
-      const queued = parsedByPublicPrompt.get(read.prompt!)!;
-      const menu = parsePrompt("codex", openMenu(0))!;
-      expect(menu.responder).toBe("codex-async-question");
+    const read = await readKnownPrompt("p", { cwd: root, agent_status: "working", agent_session: null }, "codex", home);
+    expect(read.prompt).not.toBeNull();
+    const queued = parsedByPublicPrompt.get(read.prompt!)!;
+    const menu = parsePrompt("codex", openMenu(0))!;
+    expect(menu.responder).toBe("codex-async-question");
 
-      const check = ({ switchAt = 0, moveAt = 0 } = {}) => {
-        activeScreen = openMenu(0);
-        activeRollout = rolloutA;
-        pathReads = screenReads = 0;
-        switchRolloutAt = switchAt;
-        moveCursorAt = moveAt;
-        return queuedQuestionCurrent("p", queued, { menu, cursor: 0 });
-      };
-      expect(await check()).toBe(true);
-      const views = screenReads;
-      expect(views).toBeGreaterThan(0);
-      for (let switchAt = 1; switchAt <= views; switchAt++) expect(await check({ switchAt })).toBe(false);
-      expect(await check({ moveAt: 2 })).toBe(false);
-      expect(await check({ moveAt: 3 })).toBe(false);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
+    const check = ({ switchAt = 0, moveAt = 0 } = {}) => {
+      activeScreen = openMenu(0);
+      activeRollout = rolloutA;
+      pathReads = screenReads = 0;
+      switchRolloutAt = switchAt;
+      moveCursorAt = moveAt;
+      return queuedQuestionCurrent("p", queued, { menu, cursor: 0 });
+    };
+    expect(await check()).toBe(true);
+    const views = screenReads;
+    expect(views).toBeGreaterThan(0);
+    for (let switchAt = 1; switchAt <= views; switchAt++) expect(await check({ switchAt })).toBe(false);
+    expect(await check({ moveAt: 2 })).toBe(false);
+    expect(await check({ moveAt: 3 })).toBe(false);
+  }));
 
   it("keeps ambiguous fallback Enter timeouts uncertain under command_key instead of returning FALLBACK_ENTER_WITHHELD_MESSAGE", async () => {
     const pane = { pane_id: "p", terminal_id: "t1", agent: null, agent_status: "idle", agent_session: null, cwd: "/w" };
@@ -1178,6 +1166,227 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
       Object.defineProperty(process, "platform", platformDesc);
     }
   });
+
+  /**
+   * #7039 as a native Windows PC shows it: herdr labels an idle OmO pane `pi` (its `tokens.app` says `omo`), lists only the
+   * pane's PowerShell in front, and no process start time can be read there, so no held OmO process is ever found. The
+   * OmO runs below that shell (the process table, `windows.rows`, which gives each process's start), and its holder record
+   * names its pid and that start for session A.
+   */
+  const PANE_NOW_PI = "The pane now runs Pi. Check its conversation before sending.";
+  const OMO_STARTED = 1_792_000_000_000;
+  const WINDOWS_SHELL_ROW = { pid: 18040, parent: 1, path: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", commandLine: "powershell.exe" };
+  // pids no Linux test box hands out, so nothing of theirs is read from /proc
+  const WINDOWS_OMO_ROW = { pid: 2147483601, parent: 18040, path: "C:\\Program Files\\nodejs\\node.exe", commandLine: 'node.exe "C:\\npm\\node_modules\\omo-ai\\bin\\omo.js"', started: OMO_STARTED };
+  const WINDOWS_PI_ROW = { pid: 2147483602, parent: 18040, path: "C:\\Program Files\\nodejs\\node.exe", commandLine: 'node.exe "C:\\npm\\node_modules\\@earendil-works\\pi-coding-agent\\dist\\bundle\\cli.js"' };
+  const holdRecord = (home: string, session: string, pid: number, processStartedAtMs: number) => {
+    const holders = join(home, ".omo", "agent", "sessions", omoMod.omoSessionFolder("C:\\work"), "session-holders", session);
+    mkdirSync(holders, { recursive: true });
+    writeFileSync(join(holders, `${pid}.json`), JSON.stringify({ pid, processStartedAtMs, cwd: "C:\\work" }));
+  };
+  async function onWindowsPiLabel(run: (pane: Record<string, unknown>, writes: string[], hooks: { beforeWrite?: () => void },
+    windows: { rows: windowsProcesses.ProcessRow[]; read: () => Promise<windowsProcesses.ProcessRow[] | null>; reads: number; home: string }) => Promise<void>): Promise<void> {
+    const platformDesc = Object.getOwnPropertyDescriptor(process, "platform")!;
+    const profile = process.env["USERPROFILE"];
+    const home = mkdtempSync(join(tmpdir(), "ovis-7039-"));
+    Object.defineProperty(process, "platform", { configurable: true, value: "win32" });
+    process.env["USERPROFILE"] = home;
+    windowsProcesses.forgetWindowsProcessTable();
+    try {
+      holdRecord(home, "session-A", WINDOWS_OMO_ROW.pid, OMO_STARTED);
+      const pane = {
+        pane_id: "p", terminal_id: "t1", workspace_id: "w", tab_id: "t", agent: "pi", agent_status: "idle", agent_session: null,
+        cwd: "C:\\work", tokens: { app: "omo" }, terminal_title: "OmO - work", focused: false, revision: 0,
+      };
+      const writes: string[] = [];
+      const hooks: { beforeWrite?: () => void } = {};
+      const windows = {
+        rows: [WINDOWS_SHELL_ROW, WINDOWS_OMO_ROW] as windowsProcesses.ProcessRow[], reads: 0, home,
+        read: async (): Promise<windowsProcesses.ProcessRow[] | null> => [...windows.rows],
+      };
+      spyOn(herdr, "paneGet").mockImplementation(async () => ({ ...pane }) as never);
+      spyOn(herdr, "paneRead").mockResolvedValue({ text: "" } as never);
+      spyOn(herdr, "paneProcessInfo").mockResolvedValue({
+        pane_id: "p", shell_pid: 18040, foreground_process_group_id: 18040,
+        foreground_processes: [{ pid: 18040, name: "powershell.exe", argv: ["powershell.exe"] }],
+      } as never);
+      spyOn(windowsProcesses, "windowsProcessTable").mockImplementation(async () => [...windows.rows]);
+      spyOn(windowsProcesses, "tryWindowsProcessTable").mockImplementation(() => { windows.reads++; return windows.read(); });
+      spyOn(processStart, "processAlive").mockImplementation((pid) => windows.rows.some((row) => row.pid === pid));
+      spyOn(processStart, "processStartedAt").mockReturnValue(null);
+      spyOn(processStart, "processStartedAtAsync").mockResolvedValue(null);
+      spyOn(processEnv, "processEnviron").mockReturnValue(null);
+      spyOn(herdr, "agentPrompt").mockImplementation(async (_id, text, _sock, guard, _hand, confirm) => {
+        hooks.beforeWrite?.();
+        if ((confirm && !await confirm()) || (guard && !guard())) throw new herdr.HerdrError("cancelled", "guard");
+        writes.push(`prompt:${text}`);
+      });
+      spyOn(herdr, "paneSendText").mockImplementation(async (_id, text, _sock, guard, confirm) => {
+        hooks.beforeWrite?.();
+        if ((confirm && !await confirm()) || (guard && !guard())) throw new herdr.HerdrError("cancelled", "guard");
+        writes.push(`paste:${text}`);
+      });
+      await run(pane, writes, hooks, windows);
+    } finally {
+      Object.defineProperty(process, "platform", platformDesc);
+      if (profile === undefined) delete process.env["USERPROFILE"];
+      else process.env["USERPROFILE"] = profile;
+      windowsProcesses.forgetWindowsProcessTable();
+      rmSync(home, { recursive: true, force: true });
+    }
+  }
+
+  it("#7039: sends a plain Chat message on Windows to the idle OmO pane herdr labels pi, still bound to its OmO session", () => onWindowsPiLabel(async (pane, writes, hooks) => {
+    let session: { sessionId: string; cwd: string } | null = { sessionId: "session-A", cwd: "C:\\work" };
+    const { submit, result } = makeDelivery({
+      // the OmO tracker follows the pane and names herdr's row omo (line-status.ts apply)
+      clientSnapshot: async () => ({ panes: [{ ...pane, agent: "omo" }] }),
+      submitText: submission({ attach: true, clearWait: 0, clearPoll: 1 }),
+      omo: { sessionOf: () => session },
+    });
+    await submit(1, "hello");
+    expect(result(1)).toMatchObject({ ok: true });
+    expect(writes).toEqual(["prompt:hello"]);
+
+    // the writer still checks that OmO session before the write
+    hooks.beforeWrite = () => { session = { sessionId: "session-B", cwd: "C:\\work" }; };
+    session = { sessionId: "session-A", cwd: "C:\\work" };
+    await submit(2, "for A only");
+    expect(result(2)).toMatchObject({ ok: false, ...TARGET_CHANGED_FAULT });
+    expect(writes).toEqual(["prompt:hello"]);
+  }));
+
+  it("#7039: refuses once a standalone Pi took the OmO's terminal, while the cached answers still name OmO session A", () => onWindowsPiLabel(async (pane, writes, _hooks, windows) => {
+    // a Pi with a number of its own, and one Windows handed the exited OmO's number to
+    for (const [index, pi] of [WINDOWS_PI_ROW, { ...WINDOWS_PI_ROW, pid: WINDOWS_OMO_ROW.pid }].entries()) {
+      windows.rows = [WINDOWS_SHELL_ROW, WINDOWS_OMO_ROW];
+      windowsProcesses.forgetWindowsProcessTable();
+      // the process table discovery shares for a few seconds was read while OmO still ran
+      expect((await recentProcessTable()).map((row) => row.pid)).toContain(WINDOWS_OMO_ROW.pid);
+      // OmO left (its holder record for session A stays behind) and a standalone Pi runs in the same terminal
+      windows.rows = [WINDOWS_SHELL_ROW, pi];
+      const { submit, result } = makeDelivery({
+        // the tracker has not looked again: it still names the pane omo, with session A
+        clientSnapshot: async () => ({ panes: [{ ...pane, agent: "omo" }] }),
+        submitText: submission({ attach: true, clearWait: 0, clearPoll: 1 }),
+        omo: { sessionOf: () => ({ sessionId: "session-A", cwd: "C:\\work" }) },
+      });
+      await submit(index + 1, "for OmO only");
+      expect(result(index + 1), String(pi.pid)).toMatchObject({ ok: false, code: "pending_target_changed", message: PANE_NOW_PI });
+    }
+    expect(writes).toEqual([]);
+  }));
+
+  const omoDelivery = (pane: Record<string, unknown>, omoEvidenceMs?: number) => makeDelivery({
+    clientSnapshot: async () => ({ panes: [{ ...pane, agent: "omo" }] }),
+    submitText: submission({ attach: true, clearWait: 0, clearPoll: 1, omoEvidenceMs }),
+    omo: { sessionOf: () => ({ sessionId: "session-A", cwd: "C:\\work" }) },
+  });
+
+  it("#7039: refuses on Windows when OmO A's pid now belongs to another OmO that started later", () => onWindowsPiLabel(async (pane, writes, _hooks, windows) => {
+    // OmO A crashed and left its holder record for session A; Windows handed its number to OmO B, which holds session B
+    const b = { ...WINDOWS_OMO_ROW, started: OMO_STARTED + 120_000 };
+    holdRecord(windows.home, "session-B", b.pid, b.started);
+    windows.rows = [WINDOWS_SHELL_ROW, b];
+    const { submit, result } = omoDelivery(pane);
+    await submit(1, "for OmO A only");
+    expect(result(1)).toMatchObject({ ok: false, code: "pending_target_changed", message: PANE_NOW_PI });
+    expect(writes).toEqual([]);
+  }));
+
+  it("#7039: refuses on Windows when the OmO's process has valid holder records for two sessions, A among them", () => onWindowsPiLabel(async (pane, writes, _hooks, windows) => {
+    holdRecord(windows.home, "session-C", WINDOWS_OMO_ROW.pid, OMO_STARTED);
+    const { submit, result } = omoDelivery(pane);
+    await submit(1, "for OmO session A only");
+    expect(result(1)).toMatchObject({ ok: false, code: "pending_target_changed", message: PANE_NOW_PI });
+    expect(writes).toEqual([]);
+  }));
+
+  it("#7039: refuses in time, after one read, when the fresh process table does not come within its bound", () => onWindowsPiLabel(async (pane, writes, _hooks, windows) => {
+    let finish: (rows: windowsProcesses.ProcessRow[] | null) => void = () => {};
+    windows.read = () => new Promise((done) => { finish = done; });
+    const { submit, result } = omoDelivery(pane, 100);
+    const sent = submit(1, "hello");
+    const answered = await Promise.race([sent.then(() => true), Bun.sleep(2_000).then(() => false)]);
+    finish(null);
+    await sent;
+    expect(answered).toBeTrue();
+    expect(result(1)).toMatchObject({ ok: false, code: "pending_target_changed", message: PANE_NOW_PI });
+    expect(windows.reads).toBe(1);
+    expect(writes).toEqual([]);
+  }));
+
+  it("#7039: takes the fresh look's answer for none when its own synchronous work runs past the bound", () => onWindowsPiLabel(async (pane, writes, _hooks, windows) => {
+    // the native table read is synchronous: the time it takes passes with no turn for the bound's timer to fire (the
+    // clock moves on while it runs)
+    const real = Date.now;
+    let spent = 0;
+    spyOn(Date, "now").mockImplementation(() => real() + spent);
+    windows.read = async () => { spent += 500; return [...windows.rows]; };
+    const { submit, result } = omoDelivery(pane, 50);
+    await submit(1, "hello");
+    expect(result(1)).toMatchObject({ ok: false, code: "pending_target_changed", message: PANE_NOW_PI });
+    expect(windows.reads).toBe(1);
+    expect(writes).toEqual([]);
+  }));
+
+  it("#7039: refuses on Windows when a process beside the OmO cannot be read, not when one the OmO runs cannot", () => onWindowsPiLabel(async (pane, writes, _hooks, windows) => {
+    // a process whose handle would not open: neither its program nor its command line is known
+    const unreadable = (parent: number) => ({ pid: 2147483605, parent, path: null, commandLine: null });
+    for (const [index, { rows, sent }] of [
+      { rows: [WINDOWS_SHELL_ROW, WINDOWS_OMO_ROW, unreadable(WINDOWS_SHELL_ROW.pid)], sent: false },
+      { rows: [WINDOWS_SHELL_ROW, WINDOWS_OMO_ROW, unreadable(WINDOWS_OMO_ROW.pid)], sent: true },
+    ].entries()) {
+      windows.rows = rows;
+      const { submit, result } = omoDelivery(pane);
+      await submit(index + 1, `message ${index + 1}`);
+      expect(result(index + 1), String(rows[2]!.parent)).toMatchObject(sent ? { ok: true } : { ok: false, code: "pending_target_changed", message: PANE_NOW_PI });
+    }
+    expect(writes).toEqual(["prompt:message 2"]);
+  }));
+
+  it("#7039: refuses on Windows when a standalone Pi runs beside the OmO, and sends past the OmO's own engine child and shim", () => onWindowsPiLabel(async (pane, writes, _hooks, windows) => {
+    const shim = { pid: 2147483603, parent: 18040, path: "C:\\Users\\u\\.bun\\bin\\omo.exe", commandLine: "omo.exe" };
+    const cases = [
+      // a Pi the shell started beside the OmO may be the one reading the input
+      { rows: [WINDOWS_SHELL_ROW, WINDOWS_OMO_ROW, WINDOWS_PI_ROW], sent: false },
+      // OmO's own Claude child is OmO's
+      { rows: [WINDOWS_SHELL_ROW, WINDOWS_OMO_ROW, { pid: 2147483604, parent: WINDOWS_OMO_ROW.pid, path: "C:\\Users\\u\\.local\\bin\\claude.exe", commandLine: "claude.exe -p" }], sent: true },
+      // Bun's omo.exe shim that started it is too
+      { rows: [WINDOWS_SHELL_ROW, shim, { ...WINDOWS_OMO_ROW, parent: shim.pid }], sent: true },
+    ];
+    for (const [index, { rows, sent }] of cases.entries()) {
+      windows.rows = rows;
+      const { submit, result } = omoDelivery(pane);
+      await submit(index + 1, `message ${index + 1}`);
+      expect(result(index + 1), JSON.stringify(rows.map((row) => row.commandLine))).toMatchObject(sent ? { ok: true }
+        : { ok: false, code: "pending_target_changed", message: PANE_NOW_PI });
+    }
+    expect(writes).toEqual(["prompt:message 2", "prompt:message 3"]);
+  }));
+
+  it("#7039: still refuses a Windows pane herdr labels pi when no OmO session was verified for its terminal", () => onWindowsPiLabel(async (pane, writes, _hooks, windows) => {
+    const sessionA = { sessionId: "session-A", cwd: "C:\\work" };
+    windows.rows = [WINDOWS_SHELL_ROW];
+    const cases = [
+      // no OmO tracked there: the send was checked against the shell, and herdr labels the pane pi when it is written to
+      { snapshot: { ...pane, agent: null }, session: null },
+      // an OmO was tracked in another terminal than the one in the pane now
+      { snapshot: { ...pane, agent: "omo", terminal_id: "t0" }, session: sessionA },
+      // an OmO tracked with no session its writer could check again before the write
+      { snapshot: { ...pane, agent: "omo" }, session: null },
+    ];
+    for (const [index, { snapshot, session }] of cases.entries()) {
+      const { submit, result } = makeDelivery({
+        clientSnapshot: async () => ({ panes: [snapshot] }),
+        submitText: submission({ attach: true, clearWait: 0, clearPoll: 1 }),
+        omo: { sessionOf: () => session },
+      });
+      await submit(index + 1, "hello");
+      expect(result(index + 1), JSON.stringify(snapshot)).toMatchObject({ ok: false, code: "pending_target_changed", message: PANE_NOW_PI });
+    }
+    expect(writes).toEqual([]);
+  }));
 
   it("withholds Agy steering alt+m when a draft is typed during writer.targetGuard.confirm()", async () => {
     const pane = { pane_id: "p", terminal_id: "t1", agent: "agy", agent_status: "working", agent_session: null, cwd: "/w" };

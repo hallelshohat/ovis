@@ -6,6 +6,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { parseArgs } from "node:util";
+import { readBoundedBytes } from "../../packages/protocol/bounded-bytes.ts";
 import {
   createSurface,
   type SurfaceFilter,
@@ -19,7 +20,10 @@ import {
   type OvisSurfaceClient,
   type OvisSurfaceEntry,
 } from "../../packages/sdk/index.ts";
-import { commandClient, DEFAULT_OVIS_URL, resolveOvisConnection, type CliEnv, type ConnectionFlagInput, type SdkCommandDeps } from "./sdk-cmd.ts";
+import { mcpHelp } from "./sdk-help.ts";
+import { commandClient, resolveOvisConnection, type CliEnv, type ConnectionFlagInput, type SdkCommandDeps } from "./sdk-cmd.ts";
+
+export { mcpHelp };
 
 export const MCP_PROTOCOL_VERSION = "2025-03-26";
 export const MCP_SERVER_NAME = "ovis-mcp";
@@ -148,41 +152,6 @@ export interface ParsedMcpArgs {
 export interface McpCommandDeps extends SdkCommandDeps {
   readonly stdin?: AsyncIterable<Uint8Array | string>;
   readonly onHttpReady?: (server: McpHttpServer) => void;
-}
-
-export function mcpHelp(): string {
-  return [
-    "Usage: ovis mcp [--stdio | --http --port <n> --token-env <ENV>] [options]",
-    "       ovis mcp --codex-statusline",
-    "",
-    "Run a JSON-RPC 2.0 Model Context Protocol (MCP) server backed by @ovis/sdk.",
-    "",
-    "  --codex-statusline            Serve only the Ovis Chat marker for Codex /statusline over stdio.",
-    "                                No Ovis connection or SDK tools. Only --stdio may accompany it.",
-    "",
-    "Transport:",
-    "  --stdio                       Serve MCP over newline-delimited stdin/stdout (default)",
-    "  --http                        Serve MCP over loopback HTTP (127.0.0.1 only)",
-    "  --port <n>                    TCP port for --http (0..65535; required with --http)",
-    "  --host <addr>                 Bind host for --http (must be 127.0.0.1)",
-    "  --token-env <ENV>             Env var holding Bearer auth token (required with --http)",
-    "",
-    "Ovis Target:",
-    `  --url <ovis-url>              Target Ovis host URL (default: $OVIS_URL, else the Ovis the ovis command belongs to, else ${DEFAULT_OVIS_URL})`,
-    "  --ovis-token-env <ENV>        Env var holding Ovis host Bearer token (default: $OVIS_TOKEN)",
-    "  --ovis-device-token-env <ENV> Env var holding Ovis host Device token (default: $OVIS_DEVICE_TOKEN)",
-    "",
-    "Tool Filtering:",
-    "  --read-only                   List and allow only passive reads",
-    "  --only <csv>                  Allow only matching tools or prefixes (e.g. sessions.*,terminals.read)",
-    "                                Name sessions.prompt, sessions.answer, sessions.spawn, tasks.assign, tasks.artifact,",
-    "                                tasks.background, tasks.interrupt, tasks.release, machines.exec and each jobs tool explicitly",
-    "  --exclude <csv>               Exclude matching tools or prefixes (e.g. workspaces.*,files.upload_image)",
-    "",
-    "Other:",
-    "  -h, --help                    Show this help",
-    "",
-  ].join("\n");
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -558,35 +527,6 @@ function jsonResponse(status: number, body: unknown, extraHeaders?: Record<strin
   });
 }
 
-async function readBoundedRequestBody(request: Request, maxBytes: number): Promise<Uint8Array | "too_large"> {
-  if (request.body === null) {
-    return new Uint8Array(0);
-  }
-  const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    while (true) {
-      const step = await reader.read();
-      if (step.done) break;
-      const chunk = step.value;
-      total += chunk.byteLength;
-      if (total > maxBytes) {
-        try {
-          await reader.cancel();
-        } catch {
-          // ignore cancellation failure
-        }
-        return "too_large";
-      }
-      chunks.push(chunk);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  return concatByteChunks(chunks, total);
-}
-
 /**
  * Starts a loopback-only HTTP MCP server enforcing:
  * - strictly `127.0.0.1` bind host
@@ -704,8 +644,9 @@ export function startMcpHttpServer(handler: McpHandler, options: McpHttpServerOp
         }
       }
 
-      const bodyBytes = await readBoundedRequestBody(request, maxBodyBytes);
-      if (bodyBytes === "too_large") {
+      // A failed cancellation must not mask the 413 response.
+      const bodyBytes = await readBoundedBytes(request.body, maxBodyBytes, () => {});
+      if (bodyBytes === null) {
         return jsonResponse(413, {
           error: {
             kind: "usage",

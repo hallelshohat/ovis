@@ -376,7 +376,7 @@ function describedByRow(children: ReactNode, sentence: string | undefined): Reac
   });
 }
 
-export function SettingsRow({ label, description, keywords, held = false, htmlFor, wide = false, reset, onReset, resetAlso, icon: Icon, mark, preview, condition, children }: { label: string; description?: ReactNode; keywords?: string | undefined; held?: boolean; htmlFor?: string; wide?: boolean; reset?: readonly (keyof Settings)[];
+export function SettingsRow({ label, labelNode, description, keywords, held = false, htmlFor, wide = false, reset, onReset, resetAlso, icon: Icon, mark, preview, condition, children }: { label: string; labelNode?: ReactNode; description?: ReactNode; keywords?: string | undefined; held?: boolean; htmlFor?: string; wide?: boolean; reset?: readonly (keyof Settings)[];
   onReset?: (() => void) | undefined;
   resetAlso?: { changed: boolean; restore: () => void };
   icon?: LucideIcon;
@@ -400,7 +400,7 @@ export function SettingsRow({ label, description, keywords, held = false, htmlFo
     if (reset !== undefined) update(Object.fromEntries(reset.map((key) => [key, DEFAULT_SETTINGS[key]])) as Partial<Settings>);
     resetAlso?.restore();
   };
-  const label_ = htmlFor !== undefined ? <label className="settings-label" htmlFor={htmlFor}>{label}</label> : <span className="settings-label">{label}</span>;
+  const label_ = htmlFor !== undefined ? <label className="settings-label" htmlFor={htmlFor}>{labelNode ?? label}</label> : <span className="settings-label">{labelNode ?? label}</span>;
   return (
     <div ref={sentence.row} className={`settings-row${wide ? " is-wide" : ""}${sentence.opened ? " is-explained" : ""}`} data-setting="" {...sentence.rowEvents} data-preview={preview !== undefined ? "" : undefined}>
       <div className={`settings-row-text${Icon !== undefined || mark !== undefined ? " has-icon" : ""}`} data-icon={Icon !== undefined ? "" : undefined}>
@@ -513,7 +513,7 @@ export function typedStep(draft: string, min: number, max: number): number | nul
  * A valid number still in the field is kept when the field goes without a blur (a swipe or Back closing Settings),
  * and the -/+ buttons step from it (G-179).
  */
-export function Stepper({ label, value, text, min, max, decreaseLabel, increaseLabel, onChange, unit, range }: { label: string; value: number; text: string; min: number; max: number; decreaseLabel: string; increaseLabel: string; onChange: (value: number) => void; unit?: string; range?: string }) {
+export function Stepper({ label, value, text, min, max, decreaseLabel, increaseLabel, onChange, unit, range, commitSame = false }: { label: string; value: number; text: string; min: number; max: number; decreaseLabel: string; increaseLabel: string; onChange: (value: number) => void; unit?: string; range?: string; commitSame?: boolean }) {
   const [draft, setDraft] = useState<string | null>(null);
   const [refused, setRefused] = useState(false);
   const rangeId = useId();
@@ -522,7 +522,7 @@ export function Stepper({ label, value, text, min, max, decreaseLabel, increaseL
   const typed = draft === null ? null : typedStep(draft, min, max);
   const current = typed ?? value;
   const commit = () => {
-    if (typed !== null && typed !== value) onChange(typed);
+    if (typed !== null && (typed !== value || commitSame)) onChange(typed);
     setRefused(draft !== null && typed === null);
     setDraft(null);
   };
@@ -534,7 +534,7 @@ export function Stepper({ label, value, text, min, max, decreaseLabel, increaseL
   };
   // the field can go without a blur (Settings closed by a swipe or Back): a valid size still in it is kept
   const pending = useRef<() => void>(() => {});
-  pending.current = () => { if (typed !== null && typed !== value) onChange(typed); };
+  pending.current = () => { if (typed !== null && (typed !== value || commitSame)) onChange(typed); };
   useEffect(() => () => pending.current(), []);
   const stepperButtonClass =
     "icon-button pointer-fine:h-[calc(var(--control-h)-var(--hairline)*2)] aria-disabled:opacity-70 aria-disabled:cursor-default aria-disabled:hover:bg-transparent aria-disabled:active:bg-transparent aria-disabled:active:border-transparent aria-disabled:active:text-text";

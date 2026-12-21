@@ -4,14 +4,17 @@ import { ChevronDown, ChevronRight, Circle, CircleAlert, CircleCheck, CircleDot,
 import "./BackgroundTasks.css";
 
 import { BackgroundAgentDetail } from "./BackgroundAgentDetail.tsx";
+import { badgeClasses, type BadgeTone } from "./ui/Badge.tsx";
 import { cn } from "./ui/cn.ts";
 import { MENU_HEADING_CLS } from "./ui/menuClasses.ts";
+import { UiMeterBar } from "./ui/Meter.tsx";
 import { UiPopover, UiPopoverContent, UiPopoverTrigger } from "./ui/Popover.tsx";
 import { useMachineApi, useMachineId } from "../lib/machineContext.tsx";
 import { clockOffsetMs, endedSummary, formatElapsed, runGoing, spanMs } from "../lib/omoTasks.ts";
 import { formatTokens } from "../lib/compose.ts";
 import { planWaves } from "../lib/plan.ts";
 import { useT } from "../lib/i18n.ts";
+import { modelText } from "../lib/modelName.ts";
 import { useLiveElapsedRef } from "../lib/liveClock.ts";
 import { useVisibleAnimation } from "../lib/visibleAnimation.ts";
 import { usePhoneSheetBack } from "../lib/sheetHistory.ts";
@@ -156,14 +159,14 @@ export function BackgroundTasks({ paneId, count, omo, subagents = false, plan = 
     const Icon = ICONS[task.status];
     const meta = joinMeta([
       task.status !== "running" && task.status !== "completed" ? words[task.status] : null,
-      task.category, task.model, elapsedMeta(task.started_at, task.ended_at, task.status === "running", offset),
+      task.category, modelText(task.model), elapsedMeta(task.started_at, task.ended_at, task.status === "running", offset),
       task.turns === null ? null : t(task.turns === 1 ? "{n} turn" : "{n} turns", { n: task.turns }),
       task.tool_calls === null ? null : t(task.tool_calls === 1 ? "{n} tool call" : "{n} tool calls", { n: task.tool_calls }),
       task.tokens === null ? null : t("{n} tokens", { n: formatTokens(task.tokens) }),
     ]);
     const main = <span className="bg-task-main">
       <span className="bg-task-title">{task.title}<span className="sr-only"> ({words[task.status]})</span></span>
-      {meta.length > 0 && <span className="bg-task-meta">{meta}</span>}
+      {meta.length > 0 && <span title={task.model ?? undefined} className="bg-task-meta">{meta}</span>}
     </span>;
     if (task.status === "running") {
       return <li key={key} className={`bg-task is-${task.status} is-openable`}>
@@ -217,16 +220,15 @@ export function BackgroundTasks({ paneId, count, omo, subagents = false, plan = 
       <ol className="bg-run-waves flex flex-col gap-1 mt-1 mb-0 p-0 pl-[calc(var(--icon-size-sm)+var(--space-2))] list-none">{run.waves.map((wave, index) => <li key={index} className="bg-run-wave flex flex-wrap gap-1">
         {wave.map((node) => {
           const Icon = NODE_ICONS[node.state];
-          return <span key={node.id} className={cn(
-            `bg-node is-${node.state} inline-flex items-center gap-1 max-w-full px-2 min-h-[var(--chip-h)] border rounded-pill text-xs [overflow-wrap:anywhere] [&_svg]:w-[var(--icon-size-xs)] [&_svg]:h-[var(--icon-size-xs)] [&_svg]:flex-none`,
+          const nodeTone: BadgeTone =
             node.state === "running"
-              ? "border-status-working text-text [&_svg]:text-status-working"
+              ? "info"
               : node.state === "failed" || node.state === "blocked"
-                ? "border-status-blocked text-text [&_svg]:text-status-blocked"
+                ? "danger"
                 : node.state === "completed"
-                  ? "border-border text-text-dim [&_svg]:text-status-done"
-                  : "border-border text-text-dim",
-          )} title={node.error ?? undefined}><Icon aria-hidden="true" />{node.label}<span className="sr-only"> ({nodeWords[node.state]})</span></span>;
+                  ? "success"
+                  : "neutral";
+          return <span key={node.id} className={badgeClasses(`bg-node is-${node.state} max-w-full [&.bg-node]:whitespace-normal [overflow-wrap:anywhere]`, { tone: nodeTone })} title={node.error ?? undefined}><Icon aria-hidden="true" />{node.label}<span className="sr-only"> ({nodeWords[node.state]})</span></span>;
         })}
       </li>)}</ol>
       {failedNodes.filter((node) => node.error !== null).map((node) => <p key={node.id} className="bg-run-error mt-1 mb-0 pl-[calc(var(--icon-size-sm)+var(--space-2))] text-status-blocked text-xs [overflow-wrap:anywhere]">{node.label}: {node.error}</p>)}
@@ -314,13 +316,24 @@ export function BackgroundTasks({ paneId, count, omo, subagents = false, plan = 
         )}
       >
         {planShown && <>
-          <div className={MENU_HEADING_CLS}>{t("Plan")}{plan && <span className="bg-plan-progress ml-2 font-normal tracking-normal normal-case">{t("{done} of {total} done", { done: plan.done, total: plan.total })}</span>}</div>
+          <div className={MENU_HEADING_CLS}>{t("Plan")}{plan && <span className="bg-plan-progress ml-2 font-normal tracking-normal normal-case tabular-nums">{t("{done} of {total} done", { done: plan.done, total: plan.total })}</span>}</div>
+          {plan && plan.total > 0 && (
+            <div className="px-2 pb-1.5">
+              <UiMeterBar
+                value={plan.done}
+                min={0}
+                max={plan.total}
+                size="xs"
+                tone={plan.done >= plan.total ? "ok" : "working"}
+              />
+            </div>
+          )}
           {steps === undefined && !planFailed && <p className="bg-tasks-note">{t("Reading the plan…")}</p>}
           {steps === null && <p className="bg-tasks-note">{t("This session keeps no plan right now")}</p>}
           {planFailed && <p className="bg-tasks-note" role="status">{t("Couldn't read the plan. Trying again…")}</p>}
           {steps && steps.length > 0 && <ol className="bg-task-list">{planWaves(steps).flat().map(stepRow)}</ol>}
         </>}
-        {planShown && tasksShown && <div className={`${MENU_HEADING_CLS} bg-tasks-heading mt-1 border-t border-border`}>{t("Background tasks")}</div>}
+        {planShown && tasksShown && <div className={`${MENU_HEADING_CLS} bg-tasks-heading mt-1 border-t border-border-hairline`}>{t("Background tasks")}</div>}
         {tasksShown && <>
         {tasks === null && !failed && <p className="bg-tasks-note">{t("Loading…")}</p>}
         {failed && tasks === null && <p className="bg-tasks-note">{t("Couldn't load the background tasks")}</p>}
@@ -334,8 +347,8 @@ export function BackgroundTasks({ paneId, count, omo, subagents = false, plan = 
           <button
             type="button"
             className={cn(
-              "bg-ended-toggle flex items-center gap-1 w-full min-h-[var(--row-h)] px-2 py-1 bg-transparent border-0 text-text-dim text-xs text-left cursor-pointer hover:text-text aria-expanded:text-text [&_svg]:w-[var(--icon-size-xs)] [&_svg]:h-[var(--icon-size-xs)] [&_svg]:flex-none",
-              hasActiveList && "mt-1 border-t border-border",
+              "bg-ended-toggle flex items-center gap-1 w-full min-h-[var(--control-h)] pointer-coarse:min-h-[var(--touch-target)] px-2 py-1 bg-transparent border-0 text-text-dim text-meta tabular-nums text-left cursor-pointer hover-fine:hover:text-text aria-expanded:text-text [&_svg]:w-[var(--icon-size-xs)] [&_svg]:h-[var(--icon-size-xs)] [&_svg]:flex-none",
+              hasActiveList && "mt-1 border-t border-border-hairline",
             )}
             aria-expanded={showEnded}
             aria-controls={endedId}

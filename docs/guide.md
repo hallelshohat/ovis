@@ -132,8 +132,7 @@ ovis           # at a terminal with a running herdr-core: its terminals; otherwi
 ovis tui       # herdr-core's terminals in this terminal, with herdr's keys (Linux and macOS)
 ovis login     # add this PC to your Ovis account (also: ovis add): sign in, type yes, then press Add on your phone
 ovis logout    # take this PC out of its account: Revoke all (code-paired devices too), after a typed yes
-ovis pair      # a pairing code (--relay: the relay's code, renewed until Ctrl+C)
-ovis approve   # approve or decline the devices that wait to pair, or type the six digits a new phone shows
+ovis pair      # a pairing code (--relay: the relay QR code and pairing link, renewed until Ctrl+C)
 ovis status    # whether the app runs, where, its account and its version (--json: one object for a script or an agent)
 ovis audit     # the remote action log: where it is, its size, its last write error (--tail <n>: its last lines)
 ovis --help    # every command; ovis <command> --help for one
@@ -145,7 +144,7 @@ A terminal Ovis opens needs none of this: it has the app's `ovis` first on its P
 
 **A pairing code, on a PC with no browser of its own:** `ovis pair` prints the code, the address the phone opens when Tailscale serves one, and that address as a QR code. While the [Ovis relay](#through-the-ovis-relay) is online, it also prints the relay's pairing link and its QR code.
 
-**Adding the PC to your account, from its terminal:** `ovis login` signs the PC in to your Ovis account with a code you enter on any device. Whoever signs in with that code names the account the PC joins, so keep it to yourself: before anything is listed, the command shows the start of the account's id and asks you to type `yes`. Compare that id with **Settings → PCs & devices → Manage account → Account ID**, or `ovis status` on a PC you already use: another account can name its PCs like yours. `--account <id>` checks that id instead of asking, which is the way to run it where nobody can type. Then open Ovis on your phone or another PC signed in to that account: it asks **Add this PC to your account?**, and **Add** adds it. If the phone shows six digits instead, type them at the terminal, or run `ovis approve` on the PC. On Ctrl+C, or after 10 minutes without Add, it tries to take the PC off the account's list again and says what is left.
+**Adding the PC to your account, from its terminal:** `ovis login` signs the PC in to your Ovis account with a code you enter on any device. Whoever signs in with that code names the account the PC joins, so keep it to yourself: before anything is listed, the command shows the start of the account's id and asks you to type `yes`. Compare that id with **Settings → PCs & devices → Manage account → Account ID**, or `ovis status` on a PC you already use: another account can name its PCs like yours. `--account <id>` checks that id instead of asking, which is the way to run it where nobody can type. Then open Ovis on your phone or another PC signed in to that account: it asks **Add this PC to your account?**, and **Add** adds it. On Ctrl+C, or after 10 minutes without Add, it tries to take the PC off the account's list again and says what is left.
 
 To install and add in one line, give the installer `--add` (`curl -fsSL https://ovis.sh/install.sh | sh -s -- --add`, or `OVIS_ADD=1`); where nobody can answer, as when a script or a coding agent sets up a new server, also name the account (`--add --account <id>`, or `OVIS_ADD_ACCOUNT=<id>`), and the installer exits non-zero when the PC was not added. On a PC other people log in to, set `OVIS_TOKEN` first ([Who counts as this PC](relay.md#a-pc-with-no-screen)).
 
@@ -229,8 +228,8 @@ If Ovis can't confirm the active session or identify the reply on screen, Chat w
 GJC chat and GJC done alerts need the web UI's GJC extension, and pi needs the web UI's pi
 extension to answer the `ask_user` form of [`@eko24ive/pi-ask`](https://www.npmjs.com/package/@eko24ive/pi-ask)
 from the chat, to suggest the slash commands pi's extensions register, to switch pi's model and
-thinking level from the composer's model pill, and to open pi's native Chat view on `herdr-core`
-(including Windows). Nothing installs them for you: on each PC that runs
+thinking level from the composer's model pill, to open pi's native Chat view on `herdr-core`
+(including Windows), and to send messages from Chat. Nothing installs them for you: on each PC that runs
 the agent, from a checkout, run
 
 ```sh
@@ -255,6 +254,23 @@ session-only `--mod` that lets a connected device answer a permission request or
 minutes, returns a prompt to the terminal. For a `cmd` you start yourself, copy
 `apps/host/integrations/cmd-session.ts` to `~/.commandcode/mods/ovis-session.ts` and restart Command Code, so
 Chat follows that session.
+
+**Settings → Chat → Collapse work** controls how work appears on this device. **Off** shows
+commands as they run. **Commands only** folds commands, file reads and edits while keeping
+progress updates visible. **Commands & updates** folds those updates into the same row.
+Expand the row to read them in order. Chat only folds messages the agent identifies as progress.
+Ordinary replies stay visible, even between commands.
+
+Choose a model and reasoning level for each agent in **Settings → Models**. You can override
+them when creating a workspace, tab or worktree. Pick a model to see its available reasoning
+levels. Choose **Other model…** to enter a model ID, or type it directly if the agent has no
+list. **Default** leaves the choice to the agent.
+
+To [change a running session](agent-commands.md#choosing-a-model), open the model beside the
+message box when available. A check marks the current choice. Search by name, provider or
+ID across the agent's list. Use the icons on the left to see one provider or your favorites.
+Star a model to save it in this browser for that PC and agent. The star has no effect on what
+the agent runs.
 
 A ring by the message box shows how much of the model's context the last request filled, with its
 token counts on a tap. A todo list the agent recorded folds into the turn's work block. The button
@@ -349,7 +365,7 @@ The strip beside the **Settings** gear shows the plan limits of the AI tools sig
 | Cursor | The Cursor app's `state.vscdb` and the `cursor-agent` CLI's macOS keychain item, once when both are one account. Its monthly share, and within it Cursor's own models and the rest |
 | Copilot | `~/.config/github-copilot/apps.json` or `hosts.json`, then every account the GitHub CLI holds (`gh auth status`): per GitHub login, the first token that finds a plan |
 | Grok | Every account in `~/.grok/auth.json` |
-| Antigravity | None: its own CLI gives its Gemini and other-model quota (`agy usage --json` on 1.5.22 or later, `agy --print /usage` on earlier versions). Its sign-in is never read, as [Antigravity's terms](https://antigravity.google/docs/faq) let only its own CLI use it, so the account is not named |
+| Antigravity | None: its own CLI gives its Gemini and other-model quota (`agy usage --json` on 1.5.22 or later, `agy --print /usage` on earlier versions). Its sign-in is never read, as [Antigravity's terms](https://antigravity.google/docs/faq) let only its own CLI use it. The email the CLI prints for `agy login --status` (1.6.1 or later); an earlier CLI's account is not named |
 | OpenCode | OpenCode Go: the `opencode-go` key, else the `opencode` key, and the active console sign-in (`opencode auth login`'s device or browser flow), from `opencode.db` (`~/.local/share/opencode/opencode.db`, or where `XDG_DATA_HOME` and `OPENCODE_DB` put it). An active key takes precedence over the console sign-in; an imported key does not hide it. With no OpenCode 2 store, keys come from `~/.local/share/opencode/auth.json` (`opencode/auth.json` under `XDG_DATA_HOME` when set). If there is no stored key or usable console sign-in, `OPENCODE_API_KEY` can supply the rolling, weekly and monthly limits. A key without Go is left out; a console sign-in without Go is listed without limits |
 | Kimi | Kimi Code: `credentials/kimi-code.json` in `~/.kimi-code` (or the directory `KIMI_CODE_HOME` names), or the global region's `kimi-code-env-*.json` beside it. A sign-in the CLI scoped to another API base (`KIMI_CODE_BASE_URL`) is not read. The nickname or email from the account's profile |
 
@@ -414,7 +430,7 @@ The Ovis relay lets your phone reach this PC from anywhere, with no Tailscale an
 
 Step by step:
 
-1. On the PC, open **Settings → PCs & devices → Add a connection**, which opens on the **Ovis relay** tab. Signed out, it shows only the ways to sign in; signed in, choose **Add this PC to my account**, which turns the relay on too. Once the relay is online, choose **Phone QR code** on the same tab. It works for ten minutes, **New code** makes another, and it comes down when the dialog closes. A PC that is already in an Ovis account shows another QR code there: it opens this PC in the Ovis app (or at `app.ovis.sh`), which signs in to that account and then opens the PC, with nothing to approve ([Through an account](#through-an-account)). Where this PC uses no account service (`OVIS_ACCOUNT_SERVICE_URL=off`, or it cannot be reached), the QR code shows at once with a code to type beside it, and **Refresh** makes new ones. The relay's switch and **Reset relay identity** are also under **More settings** on that page.
+1. On the PC, open **Settings → PCs & devices → Add a connection**, which opens on the **Ovis relay** tab. Signed out, it shows only the ways to sign in; signed in, choose **Add this PC to my account**, which turns the relay on too. Once the relay is online, choose **Phone QR code** on the same tab. It works for ten minutes, **New code** makes another, and it comes down when the dialog closes. A PC that is already in an Ovis account shows another QR code there: it opens this PC in the Ovis app (or at `app.ovis.sh`), which signs in to that account and then opens the PC, with nothing to approve ([Through an account](#through-an-account)). Where this PC uses no account service (`OVIS_ACCOUNT_SERVICE_URL=off`, or it cannot be reached), the QR code and **Copy link** show at once, and **New code** makes a new one. The relay's switch and **Reset relay identity** are also under **More settings** on that page.
 2. Scan the QR code with the phone's camera. With an account, sign in to the same account on the phone first, at `app.ovis.sh`; without one (this PC uses no account service), the phone signs in to nothing. Ovis opens in the phone's browser at `app.ovis.sh` and asks whether to pair with this PC: tap **Pair**. The QR code of this PC's own address (**Settings → Agents → Setup guide**) needs no account either: it opens this PC's own address on the phone.
 3. Install it: in Safari, choose **Share → Add to Home Screen**; in Chrome, choose **Install app** or **Add to Home screen** from its menu. Then open the **⋯** menu at the top right and tap **Alerts** to get alerts on this phone. iPhone needs iOS 16.4+ and the home-screen app.
 
@@ -465,7 +481,7 @@ bun apps/relay/bun.ts --port 8787 --hostname 127.0.0.1
 
 It listens on plain HTTP, so put it behind a TLS proxy (Caddy, nginx, `tailscale serve`): the PC and phones connect to it only over `wss://`. Then set `OVIS_RELAY_URL` on the PC to its `wss://` address (see [Configuration](#configuration)) and restart Ovis. Out of the box it takes 120 new connections a minute from one address and 600 in all; behind a proxy every connection comes from the proxy's address, so raise those limits for it ([the relay's limits](relay.md#operations)). The app at `app.ovis.sh` works with it as is, since it connects to whichever relay the QR code names. A phone keeps the relay it paired through, so on a phone paired before the change, choose **Forget this PC** in the app's Settings and scan a new QR code, then revoke its old entry under **PCs & devices** on the PC. [apps/relay/README.md](../apps/relay/README.md#running-your-own) also covers running the relay as a Cloudflare Worker on your own account.
 
-To stop trusting `app.ovis.sh` too, host the app yourself. `bun run build:shell` builds it into `dist-shell/`. Serve that folder over HTTPS from a host that follows its `_redirects` and `_headers` files, as Cloudflare Pages does (another host needs the same rewrites and headers), and set `OVIS_RELAY_APP_URL` on the PC to its address: the PC's QR codes then open your copy. Build it from the same release as the PC's Ovis. Built with `OVIS_RELAY_URL` set to your relay (`OVIS_RELAY_URL=wss://relay.example.com bun run build:shell`), your copy also takes **Pair with a code**, the one way to pair an iPhone's Home Screen app, whose storage is apart from Safari's.
+To stop trusting `app.ovis.sh` too, host the app yourself. `bun run build:shell` builds it into `dist-shell/`. Serve that folder over HTTPS from a host that follows its `_redirects` and `_headers` files, as Cloudflare Pages does (another host needs the same rewrites and headers), and set `OVIS_RELAY_APP_URL` on the PC to its address: the PC's QR codes then open your copy. Build it from the same release as the PC's Ovis.
 
 ### Through an account
 
@@ -475,7 +491,7 @@ Signing in links your devices once instead of pairing each phone with each PC. I
 2. A phone already paired by QR code needs nothing more: the next time it opens each PC, it moves that pairing into the account by itself. Until then the PC's row says **Ready · not in the account yet**, since removing the phone through the account would not reach it.
 3. That's all a new device needs: signing in to the account lets it open every PC of the account, with nothing to approve. A PC on an older Ovis may show a waiting line until it's updated; the app tries again by itself.
 
-**Signing in a PC.** The desktop app signs in through your browser. A PC's own page (a browser at the PC's address) and a PC with no screen (`ovis login`, see [In a terminal](#in-a-terminal)) show one code instead, with a QR code that fills it in: open `account.ovis.sh/link` on any device, check the code, sign in and confirm. The page says which PC asked, its system and roughly where from ("Asked by Desk (Linux), near Seoul, South Korea"): continue only if you started it on your own PC just now. Signing in only lists the PC in your account. For `ovis login`, a device already in the account then asks **Add this PC to your account?**, and **Add** there adds it; for a PC's own page, on a device already in the account, tap the PC's card, type the six digits the PC shows, and approve on the PC.
+**Signing in a PC.** The desktop app signs in through your browser. A PC's own page (a browser at the PC's address) and a PC with no screen (`ovis login`, see [In a terminal](#in-a-terminal)) show one code instead, with a QR code that fills it in: open `account.ovis.sh/link` on any device, check the code, sign in and confirm. The page says which PC asked, its system and roughly where from ("Asked by Desk (Linux), near Seoul, South Korea"): continue only if you started it on your own PC just now. Signing in only lists the PC in your account; a device already in the account then asks **Add this PC to your account?**, and **Add** there adds it.
 
 **Ways to sign in.** **Settings → PCs & devices → Manage account** lists your account's sign-in methods with their latest changes (when, what, and the number of the device that made it), the plan, its devices and PCs, and **Delete account** last. In the desktop app, the phone apps and at `app.ovis.sh`, **Add Google** (or **Add GitHub**, **Add Apple**) adds one on purpose, and **Remove** takes one away, except the one this device signed in with.
 
@@ -483,9 +499,11 @@ Signing in links your devices once instead of pairing each phone with each PC. I
 
 **The account's other PCs.** **Manage account** lists every device and PC of the account. **Disconnect** on a device (a lost phone or browser) disconnects it from every PC of the account. A PC the account has not heard from for 15 minutes (reinstalled, given away, turned off) has **Remove**, which only takes it off the account's list: it revokes nothing, and a PC that is used again is listed again when a device of your account opens it. On a PC in the account, with the relay on, the **Ovis relay** tab of **Add a connection** is the signed-in line and the phone's QR code only: the account's PCs are in the sidebar ([Adding a PC](account.md#adding-a-pc)). To put another PC in the account, sign in on it with the same account.
 
-On a PC's web page, choose another PC in the sidebar to see its workspaces in this tab. **View only** means you can read sessions through the existing connection. Choose the key beside the PC's name to request access for this browser.
+In a browser, in a phone app, or in the desktop app, expand another PC of your account in the sidebar to open its workspaces directly over the relay with your signed-in device's key. Signing out closes those connections.
 
-If the sidebar shows six digits, compare them on the destination PC and approve only if they match. You can also run `ovis approve` in a terminal on that PC and enter the digits there. The workspaces appear in the same sidebar. The approval works on this browser for this PC while you stay signed in, including after a reload. Signing out ends the browser connection and keeps an existing view-only connection intact.
+In **Settings → PCs & devices → Connection map**, follow the line from your viewing device to the PC you opened. A dashed line means relay and a solid green line means direct. The time beside the PC is the latest round trip measured on that connection. The host's incoming connection count can be zero while you work on another PC from this device.
+
+When you switch apps or browser tabs, Ovis keeps healthy relay connections to those sidebar PCs for 15 seconds. If your phone suspends Ovis, it checks how long you were away when you return. It reopens the PCs you still have expanded or in use. Your terminals keep running on their PCs.
 
 Who gets into a PC is still decided by that PC alone, in **Settings → PCs & devices**, where **Revoke** always works. The account service at `account.ovis.sh` lists your PCs and carries signed messages between your devices; it can't read your sessions or add a device by itself ([how it works](account.md)). It keeps no email address, name or username: for a GitHub or Google sign-in only a keyed fingerprint of the verified address, so it can add a new sign-in method to the account that already has that email (above). [The privacy policy](https://ovis.sh/privacy/) says what it stores and for how long.
 
@@ -931,7 +949,7 @@ The `HERDR_WEB_*` names these settings had before Ovis took its name (`HERDR_WEB
 | `OVIS_TAILSCALE_OWNER` | this PC's Tailscale login | The Tailscale login that gets in through `tailscale serve` without pairing, at this PC's full tailnet name, its `100.x` address or a local name. Set it on a PC whose Tailscale node is tagged, which has no login of its own |
 | `OVIS_TAILSCALE_SERVE_ONLY` | unset (off) | `1` declares `tailscale serve` the only way anything reaches this port. Then the owner's own device gets in through serve without a code, on a tailnet one login owns with no tagged node. Enable it only when no public reverse proxy, tunnel or other forwarding server exposes this port: a visitor through one would otherwise get the owner's access. It also keeps the [Ovis relay](#through-the-ovis-relay) off |
 | `OVIS_TAILSCALE_HTTPS_PORT` | unset (first free of 443, 8443, 7317, 17317) | The HTTPS port the installer publishes the app on with `tailscale serve`, and the one **Settings → PCs & devices → Add a connection → Tailscale** suggests. When another service already uses it, the installer stops and says so instead of taking another port |
-| `OVIS_RELAY_URL` | `wss://relay.ovis.sh` | The [Ovis relay](#through-the-ovis-relay) this PC connects to while the relay is on: a `wss://` address with no path, such as [your own](#running-your-own-relay). Unset, the PC uses `relay.ovis.sh` and, when a [regional relay](relay.md#regional-relays) answers much faster, that one too. Read when the server starts; a value that is not such an address keeps the server from starting |
+| `OVIS_RELAY_URL` | `wss://relay.ovis.sh` | The [Ovis relay](#through-the-ovis-relay) this PC connects to while the relay is on: a `wss://` address with no path, such as [your own](#running-your-own-relay). Unset, the PC chooses a [regional relay](relay.md#regional-relays) when one answers much faster, else `relay.ovis.sh`, and fails over to `relay.ovis.sh` if a regional relay becomes unreachable. Read when the server starts; a value that is not such an address keeps the server from starting |
 | `OVIS_RELAY_APP_URL` | `https://app.ovis.sh` | The address the relay's QR codes open on a phone: an `https://` address with no path. Set it when you [host the app yourself](#running-your-own-relay). A value that is not such an address keeps the server from starting |
 | `OVIS_STATE_DIR` | `~/.config/ovis` | Push keys, device subscriptions, PC registrations, update builds, the app's Portal and relay identities, and the Portal sign-in you chose |
 | `OVIS_PORTAL_OIDC_CLIENT_SECRET` | unset | The OIDC client secret for **Google or company login** in Portal's panel ([Who may open the address](#who-may-open-the-address)). Read at each start into Portal's environment only; set here, it cannot be changed from the app |

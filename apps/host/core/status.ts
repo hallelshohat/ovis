@@ -1,4 +1,3 @@
-import type { TailnetPcsOptions } from "../services/machines/tailnet-pcs.ts";
 import type { SshCandidatesOptions } from "../services/machines/ssh-candidates.ts";
 import { createAlertWebhook } from "../services/notify/alert-webhook.ts";
 import { isAgentAtRest, isAgentBusy } from "../../../packages/protocol/agent-status.ts";
@@ -7,7 +6,6 @@ import { StatusFailures } from "./status-failures.ts";
 import { StatusRoster } from "./status-roster.ts";
 import { possibleRest, TurnHistory } from "./status-turns.ts";
 import { basename, join } from "node:path";
-import type { RelaySocket } from "../../../packages/mux/relay-channel.ts";
 import type { AgentStatus, CoreStatusTime, HerdrPane, PaneContext, PlanSummary, ServerMessage, SessionSnapshot } from "../../../packages/protocol/protocol.ts";
 import { alertStatus, paneAlertsMuted, pushPaneTitle } from "../../../packages/protocol/notify-policy.ts";
 import { holdsTaskTurn, isTaskAgent } from "../../../packages/protocol/task-agents.ts";
@@ -15,7 +13,7 @@ import { AgentTaskStatus } from "../panes/agent-tasks.ts";
 import { resolveAgentTasks } from "../panes/agent-task-session.ts";
 import { BackgroundWait } from "../panes/background-wait.ts";
 import { CardWaits, type Roster } from "../panes/card-waits.ts";
-import { busyPanes, DESKTOP_ACTIVITY_FILE, trackDesktopActivity } from "../services/desktop-activity.ts";
+import { DESKTOP_ACTIVITY_FILE, desktopActivityCounts, trackDesktopActivity } from "../services/desktop-activity.ts";
 import { codexOpenRollout, paneCodexHome } from "../agents/codex/codex.ts";
 import { ClaudeTurnEnds } from "../agents/claude/claude-turn-ends.ts";
 import { CodexTurnEnds } from "../agents/codex/codex-turn-ends.ts";
@@ -101,10 +99,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     codexHome?: string;
     telemetry?: Telemetry;
     machines?: boolean;
-    relayPcSocket?: (url: string) => RelaySocket;
-    relayPcDirectSocket?: (url: string) => RelaySocket;
     pcUpdateTimings?: { pollMs?: number; startMs?: number; checkMs?: number; offerMs?: number };
-    tailnetPcs?: TailnetPcsOptions;
     sshCandidates?: SshCandidatesOptions;
     herdrProfiles?: () => Promise<HerdrMachineProfile[]>;
     alertTiming?: Partial<AlertTiming>;
@@ -572,13 +567,13 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
   }
   const paneStatus = (id: string, status: AgentStatus, about?: StatusDetails) =>
     views.frame(id, status, finishes.status(id, status), about);
-  const machines = lifetime.register(options.machines === false ? null : new MachineManager(options.stateDir ?? defaultStateDir(), push, completions, clientSnapshot, { restoreReplaced: () => preferences.get().settings.restoreReplacedServer === true, bootId: options.orderSequence?.epoch, localFinishEpoch: () => finishes.epoch, relaySocket: options.relayPcSocket, relayDirectSocket: options.relayPcDirectSocket, serverId: options.serverId, tailnet: options.tailnetPcs, sshCandidates: options.sshCandidates, previewProfile: process.env["OVIS_PREVIEW_PROFILE"] === "1", ...(options.pcUpdateTimings ? { ownUpdate: options.pcUpdateTimings } : {}) }), manager => manager?.resetLocalPanes());
+  const machines = lifetime.register(options.machines === false ? null : new MachineManager(options.stateDir ?? defaultStateDir(), push, completions, clientSnapshot, { restoreReplaced: () => preferences.get().settings.restoreReplacedServer === true, bootId: options.orderSequence?.epoch, localFinishEpoch: () => finishes.epoch, serverId: options.serverId, sshCandidates: options.sshCandidates, previewProfile: process.env["OVIS_PREVIEW_PROFILE"] === "1", ...(options.pcUpdateTimings ? { ownUpdate: options.pcUpdateTimings } : {}) }), manager => manager?.resetLocalPanes());
   if (machines && options.herdrProfiles) machines.watchHerdrProfiles(options.herdrProfiles);
   if (machines && capabilities().machines) machines.watchHcMachines(() => listHcMachines(coreConnection()), (machine, signal) => startMachineBridge(machine, options.stateDir ?? defaultStateDir(), signal));
 
   const desktopActivity = options.desktopActivity === true ? trackDesktopActivity({
     path: join(options.stateDir ?? defaultStateDir(), DESKTOP_ACTIVITY_FILE),
-    working: async () => busyPanes((await clientSnapshot()).panes),
+    counts: async () => desktopActivityCounts((await clientSnapshot()).panes),
   }) : null;
 
   function broadcastAll(message: ServerMessage): void {

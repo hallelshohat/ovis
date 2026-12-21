@@ -20,7 +20,7 @@ import { chatFontStack, sanitizeFontFamily } from "./fontFamily.ts";
 import { fontScale, uiFontStack } from "./typography.ts";
 import { sanitizeKeyBarItems, withControls, withHistoryKey, withInputLineKey, withSendKey, type KeyBarItem } from "./keyBar.ts";
 import { applyThemeEntry, CUSTOM_ROWS_STORAGE_KEY, CUSTOM_THEMES_STORAGE_KEY, DARK_QUERY, DEFAULT_MARKDOWN_STYLE, defaultThemeSetting, MARKDOWN_STYLE_STORAGE_KEY, MARKDOWN_STYLES, readStoredAppearance, resolveTheme, savedMarkdownStyle, SETTINGS_STORAGE_KEY, THEMES_STORAGE_KEY, type MarkdownStyle, type ResolvedTheme, type ThemeSetting } from "./themeBoot.ts";
-import { DEFAULT_SETTINGS, isDictationLanguage, type Density, type DictationLanguage, type Palette, type SidebarLists, type Settings, type VoiceButton } from "./settings-model.ts";
+import { DEFAULT_SETTINGS, isDictationLanguage, TERMINAL_FONT_DEFAULT_DESKTOP, TERMINAL_FONT_DEFAULT_MOBILE, TERMINAL_LINE_HEIGHT_DEFAULT_DESKTOP, TERMINAL_LINE_HEIGHT_DEFAULT_MOBILE, type Density, type DictationLanguage, type Palette, type SidebarLists, type Settings, type VoiceButton } from "./settings-model.ts";
 import { sanitizeFileFontBase, sanitizeKeyBarRevision, sanitizeSettings } from "./settings-sanitize.ts";
 import { sanitizeTabPins } from "./tabPins.ts";
 import { followSettings, RENDERER_KEY, storedChoice } from "./ghostty/rendererPick.ts";
@@ -55,7 +55,13 @@ export function showsWorkspaceTree(settings: Pick<Settings, "sidebarListSwitch" 
 /** Raw custom text, key combinations and account keys are never copied. Requiring every other
  * Settings field in the projection makes a new field require an explicit collection decision. */
 type TelemetrySourceSettings = Omit<Settings,
-  "keyBarExtras" | "keyBarItems" | "keyBarCustomItems" | "keyBarOwnKeys" | "keyBarRevision" | "keyBarCustomStyle" | "shortcutOverrides" | "herdrPrefixKeys" | "terminalFontFamily" | "chatFontFamily" | "uiFontFamily" | "quickReplies" | "showPullRequests" | "agentLocks" | "lockedAgents" | "pinnedTabs" | "opencodeParentEnds" | "ompHeldFiles" | "restoreReplacedServer" | "restoreLostScreen" | "agentNamedGroups" | "agentGroupNames" | "agentGroupOf" | "usageSort" | "usageSource" | "usageOrder" | "usageHidden" | "fileOpen" | "filesPanel" | "webLinks" | "reuseExternalLinkTab" | "claudeLaunchMode" | "codexLaunchMode" | "claudeLaunchModel" | "claudeLaunchEffort" | "codexLaunchModel" | "codexLaunchEffort" | "piApprovals" | "agentPermissions" | "agentModels" | "followHerdrFocus" | "sidebarPeek" | "sidebarBackgroundWorkspaces" | "codexDrag" | "composerArtifacts" | "composerPasteSend" | "composerAttachLongPaste" | "composerBtw" | "terminalMirrorWrap" | "terminalDisplayMode" | "sidebarFilter" | "sidebarContext" | "sidebarAgentTree" | "sidebarHideAgentsList" | "sidebarListSwitch" | "sidebarLists" | "foldHelpers" | "pcLoad" | "expandThinking" | "foldWork" | "customThemes" | "markdownStyle" | "autoTabNames" | "voiceEngine" | "agentGroups" | "agentGroupSort" | "agentSort" | "terminalImages" | "terminalScrollbackMb" | "predictiveEcho" | "predictiveEchoUnderline" | "terminalRenderer" | "terminalAttachButton" | "terminalKeyboardOnRequest" | "terminalFoldKeyBar" | "chatKeyRow" | "terminalDoubleTapPaste" | "keyBarHaptics" | "terminalSecretField" | "fileFontSize" | "fileFontBase" | "editTextFiles" | "reopenFileOnReturn" | "phoneTabs" | "machineOrder" | "workingStyle">;
+  "keyBarExtras" | "keyBarItems" | "keyBarCustomItems" | "keyBarOwnKeys" | "keyBarRevision" | "keyBarCustomStyle" | "shortcutOverrides" | "herdrPrefixKeys" | "terminalFontFamily" | "chatFontFamily" | "uiFontFamily"
+  | "quickReplies" | "showPullRequests" | "agentLocks" | "lockedAgents" | "pinnedTabs" | "opencodeParentEnds" | "ompHeldFiles" | "restoreReplacedServer" | "restoreLostScreen" | "agentNamedGroups" | "agentGroupNames" | "agentGroupOf" | "usageSort" | "usageSource" | "usageOrder" | "usageHidden" | "fileOpen" | "filesPanel" | "webLinks" | "reuseExternalLinkTab" | "claudeLaunchMode" | "codexLaunchMode"
+  | "claudeLaunchModel" | "claudeLaunchEffort" | "codexLaunchModel" | "codexLaunchEffort"
+  | "piApprovals" | "agentPermissions" | "agentModels"
+  | "followHerdrFocus" | "sidebarPeek" | "sidebarBackgroundWorkspaces" | "codexDrag" | "composerArtifacts" | "composerPasteSend" | "composerAttachLongPaste" | "composerBtw" | "terminalMirrorWrap" | "terminalDisplayMode" | "sidebarFilter" | "sidebarContext" | "sidebarAgentTree" | "sidebarHideAgentsList" | "sidebarListSwitch" | "sidebarLists" | "foldHelpers" | "pcLoad"
+  | "expandThinking" | "foldWork" | "foldUpdates" | "customThemes" | "markdownStyle" | "autoTabNames" | "voiceEngine" | "agentGroups" | "agentGroupSort" | "agentSort" | "terminalImages" | "terminalScrollbackMb" | "predictiveEcho" | "predictiveEchoUnderline" | "terminalRenderer" | "terminalAttachButton"
+  | "terminalKeyboardOnRequest" | "terminalFoldKeyBar" | "chatKeyRow" | "terminalDoubleTapPaste" | "keyBarHaptics" | "terminalSecretField" | "terminalLineHeight" | "fileFontSize" | "fileFontBase" | "editTextFiles" | "reopenFileOnReturn" | "phoneTabs" | "machineOrder" | "workingStyle">;
 
 function differsFromDefault(value: unknown, defaultValue: unknown): boolean {
   return JSON.stringify(value) !== JSON.stringify(defaultValue);
@@ -76,7 +82,7 @@ export function telemetrySettingsSnapshot(settings: Settings): TelemetrySettings
     palette: settings.palette,
     paletteLight: settings.paletteLight,
     paletteDark: settings.paletteDark,
-    terminalFontSize: Math.max(10, settings.terminalFontSize),
+    terminalFontSize: Math.max(10, terminalFontSize(settings, mobileTerminalViewport())),
     terminalWheelSpeed: settings.terminalWheelSpeed,
     paneClipboard: settings.paneClipboard,
     releasePaneAway: settings.releasePaneAway,
@@ -128,6 +134,7 @@ export const SETTING_SCOPE = {
   usageGlance: "shared", usageSort: "shared", usageSource: "shared", usageOrder: "shared", usageHidden: "shared", machineOrder: "device", defaultView: "device", suggestionChip: "device",
   terminalInputMode: "device", keyBarExtras: "device", keyBarItems: "device", keyBarCustomItems: "device", keyBarOwnKeys: "device", keyBarRevision: "device", keyBarCustomStyle: "device", shortcutOverrides: "device", herdrPrefixKeys: "device", density: "device", phoneTabs: "device",
   terminalFontSize: "device",
+  terminalLineHeight: "device",
   terminalWheelSpeed: "device", terminalFontFamily: "device", paneClipboard: "device", releasePaneAway: "device",
   terminalImages: "device",
   terminalScrollbackMb: "device",
@@ -149,7 +156,7 @@ export const SETTING_SCOPE = {
   sidebarPeek: "device",
   sidebarBackgroundWorkspaces: "device",
   chatFontSize: "device", chatFontFamily: "device", fileFontSize: "device", fileFontBase: "device", uiFontSize: "device", uiFontFamily: "device", chatWidth: "device", enterSends: "device",
-  expandThinking: "device", foldWork: "device",
+  expandThinking: "device", foldWork: "device", foldUpdates: "device",
   composerArtifacts: "device",
   composerPasteSend: "device",
   composerAttachLongPaste: "device",
@@ -246,6 +253,8 @@ export function chatLaneLength(paneWidth: number): string {
  */
 export const UI_FONT_STORAGE_KEY = "ovis:ui-font";
 export const MIRROR_WRAP_STORAGE_KEY = "ovis:mirror-wrap";
+export const TERMINAL_FONT_SIZE_STORAGE_KEY = "ovis:terminal-font-size";
+export const TERMINAL_LINE_HEIGHT_STORAGE_KEY = "ovis:terminal-line-height";
 export const TERMINAL_DISPLAY_MODE_STORAGE_KEY = "ovis:terminal-display-mode";
 /** A new key:
  *  the earlier `ovis:sidebar-filter` held the old default (on) on every device that saved any setting, which no
@@ -268,6 +277,7 @@ export const FILE_FONT_BASE_STORAGE_KEY = "ovis:file-font-base";
 export const COMPOSER_ARTIFACTS_STORAGE_KEY = "ovis:composer-artifacts";
 export const EXPAND_THINKING_STORAGE_KEY = "ovis:expand-thinking";
 export const FOLD_WORK_STORAGE_KEY = "ovis:fold-work";
+export const FOLD_UPDATES_STORAGE_KEY = "ovis:fold-updates";
 /** Its own key: up to 0.5.0 every save wrote "ovis:terminal-images",
  *  false included, so a false there was not a choice; a true there was, and is still read. */
 export const TERMINAL_IMAGES_STORAGE_KEY = "ovis:terminal-pictures";
@@ -405,6 +415,41 @@ function readEnterSends(record: boolean | null): boolean | null {
   return readChosen(ENTER_SENDS_STORAGE_KEY) ?? (record === false ? false : null);
 }
 
+// Earlier builds wrote their global default (13px in v0.5.17, 14px after #7183) into ovis:settings on every save,
+// and bare 1.1 into ovis:terminal-line-height before explicit choices were wrapped. Treat those legacy bare
+// defaults as automatic (null) until the user chooses a size or line height explicitly; bare 1.2 is preserved
+// so users who deliberately picked 1.2× after #7222 keep their choice.
+const LEGACY_TERMINAL_FONT_DEFAULTS = new Set([13, TERMINAL_FONT_DEFAULT_DESKTOP]);
+// Automatic defaults an older still-open tab can mirror into ovis:settings on an unrelated save
+// (v0.5.17 13px, #7183 14px, and the preceding #7261 12px mobile default).
+const STALE_LEGACY_FONT_MIRRORS = new Set([12, 13, TERMINAL_FONT_DEFAULT_DESKTOP]);
+
+function readTerminalFontSize(record: number | null): number | null {
+  const stored = readStorageJson(TERMINAL_FONT_SIZE_STORAGE_KEY);
+  if (typeof stored === "object" && stored !== null && "value" in stored && "mirrored" in stored) {
+    const { value, mirrored } = stored as { value: unknown; mirrored: unknown };
+    const clean = sanitizeSettings({ terminalFontSize: value }).terminalFontSize;
+    const mirror = sanitizeSettings({ terminalFontSize: mirrored }).terminalFontSize;
+    if (record !== null && mirror !== null && record !== mirror) {
+      // A stale older tab saving an unrelated setting rewrites ovis:settings with its loaded default
+      // (12, 13, or 14). Keep the modern dedicated value (unset or explicit) instead of overwriting it.
+      if (STALE_LEGACY_FONT_MIRRORS.has(record)) return clean;
+      return record;
+    }
+    return clean;
+  }
+  return record !== null && LEGACY_TERMINAL_FONT_DEFAULTS.has(record) ? null : record;
+}
+
+function readTerminalLineHeight(): number | null {
+  const stored = readStorageJson(TERMINAL_LINE_HEIGHT_STORAGE_KEY);
+  if (typeof stored === "object" && stored !== null && "value" in stored) {
+    return sanitizeSettings({ terminalLineHeight: (stored as { value: unknown }).value }).terminalLineHeight;
+  }
+  const clean = sanitizeSettings({ terminalLineHeight: stored }).terminalLineHeight;
+  return clean === TERMINAL_LINE_HEIGHT_DEFAULT_DESKTOP ? null : clean;
+}
+
 const SEPARATE_STORAGE_KEYS: readonly (readonly [keyof Settings, string])[] = [
   ["customThemes", CUSTOM_THEMES_STORAGE_KEY],
   ["markdownStyle", MARKDOWN_STYLE_STORAGE_KEY],
@@ -425,6 +470,7 @@ const SEPARATE_STORAGE_KEYS: readonly (readonly [keyof Settings, string])[] = [
   ["composerArtifacts", COMPOSER_ARTIFACTS_STORAGE_KEY],
   ["expandThinking", EXPAND_THINKING_STORAGE_KEY],
   ["foldWork", FOLD_WORK_STORAGE_KEY],
+  ["foldUpdates", FOLD_UPDATES_STORAGE_KEY],
   ["reuseExternalLinkTab", REUSE_EXTERNAL_LINK_TAB_STORAGE_KEY],
   ["filesPanel", FILES_PANEL_STORAGE_KEY],
   ["composerPasteSend", COMPOSER_PASTE_SEND_STORAGE_KEY],
@@ -454,6 +500,9 @@ const SEPARATE_STORAGE_KEYS: readonly (readonly [keyof Settings, string])[] = [
   ["terminalSecretField", TERMINAL_SECRET_FIELD_STORAGE_KEY],
 ];
 
+/** Compact terminal defaults apply on phones and narrow screens. */
+export const MOBILE_TERMINAL_QUERY = "(max-width: 768px), (pointer: coarse) and (max-height: 500px)";
+
 const defaultViewSchema = z.enum(["auto", "chat", "terminal"]);
 const DEFAULT_VIEW_STORAGE_KEY = "ovis:default-view";
 
@@ -470,6 +519,26 @@ function readDefaultView(record: DefaultView): DefaultView {
 
 function coarsePointer(): boolean {
   return typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches === true;
+}
+
+export function mobileTerminalViewport(): boolean {
+  return typeof window !== "undefined" && window.matchMedia?.(MOBILE_TERMINAL_QUERY).matches === true;
+}
+
+export function defaultTerminalFontSize(mobile: boolean): number {
+  return mobile ? TERMINAL_FONT_DEFAULT_MOBILE : TERMINAL_FONT_DEFAULT_DESKTOP;
+}
+
+export function terminalFontSize(settings: Pick<Settings, "terminalFontSize">, mobile: boolean): number {
+  return settings.terminalFontSize ?? defaultTerminalFontSize(mobile);
+}
+
+export function defaultTerminalLineHeight(mobile: boolean): number {
+  return mobile ? TERMINAL_LINE_HEIGHT_DEFAULT_MOBILE : TERMINAL_LINE_HEIGHT_DEFAULT_DESKTOP;
+}
+
+export function terminalLineHeightSetting(settings: Pick<Settings, "terminalLineHeight">, mobile: boolean): number {
+  return settings.terminalLineHeight ?? defaultTerminalLineHeight(mobile);
 }
 
 export function pcLoadOn(settings: Pick<Settings, "pcLoad">, _machines: readonly { state: string }[]): boolean {
@@ -521,7 +590,9 @@ export function loadSettings(): Settings {
     defaultView: readDefaultView(merged.defaultView),
     ...readKeyBar(merged, barInMain),
     enterSends: readEnterSends(merged.enterSends),
+    terminalFontSize: readTerminalFontSize(merged.terminalFontSize),
     uiFontFamily: sanitizeFontFamily(readStorageJson(UI_FONT_STORAGE_KEY)),
+    terminalLineHeight: readTerminalLineHeight(),
     terminalMirrorWrap: readChosen(MIRROR_WRAP_STORAGE_KEY),
     terminalDisplayMode,
     sidebarFilter: readBool(SIDEBAR_FILTER_STORAGE_KEY, DEFAULT_SETTINGS.sidebarFilter),
@@ -540,6 +611,7 @@ export function loadSettings(): Settings {
     composerArtifacts: readBool(COMPOSER_ARTIFACTS_STORAGE_KEY, DEFAULT_SETTINGS.composerArtifacts),
     expandThinking: readBool(EXPAND_THINKING_STORAGE_KEY, DEFAULT_SETTINGS.expandThinking),
     foldWork: readBool(FOLD_WORK_STORAGE_KEY, DEFAULT_SETTINGS.foldWork),
+    foldUpdates: readBool(FOLD_UPDATES_STORAGE_KEY, DEFAULT_SETTINGS.foldUpdates),
     reuseExternalLinkTab: readBool(REUSE_EXTERNAL_LINK_TAB_STORAGE_KEY, DEFAULT_SETTINGS.reuseExternalLinkTab),
     filesPanel: readBool(FILES_PANEL_STORAGE_KEY, DEFAULT_SETTINGS.filesPanel),
     composerPasteSend: readBool(COMPOSER_PASTE_SEND_STORAGE_KEY, DEFAULT_SETTINGS.composerPasteSend),
@@ -597,8 +669,20 @@ function writeSettings(settings: Settings): { saved: boolean; keyBarRevision: nu
       darkTheme: mirrored.darkTheme, lightTheme: mirrored.lightTheme,
       mirror: { palette: mirrored.palette, paletteDark: mirrored.paletteDark, paletteLight: mirrored.paletteLight },
     }));
-    const main: Record<string, unknown> = { ...mirrored, enterSends: mirrored.enterSends ?? true, voiceLanguage: legacyDictationLanguage(mirrored.voiceLanguage) };
+    const mirroredTerminalFontSize = mirrored.terminalFontSize ?? defaultTerminalFontSize(mobileTerminalViewport());
+    const main: Record<string, unknown> = {
+      ...mirrored,
+      terminalFontSize: mirroredTerminalFontSize,
+      enterSends: mirrored.enterSends ?? true,
+      voiceLanguage: legacyDictationLanguage(mirrored.voiceLanguage),
+    };
     window.localStorage.setItem(VOICE_LANGUAGE_STORAGE_KEY, JSON.stringify(mirrored.voiceLanguage));
+    window.localStorage.setItem(TERMINAL_FONT_SIZE_STORAGE_KEY, JSON.stringify({ value: mirrored.terminalFontSize, mirrored: mirroredTerminalFontSize }));
+    delete main["terminalLineHeight"];
+    window.localStorage.setItem(
+      TERMINAL_LINE_HEIGHT_STORAGE_KEY,
+      JSON.stringify(mirrored.terminalLineHeight === TERMINAL_LINE_HEIGHT_DEFAULT_DESKTOP ? { value: mirrored.terminalLineHeight } : mirrored.terminalLineHeight),
+    );
     for (const [field, key] of SEPARATE_STORAGE_KEYS) {
       window.localStorage.setItem(key, JSON.stringify(mirrored[field]));
       delete main[field];
@@ -714,18 +798,18 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const onStorage = (event: StorageEvent): void => {
-      if (event.storageArea !== window.localStorage || (event.key !== SETTINGS_STORAGE_KEY && event.key !== ENTER_SENDS_STORAGE_KEY && event.key !== VOICE_ENGINE_STORAGE_KEY && event.key !== VOICE_LANGUAGE_STORAGE_KEY && event.key !== PHONE_TABS_STORAGE_KEY && event.key !== WORKING_STYLE_STORAGE_KEY && event.key !== TERMINAL_SECRET_FIELD_STORAGE_KEY && event.key !== TERMINAL_DISPLAY_MODE_STORAGE_KEY && event.key !== KEY_BAR_STORAGE_KEY && event.key !== KEY_BAR_OWN_STORAGE_KEY && event.key !== KEY_BAR_REVISION_STORAGE_KEY && event.key !== KEY_BAR_CUSTOM_STYLE_STORAGE_KEY && event.key !== SIDEBAR_LISTS_STORAGE_KEY && event.key !== SIDEBAR_LIST_SWITCH_STORAGE_KEY && event.key !== COMPOSER_ATTACH_LONG_PASTE_STORAGE_KEY && event.key !== RENDERER_KEY && event.key !== null)) return;
+      if (event.storageArea !== window.localStorage || (event.key !== SETTINGS_STORAGE_KEY && event.key !== ENTER_SENDS_STORAGE_KEY && event.key !== VOICE_ENGINE_STORAGE_KEY && event.key !== VOICE_LANGUAGE_STORAGE_KEY && event.key !== PHONE_TABS_STORAGE_KEY && event.key !== WORKING_STYLE_STORAGE_KEY && event.key !== FOLD_WORK_STORAGE_KEY && event.key !== FOLD_UPDATES_STORAGE_KEY && event.key !== TERMINAL_SECRET_FIELD_STORAGE_KEY && event.key !== TERMINAL_DISPLAY_MODE_STORAGE_KEY && event.key !== TERMINAL_FONT_SIZE_STORAGE_KEY && event.key !== TERMINAL_LINE_HEIGHT_STORAGE_KEY && event.key !== KEY_BAR_STORAGE_KEY && event.key !== KEY_BAR_OWN_STORAGE_KEY && event.key !== KEY_BAR_REVISION_STORAGE_KEY && event.key !== KEY_BAR_CUSTOM_STYLE_STORAGE_KEY && event.key !== SIDEBAR_LISTS_STORAGE_KEY && event.key !== SIDEBAR_LIST_SWITCH_STORAGE_KEY && event.key !== COMPOSER_ATTACH_LONG_PASTE_STORAGE_KEY && event.key !== RENDERER_KEY && event.key !== null)) return;
       // the recognition another tab chose: audio must not keep going where this tab last sent it; the phone's tab
       // placement is the device's, so a tab still open moves its row with the one that changed it; so does where a
       // password is typed, and what draws a terminal. The key bar is the device's as well: a tab still open draws the bar another tab
       // arranged, in the style it chose, and an edit made here is never made on a bar that tab has since changed; the
       // sidebar switch and its lists too, so a tab still open never keeps a choice it would not open with
       const loaded = loadSettings();
-      const { shortcutOverrides, enterSends, voiceEngine, voiceLanguage, phoneTabs, workingStyle, terminalSecretField, terminalDisplayMode, keyBarCustomStyle, keyBarRevision, sidebarLists, sidebarListSwitch, composerAttachLongPaste, terminalRenderer } = loaded;
+      const { shortcutOverrides, enterSends, voiceEngine, voiceLanguage, phoneTabs, workingStyle, foldWork, foldUpdates, terminalSecretField, terminalDisplayMode, terminalFontSize: nextTerminalFontSize, terminalLineHeight, keyBarCustomStyle, keyBarRevision, sidebarLists, sidebarListSwitch, composerAttachLongPaste, terminalRenderer } = loaded;
       // the arrays this tab holds stay the same ones while their keys are the same: an unrelated save redraws no bar
       const bar = <K extends "keyBarItems" | "keyBarCustomItems" | "keyBarOwnKeys">(key: K): Settings[K] =>
         JSON.stringify(loaded[key]) === JSON.stringify(held.current[key]) ? held.current[key] : loaded[key];
-      const taken = { shortcutOverrides, enterSends, voiceEngine, voiceLanguage, phoneTabs, workingStyle, terminalSecretField, terminalDisplayMode, keyBarCustomStyle, keyBarRevision, sidebarLists, sidebarListSwitch, composerAttachLongPaste, terminalRenderer, keyBarItems: bar("keyBarItems"), keyBarCustomItems: bar("keyBarCustomItems"), keyBarOwnKeys: bar("keyBarOwnKeys") };
+      const taken = { shortcutOverrides, enterSends, voiceEngine, voiceLanguage, phoneTabs, workingStyle, foldWork, foldUpdates, terminalSecretField, terminalDisplayMode, terminalFontSize: nextTerminalFontSize, terminalLineHeight, keyBarCustomStyle, keyBarRevision, sidebarLists, sidebarListSwitch, composerAttachLongPaste, terminalRenderer, keyBarItems: bar("keyBarItems"), keyBarCustomItems: bar("keyBarCustomItems"), keyBarOwnKeys: bar("keyBarOwnKeys") };
       stored.current = { ...stored.current, ...taken };
       advance({ ...held.current, ...taken });
     };

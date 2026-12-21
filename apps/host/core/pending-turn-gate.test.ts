@@ -22,6 +22,7 @@ import { sessionBinding } from "../../../packages/protocol/live-session.ts";
 import { PendingInputs } from "../panes/pending-input.ts";
 import * as processStart from "../platform/process-start.ts";
 import { connectionData } from "./connections.ts";
+import { serialLane } from "./pending.fake.ts";
 import { createPendingDelivery } from "./pending.ts";
 import { useStatusFixtures, claude, handlers, originalCollector } from "./status.fake.ts";
 
@@ -57,8 +58,7 @@ function pane(argv: string[] = ["codex"], options: Record<string, unknown> = {})
   });
   const frames: { type: string; removed?: unknown[] }[] = [];
   const page = { data: connectionData({ deviceId: undefined, readOnly: false }), getBufferedAmount: () => 0, send: (value: string) => { frames.push(JSON.parse(value)); queueMicrotask(() => on.frame?.()); return 1; } };
-  let tail: Promise<unknown> = Promise.resolve();
-  const serialize = <T,>(_pane: string, run: () => T | Promise<T>): Promise<T> => { const next = tail.catch(() => {}).then(run); tail = next; return next; };
+  const { serialize, settled } = serialLane();
   const delivery = createPendingDelivery({
     options: { submitDelayMs: 0, currentLifetime: () => "runtime", ...options }, clients: new Set<unknown>([page]), attachments: new Map(), serialize, lastTyped: new Map(),
     sight: () => ({ facts: () => ({ attached: true, origin: true, sameAttachment: true, samePty: true, sameClaim: true, claimed: true, member: true,
@@ -68,12 +68,6 @@ function pane(argv: string[] = ["codex"], options: Record<string, unknown> = {})
     clientSnapshot: async () => ({ panes: [{ pane_id: "p", terminal_id: "p", workspace_id: "w", tab_id: "t", agent: "codex", agent_status: now.status, agent_session: now.session, focused: false, revision: 0 }] }),
     omo: { sessionOf: () => null }, SUBMIT_DEADLINE_MS: 45_000, SUBMIT_DELAY_MS: 0, TYPED_SETTLE_MS: 0,
   } as unknown as Parameters<typeof createPendingDelivery>[0]);
-  const settled = async () => {
-    for (let turn = 0; turn < 20; turn++) {
-      for (let before: unknown; before !== tail;) { before = tail; await tail.catch(() => {}); }
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    }
-  };
   page.data.attached.set("p", { keepSize: false });
   /** what status.ts does with a status event of herdr's: pending.status, then drainPending */
   const event = (status: "working" | "idle"): void => { delivery.pending.status("p", status); delivery.drainPending("p"); };
@@ -941,7 +935,7 @@ describe("a collector snapshot is judged by when it was asked", () => {
     return { clock, pending, x, y };
   };
 
-  it("takes no second pass of a snapshot over a reading taken after it", () => {
+  it.each([2, 3])("ignores a replay of the snapshot at 2 after a new reading at %d", (observedAt) => {
     const { clock, pending, x } = setup();
     pending.status("p", "idle");
     expect(pending.claim(x, true)).toBe(true);
@@ -951,8 +945,8 @@ describe("a collector snapshot is judged by when it was asked", () => {
     // a reconcile asked after the Enter reads the pane at rest, before X's turn starts
     clock.now = 2;
     pending.baseline("p", "idle", 2);
-    // a later read sees X's turn at work; then the collector replays that older snapshot
-    clock.now = 3;
+    // The reading is newer even if the clock still shows the same millisecond.
+    clock.now = observedAt;
     pending.observe("p", "working", pending.mark("p"));
     pending.baseline("p", "idle", 2);
     expect(pending.next("p")).toBeNull();
@@ -987,24 +981,6 @@ describe("a collector snapshot is judged by when it was asked", () => {
     pending.baseline("p", "idle", 5);
     expect(pending.next("p")).toBeNull();
   });
-});
-
-it("takes no second pass of a snapshot over a read in the same millisecond", () => {
-  let clock = 0;
-  const pending = new PendingInputs<string, null>(() => {}, () => clock, 10);
-  const identity = { agent: "codex", terminalId: "p", session: null };
-  const x = pending.enqueue("a", "p", 1, "X", null, identity);
-  pending.enqueue("a", "p", 2, "Y", null, identity);
-  pending.status("p", "idle");
-  expect(pending.claim(x, true)).toBe(true);
-  clock = 1;
-  pending.committing(x);
-  pending.settle(x);
-  clock = 2;
-  pending.baseline("p", "idle", 2);
-  pending.observe("p", "working", pending.mark("p"));
-  pending.baseline("p", "idle", 2);
-  expect(pending.next("p")).toBeNull();
 });
 
 it("takes no tracker's remembered working from a reconcile that reads no status as the start of the queue's turn", () => {
@@ -1089,8 +1065,7 @@ it("treats an uncertain row as waiting so a queued submit is refused instead of 
   });
   spyOn(herdr, "paneSendKeys").mockImplementation(async (_pane, keys, _socket, guard) => { refused(guard); typed.push(keys.join(",")); });
   const page = { data: connectionData({ deviceId: undefined, readOnly: false }), getBufferedAmount: () => 0, send: (raw: string) => { sentFrames.push(JSON.parse(raw)); return 1; } };
-  let tail: Promise<unknown> = Promise.resolve();
-  const serialize = <T,>(_pane: string, run: () => T | Promise<T>): Promise<T> => { const next = tail.catch(() => {}).then(run); tail = next; return next; };
+  const { serialize } = serialLane();
   const delivery = createPendingDelivery({
     options: { submitDelayMs: 0 },
     clients: new Set<unknown>([page]), attachments: new Map(), serialize, lastTyped: new Map(),

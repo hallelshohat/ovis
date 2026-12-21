@@ -4,7 +4,7 @@ import { pcPanels, type BrowserPanel } from "../../../../packages/protocol/brows
 import type { Machine } from "../../../../packages/protocol/machines.ts";
 import { withTempDir } from "../../../../packages/protocol/fs-test-helpers.ts";
 import type { CompletionTracker } from "../../panes/completion.ts";
-import { bounded } from "../../relay/test-helpers.ts";
+import { bounded } from "../../../../packages/protocol/time.test-helpers.ts";
 import { handleMachineRequest } from "../../routes/machine-api.ts";
 import { withTestServer } from "../../server-test-helpers.ts";
 import type { PushService } from "../notify/push-payload.ts";
@@ -61,7 +61,7 @@ describe("a paired PC's own panels, as this server passes them on", () => {
     const kinds: Record<string, Machine["kind"]> = { desk: "relay", door: "address", box: "ssh", core: "hc" };
     const manager = {
       endpoint: (id: string) => id in kinds ? { url: pc.url.origin, token: "pc-credential" } : undefined,
-      kindOf: (id: string) => kinds[id], list: () => [], trackTerminal: () => () => {}, retryNow: () => {}, ownWindowDrives: () => false,
+      kindOf: (id: string) => kinds[id], list: () => [], trackTerminal: () => () => {}, retryNow: () => {},
     } as unknown as MachineManager;
     // `person`: what browser-routes.ts personCaller found of the caller, as machine-routes.ts hands it on
     const send = async (method: string, path: string, { origin = true, readOnly = false, key = false }: { origin?: boolean; readOnly?: boolean; key?: boolean } = {}) => {

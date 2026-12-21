@@ -48,6 +48,7 @@ export class SocketState {
   readonly disconnectHandlers = new Set<() => void>();
   readonly carrierHandlers = new Set<(notice: CarrierNotice) => void>();
   readonly carrierLostHandlers = new Set<() => void>();
+  readonly readinessHandlers = new Set<() => void>();
   readonly beforeReplayHandlers = new Set<() => void>();
   readonly resizeSentHandlers = new Set<(paneId: string, cols: number, rows: number) => void>();
   featuresKnown = false;
@@ -119,6 +120,10 @@ export class SocketState {
    */
   probePaused = false;
   readonly probeIds = new Set<number>();
+  /** monotonic timestamp (performance.now) when each ping id left, for smoothed RTT estimation */
+  readonly pingSentAt = new Map<number, number>();
+  /** smoothed round-trip time in milliseconds (EWMA 7/8 + 1/8) from ping/pong samples */
+  srttMs: number | undefined = undefined;
   probeDone: Promise<void> = Promise.resolve();
   markProbeDone: () => void = () => {};
   /** the key clock's tick when this connection's link was last confirmed up; null while it is not (see markTyped) */
@@ -140,6 +145,8 @@ export class SocketState {
   mode: ClientRole = "interact";
   /** the role the PC last had from this connection, sent or acknowledged: a resume sends the role only when it differs */
   hostMode: ClientRole | null = null;
+  /** the pane frames send() kept while the stream read CLOSING (its relay carrier down), for the PC if that stream resumes */
+  readonly unsent: ClientMessage[] = [];
   presence: boolean | null = null;
   stopped = false;
   stoppedHidden = false;
@@ -171,6 +178,8 @@ export interface SocketPorts {
   connected(): boolean;
   probing(): boolean;
   rawSend(message: ClientMessage): void;
+  /** a frame that sets what the PC holds for a pane, never input: kept for a resume while the relay carrier is down (HerdrSocket.send) */
+  send(message: ClientMessage): boolean;
   emit(message: ServerMessage): void;
   changeLease(paneId: string): void;
   inputLease(paneId: string): string;

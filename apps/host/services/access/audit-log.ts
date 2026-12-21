@@ -9,6 +9,7 @@
  * The file is the owner's alone (0600 in the 0700 state folder), rotated at FILE_BYTES with FILES kept, and is never
  * sent anywhere. A write that fails never changes an answer: its error is kept beside the file for `ovis audit`.
  */
+import { remember } from "../../platform/remember.ts";
 import { readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { Json, Link, Result } from "../../../../packages/fap-link/link.ts";
@@ -25,7 +26,7 @@ const TYPING_GAP_MS = 60_000;
 const BODY_BYTES = 64 * 1024;
 
 export type AuditWho =
-  | { readonly via: "relay" | "device"; readonly device: string; readonly label: string; readonly pc?: true }
+  | { readonly via: "relay" | "device"; readonly device: string; readonly label: string }
   | { readonly via: "tailscale"; readonly login: string; readonly node?: string }
   | { readonly via: "portal"; readonly user: string }
   | { readonly via: "token" | "open"; readonly address?: string }
@@ -59,8 +60,6 @@ export function auditActor(facts: {
   readonly ownWindow: boolean;
   /** the request carries another PC's bridge token, or came through its protected channel */
   readonly bridge: boolean;
-  /** a relay row this PC vouched for as one of the owner's PCs */
-  readonly vouchedPeer: boolean;
   readonly address: string | null;
   readonly node: string | null;
   readonly headers: Headers;
@@ -77,7 +76,7 @@ export function auditActor(facts: {
     case "relay":
     case "device":
       return access.device === undefined ? { who: { via: "token", ...address }, ...labels }
-        : { who: { via: access.via, device: access.device.id, label: access.device.label, ...(facts.vouchedPeer ? { pc: true as const } : {}) }, ...labels };
+        : { who: { via: access.via, device: access.device.id, label: access.device.label }, ...labels };
     case "tailscale": return { who: { via: "tailscale", login: access.login ?? "", ...(facts.node === null ? {} : { node: facts.node }) }, ...labels };
     case "portal": return { who: { via: "portal", user: access.portal?.user ?? "" }, ...labels };
     case "local":
@@ -379,9 +378,7 @@ export class AuditLog {
         const pane = target["pane"] ?? "";
         const last = typedAt.get(pane);
         const now = this.now();
-        typedAt.delete(pane);
-        typedAt.set(pane, now);
-        if (typedAt.size > TYPING_PANES) typedAt.delete(typedAt.keys().next().value!);
+        remember(typedAt, pane, now, TYPING_PANES);
         if (last !== undefined && now - last < TYPING_GAP_MS) return;
       }
       if (message.type === "submit" && typeof message.text === "string" && message.text.trim().startsWith("/")) {

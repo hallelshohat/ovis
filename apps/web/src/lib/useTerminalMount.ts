@@ -9,7 +9,7 @@ import { FrameGate } from "./inputRow.ts";
 import { paneStorageId } from "../../../../packages/protocol/machines.ts";
 import type { ClientRole } from "../../../../packages/protocol/protocol.ts";
 import type { ConversationDeltaFrame } from "./conversationStream.ts";
-import type { Settings } from "./settings-model.ts";
+import { TERMINAL_LINE_HEIGHT_DEFAULT_DESKTOP, type Settings } from "./settings-model.ts";
 import type { TerminalColors } from "./themes.ts";
 import { isFontSettled, measurableFontStack, openingFontStack, TERMINAL_FONT_STACK, terminalFontStack } from "./fontFamily.ts";
 import type { Translate } from "./i18n.ts";
@@ -108,6 +108,8 @@ export interface TerminalMountDeps {
   modifiersRef: RefObject<StickyModifiers>;
   modifyOtherKeysRef: RefObject<number>;
   noteClipboard: (note: string) => void;
+  /** offered when an OSC 52 copy from the pane was blocked outside a user gesture, so one tap can complete it */
+  offerClipboardCopy?: (pane: string, text: string) => void;
   observeRef: RefObject<boolean>;
   onChatSuggestion: (pane: string, value: string | null) => void;
   onInputRowFrameRef: RefObject<() => void>;
@@ -188,6 +190,7 @@ export interface TerminalMountDeps {
   termRef: RefObject<GhosttyTerminal | null>;
   terminalFontFamily?: string;
   terminalFontSize: number;
+  terminalLineHeight?: number;
   updateSettings: (patch: Partial<Settings>) => void;
   uploadFileRef: RefObject<(pane: string, image: Blob) => Promise<string>>;
   /** set here: files picked from the key bar's Attach files key, stored and pasted as a drop's are, while
@@ -203,7 +206,11 @@ export interface TerminalMountDeps {
 
 
 export function useTerminalMount(deps: TerminalMountDeps): void {
-  const { setTerminalHistory, scrollbackBytesRef, predictiveEchoRef, typeAheadRef, activeRef, baseFontRef, chatViewRef, clipboardTimerRef, coarseRef, commitPendingText, draftHeldForRef, findOpenRef, fitRef, fittedRef, fixedGridRef, followCursorRef, followRef, keepWidthRef, frameGateRef, heldRef, hostRef, keyboardHoldsRef, lineScroll, machineId, machineSessions, mirroredRef, mirrorWrapRef, observeRef, openFileRef, openWebRef, reuseExternalLinkTabRef, colors, paneRef, pendingEpochRef, pendingScopeRef, presentedRef, reassertIfStaleRef, secretRef, secretNowRef, sessionRef, setConnected, setConnectedBefore, setConversationPushes, setInputError, setInputReady, setResumeHeld, setTerminal, sharedGridRef, shownRef, sizesPty, socketRef, syncNativeScrollRef, tRef, termRef, terminalFontFamily = "", terminalFontSize, wheelStateRef } = deps;
+  const { setTerminalHistory, scrollbackBytesRef, predictiveEchoRef, typeAheadRef, activeRef, baseFontRef, chatViewRef, clipboardTimerRef, coarseRef, commitPendingText, draftHeldForRef, findOpenRef, fitRef, fittedRef, fixedGridRef, followCursorRef, followRef, keepWidthRef, frameGateRef, heldRef, hostRef, keyboardHoldsRef, lineScroll, machineId, machineSessions, mirroredRef, mirrorWrapRef, observeRef, openFileRef, openWebRef, reuseExternalLinkTabRef, colors, paneRef, pendingEpochRef, pendingScopeRef, presentedRef, reassertIfStaleRef, secretRef, secretNowRef, sessionRef, setConnected, setConnectedBefore, setConversationPushes, setInputError, setInputReady, setResumeHeld, setTerminal, sharedGridRef, shownRef, sizesPty, socketRef, syncNativeScrollRef, tRef, termRef, terminalFontFamily = "", terminalFontSize, terminalLineHeight = TERMINAL_LINE_HEIGHT_DEFAULT_DESKTOP, wheelStateRef } = deps;
+  const lineHeightRef = useRef(terminalLineHeight);
+  lineHeightRef.current = terminalLineHeight;
+  const fontSizeRef = useRef(terminalFontSize);
+  fontSizeRef.current = terminalFontSize;
 
     // Where this terminal is: its pane, and whether it is active, presented, shown and not the chat view.
     // Counted on every commit that changes it: an explicit copy still waiting for herdr's text is
@@ -282,15 +289,16 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         // with a lease or without: the PC takes input this page sent outside its typing as the holder's own
         predictionUntyped: untyped,
         onPredictionStatus: (status: PredictStatus) => { if (activeRef.current) predictionStatus.set(status); },
+        syncHoldSrtt: () => socket.srttMs(),
       };
       const term = new GhosttyTerminal(termOptions);
-      fitLineHeight(term);
+      fitLineHeight(term, lineHeightRef.current);
       const fit = term.fitter();
       const fitGrid = fit.fit.bind(fit);
       fit.fit = (): void => {
         if (followRef.current || keepWidthRef?.current) return;
         term.options.fontSize = baseFontRef.current;
-        fitLineHeight(term);
+        fitLineHeight(term, lineHeightRef.current);
         fitGrid();
       };
       // libghostty's OSC 8 hyperlinks, first: where a hyperlink's label is an address too, its target is what opens, as with
@@ -334,6 +342,8 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
       if (inputScreen) inputScreenResize.observe(inputScreen);
       // The state and functions the parts made below share (lib/terminalMountContext.ts): this effect owns it, and a part
       // reaches a function declared further down through its forwarder here, at call time, as the closures here did.
+      let panned = false;
+      let panGeneration = 0;
       const m: TerminalMount = {
         deps, host, term, fit, viewRef, holdPendingTextRef,
         get fold() { return fold; },
@@ -343,7 +353,12 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         get secretScreen() { return output.secretScreen; },
         get promptReads() { return output.promptReads; },
         isMac: /Mac|iPhone|iPad/.test(navigator.platform),
-        panned: false, keyboardHeld: false, heldForce: false, nativeFitPane: null,
+        get panned() { return panned; },
+        set panned(value: boolean) {
+          panned = value;
+          if (value) panGeneration++;
+        },
+        keyboardHeld: false, heldForce: false, nativeFitPane: null,
         copiedText: null, selectionGeneration: 0, disposed: false,
         outputGeneration: 0, outputOwner: 0, arrowModeEpoch: 0, arrowModeWitness: null, touchWheelDispatching: false,
         recovery: createOutputRecovery(() => invalidateArrowModes()), deferredAttach: false,
@@ -351,6 +366,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         lastActivity: 0, idleTimer: null, idleReleased: false, drainingWaitList: false, unreadyRetainStretch: null, unreadWatched: null,
         typedChord: null, composedChord: null, hangulUnderModifier: false, beganMark: null, pinch: null, pinchWatchPending: false,
         outputFramesReceived: 0, ownInputs: 0, foreignGrids: 0,
+        settingFontSize: () => fontSizeRef.current,
         syncInputViewport: () => syncInputViewport(),
         keepsCoreGrid: () => keepsCoreGrid(),
         adopted: () => adopted(),
@@ -402,6 +418,10 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         // A shell with local scrollback already scrolls through Ghostty or the browser.
         readHistory: () => host.hasAttribute("data-reading") && (term.options.scrollback === 0 || term.isAlternate || term.mouseTrackingMode !== "none"),
         oneRow: (mode) => oneRowWheel(deps.agentRef.current, socket.hasTerminalHistory(), term.isAlternate, mode),
+        onAppWheel: (delta) => {
+          if (deps.agentRef.current === "codex" && socket.hasTerminalHistory() && term.isAlternate
+            && !fold.active && !observeRef.current && !followRef.current) term.noteAppWheel(delta);
+        },
         pan: (event) => {
           const canInteractive = interactiveAdopted();
           if (!(scrollableMirror() || canInteractive)) return false;
@@ -730,13 +750,20 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         noteInputReady();
       };
       const offSocketOpen = socket.onBeforeReplay(syncSocketState);
+      const offSocketDisconnect = socket.onDisconnect(syncSocketState);
       const offCarrierSync = socket.onCarrier(syncSocketState);
       const offCarrierLostSync = socket.onCarrierLost(syncSocketState);
+      const offReadinessSync = socket.onReadiness(syncSocketState);
+      const onOffline = (): void => syncSocketState();
+      const onVisibilitySync = (): void => {
+        if (document.visibilityState !== "hidden") syncSocketState();
+      };
+      window.addEventListener("offline", onOffline);
+      document.addEventListener("visibilitychange", onVisibilitySync);
       const messages = createSessionListeners(m);
       messages.attach();
       session.connect();
       syncSocketState();
-      const poll = window.setInterval(syncSocketState, 1000);
 
       const typing = createTyping(m);
       typing.attach();
@@ -755,11 +782,12 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
           deferredRefitFrame = null;
         }
       };
-      const runRefit = (): void => {
+      const runRefit = (panAtSchedule?: number): void => {
         // the grid belongs to the pty while observing, and to herdr when fixed: only the view moves
-        // (a soft keyboard opening must not leave the prompt under it)
+        // (a soft keyboard opening must not leave the prompt under it, while a user pan made after
+        // the resize settled must not be undone by a still-pending settle timer)
         if (adopted()) {
-          m.panned = false;
+          if (panAtSchedule === undefined || panGeneration === panAtSchedule) m.panned = false;
           fold.sync();
           followCursor();
           return;
@@ -781,6 +809,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
       const scheduleRefit = (delay: number): void => {
         cancelDeferredRefit();
         if (resizeTimer !== null) window.clearTimeout(resizeTimer);
+        const panAtSchedule = panGeneration;
         if (keyboardUp()) {
           if (adopted()) {
             m.panned = false;
@@ -792,7 +821,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         resizeTimer = setTerminalTimeout(() => {
           resizeTimer = null;
           if (isLayoutResizing()) { deferredByLayoutDrag = true; return; }
-          runRefit();
+          runRefit(panAtSchedule);
         }, delay);
       };
       const onHostResize = (): void => {
@@ -850,10 +879,13 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         settled.dispose();
         term.options.disableStdin = true;
         pendingScopeRef.current = null;
-        window.clearInterval(poll);
         offSocketOpen();
+        offSocketDisconnect();
         offCarrierSync();
         offCarrierLostSync();
+        offReadinessSync();
+        window.removeEventListener("offline", onOffline);
+        document.removeEventListener("visibilitychange", onVisibilitySync);
         observer.disconnect();
         detachKeyboard();
         offLayoutResize();

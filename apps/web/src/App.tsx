@@ -2,14 +2,14 @@ import { Inspector } from "./components/Inspector.tsx";
 import { PrHeaderButton, PrSheet, PullRequestPanel } from "./components/PullRequestPanel.tsx";
 import { agentDisplayLabel } from "./lib/compose.ts";
 import { PullRequestsContext, usePullRequestInspector, usePullRequestPrefetch } from "./lib/usePanePullRequests.ts";
-import { RosterContext, useRosterMachines } from "./lib/rosterStore.ts";
+import { RosterContext, useRosterMachines, useRosterOptionalPane } from "./lib/rosterStore.ts";
 import { cn } from "./components/ui/cn.ts";
 import { PagePcs } from "./components/PagePcs.tsx";
 import { Activity, lazy, Suspense, type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Bell, CircleHelp, FolderOpen, GitPullRequest, Link, MessagesSquare, PanelsTopLeft, Search, TextSearch } from "lucide-react";
 
 import type { HerdrPane, PaneDirection } from "../../../packages/protocol/protocol.ts";
-import { authenticate, declinePendingKey, fetchAgentKinds, movePaneBeside, shareSeen, swapPaneWith } from "./lib/api.ts";
+import { authenticate, fetchAgentKinds, movePaneBeside, shareSeen, swapPaneWith } from "./lib/api.ts";
 import { useOptimisticMachines } from "./lib/optimisticRoster.ts";
 import { prefetchAgentKinds } from "./lib/dialogCache.ts";
 import { warmPaneSwitch } from "./lib/hoverPrefetch.ts";
@@ -69,7 +69,7 @@ import { lastViewedPane, rememberViewedPane } from "./lib/lastViewedPane.ts";
 import { movedSidebarPins } from "./lib/sidebarPins.ts";
 import { movedAgentGroup } from "./lib/namedAgentGroups.ts";
 import { ReorderContext } from "./lib/machineContext.tsx";
-import { pcLoadOn, shownSidebarLists, useSettings } from "./lib/settings.ts";
+import { MOBILE_TERMINAL_QUERY, pcLoadOn, shownSidebarLists, terminalFontSize, terminalLineHeightSetting, useSettings } from "./lib/settings.ts";
 import { usePaneLocked } from "./lib/paneLocks.ts";
 import { useHiddenMachines } from "./lib/hiddenMachines.ts";
 import { useShownMachines } from "./lib/hiddenMachines.ts";
@@ -99,10 +99,7 @@ import "./components/AccountPcs.css";
 import "./components/AccountMethods.css";
 import { useHostedSignIn } from "./lib/account/hostedSignIn.ts";
 import { ownWindowHere } from "./lib/account/addThisPc.ts";
-import { desktopAccount } from "./lib/account/desktop.ts";
-import { PendingKeys } from "./components/PendingKeys.tsx";
 import { RelayPairingPrompt } from "./components/RelayPairingPrompt.tsx";
-import { RemotePairingPrompt } from "./components/RemotePairingPrompt.tsx";
 import { useOwnWindowPrompts } from "./lib/useOwnWindowPrompts.ts";
 import { TelemetryNotice } from "./components/TelemetryControls.tsx";
 import { folderQueryFor } from "./lib/paletteFolders.ts";
@@ -168,13 +165,14 @@ function RosterActivity({ listed, shown, selectedMachineId, selectedPaneId, pres
   listed: Machine[]; shown: Machine[]; selectedMachineId: string; selectedPaneId: string | null; presentedPaneId: string | null;
   panePresence: () => PanePresence; onOpen: (machineId: string, paneId: string) => void; children: ReactNode;
 }) {
-  const machines = useOptimisticMachines(useRosterMachines(listed));
-  const sidebarMachines = useOptimisticMachines(useRosterMachines(shown));
+  const machines = useOptimisticMachines(useRosterMachines(listed, true, "attention"));
+  const sidebarMachines = useOptimisticMachines(useRosterMachines(shown, true, "attention"));
   const activity = useSidebarActivityState(machines, selectedMachineId, presentedPaneId, panePresence, shareSeen);
   useAgentStateStamping(machines, activity);
 
   const machine = machines.find((m) => m.id === selectedMachineId);
-  const pane = machine?.snapshot?.panes.find((p) => p.pane_id === selectedPaneId);
+  const selectedBase = machine?.snapshot?.panes.find((p) => p.pane_id === selectedPaneId) ?? null;
+  const pane = useRosterOptionalPane(selectedMachineId, selectedBase);
   const title = pane ? displayPaneTitle(pane) : null;
   const tabTitle = pane ? tabPaneTitle(pane) : null;
   const workspace = machine?.snapshot?.workspaces.find((w) => w.workspace_id === pane?.workspace_id)?.label ?? pane?.workspace_id;
@@ -217,9 +215,7 @@ export function App() {
   const hiddenMachines = useHiddenMachines();
   const { alerts, alertsRef, alertsOn, alertsOnRef } = useAlertPrefs({ settings, resolvedLanguage });
   const { locked, setLocked, lockReason, pairCode, consumePairCode, pairingUnconfirmed, onPaired, auth, canSignOut, security, readBridgeHealth } = useAccessState({ ui: settings.uiFontFamily, chat: settings.chatFontFamily });
-  const desktop = desktopAccount() !== null;
-  const desktopDrive = desktop && locked === false && auth?.role === "drive" && ownWindowHere(auth) && shellMode() !== "relay";
-  const { machineSessions, machines, store, setMachines, machineRosterLoaded, setMachineRosterLoaded, desktopAccountVisible } = useRosterState(desktopDrive);
+  const { machineSessions, machines, store, setMachines, machineRosterLoaded, setMachineRosterLoaded } = useRosterState();
   const [initialLink] = useState(() => {
     if (!linksSomewhere(pageSearch())) return null;
     const link = readLink(pageSearch());
@@ -246,10 +242,9 @@ export function App() {
   const relayNotice = useRelayNotice(noticeScope, relayNoticeInfo);
   const { error, setError, carrierLost, setCarrierLost } = useRosterError();
   const { layoutNotice, setLayoutNotice } = useLayoutNotice();
-  const pendingAccess = locked === true ? false : auth === null ? undefined : auth.authenticated && auth.role === "drive" && auth.via !== "open";
-  const { pairedNotices, setPairedNotices, dismissPairedNotice, relayPairings, setRelayPairings, remotePairings, setRemotePairings, removedNotices, setRemovedNotices, dismissRemovedNotice, pendingKeys, setPendingKeys, clearPendingKeys } = usePairedNotices(pendingAccess, auth?.role === "watch");
+  const { pairedNotices, setPairedNotices, dismissPairedNotice, removedNotices, setRemovedNotices, dismissRemovedNotice } = usePairedNotices(auth?.role === "watch");
   const ownWindow = ownWindowHere(health?.auth);
-  const { prompts, reread: rereadOwnJoins } = useOwnWindowPrompts(relayPairings, pendingKeys, { ownWindow, unlocked: locked === false, machineSessions });
+  const { prompts } = useOwnWindowPrompts({ ownWindow, unlocked: locked === false, machineSessions });
   const updates = useUpdates(locked === false);
   const desktopUpdate = useDesktopUpdate();
   const { selectedPaneId, setSelectedPaneId, notificationViewTarget, setNotificationViewTarget, terminalPeek, setTerminalPeek, endPeek, pendingLink, linkLanded, setLinkLanded, rosterSeq, linkSince, selectionSince, rosterTick, setRosterTick, linkTick, setLinkTick } = useSelectionState({ initialLink });
@@ -313,7 +308,7 @@ export function App() {
   const { dropIn, chime, onRoster, onPaneStatus, onPaneExited, onTerminalsLost } = useAlertSignals({ settings, selectionRef, drawerOpenRef, splitRef, splitShownRef, machinesRef, alertsRef, alertsOnRef, pushOnRef, statusRef, turnStartRef, lastTurnRef, alertSoundRef });
 
   // herdr moved a pane under a new ID, from anywhere (the server's pane-moved): followPaneMove below, called at the event
-  useRosterEvents({ onPaneMoved: (machineId, from, to) => followPaneMove(machineId, from, to), machineSessions, locked, onRosterStream, receivePreferencesRef, ledger, recovery, onRoster, reorderCoordinator, setMachines, rosterIn, setMachineRosterLoaded, machinesRef, onPaneStatus, onPaneExited, onTerminalsLost, followFocusRef, selectionRef, splitShownRef, splitRef, pendingLink, selectionHint, setSelectedPaneId, setNotificationViewTarget, setTerminalPeek, setAutoSelected, scheduleRefetch, preferencesResubscribedRef, preferencesDisconnectedRef, preferencesClosedRef, dropIn, chime, setPairedNotices, setRelayPairings, setRemotePairings, setRemovedNotices, setPendingKeys, getTakeNotificationTargetRef: () => takeNotificationTargetRef });
+  useRosterEvents({ onPaneMoved: (machineId, from, to) => followPaneMove(machineId, from, to), machineSessions, locked, onRosterStream, receivePreferencesRef, ledger, recovery, onRoster, reorderCoordinator, setMachines, rosterIn, setMachineRosterLoaded, machinesRef, onPaneStatus, onPaneExited, onTerminalsLost, followFocusRef, selectionRef, splitShownRef, splitRef, pendingLink, selectionHint, setSelectedPaneId, setNotificationViewTarget, setTerminalPeek, setAutoSelected, scheduleRefetch, preferencesResubscribedRef, preferencesDisconnectedRef, preferencesClosedRef, dropIn, chime, setPairedNotices, setRemovedNotices, getTakeNotificationTargetRef: () => takeNotificationTargetRef });
 
   const handleServerMessage = useServerMessageHandler(setOutputStopped, selectedMachineId);
   // the chat's pull requests: an inspector column from 1200px, a sheet below it (DESIGN.md: Pull requests)
@@ -347,7 +342,6 @@ export function App() {
       alerts: () => { void enableNotifications().then((result) => { if (alertsFailed(result, desktopUpdateBridge() !== null)) { setSettingsLinkPage("alerts"); setSettingsOpen(true); } }); },
     }} />
     : null;
-  const desktopPcMode = desktop ? desktopDrive || (locked === false && auth?.role !== "watch" ? "links" : false) : undefined;
   const pcSettingsShown = settingsOpen && settingsPage === "environments";
   const pcListShown = pcSettingsShown || (wideScreen ? !sidebarCollapsed : drawerOpen);
   // a phone's open drawer: the header's toggle is the Ovis mark, and its title the PC and workspace
@@ -377,7 +371,6 @@ export function App() {
 
   const lock = useCallback(async () => {
     setDrawerOpen(false);
-    clearPendingKeys();
     // before signOut: the unsubscribe call needs the cookie, and a locked device must stop
     // receiving pane titles
     await removePushSubscription().catch(() => undefined);
@@ -393,7 +386,7 @@ export function App() {
       if (!reload) await loadHealth();
     }
     if (reload) window.location.reload();
-  }, [auth?.via, clearPendingKeys, loadHealth, t]);
+  }, [auth?.via, loadHealth, t]);
 
   const { selectedMachineRef, selectTarget, selectTargetRef, picks, takesKeyboard } = useSelectTarget({ selectedMachineId, setConnected, setConnectedBefore, setSelectedMachineId, setSelectedPaneId, setAutoSelected, setDrawerOpen, setOutputStopped, setNotificationViewTarget, setTerminalPeek, pendingLink, pendingFile, setLinkLanded, selectionHint, selectionSince, rosterSeq, snapshot, selectedMachine, selectedPaneId, setHeaderNote, linkTick, movingPanes, onPick: () => { setupGuide.stepAside(); } });
 
@@ -646,6 +639,9 @@ export function App() {
 
   const chatShown = showsChat(selectedPane, view);
   const tabTouchMenu = useMediaQuery("(pointer: coarse), (max-width: 768px)");
+  const mobileTerminal = useMediaQuery(MOBILE_TERMINAL_QUERY);
+  const resolvedTerminalFontSize = terminalFontSize(settings, mobileTerminal);
+  const resolvedTerminalLineHeight = terminalLineHeightSetting(settings, mobileTerminal);
   const tabHoverMenu = useMediaQuery("(hover: hover) and (pointer: fine) and (min-width: 769px)");
   const tabMenuButton = tabTouchMenu || tabHoverMenu;
   const hasTabMenu = tabMenuButton && !guideShown && shownSlots.some((slot) => {
@@ -811,7 +807,7 @@ export function App() {
 
   return (
     <RosterContext.Provider value={store}>
-    <PagePcs browserDrive={auth?.role === "drive" && auth.via !== "portal" && auth.via !== "open"} machines={machines} onAdded={actions.connectPc} desktopMode={desktopPcMode} desktopAccountVisible={desktopAccountVisible} shown={pcListShown} watching={auth?.role === "watch"} carrierLost={carrierLost !== null} terminal={machineSessions.peek("local")?.socket}>
+    <PagePcs browserDrive={auth?.role === "drive" && auth.via !== "portal" && auth.via !== "open"} machines={machines} shown={pcListShown} watching={auth?.role === "watch"} carrierLost={carrierLost !== null} terminal={machineSessions.peek("local")?.socket}>
     <RosterActivity listed={machines} shown={sidebarMachines} selectedMachineId={selectedMachineId} selectedPaneId={selectedPaneId}
       presentedPaneId={presentedPaneId} panePresence={panePresence}
       onOpen={onRosterOpen}>
@@ -879,13 +875,10 @@ export function App() {
         {/* Actionable PC and pairing requests always render directly, never folded into NoticeSlot. */}
         <MachineActionBanner machines={machines} onSetup={(machine, update = false) => { setDrawerOpen(false); setUpdateRemote(update); setMachineDialog(machine); }} />
         <StoppedSessionsNotice api={stoppedApi} pcName={(machineId) => machines.find((machine) => machine.id === machineId)?.name ?? machineId} />
-        {prompts.length > 0 && <RelayPairingPrompt pairings={prompts} onDecided={rereadOwnJoins} />}
-        <RemotePairingPrompt pairings={remotePairings} pcName={machines.find((machine) => machine.id === "local")?.name} />
+        {prompts.length > 0 && <RelayPairingPrompt pairings={prompts} />}
         {/* the hosted app's sign-in again comes back to this page, which goes on with the add */}
         {health !== null && <UnconfirmedPcNotices enabled={machineSessions.peek("local")?.socket?.accountOpensAll() === true}
           onSignInAgain={hostedSignIn?.signInAgain} />}
-        {/* The PC's pending-redemptions stream owns the list; a decline response can arrive after a newer event. */}
-        <PendingKeys pending={ownWindow ? [] : pendingKeys} onDecline={(id) => { void declinePendingKey(id).catch((error: unknown) => console.warn("Ovis: the device was not declined", error instanceof Error ? error.name : error)); }} />
         {setupGuide.guide !== null && !fapOpen && <MachineContext.Provider value="local"><LazySurface mode="page" hidden={setupGuide.paused} onClose={setupGuide.close} resetKey={setupGuide.guide.step}><SetupGuide auth={auth} security={security} opensAll={machineSessions.peek("local")?.socket?.accountOpensAll() === true} onEnableAlerts={enableNotifications} settingsOpen={settingsOpen} pushOn={pushOn} sharedSettingsKnown={sharedSettingsKnown} notifications={notifications} hidden={setupGuide.paused} state={setupGuide.guide} dispatch={setupGuide.dispatch} onClose={setupGuide.close} onOpenSettings={(page) => { setSettingsLinkPage(page); setSettingsOpen(true); }}
           onOpenTelemetry={() => { setSettingsLinkPage("about"); setSettingsLinkSection("telemetry"); setSettingsOpen(true); }}
           // the tab was just made: picked before the roster has it, the pick would be released as a closed pane
@@ -913,7 +906,7 @@ export function App() {
         {/* Keep the native pane's local UI state while covered. Activity tears down its terminal effects. */}
         {!guideShown && <Activity mode={fapCoversPane ? "hidden" : "visible"}>
         <AppPaneSlots
-          apple={apple} terminalFontSize={settings.terminalFontSize} terminalWheelSpeed={settings.terminalWheelSpeed} terminalFontFamily={settings.terminalFontFamily} terminalColors={resolvedEntry.terminal} auth={auth} machines={machines} selectedMachineId={selectedMachineId}
+          apple={apple} terminalFontSize={resolvedTerminalFontSize} terminalLineHeight={resolvedTerminalLineHeight} terminalWheelSpeed={settings.terminalWheelSpeed} terminalFontFamily={settings.terminalFontFamily} terminalColors={resolvedEntry.terminal} auth={auth} machines={machines} selectedMachineId={selectedMachineId}
           selectedMachine={selectedMachine} snapshot={snapshot} viewOnly={viewOnly} selectedPaneId={selectedPaneId} terminalPeek={terminalPeek}
           setTerminalPeek={setTerminalPeek} endPeek={endPeek} autoSelected={autoSelected} takesKeyboard={takesKeyboard} wideScreen={wideScreen} viewPicks={viewPicks} split={split}
           lastKeyAtRef={lastKeyAtRef} paneDragging={paneDragging} paneAreaRef={paneAreaRef} tabDrag={tabDrag} paneControls={paneControls} findRequest={findRequest}
@@ -1007,7 +1000,7 @@ export function App() {
             roster={machines.find(machine => machine.id === missionMachineId)?.snapshot ?? null}
             terminal={{
               mirrored: herdrOn(missionMachineId)?.terminal_attach === false || herdrOn(missionMachineId)?.terminal_mirror === true,
-              terminalFontSize: settings.terminalFontSize, terminalWheelSpeed: settings.terminalWheelSpeed,
+              terminalFontSize: resolvedTerminalFontSize, terminalWheelSpeed: settings.terminalWheelSpeed,
               terminalFontFamily: settings.terminalFontFamily, colors: resolvedEntry.terminal,
             }}
             watching={viewOnly(missionMachineId)} onClose={() => setMissionMachineId(null)}

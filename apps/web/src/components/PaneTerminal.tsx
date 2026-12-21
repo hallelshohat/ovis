@@ -1,5 +1,5 @@
 import { isAgentAtRest } from "../../../../packages/protocol/agent-status.ts";
-import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Suspense, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { fontSettled, terminalFontStack } from "../lib/fontFamily.ts";
 import type { GhosttyFit, GhosttyTerminal } from "../lib/ghostty/terminal.ts";
 import "./PaneTerminal.css";
@@ -10,6 +10,7 @@ import { useMachineSessions } from "../lib/machineSessionContext.tsx";
 import { ViewportIntentGate } from "../lib/viewportIntent.ts";
 import { PaneCachedContext, PaneWatchedContext, PanePresentedContext, PaneFollowContext, PaneShownContext, PaneSubmitContext } from "../lib/paneSubmitContext.ts";
 import { NO_MODIFIER_LATCH, NO_STICKY_MODIFIERS, releaseLatched, type ModifierLatch, type StickyModifiers } from "../lib/keys.ts";
+import { copyText } from "../lib/clipboard.ts";
 import { EMPTY_DRAFT, draftIsEmpty, type InputDraft } from "../lib/draft.ts";
 import { useReconnectGrace } from "../lib/reconnectGrace.ts";
 import { messageQueues } from "../lib/messageQueue.ts";
@@ -30,6 +31,7 @@ import { paneStorageId } from "../../../../packages/protocol/machines.ts";
 import { labelledAgent } from "../../../../packages/protocol/supported-agents.ts";
 import { KeyBar, LineKeysButton } from "./KeyBar.tsx";
 import { PaneFindContext } from "./PaneCanvas.tsx";
+import "./TerminalInput.css";
 import { TerminalInput, type TerminalInputHandle } from "./TerminalInput.tsx";
 import { ConfirmDialog } from "./ConfirmDialog.tsx";
 import { FindBar } from "./FindBar.tsx";
@@ -56,10 +58,11 @@ import type { AgentStatus, ClientRole, PlanSummary } from "../../../../packages/
 import { rememberUploadedImage } from "../lib/uploadedImages.ts";
 import type { PaneControls, PaneView } from "../lib/actions.ts";
 import { usePaneLane } from "../lib/chatLane.ts";
-import { quickReplyButtons, secretFieldOn, terminalKeepsWidth, terminalScrollbackBytes, terminalWrapsWide, useSettings } from "../lib/settings.ts";
+import { MOBILE_TERMINAL_QUERY, quickReplyButtons, secretFieldOn, terminalKeepsWidth, terminalLineHeightSetting, terminalScrollbackBytes, terminalWrapsWide } from "../lib/settings.ts";
+import { useSettingsSelector, useSettingsStore } from "../lib/settingsSelectors.ts";
 import type { KeyBarItem } from "../lib/keyBar.ts";
 import { clearSentHistory } from "../lib/sentHistory.ts";
-import { KeyBarMic } from "./KeyBarMic.tsx";
+import { KeyBarMic } from "./lazySurfaces.ts";
 import type { TerminalColors } from "../lib/themes.ts";
 import { learnFromSend } from "../lib/tabLabels.ts";
 import { useT } from "../lib/i18n.ts";
@@ -80,6 +83,7 @@ import { usePaneAttach } from "../lib/usePaneAttach.ts";
 import { useTerminalSends } from "../lib/useTerminalSends.ts";
 import { useComposerSends } from "../lib/useComposerSends.ts";
 import { usePeekReturn } from "../lib/usePeekReturn.ts";
+import { useAgentRecap } from "../lib/useAgentRecap.ts";
 import { useChatCallbacks } from "../lib/useChatCallbacks.ts";
 import { useTypedKeys } from "../lib/useTypedKeys.ts";
 import { useAgyBackgroundTask } from "../lib/useAgyBackgroundTask.ts";
@@ -136,6 +140,7 @@ export interface PaneTerminalProps {
   active?: boolean;
   autoSelected?: boolean;
   terminalFontSize: number;
+  terminalLineHeight?: number;
   split?: boolean;
   /** mouse reports sent per wheel event (settings): 1 is xterm's own one report */
   terminalWheelSpeed: number;
@@ -207,6 +212,7 @@ export function PaneTerminal({
   active = true,
   autoSelected = false,
   terminalFontSize,
+  terminalLineHeight,
   split = false,
   terminalWheelSpeed,
   terminalFontFamily,
@@ -420,7 +426,38 @@ export function PaneTerminal({
   const secretActive = secret !== null && secret.pane === paneId;
   const coarse = useMediaQuery("(pointer: coarse)");
   const coarseRef = useRef(coarse); coarseRef.current = coarse;
-  const { settings, update: updateSettings } = useSettings();
+  const { update: updateSettings } = useSettingsStore();
+  const settings = useSettingsSelector(
+    (s) => s,
+    (a, b) =>
+      a.autoSendQueued === b.autoSendQueued &&
+      a.autoTabNames === b.autoTabNames &&
+      a.chatKeyRow === b.chatKeyRow &&
+      a.codexDrag === b.codexDrag &&
+      a.keyBarCustomStyle === b.keyBarCustomStyle &&
+      a.keyBarHaptics === b.keyBarHaptics &&
+      a.keyBarItems === b.keyBarItems &&
+      a.paneClipboard === b.paneClipboard &&
+      a.predictiveEcho === b.predictiveEcho &&
+      a.predictiveEchoUnderline === b.predictiveEchoUnderline &&
+      a.quickReplies === b.quickReplies &&
+      a.releasePaneAway === b.releasePaneAway &&
+      a.reuseExternalLinkTab === b.reuseExternalLinkTab &&
+      a.shortcutOverrides === b.shortcutOverrides &&
+      a.terminalAttachButton === b.terminalAttachButton &&
+      a.terminalDisplayMode === b.terminalDisplayMode &&
+      a.terminalDoubleTapPaste === b.terminalDoubleTapPaste &&
+      a.terminalFoldKeyBar === b.terminalFoldKeyBar &&
+      a.terminalImages === b.terminalImages &&
+      a.terminalInputMode === b.terminalInputMode &&
+      a.terminalKeyboardOnRequest === b.terminalKeyboardOnRequest &&
+      a.terminalLineHeight === b.terminalLineHeight &&
+      a.terminalMirrorWrap === b.terminalMirrorWrap &&
+      a.terminalScrollbackMb === b.terminalScrollbackMb &&
+      a.terminalSecretField === b.terminalSecretField,
+  );
+  const mobileTerminal = useMediaQuery(MOBILE_TERMINAL_QUERY);
+  const lineHeightScale = terminalLineHeight ?? terminalLineHeightSetting(settings, mobileTerminal);
   // the field stands in for the chat lens's composer and the input line, which a prompt puts away; typing straight
   // into the grid where it is not wanted (a mouse, by default) answers there, its keys out of every draft while
   // secretRef holds the prompt
@@ -572,6 +609,16 @@ export function PaneTerminal({
   useHeldDraftStore({ paneId, machineId, draftState, draft, setDraft });
   const [clipboardNote, setClipboardNote] = useState<string | null>(null);
   const clipboardTimerRef = useRef<number | null>(null);
+  const [pendingCopy, setPendingCopy] = useState<{ id: number; pane: string; text: string } | null>(null);
+  const pendingCopySeqRef = useRef(0);
+  const pendingCopyTimerRef = useRef<number | null>(null);
+  const clearPendingCopy = useCallback(() => {
+    if (pendingCopyTimerRef.current !== null) window.clearTimeout(pendingCopyTimerRef.current);
+    pendingCopyTimerRef.current = null;
+    setPendingCopy(null);
+  }, []);
+  useLayoutEffect(() => { clearPendingCopy(); }, [machineId, paneId, clearPendingCopy]);
+  useEffect(() => clearPendingCopy, [clearPendingCopy]);
   const [dismissedNotices, setDismissedNotices] = useState<DismissedNotices>(NO_DISMISSALS);
   const [selectionQuote, setSelectionQuote] = useState<TerminalSelectionOffer | null>(null);
   const [touchHandles, setTouchHandles] = useState<TouchSelectionHandles | null>(null);
@@ -670,6 +717,35 @@ export function PaneTerminal({
     }, 2500);
   }, []);
 
+  const offerClipboardCopy = useCallback((pane: string, text: string) => {
+    if (pendingCopyTimerRef.current !== null) window.clearTimeout(pendingCopyTimerRef.current);
+    const id = ++pendingCopySeqRef.current;
+    setPendingCopy({ id, pane, text });
+    pendingCopyTimerRef.current = window.setTimeout(() => {
+      pendingCopyTimerRef.current = null;
+      setPendingCopy((current) => (current?.id === id ? null : current));
+    }, 15_000);
+  }, []);
+
+  const confirmPendingCopy = useCallback(() => {
+    const offer = pendingCopy;
+    if (offer === null) return;
+    // Keep the button mounted while copyText runs so its focus-stability guard does not skip
+    // the execCommand("copy") fallback when the Clipboard API is unavailable or denied.
+    void copyText(offer.text).then((copied) => {
+      if (copied) {
+        if (pendingCopyTimerRef.current !== null) window.clearTimeout(pendingCopyTimerRef.current);
+        pendingCopyTimerRef.current = null;
+        setPendingCopy((current) => (current === offer ? null : current));
+      }
+      if (paneRef.current === offer.pane) noteClipboard(copied ? "copied to clipboard" : "clipboard write blocked by the browser");
+    });
+  }, [pendingCopy, noteClipboard]);
+
+  const activePendingCopy = pendingCopy !== null && pendingCopy.pane === paneId
+    ? { id: pendingCopy.id, copy: confirmPendingCopy, dismiss: clearPendingCopy }
+    : null;
+
   const readTarget = coarse && active && presented && shown && !follow && !chatMounted && !viewOnly && paneId !== null && !ended
     ? JSON.stringify([machineId, outputTarget]) : null;
   const [readingPane, setReadingPane] = useState<string | null>(null);
@@ -682,9 +758,9 @@ export function PaneTerminal({
   const reviewPaste = useCallback((review: TerminalPasteReview) => {
     setPasteReview((previous) => previous ?? review);
   }, []);
-  useTerminalMount({ reviewPaste, setTerminalHistory, scrollbackBytesRef, predictiveEchoRef, typeAheadRef, activeRef, agentRef, barKeyRef, baseFontRef, pinchingRef, cachedRef, watchedRef, cachedReleaseRef, cancelLeaveRef, cancelTouchRef, chatMountedRef, chatOutputRef, chatDeltaRef, chatViewRef, clearModifiers, clipboardTimerRef, coarseRef, commitPendingText, composingRef, compositionCommitPendingRef, consumeModifiers, deferAttachRef, draftHeldForRef, draftPaneRef, endedRef, findOpenRef, fitRef, fittedRef, fixedGridRef, followCursorRef, followRef, keepWidthRef, frameGateRef, heldRef, hostRef, hyperlinksRef, keyboardHoldsRef, keyboardToggleFocusRef, leaveRef, lineScroll, emptyHistoryRef, machineId, machineSessions, mirroredRef, mirrorWrapRef, modifiersRef, modifyOtherKeysRef, noteClipboard, observeRef, onChatSuggestion, onInputRowFrameRef, onRoleAckRef, onServerMessageRef, openFileRef, openWebRef, reuseExternalLinkTabRef, osc52AllowedRef, codexDragRef, outputTargetRef, colors, paneRef, pendingEpochRef, pendingScopeRef, pendingSubmissionsRef, pinchBadgeRef, pinchStatusRef, presentationRef, presentedRef, reassertIfStaleRef, reattachRef, redrawGreeting, releaseAwayRef, idleReleaseRef, setIdleView, setResumeHeld, releaseRef, releasedRef, retireOutputRef, secretRef, secretNowRef, sessionRef, setChatInvalidation, setChatRefresh, setChatSent, setComposing, setConnected, setConnectedBefore, setConversationPushes, setDraft, setEnded, setHeld, setInputError, setInputReady, setObserving, setOutputError, setOutputReady, setParsedTarget, setReleased, setSecret, setSelectionQuote, setTouchHandles, touchHandleDragRef, captureNativeSelectTextRef, setTerminal, setUnsupported, setViewHeld, setWatching, sharedGridRef, shortcutSettings, shownRef, sizesPty, socketRef, stackRef, stalledRef, stopKeyRef, submitRetention, syncNativeScrollRef, t, tRef, termRef, terminalFontFamily, terminalFontSize, updateSettings, uploadFileRef, attachFilesRef, gridPasteRef, watchingRef, wheelStateRef });
+  useTerminalMount({ reviewPaste, setTerminalHistory, scrollbackBytesRef, predictiveEchoRef, typeAheadRef, activeRef, agentRef, barKeyRef, baseFontRef, pinchingRef, cachedRef, watchedRef, cachedReleaseRef, cancelLeaveRef, cancelTouchRef, chatMountedRef, chatOutputRef, chatDeltaRef, chatViewRef, clearModifiers, clipboardTimerRef, coarseRef, commitPendingText, composingRef, compositionCommitPendingRef, consumeModifiers, deferAttachRef, draftHeldForRef, draftPaneRef, endedRef, findOpenRef, fitRef, fittedRef, fixedGridRef, followCursorRef, followRef, keepWidthRef, frameGateRef, heldRef, hostRef, hyperlinksRef, keyboardHoldsRef, keyboardToggleFocusRef, leaveRef, lineScroll, emptyHistoryRef, machineId, machineSessions, mirroredRef, mirrorWrapRef, modifiersRef, modifyOtherKeysRef, noteClipboard, offerClipboardCopy, observeRef, onChatSuggestion, onInputRowFrameRef, onRoleAckRef, onServerMessageRef, openFileRef, openWebRef, reuseExternalLinkTabRef, osc52AllowedRef, codexDragRef, outputTargetRef, colors, paneRef, pendingEpochRef, pendingScopeRef, pendingSubmissionsRef, pinchBadgeRef, pinchStatusRef, presentationRef, presentedRef, reassertIfStaleRef, reattachRef, redrawGreeting, releaseAwayRef, idleReleaseRef, setIdleView, setResumeHeld, releaseRef, releasedRef, retireOutputRef, secretRef, secretNowRef, sessionRef, setChatInvalidation, setChatRefresh, setChatSent, setComposing, setConnected, setConnectedBefore, setConversationPushes, setDraft, setEnded, setHeld, setInputError, setInputReady, setObserving, setOutputError, setOutputReady, setParsedTarget, setReleased, setSecret, setSelectionQuote, setTouchHandles, touchHandleDragRef, captureNativeSelectTextRef, setTerminal, setUnsupported, setViewHeld, setWatching, sharedGridRef, shortcutSettings, shownRef, sizesPty, socketRef, stackRef, stalledRef, stopKeyRef, submitRetention, syncNativeScrollRef, t, tRef, termRef, terminalFontFamily, terminalFontSize, terminalLineHeight: lineHeightScale, updateSettings, uploadFileRef, attachFilesRef, gridPasteRef, watchingRef, wheelStateRef });
 
-  useTerminalRefits({ activeRef, autoSelected, baseFontRef, pinchingRef, fontSettledRef, chatView, chatViewRef, coarseRef, findOpenRef, fitRef, fittedRef, fixedGridRef, follow, keepWidth, keepWidthRef, reattachRef, retireOutputRef, followCursorRef, keyboardHoldsRef, observeRef, colors, paneRef, peekRef, releasedRef, sharedGridRef, shown, sizesPty, socketRef, termRef, terminalFontFamily, terminalFontSize });
+  useTerminalRefits({ activeRef, autoSelected, baseFontRef, pinchingRef, fontSettledRef, chatView, chatViewRef, coarseRef, findOpenRef, fitRef, fittedRef, fixedGridRef, follow, keepWidth, keepWidthRef, reattachRef, retireOutputRef, followCursorRef, keyboardHoldsRef, observeRef, colors, paneRef, peekRef, releasedRef, sharedGridRef, shown, sizesPty, socketRef, termRef, terminalFontFamily, terminalFontSize, terminalLineHeight: lineHeightScale });
 
   usePaneAttach({ typeAheadRef, activeRef, autoSelected, cached, watched, coarseRef, deferAttachRef, fontSettledRef, draftPaneRef, findOpenRef, fitRef, fittedRef, fixedGridRef, frameGateRef, hyperlinksRef, hostRef, machineId, mirrored, modifyOtherKeysRef, observeRef, paneId, pending, presented, presentationRef, releaseRef, releasedRef, retireOutputRef, secretRef, setDraft, setComposing, setEnded, setHeld, setInputError, setInputReady, setOutputError, setOutputReady, setReleased, setSecret, setUnsupported, setWatching, sharedGridRef, socketRef, stalledRef, terminalId, termRef, chatViewRef, cancelLeaveRef, cachedRef, watchingRef, keyboardHoldsRef, followRef, keepWidthRef, followCursorRef, leaveRef, shownRef, scrollbackBytesRef });
 
@@ -779,6 +855,11 @@ export function PaneTerminal({
   const onSendClaim = useCallback((delta: 1 | -1) => setClaims((current) => current + delta), []);
   const composerMounted = chatComposerMounted({ presented, paneId, chatMounted, secretActive, observing, ended });
   const chatAgent = agent ?? (chatMetadata?.pane === paneId && chatMetadata.source === "gemini-transcript" ? "gemini" : null);
+  const recapShown = presented && shown && chatView && chatPrompt?.pane !== paneId && agentStatus !== "working";
+  const recapTerminal = connected && outputReady && parsedTarget === outputTarget && !outputError && !unsupported
+    && !secretActive && !held && !released && !ended ? terminal : null;
+  const chatSession = codexTarget ?? agentSession;
+  const recap = useAgentRecap(recapTerminal, outputTarget, chatAgent, chatSession, recapShown);
   const greetingDue = presented && chatView && paneId !== null && agent !== null && !secretActive && !observing && !ended && claims === 0
     && showsGreeting({ memory: greetingMemory(paneStorageId(machineId, paneId)), agentStatus, queued: queued.length + pending.length, folder });
   const greeted = greetingDue && greetingRoom;
@@ -817,7 +898,7 @@ export function PaneTerminal({
   const answerLeft = answerLeftOwner !== null && answerLeftAt !== null ? { owner: answerLeftOwner, at: answerLeftAt } : null;
   const noticesDocked = presented && paneId !== null && chatView && !secretActive && !observing && !ended;
   const canTakeOver = socketRef.current?.canTakeOver() === true;
-  const noticeItems = paneNoticeItems({ paneId, machineId, observing, canTakeOver, onOpenHere: openHere, held, outputError, ended, connected, draft, secretActive, sendDraft, discardDraft, clipboardNote, stillOpen, showStillOpen, answerLeft, t });
+  const noticeItems = paneNoticeItems({ paneId, machineId, observing, canTakeOver, onOpenHere: openHere, held, outputError, ended, connected, draft, secretActive, sendDraft, discardDraft, clipboardNote, pendingCopy: activePendingCopy, stillOpen, showStillOpen, answerLeft, t });
   const settledNotices = settleDismissed(dismissedNotices, noticeItems);
   if (settledNotices !== dismissedNotices) setDismissedNotices(settledNotices);
   const shownNotices = noticesDocked ? arrangeNotices(noticeItems, settledNotices) : [];
@@ -825,6 +906,7 @@ export function PaneTerminal({
     ? <ComposerNotices notices={shownNotices} onDismiss={(notice) => {
       if (notice.id.endsWith(":still-open")) { setStillOpen(null); return; }
       if (notice.id.endsWith(":answer-left")) { clearAnswerLeft(notice.id.slice(0, -":answer-left".length)); return; }
+      if (notice.id.endsWith(":pending-copy")) { clearPendingCopy(); return; }
       setDismissedNotices((dismissed) => dismissNotice(dismissed, notice));
     }} />
     : null;
@@ -900,14 +982,13 @@ export function PaneTerminal({
       <PaneTerminalBanners paneId={paneId} chatView={chatView} presented={presented} shown={shown} noticesDocked={noticesDocked} held={held} observing={observing} viewOnly={viewOnly} canTakeOver={canTakeOver} onOpenHere={openHere}
         unsupported={unsupported} outputError={outputError} reattachRef={reattachRef} inputError={inputError} setInputError={setInputError} connected={connected} connectedBefore={connectedBefore} connectionShown={connectionShown}
         inputReady={inputReady} ended={ended} released={released} watching={watching} idleView={idleView} resumeHeld={resumeHeld} draft={reading ? EMPTY_DRAFT : draft} sendDraft={sendDraft} discardDraft={discardDraft} secretActive={secretActive}
-        peek={peek} autoPeek={autoPeek} onEndPeek={onEndPeek} onOpenTerminal={onOpenTerminal} clipboardNote={clipboardNote}
-        selectionRow={touchHandles === null && selectionRow} />
-      {/* its own key: under a peek it is the Composer's sibling, which is keyed by the pane too, and
-          two siblings with one key leave stray copies of the bar in the stack */}
-      {findBarShown && (
-        <FindBar key={`find:${paneId}`} paneId={paneId} viewportIntent={viewportIntent} onResult={setSearchState} activePane={active} focusRequest={findRequest} disabled={!connected || held || ended || released || !outputReady}
-          onClose={() => { setFindOpen(false); if (activeRef.current && !coarse) termRef.current?.focus(); }} />
-      )}
+        peek={peek} autoPeek={autoPeek} onEndPeek={onEndPeek} onOpenTerminal={onOpenTerminal} clipboardNote={clipboardNote} pendingCopy={activePendingCopy}
+        selectionRow={touchHandles === null && selectionRow}>
+        {findBarShown && (
+          <FindBar key={paneId} paneId={paneId} viewportIntent={viewportIntent} onResult={setSearchState} activePane={active} focusRequest={findRequest} disabled={!connected || held || ended || released || !outputReady}
+            onClose={() => { setFindOpen(false); if (activeRef.current && !coarse) termRef.current?.focus(); }} />
+        )}
+      </PaneTerminalBanners>
       <div className="terminal-surface">
         {/* xterm hides its rendered rows from assistive technology, so the region around the
             visible grid carries the pane's name: a screen reader announces which pane
@@ -971,10 +1052,11 @@ export function PaneTerminal({
             connected={connected}
             ended={ended}
             agent={chatAgent}
+            recap={recap}
             agentStatus={agentStatus}
             backgroundWait={backgroundWait}
             backgroundWaitLine={!composerMounted}
-            agentSession={codexTarget ?? agentSession}
+            agentSession={chatSession}
             agentSessionLastSeen={agentSessionLastSeen}
             onMetadata={onChatMetadata}
             onRead={onChatRead}
@@ -1090,7 +1172,7 @@ export function PaneTerminal({
         {...(coarse && directTyping && settings.terminalAttachButton ? { onAttach: attachTarget } : {})}
         replies={quickReplyButtons(settings)} onReply={sendReply} history={sentLines} onRecall={putInLine} onClearHistory={() => clearSentHistory(machineId)} onText={typeText}
         haptics={coarse && settings.keyBarHaptics} floating={floatingBar} active={active} onPanelTop={setPanelTop}
-        mic={coarse && directTyping && !viewOnly && !secretActive ? <KeyBarMic owner={paneStorageId(machineId, paneId)} active={active} connected={connected && !held && inputReady} onInsert={insertTerminalText} onHold={holdDictation} onDictating={setDictating} onNote={setInputError} /> : undefined} />}
+        mic={coarse && directTyping && !viewOnly && !secretActive ? <Suspense fallback={null}><KeyBarMic owner={paneStorageId(machineId, paneId)} active={active} connected={connected && !held && inputReady} onInsert={insertTerminalText} onHold={holdDictation} onDictating={setDictating} onNote={setInputError} /></Suspense> : undefined} />}
       {chatKeyBarShown && <KeyBar
         disabled={!connected || !inputReady || held || ended || viewOnly} onKey={pressKey} holdScope={`${paneStorageId(machineId, paneId)}:chat`}
         modifiers={NO_STICKY_MODIFIERS} onToggleModifier={toggleModifier} items={CHAT_KEY_ROW} haptics={settings.keyBarHaptics} active={active} />}

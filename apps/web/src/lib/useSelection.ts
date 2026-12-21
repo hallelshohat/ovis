@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
-import { isWindowPc, paneStorageId, type Machine } from "../../../../packages/protocol/machines.ts";
+import { paneStorageId, type Machine } from "../../../../packages/protocol/machines.ts";
 import { currentOtherPcs, otherPcServer } from "./relay/otherPcs.ts";
 import { fetchSession } from "./api.ts";
 import { fileFromLink, noteAfterSelection, resolveLink, type AppLink, type LinkNote } from "./deepLink.ts";
@@ -17,8 +17,8 @@ import { usePageVisible } from "./visibility.ts";
 import { startPaneTiming } from "./deviceTimings.ts";
 
 /**
- * How long, once the page shows, a PC the desktop window opened may stay out of the roster before its place is given
- * up: the window opens it again by itself (lib/account/desktopPcs.ts: its check, then the open, each well within this).
+ * Allow the device to restore its selected PC while its saved pairings and account directory load.
+ * OtherPcs opens the selected PC as soon as it becomes available.
  */
 export const WINDOW_PC_BACK_MS = 20_000;
 
@@ -37,7 +37,7 @@ export function useSelectedMachine({ initialLink, machines }: { initialLink: App
   });
   const selectedMachine = machines.find((m) => m.id === selectedMachineId);
   const snapshot = selectedMachine?.snapshot ?? null;
-  // the hosted app keeps the other PC whose pane is shown connected, from the sidebar and the Agents list alike
+  // this device keeps the other PC whose pane is shown connected, from the sidebar and the Agents list alike
   useEffect(() => { currentOtherPcs()?.setInUse(selectedMachineId); }, [selectedMachineId]);
   return { selectedMachineId, setSelectedMachineId, selectedMachine, snapshot };
 }
@@ -462,10 +462,9 @@ export function useMachineGone({ machines, pendingLink, pendingFile, pendingCrea
     const machineId = linked ? linked.machine : selectedMachineRef.current;
     const since = linked ? linkSince.current : selectionSince.current;
     if (!machineGone(machines, rosterSeq.current, since, machineId)) { backBy.current = null; return; }
-    // The window's PCs leave after it has been away a while (desktopPcs.ts AWAY_KEEP_MS) and come back under the same
-    // id once it shows again: the place shown there (or a link's) waits for that, rather than moving to this PC. So does
-    // a PC the hosted app opens itself (relay/otherPcs.ts), listed once this device's pairings are read after a load.
-    if (isWindowPc(machineId) || otherPcServer(machineId) !== null) {
+    // A PC the app opens itself (relay/otherPcs.ts) is listed once pairings or the directory are read after a load
+    // or visibility return: wait briefly before moving selection back to this PC.
+    if (otherPcServer(machineId) !== null) {
       if (backBy.current?.machine !== machineId) backBy.current = { machine: machineId, at: null };
       if (!shown) return;
       backBy.current.at ??= Date.now() + WINDOW_PC_BACK_MS;

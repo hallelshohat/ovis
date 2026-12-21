@@ -55,7 +55,7 @@
   },
   "dependencies": {
     "ts-pattern": "^5.9.2",
-    "zod": "^4.6.7",
+    "zod": "4.6.7",
     "@base-ui/react": "1.9.0",
     "@legendapp/list": "3.9.4",
     "@noble/ciphers": "2.4.0",

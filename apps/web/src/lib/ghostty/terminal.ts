@@ -26,6 +26,7 @@ import { answerModesAsXterm, inputModes, TRACKING_NAME, xtermModes } from "./mod
 import { paintSelection, paintUnderline, rowSelection, shiftNativeSelection, terminalLayers, underlineLayer, type RowSelection } from "./layers.ts";
 import { RedrawHold } from "./redrawHold.ts";
 import { WriteQueue } from "./writeQueue.ts";
+import { GlyphWarmup } from "./glyphWarmup.ts";
 import { EngineLostError, Restarts } from "./restarts.ts";
 import { Glide } from "./glide.ts";
 import { Frames } from "./frames.ts";
@@ -68,10 +69,12 @@ export interface GhosttyTerminalOptions {
   predictionUntyped?: () => number;
   /** why typing is drawn ahead of its echo or not, told at every frame (Settings shows the pane in use's) */
   onPredictionStatus?: (status: PredictStatus) => void;
+  /** smoothed network RTT in ms, used to extend DEC 2026 synchronized-output quiet windows on slow links */
+  syncHoldSrtt?: () => number | undefined;
 }
 
 const DEFAULT_OPTIONS: GhosttyTerminalOptions = {
-  fontFamily: "monospace", fontSize: 13, lineHeight: 1, letterSpacing: 0, theme: {}, scrollback: 0, minimumContrastRatio: 1,
+  fontFamily: "monospace", fontSize: 14, lineHeight: 1, letterSpacing: 0, theme: {}, scrollback: 0, minimumContrastRatio: 1,
   disableStdin: false, wordSeparator: " ()[]{}',\"`", macOptionClickForcesSelection: false,
 };
 
@@ -173,9 +176,11 @@ export class GhosttyTerminal {
   private readonly queue = new WriteQueue({
     parsing: () => !this.disposed && !this.pending,
     syncOutput: () => this.syncOutputMode(),
+    srttMs: () => this.options.syncHoldSrtt?.(),
     releaseHold: () => { try { this.vt?.releaseHold(); } catch (error) { this.fail(error); } },
     parse: (data, callback) => this.parseWrite(data, callback),
   });
+  private glyphWarmup: GlyphWarmup | null = null;
   private decoder = new TextDecoder("utf-8", { ignoreBOM: true });
   private mayHavePartialUtf8 = false;
   private readonly stream = hookedStream(this.parser, (text) => this.vt?.write(text));
@@ -356,6 +361,11 @@ export class GhosttyTerminal {
     host.append(element);
     this.element = element;
     this.screen = screen;
+    this.glyphWarmup = new GlyphWarmup(screen, () => ({
+      fontFamily: this.options.fontFamily,
+      fontSize: this.options.fontSize,
+      fontWeight: this.options.fontWeight,
+    }));
     host.dataset["renderer"] = "ghostty";
 
     // the selection hears a press before the input layer, which reports it to the program and prevents its default, as
@@ -459,7 +469,10 @@ export class GhosttyTerminal {
       cellHeight: () => this.dims?.cell.height ?? 0,
       rows: () => this.rows,
       scrollPixels: (pixels) => this.scrollPixels(pixels),
-      mousePressed: () => { if (this.subRow > 0) this.moveView(this.fromBottom); },
+      mousePressed: () => {
+        this.wheelMotion?.stop();
+        if (this.subRow > 0) this.moveView(this.fromBottom);
+      },
       // on herdr's own server nothing scrolls here: a wheel or a swipe scrolls herdr's screen, which comes back as
       // written bytes, and the frames until a moment after it tell nothing new to a screen reader
       viewMoved: () => { if (this.options.scrollback === 0) this.announceUntil = performance.now() + 1000; },
@@ -492,7 +505,8 @@ export class GhosttyTerminal {
       const page = pageRenderer(), wanted = page.kind;
       this.renderer = createRowsRenderer(this.screen!, vt, () => ({
         fontFamily: this.options.fontFamily, fontSize: this.options.fontSize, fontWeight: this.options.fontWeight,
-        fontWeightBold: this.options.fontWeightBold, theme: this.options.theme, minimumContrastRatio: this.options.minimumContrastRatio,
+        fontWeightBold: this.options.fontWeightBold, cursorBlink: this.options.cursorBlink,
+        theme: this.options.theme, minimumContrastRatio: this.options.minimumContrastRatio,
       }), this.domOnly ? "dom" : wanted, (kind, fallback) => {
         // the text layer in use, beside data-renderer="ghostty": scripts check a forced run really drew with it
         this.host?.setAttribute("data-renderer-kind", kind);
@@ -629,6 +643,8 @@ export class GhosttyTerminal {
 
   private parseWrite(data: string | Uint8Array, callback: (() => void) | undefined): void {
     if (this.failed !== null) { callback?.(); return; }
+    if (typeof data === "string") this.glyphWarmup?.noteText(data);
+    else this.glyphWarmup?.note(data);
     this.frames.pace.wrote(typeof data === "string" ? data.length : data.byteLength);
     // a picture conversion past its deadline is skipped (itermPictureWriter.ts), so a frame is told parsed only once it is
     const done = (): void => {
@@ -810,7 +826,7 @@ export class GhosttyTerminal {
         this.renderer?.restyle();
         this.schedule();
         break;
-      case "fontWeight": case "fontWeightBold": case "minimumContrastRatio":
+      case "fontWeight": case "fontWeightBold": case "minimumContrastRatio": case "cursorBlink":
         this.renderer?.restyle();
         this.schedule();
         break;
@@ -823,9 +839,9 @@ export class GhosttyTerminal {
       case "disableStdin":
         if (this.inputLayer) this.inputLayer.disableStdin = this.options.disableStdin || this.broken;
         break;
-      case "cursorBlink": case "cursorStyle": case "macOptionClickForcesSelection": case "secretUp":
+      case "cursorStyle": case "macOptionClickForcesSelection": case "secretUp":
       case "predictiveEcho": case "predictiveEchoUnderline": case "predictionAllowed": case "predictionLease": case "predictionShared": case "predictionTypists": case "predictionUntyped": case "onPredictionStatus":
-      case "wordSeparator": break;
+      case "syncHoldSrtt": case "wordSeparator": break;
     }
   }
 
@@ -1002,8 +1018,17 @@ export class GhosttyTerminal {
    * report (`typed` false) is paced the same, but leaves a redraw's hold open: a click is how a viewer takes the pane back.
    */
   noteTyping(typed = true): void {
-    if (typed) this.redraw.end();
+    if (typed) {
+      this.wheelMotion?.stop();
+      this.redraw.end();
+    }
     this.frames.typed();
+  }
+
+  private get wheelMotion() { return this.renderer?.wheelMotion; }
+
+  noteAppWheel(delta: number): void {
+    if (!this.options.disableStdin) this.wheelMotion?.wheel(delta);
   }
 
   private draw(): void {
@@ -1022,6 +1047,7 @@ export class GhosttyTerminal {
       if (status !== undefined) this.options.onPredictionStatus?.(status);
       const hadOutput = this.written;
       const drawn = this.selection?.drawnSelection() ?? null;
+      if (drawn !== null) this.wheelMotion?.stop();
       if (this.nativeScrollOn && !vt.alternate()) {
         vt.scrollFromBottom(this.fromBottom);
         const history = vt.history();
@@ -1144,6 +1170,8 @@ export class GhosttyTerminal {
     this.redraw.dispose();
     this.restarts.dispose();
     this.queue.dispose();
+    this.glyphWarmup?.stop();
+    this.glyphWarmup = null;
     for (const cleanup of this.cleanups.splice(0)) cleanup();
     holdScreenRows(this, null);
     ownView(this, null);

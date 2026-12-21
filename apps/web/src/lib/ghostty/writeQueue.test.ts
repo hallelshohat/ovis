@@ -6,7 +6,7 @@ afterEach(() => {
 });
 
 describe("WriteQueue DEC 2026 synchronized output hold", () => {
-  test("extends hold while new bytes are parsed during an active update, up to the 12s cap", () => {
+  test("a close and a fresh open queued at the deadline give only the new block another second", () => {
     jest.useFakeTimers();
     let sync = false;
     let released = 0;
@@ -17,15 +17,11 @@ describe("WriteQueue DEC 2026 synchronized output hold", () => {
         sync = false;
         released++;
       },
-      parse: (data, cb) => {
-        if (data === "OPEN") {
-          sync = true;
-          queue.hold(true);
-        } else if (data === "CLOSE") {
-          sync = false;
-          queue.hold(false);
-        }
-        cb?.();
+      parse: (data) => {
+        // The close and the next open can share one PTY read.
+        if (data === "CLOSE OPEN") queue.hold(false);
+        sync = true;
+        queue.hold(true);
       },
     });
 
@@ -33,22 +29,12 @@ describe("WriteQueue DEC 2026 synchronized output hold", () => {
     queue.drainWrites();
     expect(sync).toBe(true);
 
-    // Bytes arrive every 600ms; the hold extends past the initial 1000ms without releasing.
-    for (let i = 0; i < 4; i++) {
-      jest.advanceTimersByTime(600);
-      queue.push(`CHUNK-${i}`, undefined);
-      queue.drainWrites();
-      expect(sync).toBe(true);
-      expect(released).toBe(0);
-    }
-
-    // Even under continuous chunks, the 12s hard cap eventually releases the hold.
-    for (let i = 0; i < 20 && sync; i++) {
-      jest.advanceTimersByTime(600);
-      if (!sync) break;
-      queue.push(`CAP-${i}`, undefined);
-      queue.drainWrites();
-    }
+    jest.advanceTimersByTime(999);
+    queue.push("CLOSE OPEN", undefined);
+    jest.advanceTimersByTime(1000);
+    expect(sync).toBe(true);
+    expect(released).toBe(0);
+    jest.advanceTimersByTime(1);
     expect(sync).toBe(false);
     expect(released).toBe(1);
     queue.dispose();
@@ -107,5 +93,118 @@ describe("WriteQueue DEC 2026 synchronized output hold", () => {
       globalThis.clearTimeout = origClearTimeout;
       performance.now = origNow;
     }
+  });
+
+  test("extends the quiet window while redraw chunks keep arriving and respects RTT", () => {
+    jest.useFakeTimers();
+    let sync = false;
+    let released = 0;
+    const queue = new WriteQueue({
+      parsing: () => true,
+      syncOutput: () => sync,
+      srttMs: () => 800, // quiet window = max(1000, 1.5 * 800 + 50) = 1250ms
+      releaseHold: () => {
+        sync = false;
+        released++;
+      },
+      parse: (data) => {
+        if (data === "OPEN") {
+          sync = true;
+          queue.hold(true);
+        } else if (data === "CLOSE") {
+          sync = false;
+          queue.hold(false);
+        }
+      },
+    });
+
+    queue.push("OPEN", undefined);
+    queue.drainWrites();
+    expect(sync).toBe(true);
+
+    // Chunks arrive every 700ms across 2800ms (> 1000ms baseline) without tearing.
+    for (let i = 0; i < 4; i++) {
+      jest.advanceTimersByTime(700);
+      queue.push(`CHUNK_${i}`, undefined);
+      queue.drainWrites();
+      expect(released).toBe(0);
+      expect(sync).toBe(true);
+    }
+
+    // Silence past the 1250ms RTT-scaled quiet window still releases an abandoned block.
+    jest.advanceTimersByTime(1249);
+    expect(released).toBe(0);
+    jest.advanceTimersByTime(1);
+    expect(released).toBe(1);
+    expect(sync).toBe(false);
+    queue.dispose();
+  });
+
+  test("enforces the 20s hard ceiling on an endlessly streaming unclosed synchronized block over a slow link", () => {
+    jest.useFakeTimers();
+    let sync = false;
+    let released = 0;
+    const queue = new WriteQueue({
+      parsing: () => true,
+      syncOutput: () => sync,
+      srttMs: () => 300,
+      releaseHold: () => {
+        sync = false;
+        released++;
+      },
+      parse: (data) => {
+        if (data === "OPEN") {
+          sync = true;
+          queue.hold(true);
+        }
+      },
+    });
+
+    queue.push("OPEN", undefined);
+    queue.drainWrites();
+    for (let elapsed = 0; elapsed < 19_500; elapsed += 500) {
+      jest.advanceTimersByTime(500);
+      queue.push("MORE", undefined);
+      queue.drainWrites();
+      expect(released).toBe(0);
+    }
+    jest.advanceTimersByTime(500);
+    expect(released).toBe(1);
+    expect(sync).toBe(false);
+    queue.dispose();
+  });
+
+  test("keeps the strict 1s deadline on fast links even while chunks keep arriving", () => {
+    jest.useFakeTimers();
+    let sync = false;
+    let released = 0;
+    const queue = new WriteQueue({
+      parsing: () => true,
+      syncOutput: () => sync,
+      srttMs: () => 40,
+      releaseHold: () => {
+        sync = false;
+        released++;
+      },
+      parse: (data) => {
+        if (data === "OPEN") {
+          sync = true;
+          queue.hold(true);
+        }
+      },
+    });
+
+    queue.push("OPEN", undefined);
+    queue.drainWrites();
+    for (let i = 0; i < 4; i++) {
+      jest.advanceTimersByTime(200);
+      queue.push("MORE", undefined);
+      queue.drainWrites();
+      expect(released).toBe(0);
+    }
+    jest.advanceTimersByTime(200);
+    expect(released).toBe(1);
+    expect(sync).toBe(false);
+    queue.dispose();
   });
 });

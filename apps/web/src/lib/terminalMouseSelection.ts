@@ -1,6 +1,8 @@
 import { fetchPaneConversation, fetchPaneScroll, fetchPaneSelection, scrollPane } from "./api.ts";
 import { copyText, hasNativeClipboardWrite } from "./clipboard.ts";
+import { cancelPulseSelection, pulseSelection } from "./copyPulse.ts";
 import { unwrapAgentRows } from "./agentCopy.ts";
+import { trimCopiedText } from "./trimCopiedText.ts";
 import { wheelSteps } from "./wheelSteps.ts";
 import { terminalScreen } from "./terminalScreen.ts";
 import { copyOnSelect } from "./herdrUi.ts";
@@ -24,7 +26,7 @@ export function createMouseSelection(m: TerminalMount) {
   }, () => []);
   const saidNow = (): readonly string[] => said !== null && said.pane === paneRef.current ? said.texts : [];
   const asCopied = (text: string, firstCol: number, texts: readonly string[]): string =>
-    agentRef.current ? unwrapAgentRows(text, term.cols, firstCol, texts) : text;
+    trimCopiedText(agentRef.current ? unwrapAgentRows(text, term.cols, firstCol, texts) : text);
   const visibleSelection = (): string => asCopied(terminalScreen(term).getSelection(), terminalScreen(term).getSelectionPosition()?.start.x ?? 0, saidNow());
   // Run after xterm's own copy listener, including for Cmd+C and context-menu
   // Copy. Its buffer contains only the visible part of a scrolled selection.
@@ -51,6 +53,7 @@ export function createMouseSelection(m: TerminalMount) {
     if (!terminalScreen(term).hasSelection() || m.copiedText === null || !event.clipboardData) return;
     event.clipboardData.setData("text/plain", m.copiedText);
     event.preventDefault();
+    pulseSelection(host);
     reserveAwaitedText();
   };
   const copySelection = (): void => {
@@ -58,7 +61,10 @@ export function createMouseSelection(m: TerminalMount) {
     if (!text) return;
     if (hasNativeClipboardWrite()) {
       void copyText(text).then((copied) => {
-        if (!m.disposed) noteClipboard(copied ? "copied to clipboard" : "clipboard write blocked by the browser");
+        if (!m.disposed) {
+          if (copied) pulseSelection(host);
+          noteClipboard(copied ? "copied to clipboard" : "clipboard write blocked by the browser");
+        }
       });
       return;
     }
@@ -66,6 +72,7 @@ export function createMouseSelection(m: TerminalMount) {
     // Native copy still works in a user gesture when a Chromium/PWA site has
     // denied the async clipboard permission, or plain HTTP has no clipboard API.
     if (document.execCommand("copy")) {
+      pulseSelection(host);
       noteClipboard("copied to clipboard");
       return;
     }
@@ -74,7 +81,7 @@ export function createMouseSelection(m: TerminalMount) {
       return;
     }
     void navigator.clipboard.writeText(text).then(
-      () => { if (!m.disposed) noteClipboard("copied to clipboard"); },
+      () => { if (!m.disposed) { pulseSelection(host); noteClipboard("copied to clipboard"); } },
       () => { if (!m.disposed) noteClipboard("clipboard write blocked by the browser"); },
     );
   };
@@ -365,6 +372,7 @@ export function createMouseSelection(m: TerminalMount) {
       // a selection is the user's own copy: no program's copy fills the clipboard over it
       if (terminalScreen(term).hasSelection()) cancelCopy();
       else {
+        cancelPulseSelection(host);
         m.copiedText = null;
         m.selectionGeneration++;
         setSelectionQuote(null);

@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { withTempDir } from "../../../packages/protocol/fs-test-helpers.ts";
 import * as darwinProcess from "../platform/darwin-process.ts";
 import { Database } from "bun:sqlite";
 import { appendFileSync, copyFileSync, linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
@@ -634,7 +635,7 @@ describe("parseClaudeTranscript", () => {
       { kind: "skill", skill: { name: "probe-skill", evidence: "invocation", status: "requested" } },
     ]);
   });
-  it("builds user and merged assistant turns with folded tool results", () => {
+  it("keeps thinking and tool output in order while omitting the /help echo", () => {
     const turns = parseClaudeTranscript(lines);
     expect(turns).toEqual([
       { role: "user", ts: "2026-09-19T08:00:00.000Z", parts: [{ kind: "text", text: "리팩터링 시작해줘" }] },
@@ -651,38 +652,38 @@ describe("parseClaudeTranscript", () => {
     const prompt = JSON.stringify({ type: "user", message: { role: "user", content: "plan it" } });
     const use = (id: string, input: object = { todos: [] }) => JSON.stringify({ type: "assistant", message: { role: "assistant", stop_reason: "tool_use", content: [{ type: "tool_use", id, name: "TodoWrite", input }] } });
     const result = (id: string, content: unknown, isError?: boolean) => JSON.stringify({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content, ...(isError === undefined ? {} : { is_error: isError }) }] } });
-    const tools = (text: string) => parseClaudeTranscript(text).flatMap((turn) => turn.parts).filter((part) => part.kind === "tool");
+    const tools = (...entries: string[]) => parseClaudeTranscript([prompt, ...entries].join("\n"))
+      .flatMap((turn) => turn.parts).filter((part) => part.kind === "tool");
 
-    it("pending call has native id and pending state", () => {
-      expect(tools([prompt, use("toolu_a")].join("\n"))).toMatchObject([{ call_id: "toolu_a", state: "pending", output: "" }]);
-    });
-
-    it("empty successful result is ok", () => {
-      const [part] = tools([prompt, use("toolu_a"), result("toolu_a", "")].join("\n"));
-      expect(part).toMatchObject({ call_id: "toolu_a", state: "ok", output: "" });
-      expect(part?.kind === "tool" && part.error).toBeFalsy();
-    });
-
-    it("explicit failed result is error", () => {
-      expect(tools([prompt, use("toolu_a"), result("toolu_a", "", true)].join("\n"))).toMatchObject([{ call_id: "toolu_a", state: "error", error: true }]);
-      expect(tools([prompt, use("toolu_b"), result("toolu_b", "Error: exit code 1", false)].join("\n"))).toMatchObject([{ call_id: "toolu_b", state: "ok" }]);
-    });
-
-    it("repeated identical calls retain distinct ids", () => {
-      const parts = tools([prompt, use("toolu_a"), result("toolu_a", "same"), use("toolu_b"), result("toolu_b", "same")].join("\n"));
-      expect(parts.map((part) => part.kind === "tool" && [part.call_id, part.state, part.input, part.output])).toEqual([
-        ["toolu_a", "ok", parts[1]?.kind === "tool" ? parts[1].input : "", "same"],
-        ["toolu_b", "ok", parts[0]?.kind === "tool" ? parts[0].input : "", "same"],
+    it("matches pending calls to results by id, including an empty success and an explicit denial", () => {
+      const calls = [use("toolu_a"), use("toolu_b")];
+      expect(tools(...calls)).toMatchObject([
+        { call_id: "toolu_a", state: "pending", output: "" },
+        { call_id: "toolu_b", state: "pending", output: "" },
       ]);
+      const answered = tools(...calls, result("toolu_b", "denied", true), result("toolu_a", ""));
+      expect(answered).toMatchObject([
+        { call_id: "toolu_a", state: "ok", output: "" },
+        { call_id: "toolu_b", state: "error", error: true, output: "denied" },
+      ]);
+      expect(answered[0]?.error).toBeFalsy();
     });
 
-    it("append and full poll replacement preserve call id and update or omit state", () => {
-      const first = [prompt, use("toolu_a"), use("toolu_b")];
-      expect(tools(first.join("\n")).map((part) => part.kind === "tool" && [part.call_id, part.state])).toEqual([["toolu_a", "pending"], ["toolu_b", "pending"]]);
-      const second = [...first, result("toolu_a", ""), result("toolu_b", "denied", true)];
-      expect(tools(second.join("\n")).map((part) => part.kind === "tool" && [part.call_id, part.state])).toEqual([["toolu_a", "ok"], ["toolu_b", "error"]]);
-      const long = tools([prompt, use("toolu_c"), result("toolu_c", "x".repeat(5000))].join("\n"))[0];
-      expect(long).toMatchObject({ call_id: "toolu_c", state: "ok", output_ref: "toolu_c", output_size: 5000 });
+    it("takes the error flag over the wording and keeps identical calls distinct", () => {
+      const parts = tools(use("a"), result("a", "", true), use("b"), result("b", "Error: exit code 1", false),
+        use("c"), result("c", "same"), use("d"), result("d", "same"));
+      expect(parts).toMatchObject([
+        { call_id: "a", state: "error", error: true },
+        { call_id: "b", state: "ok", output: "Error: exit code 1" },
+        { call_id: "c", state: "ok", output: "same" },
+        { call_id: "d", state: "ok", output: "same" },
+      ]);
+      for (const part of parts.slice(2)) expect(JSON.parse(part.input)).toEqual({ todos: [] });
+    });
+
+    it("keeps the native id as the reference for a cut result", () => {
+      expect(tools(use("toolu_c"), result("toolu_c", "x".repeat(5000)))[0])
+        .toMatchObject({ call_id: "toolu_c", state: "ok", output_ref: "toolu_c", output_size: 5000 });
     });
   });
 
@@ -698,11 +699,6 @@ describe("parseClaudeTranscript", () => {
       { kind: "text", text: "look at this\n\n| a | b |\n\nsecond paragraph" },
       { kind: "text", text: 'typed <\\pasted_content id="6d8b"> stays' },
     ]);
-  });
-
-  it("drops slash-command bookkeeping entries", () => {
-    const turns = parseClaudeTranscript(lines);
-    expect(turns.some((turn) => turn.parts.some((part) => part.kind === "text" && part.text.includes("/clear")))).toBe(false);
   });
 
   it("shows what a slash command answered, and leaves its echo and an empty answer out", () => {
@@ -922,7 +918,18 @@ describe("parseClaudeTranscript", () => {
     expect(parseClaudeTranscript(record)).toEqual([{ role: "user", ts: null, parts: [{ kind: "text", text }] }]);
   });
 
-  for (const { name, stdout, stderr, ambiguous } of [
+  function expectShell(stdout: string, stderr: string, ambiguous: boolean) {
+    const user = (content: string) => JSON.stringify({ type: "user", message: { role: "user", content } });
+    const records = [user("<bash-input>printf tags</bash-input>"), user(`<bash-stdout>${stdout}</bash-stdout><bash-stderr>${stderr}</bash-stderr>`)].join("\n");
+    // With more than one possible separator, preserve the whole body and label no part of it as stderr.
+    const streams = ambiguous ? { stdout: `${stdout}</bash-stdout><bash-stderr>${stderr}`, stderr: "" } : { stdout, stderr };
+    expect(parseClaudeTranscript(records), records).toEqual([
+      { role: "user", ts: null, parts: [{ kind: "shell", command: "printf tags", ...streams }] },
+    ]);
+    expect(turnStarts(Buffer.from(records), "claude-transcript"), records).toEqual([0]);
+  }
+
+  it.each([
     { name: "nested stdout and stderr", stdout: "before</bash-stdout><bash-stderr>fake error</bash-stderr><bash-stdout>after", stderr: "", ambiguous: true },
     { name: "repeated stderr", stdout: "", stderr: "before</bash-stderr><bash-stderr>after", ambiguous: false },
     { name: "separator inside stderr", stdout: "", stderr: "before</bash-stdout><bash-stderr>after", ambiguous: true },
@@ -942,56 +949,17 @@ describe("parseClaudeTranscript", () => {
     { name: "Codex R2", stdout: "", stderr: "before</bash-stderr><bash-stdout>middle</bash-stdout><bash-stderr>after", ambiguous: true },
     { name: "empty-candidate collision", stdout: "x", stderr: "y</bash-stdout><bash-stderr>", ambiguous: true },
     { name: "ambiguous trailing whitespace", stdout: "x</bash-stdout>\n<bash-stderr>y", stderr: "z \n", ambiguous: true },
-  ]) {
-    it(`keeps deterministic bash output ${name} intact in one shell turn`, () => {
-      const user = (content: string) => JSON.stringify({ type: "user", message: { role: "user", content } });
-      const records = [
-        user("<bash-input>printf tags</bash-input>"),
-        user(`<bash-stdout>${stdout}</bash-stdout><bash-stderr>${stderr}</bash-stderr>`),
-      ].join("\n");
-      const expectedStdout = ambiguous ? `${stdout}</bash-stdout><bash-stderr>${stderr}` : stdout;
-      const expectedStderr = ambiguous ? "" : stderr;
-      expect(parseClaudeTranscript(records)).toEqual([
-        { role: "user", ts: null, parts: [{ kind: "shell", command: "printf tags", stdout: expectedStdout, stderr: expectedStderr }] },
-      ]);
-      expect(turnStarts(Buffer.from(records), "claude-transcript")).toEqual([0]);
-    });
-  }
+  ])("keeps bash output intact in one shell turn: $name", ({ stdout, stderr, ambiguous }) => {
+    expectShell(stdout, stderr, ambiguous);
+  });
 
-  it("never fabricates stderr or loses payload characters across seeded bash tag pairs", () => {
-    const pieces = ["<bash-stdout>", "</bash-stdout>", "<bash-stderr>", "</bash-stderr>", "one", "two"];
-    const user = (content: string) => JSON.stringify({ type: "user", message: { role: "user", content } });
-    for (const seed of [0x2176, 0xc0de]) {
-      let state = seed;
-      const next = () => {
-        state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-        return state;
-      };
-      const payload = () => {
-        const count = next() % 9;
-        let text = "";
-        for (let i = 0; i < count; i++) text += pieces[next() % pieces.length];
-        return text;
-      };
-      for (let i = 0; i < 512; i++) {
-        const stdout = payload(), stderr = payload();
-        const records = [
-          user("<bash-input>printf tags</bash-input>"),
-          user(`<bash-stdout>${stdout}</bash-stdout><bash-stderr>${stderr}</bash-stderr>`),
-        ].join("\n");
-        const turns = parseClaudeTranscript(records);
-        expect(turns).toHaveLength(1);
-        const shell = turns[0]?.parts[0];
-        if (shell?.kind !== "shell") throw new Error("Expected one shell card");
-        expect(shell.stderr === "" || shell.stderr === stderr).toBe(true);
-        const shown = `${shell.stdout ?? ""}${shell.stderr ?? ""}`;
-        // Embedded closing tags may remain, but all original payload characters must survive in order.
-        const original = stdout + stderr;
-        let kept = 0;
-        for (const character of shown) if (character === original[kept]) kept++;
-        expect(kept, records).toBe(original.length);
-        expect(turnStarts(Buffer.from(records), "claude-transcript")).toEqual([0]);
-      }
+  it("keeps literal bash tags on either side and never invents stderr for ambiguous pairs", () => {
+    const literals = ["", "one", "한글 👋", "<bash-stdout>", "</bash-stdout>", "<bash-stderr>", "</bash-stderr>",
+      "one</bash-stderr><bash-stdout>two", "<bash-stdout>".repeat(8)];
+    const separators = ["</bash-stdout><bash-stderr>", "one</bash-stdout> \n<bash-stderr>two", "</bash-stdout><bash-stderr>".repeat(3)];
+    const payloads = [...literals, ...separators];
+    for (const stdout of payloads) for (const stderr of payloads) {
+      expectShell(stdout, stderr, separators.includes(stdout) || separators.includes(stderr));
     }
   });
 
@@ -1078,11 +1046,6 @@ describe("parseClaudeTranscript", () => {
       // unterminated opener, or from every closing tag, quadruples it.
       expect(work(local(40_000, unit)) / work(local(20_000, unit))).toBeLessThan(2.5);
     }
-  });
-
-  it("keeps thinking blocks in transcript order", () => {
-    const assistant = parseClaudeTranscript(lines)[1];
-    expect(assistant?.parts.map((part) => part.kind)).toEqual(["text", "tool", "thinking", "text"]);
   });
 
   it("reads thinking that Claude Code displays as updates as narration in the work", () => {
@@ -1577,7 +1540,7 @@ const ompLines = [
 ].join("\n");
 
 describe("parseOmpTranscript", () => {
-  it("builds user and merged assistant turns with folded tool results", () => {
+  it("folds tool results, preserves both thinking formats and skips headers and image-only turns", () => {
     const turns = parseOmpTranscript(ompLines);
     expect(turns).toEqual([
       { role: "user", ts: "2026-09-20T08:39:00.000Z", parts: [{ kind: "text", text: "주소좀 줘봐" }] },
@@ -1588,18 +1551,8 @@ describe("parseOmpTranscript", () => {
         { kind: "text", text: "http://100.123.228.51:7317" },
       ] },
     ]);
-  });
-
-  it("keeps thinking parts while ignoring title/session headers", () => {
-    const rendered = JSON.stringify(parseOmpTranscript(ompLines));
-    expect(rendered).toContain("\"kind\":\"thinking\",\"text\":\"internal reasoning stays private\"");
-    expect(rendered).toContain("\"kind\":\"thinking\",\"text\":\"alternate thinking field\"");
-    expect(rendered).not.toContain("프로젝트 불편사항 패치");
-  });
-
-  it("skips an image-only user part instead of an empty turn", () => {
-    const turns = parseOmpTranscript(ompLines);
-    expect(turns.filter((turn) => turn.role === "user")).toHaveLength(1);
+    expect(JSON.stringify(turns)).not.toContain("프로젝트 불편사항 패치");
+    expect(parseOmpTranscript(`${ompLines}\n{"type":"mess`)).toEqual(turns);
   });
 
   it("falls back to the first interesting argument when a toolCall has no intent", () => {
@@ -1610,10 +1563,6 @@ describe("parseOmpTranscript", () => {
     ].join("\n");
     const tool = parseOmpTranscript(noIntent)[0]?.parts[0];
     expect(tool && tool.kind === "tool" ? tool.summary : "").toBe("/tmp/x");
-  });
-
-  it("survives a torn tail line while omp is mid-append", () => {
-    expect(parseOmpTranscript(`${ompLines}\n{"type":"mess`).length).toBe(2);
   });
 
   it("trims a huge tool result and caps the turn list", () => {
@@ -1983,6 +1932,19 @@ describe("transcript pages", () => {
   ].map((entry) => JSON.stringify(entry)).join("\n");
   const texts = (turns: { parts: { kind: string; text?: string; output?: string }[] }[]) =>
     turns.map((turn) => turn.parts.map((part) => part.kind === "tool" ? `[${part.output}]` : part.text).join(" "));
+
+  it("keeps only the suffix after the last OMP context reset, on a live page and a cold read", () => {
+    const path = join(temp(), "reset.jsonl");
+    const reset = JSON.stringify({ type: "custom", customType: "context_clear" });
+    const row = (content: string) => JSON.stringify({ type: "message", message: { role: "user", content } });
+    const shown = () => texts(transcriptPage("omp-transcript", path).turns);
+    writeFileSync(path, [row("first"), reset, row("second"), ""].join("\n"));
+    expect(shown()).toEqual(["second"]);
+    appendFileSync(path, [reset, row("한글"), row("tail"), ""].join("\n"));
+    expect(shown()).toEqual(["한글", "tail"]);
+    forgetTranscriptState();
+    expect(shown()).toEqual(["한글", "tail"]);
+  });
 
   it("uses the last omp settings between the metadata head and the visible page (#279)", () => {
     const path = join(temp(), "omp.jsonl");
@@ -2703,26 +2665,23 @@ describe("images and compactions in a Claude transcript", () => {
 });
 
 describe("transcriptImageAsync", () => {
-  it("decodes the image a ref names, and nothing else", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "herdr-image-"));
-    try {
-      const path = join(dir, "session.jsonl");
-      const uuid = "11111111-2222-3333-4444-555555555555";
-      const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-      writeFileSync(path, [
-        { type: "user", uuid: "99999999-2222-3333-4444-555555555555", message: { content: [{ type: "text", text: "x" }] } },
-        { type: "user", uuid, message: { content: [{ type: "image", source: { type: "base64", media_type: "image/png", data: png.toString("base64") } }, { type: "text", text: "what?" }, { type: "image", source: { type: "base64", media_type: "image/svg+xml", data: "PHN2Zz4=" } }] } },
-      ].map((entry) => JSON.stringify(entry)).join("\n"));
-      const image = await transcriptImageAsync(path, `${uuid}:0`);
-      expect(image?.mediaType).toBe("image/png");
-      expect(Buffer.from(image!.bytes).equals(png)).toBe(true);
-      expect(await transcriptImageAsync(path, `${uuid}:1`)).toBeNull();
-      expect(await transcriptImageAsync(path, `${uuid}:2`)).toBeNull();
-      expect(await transcriptImageAsync(path, "99999999-2222-3333-4444-555555555555:0")).toBeNull();
-      expect(await transcriptImageAsync(path, "../../etc/passwd:0")).toBeNull();
-      expect(await transcriptImageAsync(join(dir, "missing.jsonl"), `${uuid}:0`)).toBeNull();
-    } finally { rmSync(dir, { recursive: true, force: true }); }
-  });
+  it("decodes the image a ref names, and nothing else", () => withTempDir("herdr-image-", async (dir) => {
+    const path = join(dir, "session.jsonl");
+    const uuid = "11111111-2222-3333-4444-555555555555";
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    writeFileSync(path, [
+      { type: "user", uuid: "99999999-2222-3333-4444-555555555555", message: { content: [{ type: "text", text: "x" }] } },
+      { type: "user", uuid, message: { content: [{ type: "image", source: { type: "base64", media_type: "image/png", data: png.toString("base64") } }, { type: "text", text: "what?" }, { type: "image", source: { type: "base64", media_type: "image/svg+xml", data: "PHN2Zz4=" } }] } },
+    ].map((entry) => JSON.stringify(entry)).join("\n"));
+    const image = await transcriptImageAsync(path, `${uuid}:0`);
+    expect(image?.mediaType).toBe("image/png");
+    expect(Buffer.from(image!.bytes).equals(png)).toBe(true);
+    expect(await transcriptImageAsync(path, `${uuid}:1`)).toBeNull();
+    expect(await transcriptImageAsync(path, `${uuid}:2`)).toBeNull();
+    expect(await transcriptImageAsync(path, "99999999-2222-3333-4444-555555555555:0")).toBeNull();
+    expect(await transcriptImageAsync(path, "../../etc/passwd:0")).toBeNull();
+    expect(await transcriptImageAsync(join(dir, "missing.jsonl"), `${uuid}:0`)).toBeNull();
+  }));
 
   it("decodes a tool's picture by its place in the result, and only a picture the page would name", async () => {
     const dir = mkdtempSync(join(tmpdir(), "herdr-image-"));
@@ -2952,111 +2911,96 @@ describe("transcriptImageAsync", () => {
 });
 
 describe("a cut tool output and the whole of it", () => {
-  it("keeps the call id of an output cut for the page, and finds the whole one by it", () => {
-    const dir = mkdtempSync(join(tmpdir(), "herdr-output-"));
-    try {
-      const long = "x".repeat(9_000);
-      const claude = [
-        { type: "assistant", timestamp: "2026-09-27T00:00:00Z", message: { content: [{ type: "tool_use", id: "toolu_long", name: "Bash", input: { command: "big" } }, { type: "tool_use", id: "toolu_short", name: "Bash", input: { command: "small" } }] } },
-        { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "toolu_long", content: long }, { type: "tool_result", tool_use_id: "toolu_short", content: "ok" }] } },
-      ].map((entry) => JSON.stringify(entry)).join("\n");
-      const tools = parseClaudeTranscript(claude).flatMap((turn) => turn.parts).filter((part) => part.kind === "tool");
-      expect(tools.map((tool) => [tool.output_ref, tool.output_size])).toEqual([["toolu_long", 9_000], [undefined, undefined]]);
-      expect(tools[0]!.output.length).toBeLessThan(4_100);
-      const path = join(dir, "claude.jsonl");
-      writeFileSync(path, claude);
-      expect(transcriptToolOutput("claude-transcript", path, "toolu_long")).toBe(long);
-      expect(transcriptToolOutput("claude-transcript", path, "toolu_none")).toBeNull();
-      expect(transcriptToolOutput("claude-transcript", path, "../etc")).toBeNull();
-      const omp = join(dir, "omp.jsonl");
-      writeFileSync(omp, JSON.stringify({ type: "message", message: { role: "toolResult", toolCallId: "call_1", content: [{ type: "text", text: long }] } }));
-      expect(transcriptToolOutput("omp-transcript", omp, "call_1")).toBe(long);
-      expect(transcriptToolOutput("omo-transcript", omp, "call_1")).toBe(long);
-      appendFileSync(omp, `\n${JSON.stringify({ type: "message", message: { role: "toolResult", toolCallId: "call_2", content: [{ type: "text", text: "x".repeat(17 * 1024 * 1024) }] } })}\n`);
-      expect(transcriptToolOutput("omo-transcript", omp, "call_2")).toBeNull();
-      const codex = join(dir, "codex.jsonl");
-      writeFileSync(codex, JSON.stringify({ type: "response_item", payload: { type: "function_call_output", call_id: "call_x", output: long } }));
-      expect(transcriptToolOutput("codex-transcript", codex, "call_x")).toBe(long);
-      const kimi = join(dir, "kimi.jsonl");
-      writeFileSync(kimi, [
-        { type: "context.append_loop_event", event: { type: "tool.call", toolCallId: "tool_long", name: "Bash", args: { command: "big" } } },
-        { type: "context.append_loop_event", event: { type: "tool.result", toolCallId: "tool_long", result: { output: long } } },
-      ].map((entry) => JSON.stringify(entry)).join("\n"));
-      expect(transcriptToolOutput("kimi-transcript", kimi, "tool_long")).toBe(long);
-      expect(transcriptToolOutput("kimi-transcript", kimi, "tool_none")).toBeNull();
-    } finally { rmSync(dir, { recursive: true, force: true }); }
-  });
+  it("keeps the call id of an output cut for the page, and finds the whole one by it", () => withTempDir("herdr-output-", (dir) => {
+    const long = "x".repeat(9_000);
+    const claude = [
+      { type: "assistant", timestamp: "2026-09-27T00:00:00Z", message: { content: [{ type: "tool_use", id: "toolu_long", name: "Bash", input: { command: "big" } }, { type: "tool_use", id: "toolu_short", name: "Bash", input: { command: "small" } }] } },
+      { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "toolu_long", content: long }, { type: "tool_result", tool_use_id: "toolu_short", content: "ok" }] } },
+    ].map((entry) => JSON.stringify(entry)).join("\n");
+    const tools = parseClaudeTranscript(claude).flatMap((turn) => turn.parts).filter((part) => part.kind === "tool");
+    expect(tools.map((tool) => [tool.output_ref, tool.output_size])).toEqual([["toolu_long", 9_000], [undefined, undefined]]);
+    expect(tools[0]!.output.length).toBeLessThan(4_100);
+    const path = join(dir, "claude.jsonl");
+    writeFileSync(path, claude);
+    expect(transcriptToolOutput("claude-transcript", path, "toolu_long")).toBe(long);
+    expect(transcriptToolOutput("claude-transcript", path, "toolu_none")).toBeNull();
+    expect(transcriptToolOutput("claude-transcript", path, "../etc")).toBeNull();
+    const omp = join(dir, "omp.jsonl");
+    writeFileSync(omp, JSON.stringify({ type: "message", message: { role: "toolResult", toolCallId: "call_1", content: [{ type: "text", text: long }] } }));
+    expect(transcriptToolOutput("omp-transcript", omp, "call_1")).toBe(long);
+    expect(transcriptToolOutput("omo-transcript", omp, "call_1")).toBe(long);
+    appendFileSync(omp, `\n${JSON.stringify({ type: "message", message: { role: "toolResult", toolCallId: "call_2", content: [{ type: "text", text: "x".repeat(17 * 1024 * 1024) }] } })}\n`);
+    expect(transcriptToolOutput("omo-transcript", omp, "call_2")).toBeNull();
+    const codex = join(dir, "codex.jsonl");
+    writeFileSync(codex, JSON.stringify({ type: "response_item", payload: { type: "function_call_output", call_id: "call_x", output: long } }));
+    expect(transcriptToolOutput("codex-transcript", codex, "call_x")).toBe(long);
+    const kimi = join(dir, "kimi.jsonl");
+    writeFileSync(kimi, [
+      { type: "context.append_loop_event", event: { type: "tool.call", toolCallId: "tool_long", name: "Bash", args: { command: "big" } } },
+      { type: "context.append_loop_event", event: { type: "tool.result", toolCallId: "tool_long", result: { output: long } } },
+    ].map((entry) => JSON.stringify(entry)).join("\n"));
+    expect(transcriptToolOutput("kimi-transcript", kimi, "tool_long")).toBe(long);
+    expect(transcriptToolOutput("kimi-transcript", kimi, "tool_none")).toBeNull();
+  }));
 
-  it("returns the exact OMO output budget across decoded chunks and content blocks", () => {
-    const dir = mkdtempSync(join(tmpdir(), "herdr-omo-output-"));
+  it("returns the exact OMO output budget across decoded chunks and content blocks", () => withTempDir("herdr-omo-output-", (dir) => {
     const path = join(dir, "session.jsonl");
     const record = (id: string, content: { type: string; text: string }[]) =>
       JSON.stringify({ type: "message", message: { role: "toolResult", toolCallId: id, content } }) + "\n";
-    try {
-      writeFileSync(path, record("single", [{ type: "text", text: "x".repeat(3_000_000) }]));
-      expect(transcriptToolOutput("omo-transcript", path, "single")).toBe(`${"x".repeat(2_000_000)}\n… trimmed`);
-      const first = "한\\\n".repeat(300_000);
-      const second = "z".repeat(1_500_000);
-      const whole = first + second;
-      writeFileSync(path, record("large", [{ type: "text", text: first }, { type: "text", text: second }]));
-      expect(transcriptToolOutput("omo-transcript", path, "large")).toBe(`${whole.slice(0, 2_000_000)}\n… trimmed`);
-      writeFileSync(path, record("exact", [{ type: "text", text: "x".repeat(2_000_000) }]));
-      expect(transcriptToolOutput("omo-transcript", path, "exact")).toBe("x".repeat(2_000_000));
-      writeFileSync(path, record("over", [{ type: "text", text: "x".repeat(2_000_001) }]));
-      expect(transcriptToolOutput("omo-transcript", path, "over")).toBe(`${"x".repeat(2_000_000)}\n… trimmed`);
-    } finally { rmSync(dir, { recursive: true, force: true }); }
-  });
+    writeFileSync(path, record("single", [{ type: "text", text: "x".repeat(3_000_000) }]));
+    expect(transcriptToolOutput("omo-transcript", path, "single")).toBe(`${"x".repeat(2_000_000)}\n… trimmed`);
+    const first = "한\\\n".repeat(300_000);
+    const second = "z".repeat(1_500_000);
+    const whole = first + second;
+    writeFileSync(path, record("large", [{ type: "text", text: first }, { type: "text", text: second }]));
+    expect(transcriptToolOutput("omo-transcript", path, "large")).toBe(`${whole.slice(0, 2_000_000)}\n… trimmed`);
+    writeFileSync(path, record("exact", [{ type: "text", text: "x".repeat(2_000_000) }]));
+    expect(transcriptToolOutput("omo-transcript", path, "exact")).toBe("x".repeat(2_000_000));
+    writeFileSync(path, record("over", [{ type: "text", text: "x".repeat(2_000_001) }]));
+    expect(transcriptToolOutput("omo-transcript", path, "over")).toBe(`${"x".repeat(2_000_000)}\n… trimmed`);
+  }));
 
-  it("ignores records outside the OMO tail and resets output on context clear", () => {
-    const dir = mkdtempSync(join(tmpdir(), "herdr-omo-tail-"));
+  it("ignores records outside the OMO tail and resets output on context clear", () => withTempDir("herdr-omo-tail-", (dir) => {
     const path = join(dir, "session.jsonl");
     const record = (id: string, text: string) => JSON.stringify({ type: "message", message: { role: "toolResult", toolCallId: id, content: [{ type: "text", text }] } }) + "\n";
-    try {
-      writeFileSync(path, record("old", "old output") + record("huge", "x".repeat(17 * 1024 * 1024)) + record("recent", "recent output"));
-      expect(transcriptToolOutput("omo-transcript", path, "old")).toBeNull();
-      expect(transcriptToolOutput("omo-transcript", path, "huge")).toBeNull();
-      expect(transcriptToolOutput("omo-transcript", path, "recent")).toBe("recent output");
-      appendFileSync(path, JSON.stringify({ type: "custom", customType: "context_clear" }) + "\n");
-      expect(transcriptToolOutput("omo-transcript", path, "recent")).toBeNull();
-      appendFileSync(path, record("recent", "after clear"));
-      expect(transcriptToolOutput("omo-transcript", path, "recent")).toBe("after clear");
-    } finally { rmSync(dir, { recursive: true, force: true }); }
-  });
+    writeFileSync(path, record("old", "old output") + record("huge", "x".repeat(17 * 1024 * 1024)) + record("recent", "recent output"));
+    expect(transcriptToolOutput("omo-transcript", path, "old")).toBeNull();
+    expect(transcriptToolOutput("omo-transcript", path, "huge")).toBeNull();
+    expect(transcriptToolOutput("omo-transcript", path, "recent")).toBe("recent output");
+    appendFileSync(path, JSON.stringify({ type: "custom", customType: "context_clear" }) + "\n");
+    expect(transcriptToolOutput("omo-transcript", path, "recent")).toBeNull();
+    appendFileSync(path, record("recent", "after clear"));
+    expect(transcriptToolOutput("omo-transcript", path, "recent")).toBe("after clear");
+  }));
 
-  it("reads a whole OMO record that starts exactly where the tail window does", () => {
-    const dir = mkdtempSync(join(tmpdir(), "herdr-omo-edge-"));
+  it("reads a whole OMO record that starts exactly where the tail window does", () => withTempDir("herdr-omo-edge-", (dir) => {
     const path = join(dir, "session.jsonl");
     const record = JSON.stringify({ type: "message", message: { role: "toolResult", toolCallId: "edge", content: [{ type: "text", text: "at the edge" }] } }) + "\n";
-    try {
-      writeFileSync(path, "x".repeat(64 * 1024 - 1) + "\n" + record);
-      fs.truncateSync(path, TRANSCRIPT_WINDOW_BYTES + 64 * 1024 - 1);
-      appendFileSync(path, "\n");
-      expect(transcriptToolOutput("omo-transcript", path, "edge")).toBe("at the edge");
-    } finally { rmSync(dir, { recursive: true, force: true }); }
-  });
+    writeFileSync(path, "x".repeat(64 * 1024 - 1) + "\n" + record);
+    fs.truncateSync(path, TRANSCRIPT_WINDOW_BYTES + 64 * 1024 - 1);
+    appendFileSync(path, "\n");
+    expect(transcriptToolOutput("omo-transcript", path, "edge")).toBe("at the edge");
+  }));
 
-  it("bounds total OMO output reads to the transcript tail", () => {
-    const dir = mkdtempSync(join(tmpdir(), "herdr-omo-io-"));
+  it("bounds total OMO output reads to the transcript tail", () => withTempDir("herdr-omo-io-", (dir) => {
     const path = join(dir, "session.jsonl");
     const record = (id: string, text: string) => JSON.stringify({ type: "message", message: { role: "toolResult", toolCallId: id, content: [{ type: "text", text }] } }) + "\n";
-    try {
-      writeFileSync(path, record("old", "outside"));
-      fs.truncateSync(path, 128 * 1024 * 1024);
-      appendFileSync(path, "\n" + record("recent", "inside"));
-      const original = fs.readSync;
-      let bytes = 0;
-      using _reads = spyOn(fs, "readSync").mockImplementation(((...args: Parameters<typeof fs.readSync>) => {
-        const got = original(...args); bytes += got; return got;
-      }) as typeof fs.readSync);
-      expect(transcriptToolOutput("omo-transcript", path, "recent")).toBe("inside");
-      expect(bytes).toBeGreaterThan(0);
-      expect(bytes).toBeLessThanOrEqual(2 * TRANSCRIPT_WINDOW_BYTES + 1024);
-      bytes = 0;
-      expect(transcriptToolOutput("omo-transcript", path, "old")).toBeNull();
-      expect(bytes).toBeGreaterThan(0);
-      expect(bytes).toBeLessThanOrEqual(2 * TRANSCRIPT_WINDOW_BYTES + 1024);
-    } finally { rmSync(dir, { recursive: true, force: true }); }
-  });
+    writeFileSync(path, record("old", "outside"));
+    fs.truncateSync(path, 128 * 1024 * 1024);
+    appendFileSync(path, "\n" + record("recent", "inside"));
+    const original = fs.readSync;
+    let bytes = 0;
+    using _reads = spyOn(fs, "readSync").mockImplementation(((...args: Parameters<typeof fs.readSync>) => {
+      const got = original(...args); bytes += got; return got;
+    }) as typeof fs.readSync);
+    expect(transcriptToolOutput("omo-transcript", path, "recent")).toBe("inside");
+    expect(bytes).toBeGreaterThan(0);
+    expect(bytes).toBeLessThanOrEqual(2 * TRANSCRIPT_WINDOW_BYTES + 1024);
+    bytes = 0;
+    expect(transcriptToolOutput("omo-transcript", path, "old")).toBeNull();
+    expect(bytes).toBeGreaterThan(0);
+    expect(bytes).toBeLessThanOrEqual(2 * TRANSCRIPT_WINDOW_BYTES + 1024);
+  }));
 });
 
 
@@ -3072,42 +3016,47 @@ it("preserves literal paste lookalikes, partial wrappers and mismatched ids", ()
   expect(unwrapPastes('before\n<pasted_content id="a_1">\r\nfirst\r\n</pasted_content id="a_1">\nafter')).toBe("before\nfirst\nafter");
 });
 
-it("incrementally reads one growing Codex task across split UTF-8, partial records and a rewrite", () => {
-  const root = mkdtempSync(join(tmpdir(), "herdr-codex-growing-"));
-  try {
-    const path = join(root, "live.jsonl");
-    const cold = join(root, "cold.jsonl");
-    const records = [
-      { type: "event_msg", payload: { type: "task_started" } },
-      { type: "event_msg", timestamp: "2026-09-27T00:00:00Z", payload: { type: "user_message", message: "한글 👋" } },
-      { type: "turn_context", payload: { model: "model-a", effort: "high" } },
-      ...Array.from({ length: 30 }, (_, n) => [
-        { type: "response_item", payload: { type: "function_call", name: "exec_command", call_id: `c${n}`, arguments: '{"cmd":"ls"}' } },
-        { type: "response_item", payload: { type: "function_call_output", call_id: `c${n}`, output: "x".repeat(5000) } },
-      ]).flat(),
-      { type: "response_item", payload: { type: "message", role: "assistant", phase: "final_answer", content: [{ type: "output_text", text: "끝났어요" }] } },
-    ];
-    const whole = Buffer.from(records.map((entry) => JSON.stringify(entry)).join("\n"));
-    writeFileSync(path, "");
-    for (let at = 0, step = 1; at < whole.length; step = (step * 13) % 571 + 1) {
-      const next = whole.subarray(at, at + step * 7);
-      appendFileSync(path, next); at += next.length;
-      writeFileSync(cold, whole.subarray(0, at));
-      const live = transcriptPage("codex-transcript", path);
-      const reference = transcriptPage("codex-transcript", cold);
-      expect(live.turns).toEqual(reference.turns);
-      expect(live.metadata).toEqual(reference.metadata);
-    }
-    const original = transcriptPage("codex-transcript", path);
-    writeFileSync(path, whole.toString("utf8").replace("model-a", "model-b"));
-    // Some filesystems coalesce immediate writes into one timestamp tick.
-    utimesSync(path, new Date(), new Date(Date.now() + 1000));
-    expect(transcriptPage("codex-transcript", path).metadata.model).toBe("model-b");
-    expect(original.metadata.model).toBe("model-a");
-    writeFileSync(path, records.slice(0, 2).map((entry) => JSON.stringify(entry)).join("\n"));
-    expect(transcriptPage("codex-transcript", path).turns).toHaveLength(1);
-  } finally { rmSync(root, { recursive: true, force: true }); }
-});
+it("incrementally reads one growing Codex task across split UTF-8, partial records and a rewrite", () => withTempDir("herdr-codex-growing-", (root) => {
+  const path = join(root, "live.jsonl");
+  const records = [
+    { type: "event_msg", payload: { type: "task_started" } },
+    { type: "event_msg", timestamp: "2026-09-27T00:00:00Z", payload: { type: "user_message", message: "한글 👋" } },
+    { type: "turn_context", payload: { model: "model-a", effort: "high" } },
+    ...Array.from({ length: 30 }, (_, n) => [
+      { type: "response_item", payload: { type: "function_call", name: "exec_command", call_id: `c${n}`, arguments: '{"cmd":"ls"}' } },
+      { type: "response_item", payload: { type: "function_call_output", call_id: `c${n}`, output: "x".repeat(5000) } },
+    ]).flat(),
+    { type: "response_item", payload: { type: "message", role: "assistant", phase: "final_answer", content: [{ type: "output_text", text: "끝났어요" }] } },
+  ];
+  const whole = Buffer.from(records.map((entry) => JSON.stringify(entry)).join("\n"));
+  writeFileSync(path, "");
+  // Split inside both UTF-8 widths, at a record boundary and in an oversized tool result.
+  const newline = whole.indexOf(10);
+  const emoji = whole.indexOf("👋");
+  const output = whole.indexOf("x".repeat(100));
+  let at = 0;
+  for (const end of [7, newline, newline + 1, whole.indexOf("한") + 1, emoji + 1, emoji + 2, emoji + 3,
+    output, output + 4096, output + 5000, 64 * 1024, whole.indexOf("끝") + 2, whole.length]) {
+    expect(end).toBeGreaterThan(at);
+    appendFileSync(path, whole.subarray(at, end));
+    at = end;
+    // A second growing file can reuse exactly the same incremental parser as the first.
+    const cold = join(root, `cold-${end}.jsonl`);
+    writeFileSync(cold, whole.subarray(0, end));
+    const live = transcriptPage("codex-transcript", path);
+    const reference = transcriptPage("codex-transcript", cold);
+    expect(live.turns).toEqual(reference.turns);
+    expect(live.metadata).toEqual(reference.metadata);
+  }
+  const original = transcriptPage("codex-transcript", path);
+  writeFileSync(path, whole.toString("utf8").replace("model-a", "model-b"));
+  // Some filesystems coalesce immediate writes into one timestamp tick.
+  utimesSync(path, new Date(), new Date(Date.now() + 1000));
+  expect(transcriptPage("codex-transcript", path).metadata.model).toBe("model-b");
+  expect(original.metadata.model).toBe("model-a");
+  writeFileSync(path, records.slice(0, 2).map((entry) => JSON.stringify(entry)).join("\n"));
+  expect(transcriptPage("codex-transcript", path).turns).toHaveLength(1);
+}));
 
 it("keeps a transcript's history_id across a touch that leaves its bytes alone", () => {
   // Claude Code sets its open session's times about hourly without writing a byte: not a rewrite.
@@ -3419,34 +3368,6 @@ describe("a page read that settles its transcript's revision off the event loop"
     expect(JSON.stringify(answer.turns)).not.toContain("secret");
   });
 
-  it("answers nothing from another agent's transcript that a folder swap puts at the path between the settle and the page read", async () => {
-    const project = join(root, "project");
-    const elsewhere = join(root, "elsewhere");
-    mkdirSync(project);
-    mkdirSync(elsewhere);
-    path = join(project, "session.jsonl");
-    writeFileSync(path, JSON.stringify({ type: "session", id: "cmd-settle", version: 3 }) + "\n" + message("u1", null, "hello"));
-    writeFileSync(join(elsewhere, "session.jsonl"), JSON.stringify({ type: "session", id: "cmd-foreign", version: 3 }) + "\n" + message("f1", null, "another agent's secret"));
-    restores.push(spyOn(cmd, "cmdTranscriptPath").mockResolvedValue({ path }));
-    await paneConversation(pane.pane_id);
-    let swaps = 0;
-    const { open } = fsp;
-    restores.push(spyOn(fsp, "open").mockImplementation((async (...args: Parameters<typeof fsp.open>) => {
-      const handle = await open(...args);
-      if (args[0] !== path) return handle;
-      const close = handle.close.bind(handle);
-      handle.close = (async () => {
-        await close();
-        if (swaps++ > 0) return;
-        renameSync(project, join(root, "away"));
-        renameSync(elsewhere, project);
-      }) as typeof handle.close;
-      return handle;
-    }) as typeof fsp.open));
-    await expect(paneConversation(pane.pane_id)).rejects.toBeInstanceOf(ConversationReadPending);
-    expect(swaps).toBe(1);
-  });
-
   it("answers nothing from another agent's transcript that a folder swap puts at the path only while the page read opens it", async () => {
     const project = join(root, "project");
     const elsewhere = join(root, "elsewhere");
@@ -3539,12 +3460,17 @@ describe("a page read that settles its transcript's revision off the event loop"
     expect(counts.swaps).toBeGreaterThan(0);
   });
 
-  it.each(["rewritten", "foreign"])("holds a read when a %s transcript is renamed over the file after it settles", async (replacement) => {
+  it.each(["rewritten", "foreign", "swapped folder"])("holds a settled transcript replaced before the page read (%s)", async (replacement) => {
     const project = join(root, "project");
     mkdirSync(project);
     path = join(project, "session.jsonl");
+    const elsewhere = join(root, "elsewhere");
     const foreign = join(project, "other-session.jsonl");
     writeFileSync(path, JSON.stringify({ type: "session", id: "cmd-settle", version: 3 }) + "\n" + message("u1", null, "hello"));
+    if (replacement === "swapped folder") {
+      mkdirSync(elsewhere);
+      writeFileSync(join(elsewhere, "session.jsonl"), JSON.stringify({ type: "session", id: "cmd-foreign", version: 3 }) + "\n" + message("f1", null, "another agent's secret"));
+    }
     if (replacement === "foreign") writeFileSync(foreign, JSON.stringify({ type: "session", id: "cmd-foreign", version: 3 }) + "\n" + message("f1", null, "another session's secret"));
     restores.push(spyOn(cmd, "cmdTranscriptPath").mockResolvedValue({ path }));
     await paneConversation(pane.pane_id);
@@ -3557,6 +3483,10 @@ describe("a page read that settles its transcript's revision off the event loop"
       handle.close = (async () => {
         await close();
         if (renames++ > 0) return;
+        if (replacement === "swapped folder") {
+          renameSync(project, join(root, "away"));
+          return renameSync(elsewhere, project);
+        }
         if (replacement === "foreign") return renameSync(foreign, path);
         const next = join(project, "session.jsonl.tmp");
         writeFileSync(next, JSON.stringify({ type: "session", id: "cmd-settle", version: 3 }) + "\n" + message("u1", null, "hello") + message("u2", "u1", "rewritten"));
@@ -3764,41 +3694,38 @@ it("lets the event loop run while a page read digests a touched transcript", asy
   }
 });
 
-it("expands inherited Codex tool output without exposing output discarded by a backtrack", () => {
-  const home = mkdtempSync(join(tmpdir(), "herdr-tool-history-"));
-  try {
-    const directory = join(home, "sessions", "2026", "09", "30");
-    mkdirSync(directory, { recursive: true });
-    const thread = "11111111-1111-4111-8111-111111111111";
-    const parent = join(directory, `rollout-2026-09-30T01-00-00-${thread}.jsonl`);
-    const leaf = join(directory, `rollout-2026-09-30T01-00-01-${thread}_1.jsonl`);
-    const line = (type: string, payload: unknown) => JSON.stringify({ type, payload }) + "\n";
-    const meta = (extra = {}) => line("session_meta", { id: thread, source: "cli", thread_source: "user", ...extra });
-    const long = "inherited output ".repeat(1000);
-    const kept = meta()
-      + line("event_msg", { type: "user_message", message: "earlier request" })
-      + line("response_item", { type: "function_call", name: "exec_command", call_id: "kept", arguments: "{}" })
-      + line("response_item", { type: "function_call_output", call_id: "kept", output: long });
-    writeFileSync(parent, kept + line("response_item", { type: "function_call_output", call_id: "discarded", output: "discarded output" }));
-    writeFileSync(leaf, meta({ history_base: { thread_id: thread, end_ordinal_exclusive: 4, end_byte_offset: Buffer.byteLength(kept) } })
-      + line("response_item", { type: "function_call_output", call_id: "current", output: "current output" }));
-    const page = transcriptPage("codex-transcript", leaf, {}, home);
-    expect(page.turns.flatMap((turn) => turn.parts).some((part) => part.kind === "tool" && part.output_ref === "kept")).toBe(true);
-    expect(transcriptToolOutput("codex-transcript", leaf, "kept", home)).toBe(long);
-    expect(transcriptToolOutput("codex-transcript", leaf, "current", home)).toBe("current output");
-    expect(transcriptToolOutput("codex-transcript", leaf, "discarded", home)).toBeNull();
-    // Archive the parent between resolution and reading. Removing it earlier lets discovery skip the read entirely.
-    const segments = codexHistory.codexHistorySegments;
-    using history = spyOn(codexHistory, "codexHistorySegments").mockImplementationOnce((...args) => {
-      const resolved = segments(...args);
-      renameSync(parent, join(home, "archived.jsonl"));
-      return resolved;
-    });
-    expect(transcriptToolOutput("codex-transcript", leaf, "current", home)).toBe("current output");
-    expect(history.mock.calls).toHaveLength(1);
-    expect(transcriptToolOutput("codex-transcript", leaf, "kept", home)).toBeNull();
-  } finally { rmSync(home, { recursive: true, force: true }); }
-});
+it("expands inherited Codex tool output without exposing output discarded by a backtrack", () => withTempDir("herdr-tool-history-", (home) => {
+  const directory = join(home, "sessions", "2026", "09", "30");
+  mkdirSync(directory, { recursive: true });
+  const thread = "11111111-1111-4111-8111-111111111111";
+  const parent = join(directory, `rollout-2026-09-30T01-00-00-${thread}.jsonl`);
+  const leaf = join(directory, `rollout-2026-09-30T01-00-01-${thread}_1.jsonl`);
+  const line = (type: string, payload: unknown) => JSON.stringify({ type, payload }) + "\n";
+  const meta = (extra = {}) => line("session_meta", { id: thread, source: "cli", thread_source: "user", ...extra });
+  const long = "inherited output ".repeat(1000);
+  const kept = meta()
+    + line("event_msg", { type: "user_message", message: "earlier request" })
+    + line("response_item", { type: "function_call", name: "exec_command", call_id: "kept", arguments: "{}" })
+    + line("response_item", { type: "function_call_output", call_id: "kept", output: long });
+  writeFileSync(parent, kept + line("response_item", { type: "function_call_output", call_id: "discarded", output: "discarded output" }));
+  writeFileSync(leaf, meta({ history_base: { thread_id: thread, end_ordinal_exclusive: 4, end_byte_offset: Buffer.byteLength(kept) } })
+    + line("response_item", { type: "function_call_output", call_id: "current", output: "current output" }));
+  const page = transcriptPage("codex-transcript", leaf, {}, home);
+  expect(page.turns.flatMap((turn) => turn.parts).some((part) => part.kind === "tool" && part.output_ref === "kept")).toBe(true);
+  expect(transcriptToolOutput("codex-transcript", leaf, "kept", home)).toBe(long);
+  expect(transcriptToolOutput("codex-transcript", leaf, "current", home)).toBe("current output");
+  expect(transcriptToolOutput("codex-transcript", leaf, "discarded", home)).toBeNull();
+  // Archive the parent between resolution and reading. Removing it earlier lets discovery skip the read entirely.
+  const segments = codexHistory.codexHistorySegments;
+  using history = spyOn(codexHistory, "codexHistorySegments").mockImplementationOnce((...args) => {
+    const resolved = segments(...args);
+    renameSync(parent, join(home, "archived.jsonl"));
+    return resolved;
+  });
+  expect(transcriptToolOutput("codex-transcript", leaf, "current", home)).toBe("current output");
+  expect(history.mock.calls).toHaveLength(1);
+  expect(transcriptToolOutput("codex-transcript", leaf, "kept", home)).toBeNull();
+}));
 
 describe("Agy native ledger through shared paging", () => {
   let root: string, path: string, db: Database;
@@ -5237,44 +5164,41 @@ it("reads a Claude pane's process start from the kernel on macOS, with no ps for
   }
 });
 
-it("serves no Claude tool output from another transcript that a folder swap puts at the path around the lookup's open", () => {
-  const root = mkdtempSync(join(tmpdir(), "claude-output-swap-"));
-  try {
-    const folder = join(root, "project");
-    const elsewhere = join(root, "elsewhere");
-    const away = join(root, "away");
-    mkdirSync(folder);
-    mkdirSync(elsewhere);
-    const path = join(folder, "session.jsonl");
-    const transcript = (result: string) => [
-      { type: "assistant", uuid: "a1", parentUuid: null, message: { role: "assistant", content: [{ type: "tool_use", id: "toolu_1", name: "Bash", input: {} }] } },
-      { type: "user", uuid: "u1", parentUuid: "a1", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_1", content: result }] } },
-    ].map((entry) => JSON.stringify(entry)).join("\n") + "\n";
-    writeFileSync(path, transcript("the pane's own output"));
-    writeFileSync(join(elsewhere, "session.jsonl"), transcript("FOREIGN SECRET OUTPUT"));
-    expect(transcriptToolOutput("claude-transcript", path, "toolu_1")).toBe("the pane's own output");
-    let swaps = 0;
-    const swapped = <T>(read: () => T): T => {
-      swaps++;
-      renameSync(folder, away);
-      renameSync(elsewhere, folder);
-      try { return read(); }
-      finally {
-        renameSync(folder, elsewhere);
-        renameSync(away, folder);
-      }
-    };
-    const { openSync, readFileSync } = fs;
-    const opens = spyOn(fs, "openSync").mockImplementation(((...args: Parameters<typeof fs.openSync>) =>
-      args[0] === path ? swapped(() => openSync(...args)) : openSync(...args)) as typeof fs.openSync);
-    const reads = spyOn(fs, "readFileSync").mockImplementation(((...args: Parameters<typeof fs.readFileSync>) =>
-      args[0] === path ? swapped(() => readFileSync(...args)) : readFileSync(...args)) as typeof fs.readFileSync);
-    let answered: string | null;
-    try { answered = transcriptToolOutput("claude-transcript", path, "toolu_1"); } finally { opens.mockRestore(); reads.mockRestore(); }
-    expect(swaps).toBeGreaterThan(0);
-    expect(answered).toBeNull();
-  } finally { rmSync(root, { recursive: true, force: true }); }
-});
+it("serves no Claude tool output from another transcript that a folder swap puts at the path around the lookup's open", () => withTempDir("claude-output-swap-", (root) => {
+  const folder = join(root, "project");
+  const elsewhere = join(root, "elsewhere");
+  const away = join(root, "away");
+  mkdirSync(folder);
+  mkdirSync(elsewhere);
+  const path = join(folder, "session.jsonl");
+  const transcript = (result: string) => [
+    { type: "assistant", uuid: "a1", parentUuid: null, message: { role: "assistant", content: [{ type: "tool_use", id: "toolu_1", name: "Bash", input: {} }] } },
+    { type: "user", uuid: "u1", parentUuid: "a1", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_1", content: result }] } },
+  ].map((entry) => JSON.stringify(entry)).join("\n") + "\n";
+  writeFileSync(path, transcript("the pane's own output"));
+  writeFileSync(join(elsewhere, "session.jsonl"), transcript("FOREIGN SECRET OUTPUT"));
+  expect(transcriptToolOutput("claude-transcript", path, "toolu_1")).toBe("the pane's own output");
+  let swaps = 0;
+  const swapped = <T>(read: () => T): T => {
+    swaps++;
+    renameSync(folder, away);
+    renameSync(elsewhere, folder);
+    try { return read(); }
+    finally {
+      renameSync(folder, elsewhere);
+      renameSync(away, folder);
+    }
+  };
+  const { openSync, readFileSync } = fs;
+  const opens = spyOn(fs, "openSync").mockImplementation(((...args: Parameters<typeof fs.openSync>) =>
+    args[0] === path ? swapped(() => openSync(...args)) : openSync(...args)) as typeof fs.openSync);
+  const reads = spyOn(fs, "readFileSync").mockImplementation(((...args: Parameters<typeof fs.readFileSync>) =>
+    args[0] === path ? swapped(() => readFileSync(...args)) : readFileSync(...args)) as typeof fs.readFileSync);
+  let answered: string | null;
+  try { answered = transcriptToolOutput("claude-transcript", path, "toolu_1"); } finally { opens.mockRestore(); reads.mockRestore(); }
+  expect(swaps).toBeGreaterThan(0);
+  expect(answered).toBeNull();
+}));
 
 describe("the screen an Agy stop is read on", () => {
   it("reads the bottom viewport where it was read, a herdr-core pane's live screen only where no scroll is told, else nothing", () => {

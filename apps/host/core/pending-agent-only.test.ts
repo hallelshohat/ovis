@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import modernHermes from "../fixtures/hermes-input/modern-100.json";
+import { hermesLauncherArgv } from "../fixtures/hermes-installed-launcher.ts";
 import * as herdr from "../herdr/client.ts";
 import * as processStart from "../platform/process-start.ts";
 import * as agentProcesses from "../agents/common/agent-processes.ts";
@@ -10,6 +11,7 @@ import * as omoModule from "../agents/omo/omo.ts";
 import { sessionBinding } from "../../../packages/protocol/live-session.ts";
 import { OPENCODE_LAST_SEEN_SOURCE } from "../../../packages/protocol/opencode-session.ts";
 import { connectionData } from "./connections.ts";
+import { serialLane } from "./pending.fake.ts";
 import { createPendingDelivery } from "./pending.ts";
 import { WithheldEnterError } from "./composer.ts";
 import { GROK_QUEUED_MESSAGE, GROK_SEND_UNCONFIRMED_MESSAGE, grokQueuedBehindMessage } from "../../../packages/protocol/submit-outcome.ts";
@@ -43,8 +45,7 @@ function delivery(foreground: { pid: number; name: string; argv0?: string; argv?
   owner.data.attached.set("p", { keepSize: false });
   const pane = { pane_id: "p", terminal_id: "p", workspace_id: "w", tab_id: "t", agent, agent_status: status, focused: false, revision: 0 };
   const facts = { attached: true, origin: true, sameAttachment: true, samePty: true, sameClaim: true, claimed: true, member: true, ready: true, held: false, currentHeld: false, mirror: false, cols: 80 };
-  let tail: Promise<unknown> = Promise.resolve();
-  const serialize = <T,>(_pane: string, run: () => T | Promise<T>): Promise<T> => { const next = tail.catch(() => {}).then(run); tail = next; return next; };
+  const { serialize, current, settled } = serialLane();
   const pending = createPendingDelivery({
     options: { submitDelayMs: 0, currentLifetime }, clients: new Set([owner]), attachments: new Map(), sight: (() => ({ facts: () => facts, write: () => {} })), serialize,
     lastTyped: new Map(), submitText: async (_pane: string, text: string, ...rest: unknown[]) => { submitted.push(text); submissions.push(rest[4] as Record<string, unknown>); hooks.submitText?.(); }, authorizeSocket: () => {},
@@ -55,7 +56,7 @@ function delivery(foreground: { pid: number; name: string; argv0?: string; argv?
   const sendNow = (id: number, pendingId: string) => pending.pendingFrames["pending-action"](owner as never, { type: "pending-action", id, pane_id: "p", pending_id: pendingId, action: "steer" } as never);
   const result = (type: string, id: number) => frames.find((frame) => frame.type === type && frame.id === id);
   const setStatus = (next: string) => { pane.agent_status = next; pending.pending.status("p", next as never); pending.drainPending("p"); };
-  return { writes, submitted, submissions, submit, sendNow, result, front, count, setStatus, hooks, pane, frames, screen: (text: string) => { screen = text; }, settled: () => tail };
+  return { writes, submitted, submissions, submit, sendNow, result, front, count, setStatus, hooks, pane, frames, screen: (text: string) => { screen = text; }, settled: current, drained: settled };
 }
 
 it("refuses malformed pending targets and targets on the wrong delivery path", async () => {
@@ -256,6 +257,28 @@ it.each([
   await d.submit(1, "queue", "follow up", { queue_agent: "hermes" });
   expect(d.writes).toEqual(key ? [nativePaste, key] : []);
   if (!key) expect(d.result("submit-result", 1)).toMatchObject({ ok: true, pending: { state: "queued" } });
+});
+
+it.each([
+  { argv: hermesLauncherArgv, accepted: true },
+  { argv: ["python3", "-I", "-c", "print('unrelated process')"], accepted: false },
+])("checks the installed Hermes launcher before an agent-only Chat send ($accepted)", async ({ argv, accepted }) => {
+  const d = delivery({ pid: 41001, name: "hermes", argv: [...argv] }, "idle", undefined, "hermes");
+  const paint = modernHermes.idle.join("\n");
+  const visible = stripVTControlCharacters(paint);
+  spyOn(herdr, "paneScrollInfo").mockResolvedValue(null);
+  spyOn(herdr, "paneRead").mockImplementation(async ({ source, format }) => ({
+    text: source === "detection" ? `older scrollback\n${visible}` : format === "ansi" ? paint : visible,
+  }) as Awaited<ReturnType<typeof herdr.paneRead>>);
+  await d.submit(1, "immediate", "hello Hermes", { payload: "hello Hermes" });
+  if (accepted) {
+    expect(d.result("submit-result", 1)).toMatchObject({ ok: true });
+    expect(d.submitted).toEqual(["hello Hermes"]);
+  } else {
+    expect(d.result("submit-result", 1)).toMatchObject({ ok: false, code: "agent_not_ready" });
+    expect(d.submitted).toEqual([]);
+    expect(d.writes).toEqual([]);
+  }
 });
 
 function openCodeDelivery(currentLifetime?: () => string | undefined) {
@@ -767,12 +790,12 @@ it("never pastes a queued agent-only message again once an approval refused its 
   await d.submit(1, "queue");
   d.hooks.paste = () => { d.pane.agent_status = "blocked"; };
   d.setStatus("idle");
-  for (let turn = 0; turn < 8; turn++) { await d.settled(); await new Promise(setImmediate); }
+  await d.drained();
   expect(d.writes).toEqual(["\u001b[200~> backup.txt\nkeep it\u001b[201~"]);
   d.hooks.paste = undefined;
   d.setStatus("working");
   d.setStatus("idle");
-  for (let turn = 0; turn < 8; turn++) { await d.settled(); await new Promise(setImmediate); }
+  await d.drained();
   expect(d.writes).toEqual(["\u001b[200~> backup.txt\nkeep it\u001b[201~"]);
 });
 
@@ -784,11 +807,11 @@ it("sends no later queued message while an earlier one's paste was left in the i
   await d.submit(2, "queue", "> second\nnext");
   d.hooks.paste = () => { d.pane.agent_status = "blocked"; };
   d.setStatus("idle");
-  for (let turn = 0; turn < 8; turn++) { await d.settled(); await new Promise(setImmediate); }
+  await d.drained();
   d.hooks.paste = undefined;
   d.setStatus("working");
   d.setStatus("idle");
-  for (let turn = 0; turn < 8; turn++) { await d.settled(); await new Promise(setImmediate); }
+  await d.drained();
   expect(d.writes).toEqual(["\u001b[200~> backup.txt\nkeep it\u001b[201~"]);
   expect(queueOf(d.frames).map((message) => [message.state, message.error?.code ?? null])).toEqual([["uncertain", "pasted_not_sent"], ["held", "pending_held"]]);
 });
@@ -798,7 +821,7 @@ it("reports a paste left behind when the agent starts working before its Enter",
   await d.submit(1, "queue");
   d.hooks.paste = () => { d.pane.agent_status = "working"; };
   d.setStatus("idle");
-  for (let turn = 0; turn < 8; turn++) { await d.settled(); await new Promise(setImmediate); }
+  await d.drained();
   expect(d.writes).toEqual(["\u001b[200~> backup.txt\nkeep it\u001b[201~"]);
   expect(queueOf(d.frames).map((message) => [message.state, message.error?.code ?? null])).toEqual([["uncertain", "pasted_not_sent"]]);
 });

@@ -1192,6 +1192,33 @@ describe("providers", () => {
   const agyData = () => mkdirSync(join(home, ".gemini", "antigravity-cli"), { recursive: true });
   const agyUsage = (buckets: object[]) => JSON.stringify({ status: "SUCCESS", command: { data: { groups: [{ buckets }] } } });
 
+  it("uses only the Antigravity CLI status email as a label and keeps the same local key", async () => {
+    agyData();
+    commands.set(AGY_VERSION.join(" "), "1.6.1");
+    commands.set(AGY_USAGE_SUBCOMMAND.join(" "), agyUsage([{ id: "gemini-weekly", remaining_fraction: 0.25 }]));
+    const read = async () => (await new UsageService(context(), only("antigravity")).report()).providers[0];
+    const unnamed = await read();
+    expect(unnamed).toMatchObject({ account: null, windows: [{ used_percent: 75 }] });
+    commands.set("agy login --status", "Signed in as Name+work@example.com (Google OAuth).");
+    expect(await read()).toMatchObject({ key: unnamed!.key, account: "Name+work@example.com", plan: null });
+    commands.set("agy login --status", "unexpected output with name@example.com");
+    expect(await read()).toEqual(unnamed);
+    expect(requests).toEqual([]);
+  });
+
+  it.each([
+    ["an earlier CLI", "1.6.0", agyUsage([{ id: "gemini-weekly", remaining_fraction: 0.25 }])],
+    ["a signed-out CLI", "1.6.1", JSON.stringify({ status: "ERROR" })],
+  ] as const)("does not ask %s for its login status", async (_case, version, usage) => {
+    agyData();
+    commands.set(AGY_VERSION.join(" "), version);
+    commands.set(AGY_USAGE_SUBCOMMAND.join(" "), usage);
+    commands.set("agy login --status", "Signed in as name@example.com (Google OAuth).");
+    const [reading] = (await new UsageService(context(), only("antigravity")).report()).providers;
+    expect(reading?.account ?? null).toBeNull();
+    expect(commandCalls.map((argv) => argv.join(" "))).toEqual([AGY_VERSION.join(" "), AGY_USAGE_SUBCOMMAND.join(" ")]);
+  });
+
   it.each([
     ["1.5.21", AGY_USAGE],
     ["agy 1.5.22", AGY_USAGE_SUBCOMMAND],
@@ -2174,6 +2201,23 @@ describe("the service", () => {
     for (let place = 1; place <= 3; place++) await f.search([account("a", `place-${place}`, `token-${place}`)]);
     expect(f.reads).toEqual([]);
     expect([...f.service["entries"].keys()]).toEqual(["copilot|place-3"]);
+  });
+
+  it("keeps a hidden reading through failed discovery and a move, until two completed misses (#3388, #3423)", async () => {
+    const f = copilotAccounts([account("a")]);
+    const checked = (await f.service.report()).providers[0]!.checked_at;
+    expect(checked).toBeString();
+    f.hidden.add("copilot:a");
+    for (const [index, misses] of [0, 1, 0, 2].entries()) {
+      for (let n = 0; n < misses; n++) await f.search([]);
+      f.failing = true;
+      await f.search([]);
+      f.failing = false;
+      now += FRESH_MS;
+      const moved = await f.search([account("a", `place-${index}`, `token-${index}`)]);
+      expect(moved.providers.find((p) => p.key === "copilot:a")?.checked_at).toBe(misses < 2 ? checked : null);
+    }
+    expect(f.reads).toEqual(["token-a"]);
   });
 
   it("keeps only the most recent missing account's reading after repeated replacements (#3391)", async () => {

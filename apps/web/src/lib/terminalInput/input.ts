@@ -2,6 +2,7 @@
 // Adapted for Ovis.
 
 import { handlePasteEvent, moveTextAreaUnderMouseCursor, paste, rightClickHandler } from "./clipboard.ts";
+import { trimCopiedText } from "../trimCopiedText.ts";
 import { CompositionHelper } from "./composition.ts";
 import { C0 } from "./controls.ts";
 import { evaluateKeyboardEvent, KeyboardResultType } from "./keyboard.ts";
@@ -100,7 +101,7 @@ export function withHeld(guesses: PredictionPatch, held: ReturnType<CompositionH
   return { rows: new Map([...guesses.rows, [held.y, row]]), cursor: held.cursor };
 }
 
-export type TerminalWheelHandler = (event: WheelEvent) => false | { readonly speed: number; readonly maxReports: number } | undefined;
+export type TerminalWheelHandler = (event: WheelEvent) => false | { readonly speed: number; readonly maxReports: number; readonly onReport?: ((delta: number) => void) | undefined } | undefined;
 
 export interface InputSubscription { dispose(): void }
 export interface TerminalKeyEvent { readonly key: string; readonly domEvent: KeyboardEvent }
@@ -386,7 +387,7 @@ export class TerminalInput {
 
     element.addEventListener("copy", (ev) => {
       if (!this.host.hasSelection?.() || !this.host.selectionText) return;
-      ev.clipboardData?.setData("text/plain", this.host.selectionText());
+      ev.clipboardData?.setData("text/plain", trimCopiedText(this.host.selectionText()));
       ev.preventDefault();
     }, { signal });
     const onPaste = (ev: ClipboardEvent) => {
@@ -397,7 +398,7 @@ export class TerminalInput {
     element.addEventListener("paste", onPaste, { signal });
 
     const rightClick = (ev: MouseEvent) => {
-      rightClickHandler(ev, textarea, screen, () => this.host.selectionText?.() ?? "", (event) => {
+      rightClickHandler(ev, textarea, screen, () => trimCopiedText(this.host.selectionText?.() ?? ""), (event) => {
         if (this.host.rightClickSelectsWord ?? this.platform.isMac) this.host.selectWordAt?.(event);
       });
       this._composition.stageSelection();

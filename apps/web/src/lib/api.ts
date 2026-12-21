@@ -36,18 +36,15 @@ export const {
 
 export const {
   fetchRemoteAccess, serveOnTailscale, openTailscaleApp, fetchPortal, requestPortal, issuePortalInvite,
-  fetchRelay, requestRelayDirect, requestRelayOffer, requestRelayCode, cancelRelayCode, requestRelayLink,
-  closeRelayLink, fetchOwnJoins, fetchListReason, decideOwnJoin, decideRelayPairing, openConfirmPage,
-  declinePendingKey, fetchHealth, fetchDevices, startPairing, endPairing, renameDevice, markJoinSeen,
-  fetchTailnetNodes, blockTailnetNodes, answerTailnetNode, revokeDevice, revokeAllDevices, signOut,
-  signOutOfPortal, fetchPushKey, registerPushSubscription, unregisterPushSubscription, sendTestPush,
-  fetchPushSubscriptionStatus,
+  fetchRelay, requestRelayDirect, requestRelayOffer, fetchListReason, fetchHealth, fetchDevices,
+  startPairing, endPairing, renameDevice, markJoinSeen, fetchTailnetNodes, blockTailnetNodes,
+  answerTailnetNode, revokeDevice, revokeAllDevices, signOut, signOutOfPortal, fetchPushKey,
+  registerPushSubscription, unregisterPushSubscription, sendTestPush, fetchPushSubscriptionStatus,
 } = host.access;
 
 export const {
-  fetchBridgeHealth, fetchMachines, verifySourceBoot, securityNoticeSeen, machineRequest, askMachineRetry,
-  findSshCandidates, findTailnetPcs, addAddressPc, openAccountPc, closeAccountPc, accountPcSigns,
-  answerAccountPcSign, checkAccountPcs, startAccountPc, pairAccountPc, startMachineSetup, fetchMachineSetup,
+  fetchBridgeHealth, fetchMachines, verifySourceBoot, machineRequest, askMachineRetry,
+  findSshCandidates, addAddressPc, startMachineSetup, fetchMachineSetup,
   answerMachineSetup, startPcInstall, fetchPcInstall,
 } = host.machines;
 
@@ -450,4 +447,3 @@ export async function fetchPullRequests(paneId: string, fresh: boolean, machineI
 export async function mergePullRequest(paneId: string, url: string, machineId = "local"): Promise<void> {
   await sendJson(machinePath(machineId, "pane/pull-requests/merge"), "POST", { pane_id: paneId, url });
 }
-

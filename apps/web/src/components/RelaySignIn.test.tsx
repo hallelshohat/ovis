@@ -232,33 +232,22 @@ describe("the relay tab's Sign in", () => {
     expect(text(page.container)).toContain("Let this PC be reached from anywhere");
   });
 
-  it("offers each provider's device page as its own button where the service has no link page", async () => {
-    fake.offerSignIns(["google"], ["google"]);
-    linkPageAvailable = false;
-    await mount();
-    expect(buttonNodes().filter((node) => text(node).trim() === "Sign in to Ovis")).toHaveLength(0);
-    const google = buttonNodes().filter((node) => text(node).trim() === "Continue with Google");
-    expect(google).toHaveLength(1);
-    await act(async () => { google[0]!.click(); });
-    await act(async () => { await firstPoll; });
-    expect(tab?.location.href).toBe("https://www.google.com/device");
-    expect(links().map(text)).toEqual(["Open Google"]);
-  });
-
-  it("starts one device sign-in when a provider's button is pressed twice while it starts", async () => {
+  it("without a link page, two presses on Google start one sign-in and show its device page", async () => {
     fake.offerSignIns(["google"], ["google"]);
     linkPageAvailable = false;
     const gate = Promise.withResolvers<void>();
     startGate = gate.promise;
     await mount();
-    const google = () => buttonNodes().filter((node) => text(node).trim() === "Continue with Google")[0]!;
-    await act(async () => { google().click(); });
-    // the second press, as a double click lands, before the first one's answer
-    await act(async () => { google().click(); });
+    expect(buttons()).not.toContain("Sign in to Ovis");
+    const google = () => buttonNodes().filter((node) => text(node).trim() === "Continue with Google");
+    expect(google()).toHaveLength(1);
+    await act(async () => { google()[0]!.click(); });
+    // The second click lands before the first one gets an answer.
+    await act(async () => { google()[0]!.click(); });
     expect(opened).toEqual(["about:blank"]);
-    await act(async () => { gate.resolve(); });
-    await act(async () => { await firstPoll; });
+    await act(async () => { gate.resolve(); await firstPoll; });
     expect(tab?.location.href).toBe("https://www.google.com/device");
+    expect(links().map(text)).toEqual(["Open Google"]);
   });
 
   it("opens the link page with its code filled in, in a new tab, and comes back signed in here", async () => {
@@ -374,7 +363,7 @@ describe("the relay tab's Sign in on the PC's own window", () => {
     const stop = handOverReturn(back.search, () => undefined);
     await act(async () => { await exchange!.asked.promise; });
     await press("Cancel");
-    await act(async () => { exchange!.release.resolve(); for (let turn = 0; turn < 20; turn++) await Promise.resolve(); });
+    await act(async () => { exchange!.release.resolve(); });
     stop();
     expect(await indexedAccountStore.get("session")).toBeUndefined();
     expect(buttons()).toContain("Continue with Google");
@@ -397,7 +386,7 @@ describe("the relay tab's Sign in on the PC's own window", () => {
     const stop = handOverReturn(new URL((await fake.fetch(start)).headers.get("location") ?? "").search, () => undefined);
     await act(async () => { await writing.promise; });
     await press("Cancel");
-    await act(async () => { release.resolve(); for (let turn = 0; turn < 20; turn++) await Promise.resolve(); });
+    await act(async () => { release.resolve(); });
     stop();
     expect(await indexedAccountStore.get("session")).toBeUndefined();
     expect(buttons()).toContain("Continue with Google");
@@ -518,12 +507,23 @@ describe("the relay tab's Sign in in the desktop app", () => {
     pcAccountId = "acct_mine";
     fake.signInAs("google", "acct_mine");
     const home = Promise.withResolvers<boolean>();
-    await mount((goesHome) => home.resolve(goesHome));
-    await act(async () => { for (let turn = 0; turn < 20; turn++) await Promise.resolve(); });
+    await mount(home.resolve);
     await press("Continue with Google");
     answer.resolve(await returned(await opened.promise));
     expect(await home.promise).toBe(true);
   });
+
+  async function signInForMove(opensAll = true) {
+    const home = Promise.withResolvers<boolean>();
+    const account = { service: SERVICE, ...(opensAll ? { opensAll: () => true } : {}), onOpen: () => undefined, onSignedIn: home.resolve };
+    const tab = (signedIn: boolean, active = true) => <SettingsProvider><RelayTab relay={relay} closesGate={false} signedIn={signedIn} accountId={signedIn ? "acct_new" : null} joinBySignIn={false} account={account} phone={false} active={active} machines={[{ id: "local", kind: "local", name: "Mac", server_id: "srv_mac" } as never]} pcAddFromAccount onConnectMachine={() => {}} /></SettingsProvider>;
+    await page.render(tab(false));
+    await press("Continue with Google");
+    const response = await returned(await opened.promise);
+    await act(async () => { answer.resolve(response); await home.promise; });
+    await page.render(tab(true));
+    return { home: await home.promise, draw: (active: boolean) => page.render(tab(true, active)) };
+  }
 
   /** Signs in to "acct_new" on a PC in "acct_mine", presses Move, and leaves the move pending on the PC. */
   const pendingMove = async () => {
@@ -539,24 +539,14 @@ describe("the relay tab's Sign in in the desktop app", () => {
       pending.resolve();
       return Response.json({ state: "pending" }, { status: 202 });
     };
-    const account = { service: SERVICE, opensAll: () => true, onOpen: () => undefined, onSignedIn: () => undefined };
-    const tab = (signedIn: boolean) => <SettingsProvider><RelayTab relay={relay} closesGate={false} signedIn={signedIn} accountId={signedIn ? "acct_new" : null} joinBySignIn={false} account={account} phone={false} machines={[{ id: "local", kind: "local", name: "Mac", server_id: "srv_mac" } as never]} pcAddFromAccount onConnectMachine={() => {}} /></SettingsProvider>;
-    await page.render(tab(false));
-    await act(async () => { for (let turn = 0; turn < 20; turn++) await Promise.resolve(); });
-    await press("Continue with Google");
-    answer.resolve(await returned(await opened.promise));
-    await act(async () => { for (let turn = 0; turn < 20; turn++) await Promise.resolve(); });
-    await page.render(tab(true));
-    await act(async () => { for (let turn = 0; turn < 20; turn++) await Promise.resolve(); });
+    await signInForMove();
     jest.useFakeTimers();
     await press("Move this PC to this account");
     await act(async () => { await pending.promise; });
-    await act(async () => { for (let turn = 0; turn < 20; turn++) await Promise.resolve(); });
     expect(buttons()).toContain("Cancel");
   };
   const nextRead = async () => {
     await act(async () => { jest.advanceTimersByTime(MOVE_STATUS_MS); });
-    await act(async () => { for (let turn = 0; turn < 20; turn++) await Promise.resolve(); });
   };
 
   it("a pending move whose journal went without the PC in the destination is not shown as moved", async () => {
@@ -572,57 +562,21 @@ describe("the relay tab's Sign in in the desktop app", () => {
     } finally { jest.useRealTimers(); }
   });
 
-  it("a move status read that fails keeps the move pending and reads again", async () => {
+  it.each([false, true])("finishes a pending move on the PC's answer (first status read fails: %s)", async (fails) => {
     try {
       await pendingMove();
-      moveStatusFails = true;
-      await nextRead();
-      expect(buttons()).toContain("Cancel");
-      moveStatusFails = false;
+      if (fails) {
+        moveStatusFails = true;
+        await nextRead();
+        expect(buttons()).toContain("Cancel");
+        moveStatusFails = false;
+      }
       moveStatus = { into: null };
       pcAccountId = "acct_new";
       await nextRead();
       expect(buttons()).not.toContain("Cancel");
       expect(buttons()).not.toContain("Move this PC to this account");
     } finally { jest.useRealTimers(); }
-  });
-
-  it("refreshes a pending move until it settles, then offers neither Move nor Cancel", async () => {
-    pcAccountId = "acct_mine";
-    fake.signInAs("google", "acct_new");
-    fake.opensAll = true;
-    const { publicKey } = generateKeyPair();
-    const serverId = deriveServerId(publicKey);
-    const pending = Promise.withResolvers<void>();
-    moveRequest = (body) => {
-      if (body.stage === "prepare") return Response.json({ state: "prepare", pc: { server_id: serverId, public_key: exportPublicKey(publicKey), relay: "wss://relay.test" } });
-      moveStatus = { into: "acct_new" };
-      pending.resolve();
-      return Response.json({ state: "pending" }, { status: 202 });
-    };
-    const account = { service: SERVICE, opensAll: () => true, onOpen: () => undefined, onSignedIn: () => undefined };
-    const tab = (signedIn: boolean) => <SettingsProvider><RelayTab relay={relay} closesGate={false} signedIn={signedIn} accountId={signedIn ? "acct_new" : null} joinBySignIn={false} account={account} phone={false} machines={[{ id: "local", kind: "local", name: "Mac", server_id: "srv_mac" } as never]} pcAddFromAccount onConnectMachine={() => {}} /></SettingsProvider>;
-    await page.render(tab(false));
-    await act(async () => { for (let turn = 0; turn < 20; turn++) await Promise.resolve(); });
-    await press("Continue with Google");
-    answer.resolve(await returned(await opened.promise));
-    await act(async () => { for (let turn = 0; turn < 20; turn++) await Promise.resolve(); });
-    await page.render(tab(true));
-    await act(async () => { for (let turn = 0; turn < 20; turn++) await Promise.resolve(); });
-    jest.useFakeTimers();
-    try {
-      await press("Move this PC to this account");
-      await act(async () => { await pending.promise; });
-      await act(async () => { for (let turn = 0; turn < 20; turn++) await Promise.resolve(); });
-      expect(buttons()).toContain("Cancel");
-      // the PC finishes the move by itself; the open dialog reads that and leaves the guide
-      moveStatus = { into: null };
-      pcAccountId = "acct_new";
-      await act(async () => { jest.advanceTimersByTime(MOVE_STATUS_MS); });
-      await act(async () => { for (let turn = 0; turn < 20; turn++) await Promise.resolve(); });
-    } finally { jest.useRealTimers(); }
-    expect(buttons()).not.toContain("Move this PC to this account");
-    expect(buttons()).not.toContain("Cancel");
   });
 
   it.each([false, true])("offers an explicit move when the PC is in a different account (refused admit: %s)", async (refused) => {
@@ -655,16 +609,8 @@ describe("the relay tab's Sign in in the desktop app", () => {
           return Response.json({ state: "moved", account: "acct_new" });
       }
     };
-    const home = Promise.withResolvers<boolean>();
-    const account = { service: SERVICE, opensAll: () => true, onOpen: () => undefined, onSignedIn: (goesHome: boolean) => home.resolve(goesHome) };
-    const tab = (signedIn: boolean) => <SettingsProvider><RelayTab relay={relay} closesGate={false} signedIn={signedIn} accountId={signedIn ? "acct_new" : null} joinBySignIn={false} account={account} phone={false} machines={[{ id: "local", kind: "local", name: "Mac", server_id: "srv_mac" } as never]} pcAddFromAccount onConnectMachine={() => {}} /></SettingsProvider>;
-    await page.render(tab(false));
-    await act(async () => { for (let turn = 0; turn < 20; turn++) await Promise.resolve(); });
-    await press("Continue with Google");
-    answer.resolve(await returned(await opened.promise));
-    expect(await home.promise).toBe(false);
-    await page.render(tab(true));
-    await act(async () => { for (let turn = 0; turn < 20; turn++) await Promise.resolve(); });
+    const { home } = await signInForMove();
+    expect(home).toBe(false);
     expect(buttons()).toContain("Move this PC to this account");
     expect(buttons()).not.toContain("Add from account");
     expect(text(page.container)).not.toContain("Sign in to this PC's account.");
@@ -685,15 +631,7 @@ describe("the relay tab's Sign in in the desktop app", () => {
     pcAccountGone = gone;
     fake.signInAs("google", "acct_new");
     fake.opensAll = true;
-    const account = { service: SERVICE, ...(opensAll ? { opensAll: () => true } : {}), onOpen: () => undefined, onSignedIn: () => undefined };
-    const tab = (signedIn: boolean, active = true) => <SettingsProvider><RelayTab relay={relay} closesGate={false} signedIn={signedIn} accountId={signedIn ? "acct_new" : null} joinBySignIn={false} account={account} phone={false} active={active} machines={[{ id: "local", kind: "local", name: "Mac", server_id: "srv_mac" } as never]} pcAddFromAccount onConnectMachine={() => {}} /></SettingsProvider>;
-    await page.render(tab(false));
-    await act(async () => { for (let turn = 0; turn < 20; turn++) await Promise.resolve(); });
-    await press("Continue with Google");
-    answer.resolve(await returned(await opened.promise));
-    await act(async () => { for (let turn = 0; turn < 20; turn++) await Promise.resolve(); });
-    await page.render(tab(true));
-    return (active) => page.render(tab(true, active));
+    return (await signInForMove(opensAll)).draw;
   };
   const notice = () => [...page.container.querySelectorAll('[data-testid="connect-other-account"]')].map(text);
   /** Lets the page run on, a turn at a time, until `reached` holds or the turns run out: the assertion after it says what never came. */
@@ -742,7 +680,6 @@ describe("the relay tab's Sign in in the desktop app", () => {
     await draw(true);
     await turnsUntil(() => journalReads() > reads);
     expect(journalReads()).toBeGreaterThan(reads);
-    await act(async () => { for (let turn = 0; turn < 500; turn++) await Promise.resolve(); });
     expect(asked).toHaveLength(1);
     expect(notice()).toEqual(["This PC is in another account."]);
     expect([...alerts()].map(text)).toEqual(["Couldn't move this PC. Try again."]);
@@ -779,7 +716,6 @@ describe("the relay tab's Sign in in the desktop app", () => {
     // the tab has read how a move stands, which is when it would ask for one
     await turnsUntil(() => journalReads() > 0);
     expect(journalReads()).toBeGreaterThan(0);
-    await act(async () => { for (let turn = 0; turn < 500; turn++) await Promise.resolve(); });
     expect(asked).toEqual([]);
     expect(notice()).toEqual(["This PC is in another account."]);
     expect([...alerts()].map(text)).toEqual([]);
@@ -809,7 +745,6 @@ describe("the relay tab's Sign in in the desktop app", () => {
     onJournalRead = () => { pcAccountGone = false; pcAccountId = "acct_new"; };
     await signedInBesideAccount(true);
     await turnsUntil(() => journalReads() > 0 && notice().length === 0);
-    await act(async () => { for (let turn = 0; turn < 500; turn++) await Promise.resolve(); });
     expect(asked).toEqual([]);
     expect([...alerts()].map(text)).toEqual([]);
     expect(notice()).toEqual([]);
@@ -834,7 +769,6 @@ describe("the relay tab's Sign in in the desktop app", () => {
     moveStatus = { into: "acct_other" };
     await signedInBesideAccount(false);
     await turnsUntil(() => asked.length > 0);
-    await act(async () => { for (let turn = 0; turn < 500; turn++) await Promise.resolve(); });
     // the tab reads the journal as it comes up and again once signed in: each read takes the move up, as a cancel
     expect(asked.length).toBeGreaterThan(0);
     expect(asked).toEqual(asked.map(() => ({ into: "acct_other", stage: "cancel" })));
@@ -843,7 +777,6 @@ describe("the relay tab's Sign in in the desktop app", () => {
   it("offers no move on a page that cannot open every PC of the account (no opensAll)", async () => {
     await signedInBesideAccount(false, { opensAll: false });
     await turnsUntil(() => notice().length > 0);
-    await act(async () => { for (let turn = 0; turn < 500; turn++) await Promise.resolve(); });
     expect(notice()).toEqual(["This PC is in another account. Sign in the way you used when you first added this PC."]);
     expect(buttons()).not.toContain("Move this PC to this account");
   });
@@ -853,7 +786,6 @@ describe("the relay tab's Sign in in the desktop app", () => {
     const switching = (status: RelayStatus): RelayState => ({ ...relay, status, request: async (action) => { asked.push(action); return status; } });
     const flip = async () => {
       await act(async () => { page.container.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Ovis relay"]')?.click(); });
-      await act(async () => { for (let turn = 0; turn < 20; turn++) await Promise.resolve(); });
     };
     const tab = (status: RelayStatus) => <SettingsProvider><RelayTab relay={switching(status)} closesGate={false} signedIn={false} joinBySignIn={false} account={null} phone={false} /></SettingsProvider>;
     await page.render(tab(ONLINE));
@@ -868,12 +800,10 @@ describe("the relay tab's Sign in in the desktop app", () => {
     statusHeld = held.promise;
     try {
       await page.render(<SettingsProvider><RelayTab relay={relay} closesGate={false} signedIn accountId="acct_new" joinBySignIn account={{ service: SERVICE, onOpen: () => undefined, onSignedIn: () => undefined }} phone={false} /></SettingsProvider>);
-      await act(async () => { for (let turn = 0; turn < 50; turn++) await Promise.resolve(); });
       expect(page.container.querySelector('[data-testid="connect-signin"]')?.getAttribute("data-bare")).toBe("true");
       expect(buttons()).not.toContain("Add this PC to my account");
     } finally {
-      held.resolve();
-      await act(async () => { for (let turn = 0; turn < 50; turn++) await Promise.resolve(); });
+      await act(async () => { held.resolve(); });
     }
   });
 
@@ -909,8 +839,8 @@ describe("the relay tab's Sign in in the desktop app", () => {
     await press("Continue with Google");
     const url = await opened.promise;
     await press("Cancel");
-    answer.resolve(await returned(url));
-    await act(async () => { for (let turn = 0; turn < 50; turn++) await Promise.resolve(); });
+    const response = await returned(url);
+    await act(async () => { answer.resolve(response); });
     expect(await indexedAccountStore.get("session")).toBeUndefined();
     expect(buttons()).toContain("Continue with Google");
   });

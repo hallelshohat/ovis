@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, jest, spyOn } from "bun:test";
+import { withTempDir } from "../../../../packages/protocol/fs-test-helpers.ts";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
@@ -111,17 +112,14 @@ describe("push state", () => {
     expect(statSync(join(stateDir, "vapid.json")).mode & 0o777).toBe(0o600);
   });
 
-  it.skipIf(process.platform === "win32")("regression: takes others' write access away from the key pair before it is read", () => {
-    const dir = mkdtempSync(join(tmpdir(), "push-untrusted-"));
-    try {
-      chmodSync(dir, 0o777);
-      const key = createPushService({ loopbackHttp: true, stateDir: dir }).publicKey();
-      expect(statSync(dir).mode & 0o777).toBe(0o755);
-      chmodSync(join(dir, "vapid.json"), 0o666);
-      expect(createPushService({ loopbackHttp: true, stateDir: dir }).publicKey()).toBe(key);
-      expect(statSync(join(dir, "vapid.json")).mode & 0o777).toBe(0o644);
-    } finally { rmSync(dir, { recursive: true, force: true }); }
-  });
+  it.skipIf(process.platform === "win32")("regression: takes others' write access away from the key pair before it is read", () => withTempDir("push-untrusted-", (dir) => {
+    chmodSync(dir, 0o777);
+    const key = createPushService({ loopbackHttp: true, stateDir: dir }).publicKey();
+    expect(statSync(dir).mode & 0o777).toBe(0o755);
+    chmodSync(join(dir, "vapid.json"), 0o666);
+    expect(createPushService({ loopbackHttp: true, stateDir: dir }).publicKey()).toBe(key);
+    expect(statSync(join(dir, "vapid.json")).mode & 0o777).toBe(0o644);
+  }));
 
   it("refuses a malformed key file instead of rotating the key under every device", () => {
     writeFileSync(join(stateDir, "vapid.json"), "{}\n");
@@ -508,9 +506,15 @@ describe("push delivery", () => {
   it("keeps refusing, and forgets on goodbye, an endpoint retired under the spelling it was handed over", async () => {
     const legacy = `${fake.subscription.endpoint}#legacy`;
     const raw = createHash("sha256").update(legacy).digest("base64url");
-    writeFileSync(join(stateDir, "push-retired.json"), JSON.stringify([{ hash: raw, at: 1, owner: "owner" }]));
+    const endpoint = "https://push.example/notice/123";
+    const hash = createHash("sha256").update(endpoint).digest("base64url");
+    writeFileSync(join(stateDir, "push-retired.json"), JSON.stringify([{ hash: raw, at: 1, owner: "owner" }, { hash, at: 1 }]));
     writeFileSync(join(stateDir, "push-delivery.json"), JSON.stringify([{ hash: raw, owner: "owner", keys: "k", success_at: null, failure_at: Date.now(), failure: "gone", at: Date.now() }]));
     const push = createPushService({ loopbackHttp: true, stateDir });
+    // Old records without an owner survive reload and compare the canonical resource (#2140).
+    expect(push.retired(endpoint)).toBe(true);
+    expect(push.retired("HTTPS://PUSH.EXAMPLE:443/notice/ignored/../123#fragment")).toBe(true);
+    expect(push.retired(`${endpoint}/other`)).toBe(false);
     const request = (method: string, path: string, body: unknown) => handlePushRequest(new Request(`http://localhost${path}`, {
       method, headers: { "content-type": "application/json" }, body: JSON.stringify(body),
     }), path, push, "watch");

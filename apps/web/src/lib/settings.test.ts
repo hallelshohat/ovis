@@ -14,8 +14,8 @@ import { TELEMETRY_SETTINGS_KEYS, TELEMETRY_THEME_SIDE_KEYS, telemetrySettings }
 import { NOTICE_VERSION } from "../../../../packages/protocol/telemetry-notice.ts";
 import { SETTING_SCOPE, telemetrySettingsSnapshot, alertPrefs, CHAT_LANE_MAX_REM, CHAT_LANE_MIN, chatFontSize, chatLaneLength, quickReplyButtons, terminalScrollbackBytes, terminalTheme, forgetPaneViews, wantsVoiceInput } from "./settings.ts";
 import { CHAT_WIDTHS, DEFAULT_SETTINGS, DICTATION_LANGUAGES, VOICE_BUTTONS, VOICE_ENGINES, WORKING_STYLES, type Settings } from "./settings-model.ts";
-import { CHAT_FONT_MAX, CHAT_FONT_MIN, QUICK_REPLIES_MAX, QUICK_REPLY_MAX_CHARS, sanitizeSettings } from "./settings-sanitize.ts";
-import { applyToDocument, KEY_BAR_REVISION_STORAGE_KEY, KEY_BAR_STORAGE_KEY, loadSettings, pcLoadOn, saveBootRows, saveSettings, secretFieldOn, TERMINAL_DISPLAY_MODE_STORAGE_KEY, TERMINAL_SECRET_FIELD_STORAGE_KEY, terminalKeepsWidth, terminalWrapsWide, WORKING_STYLE_STORAGE_KEY } from "./settings.ts";
+import { CHAT_FONT_MAX, CHAT_FONT_MIN, clampTerminalLineHeight, QUICK_REPLIES_MAX, QUICK_REPLY_MAX_CHARS, sanitizeSettings, TERMINAL_LINE_HEIGHT_MAX, TERMINAL_LINE_HEIGHT_MIN, TERMINAL_LINE_HEIGHT_STEP } from "./settings-sanitize.ts";
+import { applyToDocument, KEY_BAR_REVISION_STORAGE_KEY, KEY_BAR_STORAGE_KEY, loadSettings, MOBILE_TERMINAL_QUERY, pcLoadOn, saveBootRows, saveSettings, secretFieldOn, TERMINAL_DISPLAY_MODE_STORAGE_KEY, TERMINAL_FONT_SIZE_STORAGE_KEY, TERMINAL_LINE_HEIGHT_STORAGE_KEY, TERMINAL_SECRET_FIELD_STORAGE_KEY, terminalFontSize, terminalKeepsWidth, terminalLineHeightSetting, terminalWrapsWide, WORKING_STYLE_STORAGE_KEY } from "./settings.ts";
 import { customRow, NO_CUSTOM_THEMES, readThemeFile, withTheme } from "./customThemes.ts";
 import { CUSTOM_ROWS_STORAGE_KEY, CUSTOM_THEMES_STORAGE_KEY } from "./themeBoot.ts";
 import { sanitizeSettings as oldSanitizeSettings, saveSettings as oldSaveSettings } from "./settings.legacy-fixture.ts";
@@ -349,6 +349,7 @@ describe("settings saved across app versions", () => {
     ["composerAttachLongPaste", "ovis:composer-attach-long-paste", true, false],
     ["expandThinking", "ovis:expand-thinking", false, true],
     ["foldWork", "ovis:fold-work", true, false],
+    ["foldUpdates", "ovis:fold-updates", false, true],
     ["filesPanel", "ovis:files-panel", false, true],
     ["reuseExternalLinkTab", "ovis:reuse-external-link-tab", false, true],
   ] satisfies SeparateSetting[];
@@ -509,10 +510,10 @@ describe("settings saved across app versions", () => {
     putOld({ theme: "dark", palette: "charcoal" });
     const stale = readOld();
     saveSettings(sanitizeSettings({ darkTheme: "tokyo-night" }));
-    for (const terminalFontSize of [14, 15, 16]) {
-      oldSaveSettings({ ...stale, terminalFontSize });
+    for (const size of [14, 15, 16]) {
+      oldSaveSettings({ ...stale, terminalFontSize: size });
       expect(loadSettings().darkTheme).toBe("tokyo-night");
-      expect(loadSettings().terminalFontSize).toBe(terminalFontSize);
+      expect(terminalFontSize(loadSettings(), false)).toBe(size);
     }
   });
 
@@ -650,7 +651,7 @@ it("accepts only booleans for switches and keeps device choices local", () => {
   const switches = [
     ["device", false, [
       "releasePaneAway", "followHerdrFocus", "codexDrag", "sidebarPeek", "herdrPrefixKeys", "sidebarBackgroundWorkspaces",
-      "composerArtifacts", "composerPasteSend", "expandThinking", "keepScreenOn", "terminalKeyboardOnRequest",
+      "composerArtifacts", "composerPasteSend", "expandThinking", "foldUpdates", "keepScreenOn", "terminalKeyboardOnRequest",
       "terminalFoldKeyBar", "chatKeyRow", "terminalDoubleTapPaste", "keyBarHaptics", "terminalAttachButton",
       "suggestionChip", "alertSound", "wrapCode", "filesPanel", "reuseExternalLinkTab",
     ]],
@@ -936,8 +937,10 @@ it("keeps the person's own key bar keys on this device only, sanitized like the 
 describe("interface and terminal font minimums", () => {
   it("accepts 9 and 10 without changing defaults or ceilings", () => {
     expect(DEFAULT_SETTINGS.uiFontSize).toBeNull();
-    expect(DEFAULT_SETTINGS.terminalFontSize).toBe(13);
-    for (const size of [9, 10, 13, 22]) expect(sanitizeSettings({ terminalFontSize: size }).terminalFontSize).toBe(size);
+    expect(DEFAULT_SETTINGS.terminalFontSize).toBeNull();
+    expect(terminalFontSize(DEFAULT_SETTINGS, false)).toBe(14);
+    expect(terminalFontSize(DEFAULT_SETTINGS, true)).toBe(11);
+    for (const size of [9, 10, 13, 14, 22]) expect(sanitizeSettings({ terminalFontSize: size }).terminalFontSize).toBe(size);
     expect(sanitizeSettings({ terminalFontSize: 1 }).terminalFontSize).toBe(9);
     expect(sanitizeSettings({ terminalFontSize: 99 }).terminalFontSize).toBe(22);
     for (const size of [9, 10, 14, 20]) expect(sanitizeSettings({ uiFontSize: size }).uiFontSize).toBe(size);
@@ -1489,5 +1492,122 @@ describe("shared settings", () => {
     for (const key of ["agentNamedGroups", "agentGroupNames", "agentGroupOf"] as const) expect(SETTING_SCOPE[key]).toBe("shared");
     const kept = sanitizeSettings({ agentNamedGroups: true, agentGroupNames: ["Tasks", "", "Tasks"], agentGroupOf: { "local:p1": "Tasks", "local:p2": 1 } });
     expect([kept.agentNamedGroups, kept.agentGroupNames, kept.agentGroupOf]).toEqual([true, ["Tasks"], { "local:p1": "Tasks" }]);
+  });
+
+  it("defaults terminal font size and line height by viewport (14px/1.1× desktop, 11px/1.0× mobile), clamps, and preserves choices", () => {
+    expect(DEFAULT_SETTINGS.terminalLineHeight).toBeNull();
+    expect(DEFAULT_SETTINGS.terminalFontSize).toBeNull();
+    expect(terminalFontSize(DEFAULT_SETTINGS, false)).toBe(14);
+    expect(terminalFontSize(DEFAULT_SETTINGS, true)).toBe(11);
+    expect(terminalLineHeightSetting(DEFAULT_SETTINGS, false)).toBe(1.1);
+    expect(terminalLineHeightSetting(DEFAULT_SETTINGS, true)).toBe(1.0);
+    expect(SETTING_SCOPE.terminalLineHeight).toBe("device");
+    expect([TERMINAL_LINE_HEIGHT_MIN, TERMINAL_LINE_HEIGHT_MAX, TERMINAL_LINE_HEIGHT_STEP]).toEqual([1.0, 1.6, 0.05]);
+    expect(telemetrySettingsSnapshot(DEFAULT_SETTINGS)).not.toHaveProperty("terminalLineHeight");
+
+    for (let step = 20; step <= 32; step += 1) {
+      const expected = step / 20;
+      expect(sanitizeSettings({ terminalLineHeight: expected }).terminalLineHeight).toBe(expected);
+      expect(clampTerminalLineHeight(expected)).toBe(expected);
+    }
+    expect(sanitizeSettings({ terminalLineHeight: 0.5 }).terminalLineHeight).toBe(1);
+    expect(sanitizeSettings({ terminalLineHeight: 2.5 }).terminalLineHeight).toBe(1.6);
+    expect(sanitizeSettings({ terminalLineHeight: 1.12 }).terminalLineHeight).toBe(1.1);
+    expect(sanitizeSettings({ terminalLineHeight: 1.13 }).terminalLineHeight).toBe(1.15);
+    expect(sanitizeSettings({ terminalLineHeight: 1.125 }).terminalLineHeight).toBe(1.15);
+    for (const bad of [null, undefined, "", "1.2", true, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      expect(sanitizeSettings({ terminalLineHeight: bad }).terminalLineHeight).toBeNull();
+      expect(sanitizeSettings({ terminalFontSize: bad }).terminalFontSize).toBeNull();
+    }
+
+    const records = new Map<string, string>();
+    let mobile = false;
+    const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+    Object.defineProperty(globalThis, "window", {
+      configurable: true,
+      value: {
+        localStorage: {
+          getItem: (key: string) => records.get(key) ?? null,
+          setItem: (key: string, value: string) => { records.set(key, value); },
+          removeItem: (key: string) => { records.delete(key); },
+        },
+        matchMedia: (query: string) => ({ matches: mobile && query === MOBILE_TERMINAL_QUERY }),
+      },
+    });
+    try {
+      expect(loadSettings().terminalLineHeight).toBeNull();
+      expect(loadSettings().terminalFontSize).toBeNull();
+      expect(telemetrySettingsSnapshot(DEFAULT_SETTINGS).terminalFontSize).toBe(14);
+      mobile = true;
+      expect(telemetrySettingsSnapshot(DEFAULT_SETTINGS).terminalFontSize).toBe(11);
+      // Legacy ovis:settings carrying prior global defaults (13px in v0.5.17, 14px in #7183) fall back to mobile 11px until chosen explicitly
+      for (const legacySize of [13, 14]) {
+        records.set("ovis:settings", JSON.stringify({ terminalFontSize: legacySize }));
+        expect(loadSettings().terminalFontSize).toBeNull();
+        expect(terminalFontSize(loadSettings(), true)).toBe(11);
+        expect(terminalFontSize(loadSettings(), false)).toBe(14);
+      }
+      // Explicit choices matching prior defaults (13px or 14px) on mobile are kept across reloads
+      for (const explicitSize of [13, 14]) {
+        saveSettings(sanitizeSettings({ terminalFontSize: explicitSize }));
+        expect(JSON.parse(records.get(TERMINAL_FONT_SIZE_STORAGE_KEY) ?? "null")).toEqual({ value: explicitSize, mirrored: explicitSize });
+        expect(loadSettings().terminalFontSize).toBe(explicitSize);
+      }
+      // Reset returns to unset (11px mirrored on mobile) and survives unrelated saves
+      saveSettings(sanitizeSettings({ terminalFontSize: null }));
+      expect(loadSettings().terminalFontSize).toBeNull();
+      expect(JSON.parse(records.get("ovis:settings") ?? "{}").terminalFontSize).toBe(11);
+      // A stale older tab overwriting ovis:settings with its loaded default (12, 13, or 14) must not lock it in
+      for (const staleDefault of [12, 13, 14]) {
+        oldSaveSettings({ ...oldSanitizeSettings(JSON.parse(records.get("ovis:settings") ?? "{}")), terminalFontSize: staleDefault });
+        expect(loadSettings().terminalFontSize).toBeNull();
+      }
+      // Prior #7261 automatic mobile record ({ value: null, mirrored: 12 }) migrates cleanly to 11px mobile / 14px desktop
+      records.set("ovis:settings", JSON.stringify({ terminalFontSize: 12 }));
+      records.set(TERMINAL_FONT_SIZE_STORAGE_KEY, JSON.stringify({ value: null, mirrored: 12 }));
+      expect(loadSettings().terminalFontSize).toBeNull();
+      expect(terminalFontSize(loadSettings(), true)).toBe(11);
+      expect(terminalFontSize(loadSettings(), false)).toBe(14);
+      // An explicit modern choice (11px) survives unrelated saves from stale older tabs writing 12, 13, or 14
+      saveSettings(sanitizeSettings({ terminalFontSize: 11 }));
+      for (const staleDefault of [12, 13, 14]) {
+        oldSaveSettings({ ...oldSanitizeSettings(JSON.parse(records.get("ovis:settings") ?? "{}")), terminalFontSize: staleDefault });
+        expect(loadSettings().terminalFontSize).toBe(11);
+      }
+      // Restore mobile mirror before line-height checks
+      saveSettings(sanitizeSettings({ terminalFontSize: null }));
+
+      // Legacy bare 1.1 written by earlier builds migrates to unset (mobile takes 1.0×, desktop keeps 1.1×)
+      records.set(TERMINAL_LINE_HEIGHT_STORAGE_KEY, "1.1");
+      expect(loadSettings().terminalLineHeight).toBeNull();
+      expect(terminalLineHeightSetting(loadSettings(), true)).toBe(1.0);
+      expect(terminalLineHeightSetting(loadSettings(), false)).toBe(1.1);
+      // Newly saved explicit 1.1 is marked and preserved on mobile and desktop
+      saveSettings(sanitizeSettings({ terminalLineHeight: 1.1 }));
+      expect(JSON.parse(records.get(TERMINAL_LINE_HEIGHT_STORAGE_KEY) ?? "null")).toEqual({ value: 1.1 });
+      expect(loadSettings().terminalLineHeight).toBe(1.1);
+      expect(terminalLineHeightSetting(loadSettings(), true)).toBe(1.1);
+
+      // Existing bare 1.2 choice is preserved so explicit 1.2× users are not silently reset
+      mobile = false;
+      records.set(TERMINAL_LINE_HEIGHT_STORAGE_KEY, "1.2");
+      expect(loadSettings().terminalLineHeight).toBe(1.2);
+      saveSettings(sanitizeSettings({ terminalLineHeight: 1.25 }));
+      expect(JSON.parse(records.get("ovis:settings") ?? "{}")).not.toHaveProperty("terminalLineHeight");
+      expect(JSON.parse(records.get(TERMINAL_LINE_HEIGHT_STORAGE_KEY) ?? "null")).toBe(1.25);
+      expect(loadSettings().terminalLineHeight).toBe(1.25);
+      // Survives an older tab's whole-record overwrite of ovis:settings and honors its terminalFontSize edit
+      oldSaveSettings({ ...oldSanitizeSettings(JSON.parse(records.get("ovis:settings") ?? "{}")), terminalFontSize: 16 });
+      expect(loadSettings().terminalLineHeight).toBe(1.25);
+      expect(loadSettings().terminalFontSize).toBe(16);
+      // Recovers cleanly from corrupted storage JSON
+      records.set(TERMINAL_LINE_HEIGHT_STORAGE_KEY, "not json");
+      records.set(TERMINAL_FONT_SIZE_STORAGE_KEY, "not json");
+      expect(loadSettings().terminalLineHeight).toBeNull();
+      expect(loadSettings().terminalFontSize).toBe(16);
+    } finally {
+      if (originalWindow) Object.defineProperty(globalThis, "window", originalWindow);
+      else Reflect.deleteProperty(globalThis, "window");
+    }
   });
 });

@@ -116,18 +116,11 @@ export class DevicePairing {
   }
 
   /**
-   * Hears of every new six-digit code, which replaces the one pending, and of a code ended (endPairing):
-   * either way a typed relay code bound to the old one goes (server/relay/pair-code.ts).
+   * Notifies listeners when a six-digit code starts, replaces a pending code or ends through endPairing.
    */
   onPairingStarted(listener: () => void): () => void {
     this.state.codeStarts.add(listener);
     return () => { this.state.codeStarts.delete(listener); };
-  }
-
-  /** Whether the code `codeId` is the one pending and not over, even before its expiry timer has run (S13-1). */
-  codeLive(codeId: string, now = Date.now()): boolean {
-    const pending = this.state.pending;
-    return pending !== null && pending.id === codeId && !this.codeOver(pending, now);
   }
 
   activePairing(now = Date.now()): PairingCode | null {
@@ -331,7 +324,7 @@ export class DevicePairing {
   }
 
   /**
-   * Takes the pending six-digit code back, and the typed relay code bound to it: nothing it was shown as pairs any more.
+   * Invalidates the pending six-digit code and any QR or link carrying it.
    * With `match`, only when its `code` and its `id`, each that is given, are the pending code's, so a caller never ends
    * a pairing started after its own; false when it did not. `why`: what a code made for an account is remembered to
    * have ended by.
