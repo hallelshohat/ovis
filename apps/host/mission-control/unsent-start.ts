@@ -96,7 +96,7 @@ export function createUnsentStartWatch({ dataDir, read, now = Date.now, tickMs =
   now?: () => number;
   tickMs?: number;
 }) {
-  const seen = new Map<string, { key: number; pane: string; mark: number; match?: { box: string; hiddenAbove: string | null; since: number | null } }>();
+  const seen = new Map<string, { key: number; pane: string; mark: number; hasRead: boolean; match?: { box: string; hiddenAbove: string | null; since: number | null } }>();
   const retired = new Map<string, number>();
   const logged = new Set<string>();
   let running = false;
@@ -127,7 +127,7 @@ export function createUnsentStartWatch({ dataDir, read, now = Date.now, tickMs =
     const pane = task.pane;
     let observation = seen.get(task.id);
     if (!observation) {
-      observation = { key: said.at, pane, mark: inputLedger.mark(pane) };
+      observation = { key: said.at, pane, mark: inputLedger.mark(pane), hasRead: false };
       seen.set(task.id, observation);
     }
     const { mark, match } = observation;
@@ -137,6 +137,7 @@ export function createUnsentStartWatch({ dataDir, read, now = Date.now, tickMs =
       return;
     }
     const { box, status, rows, hiddenAbove } = await look(task, said);
+    observation.hasRead = true;
     const time = now();
     const eligible = canSubmit(status, time - said.at);
     if (box === null || !eligible) {
@@ -184,7 +185,8 @@ export function createUnsentStartWatch({ dataDir, read, now = Date.now, tickMs =
       for (const id of seen.keys()) if (!ids.has(id)) retire(id);
       for (const task of tasks) {
         await check(task).catch((error: unknown) => {
-          retire(task.id);
+          // Before the first screen, retry with the original pane and typing mark.
+          if (seen.get(task.id)?.hasRead) retire(task.id);
           console.warn(`board: unsent start check for ${task.id} failed: ${error instanceof Error ? error.message : String(error)}`);
         });
       }

@@ -123,6 +123,7 @@ describe("createUnsentStartWatch", () => {
   let screen: string;
   let screenAfterReads: { after: number; screen: string } | null;
   let reads: number;
+  let failOnLookup: number | undefined;
   let agentStatus: () => string;
   let typeOnRead: number | undefined;
   let calls: { method: string; params: Record<string, unknown> }[];
@@ -143,6 +144,7 @@ describe("createUnsentStartWatch", () => {
     screen = claudeScreen(HEAD);
     screenAfterReads = null;
     reads = 0;
+    failOnLookup = undefined;
     agentStatus = () => "idle";
     typeOnRead = undefined;
     calls = [];
@@ -159,6 +161,10 @@ describe("createUnsentStartWatch", () => {
           if (!socket.data.buffer.includes("\n")) return;
           const request = JSON.parse(socket.data.buffer) as { id: string; method: string; params?: Record<string, unknown> };
           calls.push({ method: request.method, params: request.params ?? {} });
+          if (request.method === "pane.get" && calls.filter(call => call.method === "pane.get").length === failOnLookup) {
+            socket.end(`${JSON.stringify({ id: request.id, error: { code: "unavailable", message: "temporary lookup failure" } })}\n`);
+            return;
+          }
           const id = typeof request.params?.["pane_id"] === "string" ? request.params["pane_id"] : "";
           if (request.method === "pane.read") {
             reads++;
@@ -239,6 +245,63 @@ describe("createUnsentStartWatch", () => {
 
   const description = "Review the report and explain every difference in the results. ".repeat(20);
   const prompt = `${HEAD}\n\n${description}\n\n${FIRST}`;
+
+  for (const layout of ["visible head", "scrolled"] as const) {
+    it(`retries the first failed pane lookup and waits for 20 seconds of matching reads (${layout})`, async () => {
+      const w = watch(description);
+      screen = layout === "scrolled" ? scrolledScreen(prompt) : claudeScreen(HEAD);
+      failOnLookup = 1;
+      for (const seconds of [20, 30, 40, 50, 120]) {
+        clock = T0 + seconds * 1_000;
+        await w.tick();
+        if (seconds === 20) expect(reads).toBe(0);
+        expect(enters()).toHaveLength(seconds < 50 ? 0 : 1);
+      }
+      w.stop();
+    });
+  }
+
+  it("keeps the original typing mark while the first lookup is unavailable", async () => {
+    const w = watch(description);
+    screen = scrolledScreen(prompt);
+    failOnLookup = 1;
+    await w.tick();
+    inputLedger.record("w:p1", typingOf("c1"));
+    clock += 10_000;
+    await ticks(w);
+    w.stop();
+    expect(enters()).toEqual([]);
+  });
+
+  it("never retries Enter after a failed final lookup", async () => {
+    const w = watch(description);
+    screen = scrolledScreen(prompt);
+    await w.tick();
+    failOnLookup = 3;
+    clock += 20_000;
+    await w.tick();
+    await ticks(w);
+    w.stop();
+    expect(enters()).toEqual([]);
+    expect(calls.filter(call => call.method === "pane.get")).toHaveLength(3);
+  });
+
+  for (const initial of ["empty", "matching"] as const) {
+    it(`retires a failed lookup after a successful ${initial} read`, async () => {
+      const w = watch(description);
+      screen = initial === "empty" ? claudeScreen("") : scrolledScreen(prompt);
+      await w.tick();
+      failOnLookup = 2;
+      clock += 10_000;
+      await w.tick();
+      screen = scrolledScreen(prompt);
+      clock += 10_000;
+      await ticks(w);
+      w.stop();
+      expect(enters()).toEqual([]);
+      expect(reads).toBe(1);
+    });
+  }
 
   const tail = Array.from({ length: 11 }, (_, i) => `Complete description row ${i}`).join("\n");
   const ending = `${tail}\n\n${FIRST}`;
