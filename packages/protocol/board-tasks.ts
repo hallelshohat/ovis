@@ -211,7 +211,7 @@ export interface StackChild<W> { task: BoardTask; workspace: W | null; layer: st
 
 export interface StackedRow<W> {
   workspace: W;
-  stack: { task: BoardTask; children: StackChild<W>[]; progress: StackProgress } | null;
+  stack: { task: BoardTask; children: StackChild<W>[]; progress: StackProgress; pipStates: ("merged" | "open" | "waiting")[] } | null;
 }
 
 type Checkout = Parameters<typeof boardTaskOf>[0];
@@ -227,13 +227,19 @@ export function stackWorkspaces<W extends Checkout>(siblings: readonly W[], task
 
   for (const { task, children } of groupBoardTasks(tasks)) {
     if (!spacesByTask.has(task.id) || !children.length) continue;
+    const hasOpenCheckout = (child: BoardTask) => !child.archived && Boolean(child.worktree && openCheckouts.has(trimSlash(child.worktree)));
     const stackChildren = children.flatMap((child, index) => {
       const workspace = spacesByTask.get(child.id) ?? null;
-      if (!workspace && !child.archived && child.worktree && openCheckouts.has(trimSlash(child.worktree))) return [];
+      if (!workspace && hasOpenCheckout(child)) return [];
       if (workspace) nestedSpaces.add(workspace);
       return [{ task: child, workspace, layer: `${index + 1}/${children.length}` }];
     });
-    stacksByTask.set(task.id, { task, children: stackChildren, progress: stackProgress(children) });
+    stacksByTask.set(task.id, {
+      task,
+      children: stackChildren,
+      progress: stackProgress(children),
+      pipStates: children.map((child) => child.merged ? "merged" : spacesByTask.has(child.id) || hasOpenCheckout(child) ? "open" : "waiting"),
+    });
   }
   return rows.filter(({ workspace }) => !nestedSpaces.has(workspace)).map(({ workspace, task }) => ({
     workspace, stack: task ? stacksByTask.get(task.id) ?? null : null,

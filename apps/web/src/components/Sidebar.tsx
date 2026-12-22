@@ -1,11 +1,12 @@
 import type { ReactNode } from "react";
-import { workspaceTokenParts } from "../../../../packages/protocol/pane-tokens.ts";
+import { boardStatusText, workspaceTokenParts } from "../../../../packages/protocol/pane-tokens.ts";
+import { prStatus } from "../../../../packages/protocol/pr-status.ts";
 import { boardTaskOf, stackWorkspaces, type BoardTask, type StackChild, type StackedRow, type StackProgress } from "../../../../packages/protocol/board-tasks.ts";
 
 import { PrBadge } from "./PrBadge.tsx";
 import { tally, usageCounters } from "../lib/usageCounters.ts";
 import { Fragment, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type KeyboardEvent } from "react";
-import { Bot, ChevronDown, ChevronRight, Ellipsis, Folder, FolderOpen, GitBranch, History, Pencil, Pin, PinOff, Plus, Terminal, Trash2, X } from "lucide-react";
+import { Bot, ChevronDown, ChevronRight, CircleDashed, Ellipsis, Folder, FolderOpen, GitBranch, History, Pencil, Pin, PinOff, Plus, Terminal, Trash2, X } from "lucide-react";
 
 import "./Sidebar.css";
 
@@ -55,7 +56,7 @@ import { PANE_DRAG_TYPE, paneDragData } from "../lib/split.ts";
 import { paneDrag } from "../lib/paneDrag.ts";
 import { publishWorkspaceRows } from "../lib/adjacentTarget.ts";
 import { currentSidebarPins, pinnedGroupIds, pinnedWorkspaceIds, pruneWorkspacePins, reorderWorkspacePins, setSidebarPins, splitPinnedGroups, subscribeSidebarPins, toggleSidebarPin, workspacePinKey, type WorkspaceGroup } from "../lib/sidebarPins.ts";
-import { worktreeCollapsedKey, storedWorktreeCollapsed, agentsFoldKey, storedAgentsFolded, backgroundFoldKey, storedBackgroundFolded, displayPaneTitle, RestoreErrorBadge, StatusBadge, BackgroundBadge, PlanBadge, ContextBadge, compactWorktreeName, sameName, compactBranch, onRowContextMenu } from "./SidebarParts.tsx";
+import { worktreeCollapsedKey, storedWorktreeCollapsed, agentsFoldKey, storedAgentsFolded, backgroundFoldKey, storedBackgroundFolded, displayPaneTitle, RestoreErrorBadge, StatusBadge, statusDescription, BackgroundBadge, PlanBadge, ContextBadge, compactWorktreeName, sameName, compactBranch, onRowContextMenu } from "./SidebarParts.tsx";
 import { paneAfterClose } from "../lib/paneAfterClose.ts";
 import { optimisticRoster, useOptimisticSnapshot } from "../lib/optimisticRoster.ts";
 import { invalidateWorktreeListing, prefetchAgentKinds, prefetchWorktreeListing } from "../lib/dialogCache.ts";
@@ -333,6 +334,7 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
   }, [watching, refreshBoard, linkedCheckouts]);
   useEffect(() => { if (menuWorkspaceId !== undefined && !watching) void refreshBoard(); }, [menuWorkspaceId, watching, refreshBoard]);
 
+  const liveBoardTasks = watching ? [] : (board.tasks ?? []).filter((task) => !task.archived);
   const stackKey = (task: BoardTask) => `stack:${machineId}\n${task.id}`;
   const isStackFolded = (stack: NonNullable<StackedRow<WorkspaceInfo>["stack"]>): boolean => {
     const key = stackKey(stack.task);
@@ -599,7 +601,7 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
     const rowWorktrees = [...visibleGroups.pinned, ...visibleGroups.rest].find((group) => group.workspace.workspace_id === workspace.workspace_id)?.children ?? [];
     const repoFold = repoKey !== undefined && rowWorktrees.length > 0;
     const folded = repoFold && worktreesFolded(repoKey, rowWorktrees);
-    const task = board.tasks && !watching ? boardTaskOf(workspace, board.tasks.filter((task) => !task.archived)) : null;
+    const task = boardTaskOf(workspace, liveBoardTasks);
     const boardItems = task ? boardTaskItems({ task, board, ask: setConfirm, t, leave: async (deed) => { await deed(); finishConfirm(); } }) : [];
     const ownWorkers = workspaceWorkers(workspace, panesByWorkspace.get(workspace.workspace_id) ?? EMPTY_PANES);
     const agentsAway = ownWorkers.length > 0 && agentsFolded(workspace.workspace_id, ownWorkers);
@@ -907,9 +909,13 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
     const foldedChildren = stackFolded ? stack.children : [];
     const foldedWorkspaces = collapsed ? children : foldedChildren.flatMap((child) => child.workspace ?? []);
     const statusPanes = [...panes, ...foldedWorkspaces.flatMap((child) => panesByWorkspace.get(child.workspace_id) ?? EMPTY_PANES)];
-    const layerLabel = layer && <span className="workspace-stack-layer">{layer.layer}</span>;
+    const task = nested ? layer?.task ?? stack?.task ?? boardTaskOf(workspace, liveBoardTasks) : null;
+    const taskPrefix = task ? `${task.name} ` : "";
+    const hasMeta = task !== null;
+    const tokenParts = hasMeta ? workspaceTokenParts(workspace.tokens) : [];
+    const boardStatus = tokenParts.find(({ name }) => name === "board")?.value;
     const layerNote = layer ? waitsText(layer.task) : null;
-    const stackNote = stack ? stackProgressText(stack.progress) : layerNote;
+    const stackNote = stack ? stackProgressText(stack.progress) : null;
     const foldedCount = (collapsed ? children.filter((child) => child.workspace_id !== viewedWorkspaceId).length : 0)
       + (agentsAway ? allWorkers.length : 0) + foldedChildren.length;
     const editingWorkspace = editingWorkspaceId === workspace.workspace_id;
@@ -927,6 +933,14 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
     const liftedRow = touchDrag?.source === workspace.workspace_id;
     const workspacePrs = prByWorkspace.get(workspace.workspace_id) ?? [];
     const hasPrBadge = workspacePrs.length > 0 && !editingWorkspace && Boolean(prContext);
+    const pluginPr = hasMeta ? prStatus(workspace.tokens) : null;
+    const badgeStates = [...(hasPrBadge ? workspacePrs.map(({ state }) => state) : []), ...(pluginPr ? [pluginPr.state] : [])];
+    const mergedBadge = badgeStates.length > 0 && badgeStates.every((state) => state === "merged");
+    const metaTokens = tokenParts.flatMap((part) => {
+      const value = part.name === "board" ? boardStatusText(part.value) : part.value;
+      return value && !(part.name === "board" && value === "✓ Merged" && mergedBadge)
+        ? [<WorkspaceToken key={part.name} {...part} value={value} />] : [];
+    });
     const boardPending = workspace.worktree?.is_linked_worktree ? [...board.pendingAll.entries()].find(([key, entry]) => key.startsWith(`${machineId}\n`) && entry.worktree === workspace.worktree!.checkout_path)?.[1] : undefined;
     const hasPrBadge = workspacePrs.length > 0 && !editingWorkspace && Boolean(prContext);
     return <li aria-busy={boardPending ? true : undefined}
@@ -951,9 +965,10 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
       onDrop={(event) => onDrop(event, workspace.workspace_id)}
     >
       <div inert={boardPending !== undefined} className={cn(
-        "workspace-header group/wh relative flex items-center min-w-0 [@media(max-width:768px)]:flex-wrap pr-[var(--space-6)] rounded-md transition-[background-color] duration-[var(--dur-fast)] ease-out motion-reduce:transition-none",
+        "workspace-header group/wh relative flex min-w-0 pr-[var(--space-6)] rounded-md transition-[background-color] duration-[var(--dur-fast)] ease-out motion-reduce:transition-none",
+        nested ? "items-start pl-[var(--worktree-indent)]" : "items-center",
+        hasMeta ? "has-meta flex-wrap" : "[@media(max-width:768px)]:flex-wrap",
         twoLine ? "min-h-[var(--side-row-2)]" : "min-h-[var(--side-row)]",
-        nested && "pl-[var(--side-box)]",
         selected && "[&_.sidebar-mark]:text-text",
         context && "[.machine-group:not(.is-offline)_&_.sidebar-mark]:text-text-dim [.machine-group:not(.is-offline)_&_.sidebar-mark_.agent-mark]:text-text-dim",
         tabDrop && "bg-accent-tint [box-shadow:inset_0_0_0_calc(2*var(--hairline))_var(--accent)] forced-colors:[outline:calc(2*var(--hairline))_solid_Highlight] forced-colors:outline-offset-[calc(-2*var(--hairline))]",
@@ -992,6 +1007,8 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
           // Keep blocked, failed, and folded child worktree finishes, as well as normal rollups for other rows.
           const rowStatus = groupStatus === "done" && !foldedChildDone && sidebarStatus(machineId, pane) === "working"
             ? "working" : groupStatus;
+          const restoreError = online ? pane.restore_error : undefined;
+          const restoreDescription = restoreError ? `${t("NOT RESTORED")} — ${restoreError}` : null;
           // Two lines lead with the workspace's name, as herdr's sidebar does, and say under it what the pane it opens is on;
           // a shell's "~" (its home folder) names nothing, nor does the pane id a pane without a title falls back to
           const rawPaneTitle = displayPaneTitle(pane);
@@ -1010,18 +1027,26 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
           const saysPane = syncedPaneTitle !== null || (shownPaneTitle !== pane.pane_id && (Boolean(pane.label?.trim()) || !isHomeTitle(shownPaneTitle)));
           const place = twoLine ? unsaidLine(rowTitle, [saysPane ? shownPaneTitle : null, secondaryBranch, pane.cwd ? folderName(pane.cwd) : null]) : null;
           return <div
-          className="pane-select workspace-select flex flex-auto [@media(max-width:768px)]:basis-[8rem] items-center self-stretch min-w-0 px-0 py-[var(--space-1)] bg-transparent border-0 rounded-md text-text text-left cursor-pointer focus-visible:[outline:var(--ring)] focus-visible:outline-offset-[var(--ring-offset)] focus-visible:scroll-my-[calc(var(--ring-offset)+var(--space-1))] [@media(hover:none)_and_(pointer:coarse)]:active:opacity-100"
+          className={cn(
+            "pane-select workspace-select flex self-stretch min-w-0 px-0 bg-transparent border-0 rounded-md text-text text-left cursor-pointer focus-visible:[outline:var(--ring)] focus-visible:outline-offset-[var(--ring-offset)] focus-visible:scroll-my-[calc(var(--ring-offset)+var(--space-1))] [@media(hover:none)_and_(pointer:coarse)]:active:opacity-100",
+            nested ? "items-start" : "items-center py-[var(--space-1)]",
+            hasMeta ? "flex-[1_0_100%]" : "flex-auto [@media(max-width:768px)]:basis-[8rem]",
+          )}
           role="button"
           tabIndex={0}
           draggable={!coarsePointer && !editingWorkspace && !placed}
           onDragStart={(event) => { if (!editingWorkspace) onDragStart(event, workspace.workspace_id, pane.pane_id); }}
           onDragEnd={() => setDragWorkspaceId(null)}
           aria-keyshortcuts={fixed ? undefined : "Alt+ArrowUp Alt+ArrowDown"}
-          aria-description={fixed ? undefined : `${t("Reorder workspace {name}", { name: workspace.label })} · ${t("Drag to reorder · Alt+↑/↓")}`}
+          aria-description={[
+            task ? restoreDescription ?? statusDescription(rowStatus, t) : null,
+            fixed ? null : `${t("Reorder workspace {name}", { name: workspace.label })} · ${t("Drag to reorder · Alt+↑/↓")}`,
+          ].filter(Boolean).join(" · ") || undefined}
           data-pane={pane.pane_id}
           aria-current={selected ? "true" : undefined}
           aria-expanded={foldable ? !agentsAway : undefined}
-          title={[`${pane.pane_id} — ${rowTitle}`, branchNote, ...paths, paneTitle(pane), agentsTitle(workspace)].filter(Boolean).join(" — ")}
+          aria-label={task ? rowTitle : undefined}
+          title={[`${pane.pane_id} — ${rowTitle}`, branchNote, ...paths, paneTitle(pane), agentsTitle(workspace), boardStatus, layerNote, task ? restoreDescription : null].filter(Boolean).join(" — ")}
           onPointerEnter={() => { if (online && !selected && opens.agent != null) scheduleHoverPrefetch(`sidebar-ws:${machineId}:${opens.pane_id}`, () => warmPaneSwitch(pressPane, machineId, opens.pane_id)); }}
           onPointerLeave={() => cancelHoverPrefetch()}
           onFocus={() => { if (online && !selected && opens.agent != null) scheduleHoverPrefetch(`sidebar-ws:${machineId}:${opens.pane_id}`, () => warmPaneSwitch(pressPane, machineId, opens.pane_id)); }}
@@ -1064,30 +1089,28 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
             }}
           /> : place !== null ? <span className="workspace-copy is-two-line flex flex-col items-stretch justify-center flex-auto gap-[var(--space-1)] min-w-0">
             <span className="workspace-line flex items-baseline gap-[var(--space-2)] min-w-0">
-              {layerLabel}
-              <span className={cn("workspace-name flex-[0_1_auto] min-w-0 text-md leading-[var(--lh-tight)] wrap-anywhere", selected ? "text-text-strong font-[var(--fw-selected)]" : "text-text-dim font-[var(--fw-regular)]", context && FILTER_DIM_TEXT)}>{rowTitle}</span>
+              <span className={cn("workspace-name flex-[0_1_auto] min-w-0 text-md leading-[var(--lh-tight)] wrap-anywhere", selected ? "text-text-strong font-[var(--fw-selected)]" : "text-text-dim font-[var(--fw-regular)]", context && FILTER_DIM_TEXT)}>{rowTitle.startsWith(taskPrefix) ? rowTitle.slice(taskPrefix.length) : rowTitle}</span>
               {foldedCount > 0 && <span className="workspace-fold-count flex-none text-text-dim text-xs tabular-nums leading-[var(--lh-tight)]" aria-hidden="true">+{foldedCount}</span>}
               {filterNote}
             </span>
             {place && <span className="workspace-place min-w-0 overflow-hidden text-text-dim text-xs leading-[var(--lh-tight)] text-ellipsis whitespace-nowrap">{place}</span>}
           </span> : <span className="workspace-copy flex items-baseline flex-auto gap-[var(--space-2)] min-w-0">
-            {layerLabel}
-            <span className={cn("workspace-name flex-[0_1_auto] min-w-0 text-md leading-[var(--lh-tight)] wrap-anywhere", selected ? "text-text-strong font-[var(--fw-selected)]" : "text-text-dim font-[var(--fw-regular)]", context && FILTER_DIM_TEXT)}>{shownTitle}</span>
+            <span className={cn("workspace-name flex-[0_1_auto] min-w-0 text-md leading-[var(--lh-tight)] wrap-anywhere", selected ? "text-text-strong font-[var(--fw-selected)]" : "text-text-dim font-[var(--fw-regular)]", context && FILTER_DIM_TEXT)}>{shownTitle.startsWith(taskPrefix) ? shownTitle.slice(taskPrefix.length) : shownTitle}</span>
             {!compact && secondaryBranch && <span className={cn("worktree-workspace-label flex-1 min-w-0 overflow-hidden text-text-dim text-xs leading-[var(--lh-tight)] text-ellipsis whitespace-nowrap", context && selected && "hidden")}>{secondaryBranch}</span>}
             {branchTail && <span className={cn("workspace-branch-tail flex-[0_99999_auto] min-w-0 overflow-hidden text-text-dim text-sm leading-[var(--lh-tight)] text-ellipsis whitespace-nowrap", !menuOpen && "[@media(hover:hover)_and_(pointer:fine)]:invisible [@media(hover:hover)_and_(pointer:fine)]:group-hover/wh:visible [@media(hover:hover)_and_(pointer:fine)]:group-focus-within/wh:visible")}>{branchTail}</span>}
             {foldedCount > 0 && <span className="workspace-fold-count flex-none text-text-dim text-xs tabular-nums leading-[var(--lh-tight)]" aria-hidden="true">+{foldedCount}</span>}
             {filterNote}
           </span>}
-          <span className={PANE_META_CLASS}>
+          <span className={cn(PANE_META_CLASS, nested && "bottom-auto h-[var(--side-row)]")}>
             <span className="visually-hidden">{markName(pane)}</span>
-            {online && pane.restore_error ? <RestoreErrorBadge reason={pane.restore_error} /> : <StatusBadge compact status={rowStatus} />}
+            {restoreError ? <RestoreErrorBadge reason={restoreError} /> : <StatusBadge compact status={rowStatus} />}
           </span>
         </div>;
         }}</RosterPanes>
         <div className={cn(
           "workspace-actions items-center flex-none",
           editingWorkspace ? "hidden" : "flex",
-          !editingWorkspace && !twoLine && (hasPrBadge
+          !hasMeta && !editingWorkspace && !twoLine && (hasPrBadge
             ? "[@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:relative [@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:z-[1] [@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:self-stretch [@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:w-[var(--space-6)] [@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:-ml-[var(--space-6)] [@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:[&_.sidebar-row-action]:w-full"
             : "[@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:absolute [@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:inset-y-0 [@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:right-[var(--space-6)] [@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:w-[var(--space-6)] [@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:[&_.sidebar-row-action]:w-full"),
           !editingWorkspace && (menuOpen
@@ -1095,7 +1118,7 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
             : cn(
                 "w-0 overflow-hidden opacity-0 invisible group-focus-within/wh:w-auto group-focus-within/wh:overflow-visible group-focus-within/wh:opacity-100 group-focus-within/wh:visible group-hover/wh:w-auto group-hover/wh:overflow-visible group-hover/wh:opacity-100 group-hover/wh:visible [@media(pointer:coarse)]:w-auto [@media(pointer:coarse)]:overflow-visible [@media(pointer:coarse)]:opacity-100 [@media(pointer:coarse)]:visible",
                 !twoLine && "group-focus-within/wh:[@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:w-[var(--space-6)] group-hover/wh:[@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:w-[var(--space-6)]",
-                !twoLine && hasPrBadge && "[@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:pointer-events-none group-focus-within/wh:[@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:pointer-events-auto group-hover/wh:[@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:pointer-events-auto",
+                !hasMeta && !twoLine && hasPrBadge && "[@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:pointer-events-none group-focus-within/wh:[@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:pointer-events-auto group-hover/wh:[@media(hover:hover)_and_(pointer:fine)_and_(min-width:769px)]:pointer-events-auto",
                 selected && "[@media(max-width:768px)]:w-auto [@media(max-width:768px)]:overflow-visible [@media(max-width:768px)]:opacity-100 [@media(max-width:768px)]:visible",
               )),
         )}>
@@ -1118,6 +1141,7 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
             <Ellipsis aria-hidden="true" />
           </button>
         </div>
+        {hasMeta && <WorkspaceTaskMeta name={task?.name} layer={layer?.layer} waits={layerNote}>{metaTokens}</WorkspaceTaskMeta>}
         {hasPrBadge && prContext && (
           <WorkspacePrBadge
             prs={workspacePrs}
@@ -1133,10 +1157,15 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
           />
         )}
       </div>
-      <WorkspaceTokens workspace={workspace} />
+      {!hasMeta && <WorkspaceTokens workspace={workspace} />}
       <PrBadge workspace={workspace} />
       {boardPending && <p className="workspace-board-pending" role="status">{boardPending.word}</p>}
-      {stackNote && <p className="workspace-stack-note">{stackNote}</p>}
+      {stack && stackNote && <p className="workspace-stack-note">
+        {stack.children.length > 0 && <span className="workspace-stack-pips" aria-hidden="true">
+          {stack.pipStates.map((state, index) => <i key={index} data-state={state} />)}
+        </span>}
+        <span>{stackNote}</span>
+      </p>}
       {inlineError?.workspaceId === workspace.workspace_id && <p className={INLINE_ERROR_CLASS} role="alert">{inlineError.message}{inlineError.detail !== null && <><br /><code>{inlineError.detail}</code></>}</p>}
       {/* the worktrees drawn under it go on from the same branch: the last agent is a tee, not an elbow */}
       {workers.length > 0 && <ul className={cn("workspace-agents m-0 p-0 list-none", nested ? "[--agent-indent:calc(var(--worktree-indent)+var(--side-box))]" : "[--agent-indent:var(--side-box)]")} aria-label={hasShellWorkers ? t("Panes in {name}", { name: rowTitle }) : t("Agents in {name}", { name: rowTitle })} data-more={children.some((child) => !collapsed || child.workspace_id === viewedWorkspaceId) ? "" : undefined}>{workers.map(renderAgentRow)}</ul>}
@@ -1148,21 +1177,19 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
     const settledStatus = task.merged ? "done" : "idle";
     const label = task.merged ? t("Merged") : waits ?? task.state;
     const pending = board.pending(task.id);
-    return <li key={task.id} className={`workspace task-stack-queued${pending ? " is-board-pending" : ""}`} data-task={task.id} aria-busy={pending ? true : undefined}>
-      <div className="workspace-header relative flex items-center min-w-0 min-h-[var(--side-row-2)] pl-[var(--worktree-indent)] pr-[var(--space-6)]">
-        <span className="workspace-copy flex flex-auto flex-col gap-1 min-w-0 text-text-dim">
-          <span className="workspace-line flex items-baseline gap-2 min-w-0">
-            <span className="workspace-stack-layer">{layer}</span>
-            <span className="workspace-stack-task">{task.name}</span>
-            {task.merged && <span className="workspace-stack-task" aria-hidden="true">{label}</span>}
+    return <li key={task.id} className={cn("workspace task-stack-queued relative", pending && "is-board-pending")} data-task={task.id} aria-busy={pending ? true : undefined}>
+      <div className="workspace-header has-meta relative flex flex-wrap items-start min-w-0 pl-[var(--worktree-indent)] pr-[var(--space-6)]">
+        <div className="flex flex-[1_0_100%] items-start min-w-0" title={`${task.name} · ${task.title} · ${label}`}>
+          <span className="sidebar-mark" aria-hidden="true"><CircleDashed /></span>
+          <span className="workspace-copy flex-auto min-w-0 text-text-dim">
+            <span className="workspace-name wrap-anywhere text-md leading-[var(--lh-tight)]">{task.title}</span>
           </span>
-          <span className="workspace-name wrap-anywhere text-md leading-[var(--lh-tight)]" title={task.title}>{task.title}</span>
-        </span>
-        <span className={PANE_META_CLASS}>
+        </div>
+        <WorkspaceTaskMeta name={task.name} layer={layer} note={waits ? null : label} waits={waits} />
+        <span className={cn(PANE_META_CLASS, "bottom-auto h-[var(--side-row)]")}>
           <StatusBadge compact status={waits ? "waiting" : settledStatus} label={label} />
         </span>
       </div>
-      {waits && <p className="workspace-stack-note">{waits}</p>}
       {pending && <p className="workspace-board-pending" role="status">{pending.word}</p>}
     </li>;
   };
@@ -1248,13 +1275,33 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
   );
 });
 
+function WorkspaceTaskMeta({ name, layer, note, waits, children = [] }: {
+  name?: string | undefined; layer?: string | undefined; note?: string | null; waits?: string | null; children?: ReactNode[];
+}) {
+  const parts = [
+    ...[name, layer].filter(Boolean).map((value) => <span className="whitespace-nowrap">{value}</span>),
+    ...children,
+    ...(note ? [<span className="whitespace-nowrap">{note}</span>] : []),
+    ...(waits ? [<span>{waits.split(/(\s+)/u).map((word, index) => index % 2 === 0
+      ? <span key={index} className="inline-block max-w-full">{word}</span> : word)}</span>] : []),
+  ];
+  if (!parts.length) return null;
+  return <p className="workspace-task-meta">{parts.map((part, index) => <Fragment key={index}>
+    {index > 0 && " · "}{part}
+  </Fragment>)}</p>;
+}
+
+function WorkspaceToken({ name, value, tone }: ReturnType<typeof workspaceTokenParts>[number]) {
+  return <span className="workspace-token" data-token={name} data-tone={tone}>{value}</span>;
+}
+
 export function WorkspaceTokens({ workspace }: { workspace: WorkspaceInfo | undefined }) {
   const parts = workspaceTokenParts(workspace?.tokens);
   if (!parts.length) return null;
   return <p className="workspace-tokens" data-testid="workspace-tokens">
-    {parts.map(({ name, value, tone }, index) => <Fragment key={name}>
+    {parts.map((part, index) => <Fragment key={part.name}>
       {index > 0 && " · "}
-      <span className="workspace-token" data-token={name} data-tone={tone}>{value}</span>
+      <WorkspaceToken {...part} />
     </Fragment>)}
   </p>;
 }
