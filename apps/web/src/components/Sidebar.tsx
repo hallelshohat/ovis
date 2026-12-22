@@ -54,7 +54,7 @@ import { PANE_DRAG_TYPE, paneDragData } from "../lib/split.ts";
 import { paneDrag } from "../lib/paneDrag.ts";
 import { publishWorkspaceRows } from "../lib/adjacentTarget.ts";
 import { currentSidebarPins, pinnedGroupIds, pinnedWorkspaceIds, pruneWorkspacePins, reorderWorkspacePins, setSidebarPins, splitPinnedGroups, subscribeSidebarPins, toggleSidebarPin, workspacePinKey, type WorkspaceGroup } from "../lib/sidebarPins.ts";
-import { worktreeCollapsedKey, storedWorktreeCollapsed, agentsFoldKey, storedAgentsFolded, backgroundFoldKey, storedBackgroundFolded, displayPaneTitle, RestoreErrorBadge, StatusBadge, BackgroundBadge, PlanBadge, ContextBadge, compactWorktreeName, sameName, compactBranch, onRowContextMenu } from "./SidebarParts.tsx";
+import { worktreeCollapsedKey, storedWorktreeCollapsed, agentsFoldKey, storedAgentsFolded, backgroundFoldKey, storedBackgroundFolded, displayPaneTitle, RestoreErrorBadge, StatusBadge, statusDescription, BackgroundBadge, PlanBadge, ContextBadge, compactWorktreeName, sameName, compactBranch, onRowContextMenu } from "./SidebarParts.tsx";
 import { paneAfterClose } from "../lib/paneAfterClose.ts";
 import { optimisticRoster, useOptimisticSnapshot } from "../lib/optimisticRoster.ts";
 import { invalidateWorktreeListing, prefetchAgentKinds, prefetchWorktreeListing } from "../lib/dialogCache.ts";
@@ -989,6 +989,7 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
           // A sibling's unread completion must not mask work in the pane named on this row.
           const rowStatus = groupStatus === "done" && !foldedChildDone && sidebarStatus(machineId, pane) === "working"
             ? "working" : groupStatus;
+          const statusDescriptionText = online && pane.restore_error ? t("NOT RESTORED") : statusDescription(rowStatus, t);
           // Two lines lead with the workspace's name, as herdr's sidebar does, and say under it what the pane it opens is on;
           // a shell's "~" (its home folder) names nothing, nor does the pane id a pane without a title falls back to
           const rawPaneTitle = displayPaneTitle(pane);
@@ -1018,7 +1019,10 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
           onDragStart={(event) => { if (!editingWorkspace) onDragStart(event, workspace.workspace_id, pane.pane_id); }}
           onDragEnd={() => setDragWorkspaceId(null)}
           aria-keyshortcuts={fixed ? undefined : "Alt+ArrowUp Alt+ArrowDown"}
-          aria-description={fixed ? undefined : `${t("Reorder workspace {name}", { name: workspace.label })} · ${t("Drag to reorder · Alt+↑/↓")}`}
+          aria-description={[
+            task ? statusDescriptionText : null,
+            fixed ? null : `${t("Reorder workspace {name}", { name: workspace.label })} · ${t("Drag to reorder · Alt+↑/↓")}`,
+          ].filter(Boolean).join(" · ") || undefined}
           data-pane={pane.pane_id}
           aria-current={selected ? "true" : undefined}
           aria-expanded={foldable ? !agentsAway : undefined}

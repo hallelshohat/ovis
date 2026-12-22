@@ -200,7 +200,7 @@
 }
 .worktree-children .is-selected:not(.has-selected-agent) > .workspace-header > .task-stack-toggle { background: var(--side-selected); }
 @media (pointer: coarse) {
-  .task-stack-toggle::before {
+  .workspace-header > .task-stack-toggle::before {
     content: "";
     position: absolute;
     inset-block: calc((var(--stack-toggle-size) - var(--touch-target)) / 2);
@@ -217,6 +217,7 @@
 .worktree-children .workspace-header .workspace-copy {
   padding-block: calc((var(--side-row) - var(--fs-md) * var(--lh-tight)) / 2) var(--space-half);
 }
+.worktree-children .workspace-rename-input { align-self: center; }
 
 .worktree-children .workspace-header > .workspace-pr-badge {
   margin-block-start: calc((var(--side-row) - var(--chip-h)) / 2);

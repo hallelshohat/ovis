@@ -133,6 +133,15 @@ describe("task stacks in the sidebar", () => {
     }
   });
 
+  it("keeps the full row label accessible in the two-line workspace setting", async () => {
+    page.window.localStorage.setItem("ovis:settings", JSON.stringify({ sidebarRows: "two" }));
+    await draw();
+    const child = row("ws261");
+    expect(child.querySelector(".workspace-copy.is-two-line .workspace-name")?.textContent).toBe("RD-16759 1/3");
+    expect(child.querySelector(".workspace-select")?.getAttribute("aria-label")).toBe("MAIN-261 RD-16759 1/3");
+    expect(meta(child)).toBe("MAIN-261 · 1/3");
+  });
+
   it.each([
     [undefined, "MAIN-261 · 1/3 · ✓ Merged"],
     ["#42 MERGED", "MAIN-261 · 1/3"],
