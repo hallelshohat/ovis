@@ -68,6 +68,10 @@ export const ROUTES = {
   "asks/withdraw": { pc: null, local: false, watcher: "passes" },
   "audit": { pc: null, local: false, watcher: "passes" },
   "auth": { pc: null, local: false, watcher: "passes" },
+  "board/action": { pc: "api", wait: "short", local: false, watcher: "refused" },
+  "board/coordinator": { pc: "api", wait: "short", local: false, watcher: "passes" },
+  "board/mission-control": { pc: "api", wait: "short", local: false, watcher: "passes" },
+  "board/tasks": { pc: "api", wait: "short", local: false, watcher: "passes" },
   // a paired PC's own panels, read, closed and taken over by a window here (pc-browser-panels.ts)
   "browser-panels": { pc: "panel", wait: "short", local: false, watcher: "passes", methods: ["GET"], person: false, control: false },
   "browser-panels/:panel_id": { pc: "panel", wait: "short", local: false, watcher: "passes", methods: ["GET", "DELETE"], person: false, control: false },
@@ -150,6 +154,8 @@ export const ROUTES = {
   "pane/plan": { pc: "api", wait: "short", local: true, watcher: "passes" },
   "pane/prompt": { pc: "api", wait: "short", local: true, watcher: "passes" },
   "pane/prompt/answer": { pc: "api", wait: "short", local: true, watcher: "passes" },
+  "pane/pull-requests": { pc: "api", wait: "short", local: true, watcher: "refused-at-admission" },
+  "pane/pull-requests/merge": { pc: "api", wait: "short", local: true, watcher: "refused-at-admission" },
   "pane/read": { pc: "api", wait: "short", local: true, watcher: "passes" },
   "pane/rename": { pc: "api", wait: "short", local: true, watcher: "passes" },
   "pane/resize": { pc: "api", wait: "short", local: true, watcher: "passes" },
@@ -216,6 +222,7 @@ export const ROUTES = {
   "workspace/clone": { pc: "api", wait: "long", local: true, watcher: "passes" },
   "workspace/close": { pc: "api", wait: "short", local: true, watcher: "passes" },
   "workspace/create": { pc: "api", wait: "short", local: true, watcher: "passes" },
+  "workspace/diff/contents": { pc: "api", wait: "short", local: true, watcher: "refused-at-admission" },
   "workspace/diff/file": { pc: "api", wait: "short", local: true, watcher: "refused-at-admission" },
   "workspace/diff/files": { pc: "api", wait: "short", local: true, watcher: "refused-at-admission" },
   "workspace/diff/refs": { pc: "api", wait: "short", local: true, watcher: "refused-at-admission" },
@@ -236,6 +243,7 @@ export const ROUTES = {
   "worktree/inventory": { pc: "api", wait: "short", local: true, watcher: "refused" },
   "worktree/list": { pc: "api", wait: "short", local: true, watcher: "refused" },
   "worktree/open": { pc: "api", wait: "short", local: true, watcher: "passes" },
+  "worktree/remote": { pc: "api", wait: "short", local: true, watcher: "refused" },
   "worktree/remove": { pc: "api", wait: "short", local: true, watcher: "passes" },
 } as const satisfies Readonly<Record<string, RouteRow>>;
 
