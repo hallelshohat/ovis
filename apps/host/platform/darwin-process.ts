@@ -127,6 +127,16 @@ export function darwinStartTime(pid: number): bigint | null {
   return answer === null ? null : procStartTime(answer);
 }
 
+/** UTC lstart format used by existing macOS owner and Claude PID records. */
+export function darwinLstart(pid: number): string | null {
+  try {
+    const micros = darwinStartTime(pid);
+    if (micros === null) return null;
+    const [weekday, day, month, year, time] = new Date(Number(micros / 1000n)).toUTCString().split(" ");
+    return `${weekday!.slice(0, -1)} ${month} ${Number(day)} ${time} ${year}`;
+  } catch { return null; }
+}
+
 function deviceName(device: number): string | null {
   const symbols = libSystem ??= openLibSystem();
   const name = symbols.devname(device, 0o020000); // S_IFCHR

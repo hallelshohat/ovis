@@ -121,8 +121,8 @@ export async function withoutOtherCodexStores(
     return file.isFile() ? `${file.dev}:${file.ino}` : null;
   };
   const storesOf = async (list: readonly { pid: number; argv?: string[] }[]): Promise<(string | null)[]> =>
-    Promise.all(list.map(async ({ pid, argv }) => {
-      const named = await certainProcessCodexHome(pid, argv ?? []);
+    Promise.all(list.map(async ({ pid }) => {
+      const named = await certainProcessCodexHome(pid);
       return named === null ? null : databaseIdentity(named);
     }));
   const unread = (info: ProcessInfo | undefined) => (info?.foreground_processes ?? []).some(({ pid, argv }) => !argv?.length && !argvOf(pid)?.length);

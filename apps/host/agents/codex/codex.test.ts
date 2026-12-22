@@ -14,7 +14,7 @@ import { splitTurn } from "../../../web/src/lib/workBlocks.ts";
 import rolloutHeaders from "../../fixtures/codex-rollout-headers.json";
 import { codexCallFailed, codexPreviewTurn, parseCodexTranscript } from "./codex-transcript-parser.ts";
 import { codexLastTurnEnd, codexTurnEnd } from "./codex-turn-end.ts";
-import { CodexStoreChanged, openCodexStore, codexHomeInPsLine, processCodexHome, storeUnchanged } from "./codex-home.ts";
+import { CodexStoreChanged, openCodexStore, processCodexHome, storeUnchanged } from "./codex-home.ts";
 import { codexRolloutPath, interactiveCodexRollout, codexPeersIn, rolloutInsideStore, storedCwdCondition } from "./codex-rollout-paths.ts";
 import { footedShortTranscript, footedTailTranscript } from "./codex-footed.ts";
 
@@ -112,17 +112,17 @@ describe("a Codex process's own store", () => {
     // not a system binary: macOS shows no environment of those (Codex is not one)
     const sleeper = (env: Record<string, string | undefined>) =>
       Bun.spawn([process.execPath, "-e", "console.log('up'); await Bun.sleep(5000)"], { env, stdout: "pipe" });
-    // the stores are directories that are there: a value that names none is no store (macOS reads it from `ps`)
+    // the stores are directories that are there: a value that names none is no store
     const withHome = sleeper({ ...process.env, CODEX_HOME: tmpdir() });
     const without = sleeper(Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== "CODEX_HOME")));
-    // a macOS home folder can hold a space; a variable after it ends the value
-    const spaced = sleeper({ ...process.env, CODEX_HOME: join(tmpdir(), "harness codex test"), AFTER_CODEX_HOME: "x" });
-    mkdirSync(join(tmpdir(), "harness codex test"), { recursive: true });
+    // environment values can contain spaces followed by assignment-like text
+    const spaced = sleeper({ ...process.env, CODEX_HOME: join(tmpdir(), "harness codex NAME=value"), AFTER_CODEX_HOME: "x" });
+    mkdirSync(join(tmpdir(), "harness codex NAME=value"), { recursive: true });
     try {
       for (const child of [withHome, without, spaced]) await child.stdout.getReader().read();
       expect(await processCodexHome(withHome.pid)).toBe(tmpdir());
       expect(await processCodexHome(without.pid)).toBeNull();
-      expect(await processCodexHome(spaced.pid)).toBe(join(tmpdir(), "harness codex test"));
+      expect(await processCodexHome(spaced.pid)).toBe(join(tmpdir(), "harness codex NAME=value"));
     } finally { withHome.kill(); without.kill(); spaced.kill(); }
   });
 
@@ -141,15 +141,6 @@ describe("a Codex process's own store", () => {
         expect(await processCodexHome(child.pid, ["codex", "--first"])).toBeNull();
       } finally { clock.mockRestore(); }
     } finally { child.kill(); rmSync(home, { recursive: true, force: true }); }
-  });
-});
-
-describe("CODEX_HOME in a ps -E line", () => {
-  it("takes the last assignment, keeps spaces in it, and ends it at the next variable", () => {
-    expect(codexHomeInPsLine("node /opt/codex/bin/codex.js --model x PATH=/usr/bin CODEX_HOME=/Users/alice/Codex Profiles/work TERM=xterm")).toBe("/Users/alice/Codex Profiles/work");
-    expect(codexHomeInPsLine("codex CODEX_HOME=/tmp/arg HOME=/Users/alice CODEX_HOME=/Users/alice/.codex-work")).toBe("/Users/alice/.codex-work");
-    expect(codexHomeInPsLine("codex exec HOME=/Users/alice TERM=xterm")).toBeNull();
-    expect(codexHomeInPsLine("codex CODEX_HOME= HOME=/Users/alice")).toBeNull();
   });
 });
 

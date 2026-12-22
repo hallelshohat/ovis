@@ -12,7 +12,6 @@ import {
   hermesBreadcrumbSession,
   hermesConversationPage,
   hermesDbPath,
-  hermesHomeInPsLine,
   hermesTerminalId,
   hermesToolOutput,
   hermesToolSummary,
@@ -66,7 +65,7 @@ describe("hermes process identification", () => {
 
 describe("a Hermes process's own store", () => {
   it.skipIf(process.platform !== "linux" && process.platform !== "darwin")("reads HERMES_HOME from the process environment and caches it by process identity", async () => {
-    const home = mkdtempSync(join(tmpdir(), "hermes-process-home-"));
+    const home = mkdtempSync(join(tmpdir(), "hermes-process HOME=value-"));
     const child = Bun.spawn([process.execPath, "-e", "console.log('ready'); for await (const _ of Bun.stdin.stream()) {}"], {
       env: { ...process.env, HERMES_HOME: home },
       stdin: "pipe",
@@ -86,12 +85,6 @@ describe("a Hermes process's own store", () => {
     }
   });
 
-  it("reads the last HERMES_HOME assignment from a macOS process line", () => {
-    expect(hermesHomeInPsLine("python hermes HERMES_HOME=/tmp/arg HOME=/Users/alice HERMES_HOME=/Users/alice/Hermes Profiles/work TERM=xterm"))
-      .toBe("/Users/alice/Hermes Profiles/work");
-    expect(hermesHomeInPsLine("hermes HOME=/Users/alice TERM=xterm")).toBeNull();
-    expect(hermesHomeInPsLine("hermes HERMES_HOME= HOME=/Users/alice")).toBeNull();
-  });
 });
 
 describe("hermes terminal breadcrumb resolution", () => {
