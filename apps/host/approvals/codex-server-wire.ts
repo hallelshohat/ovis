@@ -14,6 +14,8 @@ import type { ApprovalDecision, ApprovalRequest, ApprovalSource } from "./hub.ts
 
 /** The Codex versions measured with a TUI on its own server: its description's `tested.sdk` (shared/agents/codex.json). */
 const MEASURED = terminalWire("codex")!.tested.sdk!;
+/** The same range in words, for a person. */
+export const CODEX_SERVER_RANGE = `${MEASURED.from} or later, below ${MEASURED.below}`;
 
 /**
  * Whether `version` is one measured, read as the server's `initialize` names it (its first dotted number): a suffix such
@@ -259,7 +261,8 @@ export function launcherScript(dir: string, server: readonly string[], tui: read
     `dir=${shellCommandLine("posix", dir, [])}`,
     `socket="$dir/${SOCKET_NAME}"`,
     "server= viewer=",
-    'stop() { if [ -n "$viewer" ]; then kill "$viewer" 2>/dev/null; viewer=; fi; if [ -n "$server" ]; then kill "$server" 2>/dev/null; server=; fi; rm -rf "$dir"; }',
+    // a viewer told to stop still writes its last choice in the folder, and rm then finds it not empty: again until it is gone
+    'stop() { if [ -n "$viewer" ]; then kill "$viewer" 2>/dev/null; viewer=; fi; if [ -n "$server" ]; then kill "$server" 2>/dev/null; server=; fi; tries=0; until rm -rf "$dir" 2>/dev/null || [ "$tries" -ge 40 ]; do sleep 0.05; tries=$((tries + 1)); done; }',
     "trap stop EXIT",
     "trap 'stop; exit 129' HUP",
     "trap 'stop; exit 143' TERM",

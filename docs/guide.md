@@ -213,12 +213,10 @@ The chat view reads the agent's own session files wherever it knows where they a
 | **Hermes** | Native SQLite session store | — use Terminal |
 | **Muse Code** | **Linux untested with real Muse.** Native session log on macOS and Linux; Windows uses Terminal | — use Terminal |
 | **Antigravity (agy)** | **Experimental; macOS untested.** Native ledger; Windows uses terminal text | — use Terminal |
-| **Letta Code** | **Experimental; Linux and macOS.** Read-only native transcript, once herdr's Letta integration is installed (`herdr integration install letta`). See [Letta Code](#letta-code) below | ✓ the `/model` list and the reasoning level it then shows |
 | **DeepSeek Harness** (`dsh-tui`) | **Linux.** Native session log. Install it from **Settings → Agents** or the setup guide (`npm install -g @deepseek-ai/dsh @deepseek-harness-tui/dsh-tui`; its first start needs pnpm), and start it from **New workspace**, **New tab with agent…** or **New worktree**. macOS uses Terminal; Windows is not offered | — use Terminal |
 | **GitHub Copilot CLI** | Linux native transcript: run `herdr integration install copilot` before starting the pane, and resume the session in the CLI (`/resume`) if Chat cannot verify it. macOS and Windows use Terminal | ✓ named options of single-choice questions; use Terminal for **Other** and approvals |
 | **Kimi Code** | **Experimental; tested on Linux and Windows, expected on macOS.** Native wire log of the pane's own Kimi process | — use Terminal |
-| **Prime Agent** | **Linux.** Native session file, once Prime Agent reports the pane to herdr (a pane that only ran `prime-agent attach` stays in Terminal). While its agents view is open, or on macOS and Windows, Chat uses Terminal | — Prime Agent asks nothing; use Terminal for its menus |
-| **Anything else** | The terminal's text | — use Terminal |
+| **Anything else**, Letta Code and Prime Agent included | The terminal's text | — use Terminal |
 
 While Claude Code writes a reply, Chat can preview the lines visible in its terminal.
 Line breaks and formatting may change when Claude saves the original Markdown.
@@ -279,25 +277,6 @@ with a count while some run, led by the pane's plan (Claude Code's `TaskCreate` 
 Codex's `update_plan`) and its done count (`2/5`). A turn that ends while such work still runs reads
 **Background**, not Done, and the finish is alerted once, when that work's turn ends.
 
-### Letta Code
-
-Letta Code's chat reads the transcript the pane's own `letta` process keeps, once herdr's Letta
-integration is installed (`herdr integration install letta`, experimental; start `letta` once
-before installing it, since it needs `~/.letta`). It shows a conversation only while herdr, Letta's
-own record in the project folder and the running `letta` agree on it. After `/new` or `/resume`, a
-start on another conversation, a move to another folder, or a second `letta` in the same folder,
-Chat uses the terminal's text until `letta` starts again on that conversation; in the home folder
-it always does.
-
-Letta writes a turn only when it ends, so a turn appears once it is done, and a cancelled one
-never does. While it runs, Chat shows **Working…** and the Terminal shows the turn as it happens.
-With Letta's local backend, the composer shows the model and reasoning effort the conversation
-runs with. Choose **Letta Code** in **New workspace**, **New tab with agent…** or **New worktree**
-where `letta` is installed, or run `letta` in a herdr pane's **Terminal**.
-
-In rare cases after a folder move by Letta's own tools, Chat can show the conversation the pane
-left ([#2314](https://github.com/ovis-sh/ovis/issues/2314)): check the Terminal when Chat looks behind.
-
 ## Features
 
 | | |
@@ -306,7 +285,7 @@ left ([#2314](https://github.com/ovis-sh/ovis/issues/2314)): check the Terminal 
 | **Follow the plan** | A supported todo-tool call folds into the turn's work block like any tool: it reads as the done count or the step it took, and opened, as the whole list by phase. |
 | **Drop into the real terminal** | libghostty on the live pane: full-screen TUIs, raw keys and herdr's scrollback, shared with your own herdr TUI. Drag to select and it is copied on release, unless herdr's `[ui] copy_on_select` is off; Ctrl+C copies a selection instead of interrupting. In an OpenCode pane hold Shift (Option on a Mac) to select in Ovis rather than in OpenCode. **Quote in message**, shown while text is selected, adds the selection to that pane's chat draft. |
 | **Type a password** | When the last visible line is a familiar password, SSH passphrase or PIN request, both views show a **Password or PIN** field. It hides what you type, sends it straight to the terminal with Enter, and never keeps it in the message queue, drafts or chat history. **Cancel** sends Ctrl+C. It knows a narrow list of English prompts. |
-| **Search** | **Search conversation**, from the pane's menu or the command palette, finds a word in what you wrote and in the agent's answers. **More → Find in terminal** or Mod+Shift+F searches herdr's history, and moves the same viewport in every attached client. |
+| **Search** | **Search conversation**, from the pane's menu or the command palette, finds a word in what you wrote and in the agent's answers. **More → Find in terminal** or Mod+Shift+F searches the terminal. On herdr-core it searches the output loaded on your device and moves only your view. On herdr TUI it moves the shared viewport. |
 | **Jump across PCs** | The command palette (Mod+Shift+K) searches all connected PCs at once by PC, workspace, branch, tab, pane title or agent kind, finds Settings pages and actions by related words (try `theme`), and browses folders from a path such as `~/`. |
 | **See each PC's load** | The status bar shows the selected PC's CPU, memory and fullest disk; click it for details. Turn it off in **Settings → PCs & devices → More settings → PC load in the status bar**. |
 | **Answer prompts** | Approval, question and plan menus become cards. Tap an option, or type its number in the composer. The server checks that the menu is still current before answering. |
@@ -374,7 +353,7 @@ Only providers with a sign-in, or with another tool's record of one (below), are
 - **Read only.** The server never refreshes a token: Claude, Codex, Cursor and Grok rotate refresh tokens, and a refresh the tool did not make would sign it out. An expired or refused sign-in says so; using the tool once may renew it, and otherwise sign in again (**Sign in again** for Claude and Codex).
 - **Accounts used through another tool.** Ovis never reads another tool's sign-in. Where **Oh My Pi** or **Gajae Code** keeps its own record of Claude's limits in its `agent.db`, Ovis shows that record, marked **Recorded by Oh My Pi** or **Recorded by Gajae Code** with how long ago.
 - **Asked only while someone looks.** Nothing runs in the background, and the server asks a provider at most every five minutes.
-- **Yours to arrange.** **Settings → Agents** lists each coding agent on the PC with its version, its sign-in and, opened, its accounts; **Settings → Permissions** and **Settings → Models** set how New workspace starts each agent. Within each provider you order the accounts and hide any, and **Plan limits** picks the limit the strip shows.
+- **Yours to arrange.** **Settings → Agents** lists each coding agent on the PC with its version, its sign-in and, opened, its accounts; **Settings → Permissions** and **Settings → Models** set how New workspace starts each agent. An agent that another agent or a script starts through `ovis sdk` uses the saved permission too. Within each provider you order the accounts and hide any, and **Plan limits** picks the limit the strip shows.
 - **Add an account.** **Other accounts → Add account** signs in to Claude, Codex, Cursor, GitHub Copilot, Grok, Antigravity, OpenCode or Kimi in a new terminal tab, or connects a CLIProxyAPI **Hub** by its URL and server-saved management key. For Claude Code and Codex a dialog shows the sign-in page to open (only on the provider's own address) and takes the code Claude's page shows, which Ovis types into the login and keeps nowhere.
 - **The server's PC only.** Remote PCs are not included.
 - **Claude's limits from its own status line.** Where Anthropic's usage endpoint is refused (it
@@ -885,11 +864,16 @@ the automatic choice stays on herdr. The desktop app always serves its own bundl
 Settings cannot switch it: to see herdr TUI's terminals, install Ovis with the one-line installer
 instead.
 
+On a phone using herdr, choose **Reading mode → Read a copy** to search, select and scroll
+up to 2,000 recent lines without moving another viewer. Use **Refresh** for newer output.
+See [what moves to herdr-core](runtime-move.md) before choosing a runtime.
+
 **Moving everything to herdr-core.** On a Linux or macOS PC where Ovis serves herdr's TUI through
 its own launcher and no Herdr app is installed, **Settings → Runtime** offers **Move everything to
 herdr-core**. It shows its plan first, then rebuilds every workspace, tab, split and pane name on
-herdr-core; agents reopen on their own conversation and shells in the same folder. It waits while an
-agent works or a shell runs a command; scrollback and programs running in a shell do not move, and
+herdr-core. Check which agents can resume and confirm any fresh starts. Shells open in the same
+folder when it still exists. The move waits while an agent works or a shell runs a command.
+Scrollback and programs running in a shell stay behind, and
 herdr itself is never closed. Without herdr-core, it installs herdr-core 0.1.23 into `~/.local/bin`
 first (checked against a pinned checksum, no sudo). [Moving herdr's session to
 herdr-core](runtime-move.md) has the details.
@@ -908,8 +892,11 @@ See [INSTALL.md](../INSTALL.md#2-choose-the-install-method).
   with nothing else running in front of it. On Windows an argument the shell would change is
   refused before anything is typed, and where PowerShell's execution policy blocks scripts (the
   Windows default) an agent installed with npm fails to start, and the pane says why.
-- **Status and alerts:** an agent's status is what it reports to herdr-core, so an agent that
-  reports none shows no status.
+  If Ovis created the pane but could not confirm a start or resume, choose **Open Terminal**
+  to check the program in that pane before trying again.
+- **Status and alerts:** Ovis uses the agent's reports and, where available, verified prompts
+  and session activity. An agent without a known state stays visible under **Status unknown**
+  when grouped by state. Open Terminal to check on it.
 - **Pins and read finishes** are shared with the Herdr app, through herdr-core's terminal labels.
 - **Terminal:** the terminal takes the size of the viewer that last typed in it or resized it, and
   the browser keeps the scrollback, 10 MB of it for each terminal unless Settings > Terminal >
@@ -923,8 +910,12 @@ See [INSTALL.md](../INSTALL.md#2-choose-the-install-method).
 - **Layout:** on a herdr-core no Herdr app arranges, Ovis keeps the layout itself
   ([its format](herdr-core-layout.md)); where the Herdr app arranges it, Ovis shows the app's
   layout and hides the actions that would change it.
-- **Not on herdr-core:** search in a pane, scrolling or selecting the history through the
-  scroll buttons beside it, plugins and worktrees.
+- **Find in terminal** searches the current screen and the history loaded on this device.
+  Use the arrows to go between matches. Swipe to scroll, then long-press and drag the
+  selection handles to copy or quote text. Other viewers keep their own position.
+  A full-screen program on the alternate screen has only its current screen to search.
+- **Plugins:** herdr plugin actions require the herdr TUI runtime.
+- **Worktrees:** Ovis can manage worktrees when it owns the local core's layout.
 - **Other machines:** each machine the core reaches (`hc machine add vps`, or added in the Herdr
   app) is a PC of its own in the sidebar, reached through this PC's core with nothing of Ovis
   installed on it. Its files are read there, as its user; diffs, git, file search and editing are

@@ -7,6 +7,7 @@
  * Register and fixed terms follow ../i18n.zh.ts; a key another feature also uses goes there.
  */
 export const COMPOSER_ZH: Record<string, string> = {
+  "Enter /model at the agent’s prompt. Opening Terminal won’t type anything.": "在智能体提示符下输入 /model。打开终端不会自动输入内容。",
   "This draft belongs to another Codex conversation. Switch back or edit it to send it here.": "这份草稿属于另一个 Codex 对话。请切回原对话，或编辑草稿后在此发送。",
   "Deny": "拒绝",
   "Next question": "下一个问题",
@@ -236,8 +237,6 @@ export const COMPOSER_ZH: Record<string, string> = {
   "Type your answer": "输入你的回答",
   "Type your own answer": "输入你自己的回答",
   "Search models": "搜索模型",
-  "Show the {tab} tab": "显示 {tab} 标签页",
-  "{question}. {count} more models in this tab: search, or show another tab.": "{question}。此标签页还有 {count} 个模型：请搜索或切换到其他标签页。",
   "Yes (y)": "是 (y)",
   "No (n)": "否 (n)",
   "Save the typed answer": "保存已输入的回答",
@@ -335,4 +334,5 @@ export const COMPOSER_ZH: Record<string, string> = {
   "Paste as text": "改为粘贴文本",
   "Attached 1 line ({chars} chars) as {name}.": "已将 1 行（{chars} 个字符）作为 {name} 附加。",
   "Approve": "批准",
+  "Reasoning": "推理",
 };

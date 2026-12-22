@@ -15,6 +15,7 @@ import { ApiError, type SshCandidate } from "@ovis/sdk/host";
 import { useT } from "../lib/i18n.ts";
 import { tailscalePlan, type PhonePlan } from "../lib/phone.ts";
 import { reachablePcs, reachableState, savedAt, type ReachablePc, type ReachableState } from "../lib/reachablePcs.ts";
+import { useIntervalRead } from "../lib/useIntervalRead.ts";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
 import { usePhoneSheetBack } from "../lib/sheetHistory.ts";
 import { inRelayShell, type RelayState } from "../lib/useRelay.ts";
@@ -122,7 +123,7 @@ export interface ConnectPhoneDialogProps {
    */
   addsOverSsh?: boolean;
   /** the relay IDs of the account's PCs, so the relay tab's list says which are in it already */
-  accountPcs?: readonly string[];
+  accountPcs?: readonly string[] | null;
   /**
    * The relay tab's QR code may put this PC in an account, and the dialog then says which and by which device, and asks
    * about a device nobody vouched for: while that can still come, or is on screen, a device that pairs does not close
@@ -150,7 +151,7 @@ export function ConnectPhoneDialog({ asked = null, plan: givenPlan, tailscale: g
   // until a tab is picked, the opening one follows the tabs as they arrive (the relay's state comes a moment later)
   const [chosen, setChosen] = useState<ConnectTab | null>(() => asked ?? (accountQrNoticeWaiting() && hasAccount ? "relay" : null));
   const found = useFoundPcs(machines, tabs.includes("tailscale"));
-  const inAccount = useMemo(() => new Set(accountPcs), [accountPcs]);
+  const inAccount = useMemo(() => accountPcs === null ? null : new Set(accountPcs), [accountPcs]);
   useEffect(() => {
     if (!hasAccount) return;
     const onWatch = (event: Event) => { if ((event as CustomEvent<{ notice: boolean }>).detail.notice) setChosen("relay"); };
@@ -267,7 +268,7 @@ export function useFoundPcs(machines: readonly Machine[], enabled = true) {
     return () => { live = false; };
   }, [reads, enabled]);
   const rows = useMemo(() => found === null ? null : reachablePcs(found), [found]);
-  const rowState = (row: ReachablePc, accountPcs?: ReadonlySet<string>): ReachableState => reachableState(row, accountPcs === undefined ? { machines } : { machines, accountPcs });
+  const rowState = (row: ReachablePc, accountPcs?: ReadonlySet<string> | null): ReachableState => reachableState(row, accountPcs === undefined ? { machines } : { machines, accountPcs });
   const stateOf = (pc: SshCandidate): ReachableState => rowState(reachablePcs([pc])[0]!);
   const retry = () => { setFound(null); setReads((count) => count + 1); };
   const saved = (row: ReachablePc): Machine | undefined => savedAt(row, machines);
@@ -332,7 +333,7 @@ export function TailscaleTab({ found: { rows, unread, failed, withheld, rowState
  * (docs/account.md "Adding a PC over SSH"). A PC in the account, here already or with an older Ovis says so instead.
  */
 export function ReachablePcList({ found: { rows, failed, withheld, rowState, saved, retry }, accountPcs, onAddPc }: {
-  found: FoundPcs; accountPcs: ReadonlySet<string>; onAddPc: (preset?: AddPcPreset) => void;
+  found: FoundPcs; accountPcs: ReadonlySet<string> | null; onAddPc: (preset?: AddPcPreset) => void;
 }) {
   const t = useT();
   const id = useId();
@@ -363,7 +364,7 @@ export function ReachablePcList({ found: { rows, failed, withheld, rowState, sav
                   <span className="connect-found-detail col-span-2 row-start-2 min-w-0 text-text-dim text-sm overflow-visible [text-overflow:clip] whitespace-normal break-words">{way[pc.way]} · {atDots(pc.address)}</span>
                   {state === "in-account" ? <span className="connect-found-added col-start-2 row-start-1 justify-self-end ms-0 inline-flex flex-none items-center gap-1 text-status-done text-sm [&_svg]:w-[14px] [&_svg]:h-[14px]"><Check aria-hidden="true" />{t("In your account")}</span>
                     : state === "added" ? <span className="connect-found-added col-start-2 row-start-1 justify-self-end ms-0 inline-flex flex-none items-center gap-1 text-status-done text-sm [&_svg]:w-[14px] [&_svg]:h-[14px]"><Check aria-hidden="true" />{t("Added")}</span>
-                    : <button type="button" className="btn col-start-2 row-start-1 justify-self-end ms-0" aria-label={`${t("Add")} ${pc.name}`} onClick={() => onAddPc({ destination: pc.destination, name: pc.name, ...(here === undefined ? {} : { machine_id: here.id }) })}>{t("Add")}</button>}
+                    : <button type="button" className="btn col-start-2 row-start-1 justify-self-end ms-0" disabled={state === "unknown"} aria-label={`${t("Add")} ${pc.name}`} onClick={() => onAddPc({ destination: pc.destination, name: pc.name, ...(here === undefined ? {} : { machine_id: here.id }) })}>{t("Add")}</button>}
                 </li>
               );
             })}
@@ -643,17 +644,17 @@ const tailscaleStepKind = (plan: PhonePlan): boolean => plan.kind === "missing" 
 /**
  * While `active` (a Tailscale step is on screen), reads this PC's Tailscale again every TAILSCALE_POLL_MS and whenever
  * the window comes back to the front, so turning Tailscale on or signing in moves the step on with nothing else to do.
- * It stops when the step is gone or the dialog closes.
+ * It stops when the step is gone or the dialog closes, and rests while the page is hidden.
  */
 function useTailscaleWatch(active: boolean, onAccess: (access: RemoteAccess) => void) {
+  const [fronted, setFronted] = useState(0);
   useEffect(() => {
     if (!active) return;
-    let live = true;
-    const read = () => { fetchRemoteAccess().then((access) => { if (live) onAccess(access); }, () => undefined); };
-    const timer = window.setInterval(read, TAILSCALE_POLL_MS);
-    window.addEventListener("focus", read);
-    return () => { live = false; window.clearInterval(timer); window.removeEventListener("focus", read); };
-  }, [active, onAccess]);
+    const front = () => setFronted((times) => times + 1);
+    window.addEventListener("focus", front);
+    return () => window.removeEventListener("focus", front);
+  }, [active]);
+  useIntervalRead(active ? fetchRemoteAccess : null, TAILSCALE_POLL_MS, onAccess, fronted);
 }
 
 /**

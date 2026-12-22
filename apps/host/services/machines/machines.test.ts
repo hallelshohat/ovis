@@ -143,8 +143,8 @@ describe("independently managed bridge updates", () => {
 });
 
 describe("machine boundaries", () => {
-  it("lets only this PC's owner answer, through it, another PC's card for a start there", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "herdr-fap-card-proxy-"));
+  it("forwards terminal prompts for a driver and reserves unknown card types for the owner", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "herdr-owner-card-proxy-"));
     const manager = new MachineManager(dir, {} as PushService, new CompletionTracker(null), async () => { throw new Error("fixture offline"); });
     const received: unknown[] = [];
     const bridge = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: async request => { received.push(await request.json()); return Response.json({ ok: true }); } });
@@ -152,11 +152,15 @@ describe("machine boundaries", () => {
     const answer = (body: object, owner: boolean) => handleMachineRequest(new Request("http://localhost/api/machines/fixture/pane/prompt/answer", { method: "POST", headers: { "x-herdr-machine": "1", "content-type": "application/json" }, body: JSON.stringify(body) }),
       manager, { readOnly: false, owner });
     try {
-      const card = { pane_id: "t1", prompt_id: "fap-on.0123", option_index: 1 }, other = { pane_id: "t1", prompt_id: "cmd.1", option_index: 0 };
+      const card = { pane_id: "t1", prompt_id: "owner-only.0123", option_index: 1 }, other = { pane_id: "t1", prompt_id: "cmd.1", option_index: 0 };
+      const question = { ...other, prompt_id: "0123456789ab" };
+      const revision = { ...other, prompt_id: "0123456789ab.12345678" };
       expect((await answer(card, false)).status).toBe(403);
+      expect((await answer(question, false)).status).toBe(200);
+      expect((await answer(revision, false)).status).toBe(200);
       expect((await answer(other, false)).status).toBe(200);
       expect((await answer(card, true)).status).toBe(200);
-      expect(received).toEqual([other, card]);
+      expect(received).toEqual([question, revision, other, card]);
     } finally { endpoint.mockRestore(); await bridge.stop(true); await manager.stop(); rmSync(dir, { recursive: true, force: true }); }
   });
 
@@ -1143,6 +1147,19 @@ describe("host detection", () => {
   it("refuses a Windows PC that is not x64, by name", async () => {
     await expect(detectHost(pc("sh: not found", windowsAnswer.replace("AMD64", "ARM64")))).rejects.toThrow(UNSUPPORTED_HOST);
   });
+  it("reports a Windows registry read failure once the profile answered, even without a shell error ID", async () => {
+    const ssh = pc("'sh' is not recognized as an internal or external command", windowsAnswer);
+    const profile = ssh.runPowerShell.bind(ssh);
+    ssh.runPowerShell = async (script) => {
+      if (script.includes("PROCESSOR_ARCHITECTURE")) return profile(script);
+      throw new Error("mux_client_request_session: send fds failed");
+    };
+    await expect(detectHost(ssh)).rejects.toThrow("send fds failed");
+  });
+  it("reports the PowerShell failure when PowerShell itself said sh was missing", async () => {
+    const ssh = pc("sh : 'sh' \uFFFD\uFFFD ...\r\n    + FullyQualifiedErrorId : CommandNotFoundException", new Error("Message too long"));
+    await expect(detectHost(ssh)).rejects.toThrow("Message too long");
+  });
   it("reports sh's own error for a PC that answers neither shell", async () => {
     await expect(detectHost(pc("ssh: connect to host pc port 22: Connection refused", new Error("Connection refused")))).rejects.toThrow("connect to host pc port 22");
   });
@@ -1229,7 +1246,8 @@ describe("bridge verification failures", () => {
         const ssh = {
           run: async () => { throw new Error("'sh' is not recognized as an internal or external command"); },
           runPowerShell: async (script: string) => {
-            if (script.includes("PROCESSOR_ARCHITECTURE")) return `Windows\nAMD64\nC:\\Users\\u\n${env.APPDATA}\n${root}\nC:\\Users\\u\\AppData\\Local\nC:\\Programs\\herdr.exe\n${registryLine(descriptor)}\n`;
+            if (script.includes("PROCESSOR_ARCHITECTURE")) return `Windows\nAMD64\nC:\\Users\\u\n${env.APPDATA}\n${root}\nC:\\Users\\u\\AppData\\Local\nC:\\Programs\\herdr.exe\n`;
+            if (script.includes("Test-OvisOwnerOnly")) return registryLine(descriptor);
             if (script.includes("--version")) return "herdr 0.9.3";
             if (script.includes("Get-Process")) return "live";
             // the old folder, read only as the fallback: nothing there unless a test puts it there

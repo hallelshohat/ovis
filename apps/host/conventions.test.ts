@@ -281,7 +281,6 @@ describe("herdr socket", () => {
     [`${host}/herdr/legacy/socket.ts`]: "the one client of herdr's socket, behind client.ts's wrappers: one connection per call, plus subscribeEvents",
     [`${host}/account/recovery.ts`]: "ovis recover's own private recovery socket in this PC's state folder, not herdr's",
     [SOCKET_TRANSPORT]: "herdr-core's socket, not herdr's: a line that never starts a core, for a client that must not",
-    [`${host}/agents/prime/prime.ts`]: "Prime Agent's daemon socket, not herdr's: one read-only `list` per connection, named by the kernel as the pane's TUI's peer",
   };
   const NET_CONNECT_ALLOWED: Record<string, string> = {
     [`${host}/ssh-askpass.ts`]: "the SSH askpass helper's own private socket, not herdr's",
@@ -842,8 +841,8 @@ describe("a sink decides its write only once the write gate admitted it", () => 
     // the card's own read and its id check (a plan's revision included) decide every key-driven answer
     [`${host}/panes/prompt-answer.ts`]: ["readPrompt", "withPlanFile", "verifyDialog", "verifyThenSend", "guardKey", "customEditorReady", "onRow"],
     [`${host}/herdr-core/core-wire-answers.ts`]: ["startShellOf"],
-    [`${host}/core/composer.ts`]: ["claudeBoxReads", "claudeInputReady", "freeClaudeBox", "freeAgentInput", "freeHermesInput", "freeCodexInput"],
-    [`${host}/core/pending-dispatch.ts`]: ["pendingContext", "claudeInputReady", "freeClaudeBox", "freeAgentInput", "freeHermesInput"],
+    [`${host}/core/composer.ts`]: ["claudeBoxReads", "claudeInputReady", "claudeInputLook", "claudePasteDrawn", "freeClaudeBox", "freeAgentInput", "freeHermesInput", "freeCodexInput"],
+    [`${host}/core/pending-dispatch.ts`]: ["pendingContext", "claudeInputReady", "claudePasteDrawn", "freeClaudeBox", "freeAgentInput", "freeHermesInput"],
     [`${host}/core/server-core.ts`]: ["claudeBoxReads", "freeClaudeBox", "freeAgentInput", "inputEmpty"],
     [`${host}/core/input.ts`]: ["paneRead"],
     [`${host}/core/agent-controller.ts`]: ["claudeRewindOpen", "paneProcessInfo"],

@@ -1,6 +1,6 @@
 import type { SshCandidatesOptions } from "../services/machines/ssh-candidates.ts";
 import { createAlertWebhook } from "../services/notify/alert-webhook.ts";
-import { isAgentAtRest, isAgentBusy } from "../../../packages/protocol/agent-status.ts";
+import { isAgentAtRest, isAgentBusy, knownStatus } from "../../../packages/protocol/agent-status.ts";
 import { statusViews, type StatusDetails } from "./status-views.ts";
 import { StatusFailures } from "./status-failures.ts";
 import { StatusRoster } from "./status-roster.ts";
@@ -24,7 +24,7 @@ import { CompletionTracker } from "../panes/completion.ts";
 import { CopilotActivity } from "../panes/copilot-activity.ts";
 import { listHcMachines, startMachineBridge } from "../herdr-core/machine-bridge.ts";
 import { coreConnection, hcMachine } from "../herdr-core/runtime.ts";
-import { capabilities } from "../runtime/capabilities.ts";
+import { capabilities, checksPromptCards } from "../runtime/capabilities.ts";
 import { cardPace } from "./card-pace.ts";
 import { StatusVerification } from "./status-verification.ts";
 import type { SessionManager } from "./session-manager.ts";
@@ -231,7 +231,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
   const forgetGjcWait = (paneId: string): void => { gjcWaits.forget(paneId); gjcLives.delete(paneId); };
   /** whether a pane at rest waits on background work: its agent tracker's wait, or GJC's */
   const waitingOn = (paneId: string): boolean => waits.waiting(paneId) || gjcWaiting(paneId);
-  /** herdr-core panes whose agent asks on screen what it did not report (apps/host/panes/card-waits.ts); read with state of their own, as a prompt watch is */
+  /** Panes whose agent asks on screen what it did not report (apps/host/panes/card-waits.ts); read with state of their own, as a prompt watch is */
   let cardOpenCode: OpenCodePromptState = lifetime.store(() => new OpenCodePromptState(), next => { cardOpenCode = next; });
   let cardOmp: OmpLookups = lifetime.store(() => new Map(), next => { cardOmp = next; });
   let cards: CardWaits = lifetime.store(current => new CardWaits(
@@ -246,12 +246,19 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
   let settling: string | null = null;
   let copilotActivity: CopilotActivity = lifetime.store(() => new CopilotActivity(), next => { copilotActivity = next; }, old => old.stop());
   const turns = lifetime.register(new TurnHistory(), history => history.reset());
-  const roster = lifetime.register(new StatusRoster((id, change) => {
+  /** Codex finishes whose alert waits for a look at how the turn ended (reportStatus): what tells one at once */
+  const codexTells = lifetime.map<string, () => void>();
+  const roster = lifetime.register(new StatusRoster((id, change, pane) => {
     if (change !== "session") launchedAgents.left(id, roster.agent(id));
     copilotActivity.forget(id);
-    // An unanswered card or delayed alert belongs to its previous selection.
+    // An unanswered card belongs to its previous selection. A finish told before
+    // this read may be either conversation's, and a missed alert costs more than a spare one.
     // An absence alone may be a move whose new ID has yet to be announced.
-    if (change === "session" || change === "terminal" || (change === "agent" && cards.waiting(id))) push.closed(id);
+    if (change === "session" && pane) {
+      codexTells.get(id)?.();
+      codexTells.delete(id);
+      push.newConversation(pane);
+    } else if (change === "terminal" || (change === "agent" && cards.waiting(id))) push.closed(id);
     cards.forget(id);
     turns.forget(id);
     plans.forget(id, change === "absent" ? "retired" : "handoff");
@@ -265,7 +272,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     // Legacy herdr may temporarily name a wrapper's provider during a turn.
     // A different terminal or a new selection of the same agent is conclusive.
     if (change === "session" || change === "terminal") {
-      completions.newSession(id);
+      completions.newSession(id, change === "session" && pane?.agent_status === "working");
       finishes.ended(id);
       waits.forget(id);
       forgetGjcWait(id);
@@ -800,14 +807,21 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
    */
   function cardTick(only?: ReadonlySet<string>, followUp = false): Promise<void> {
     const valid = lifetime.capture();
-    if (cardsStopped || capabilities().agents !== "reported" || !roster.known) return Promise.resolve();
+    if (cardsStopped || !roster.known) return Promise.resolve();
     if (cardReading !== null) {
       if (followUp && only !== undefined) for (const paneId of only) cardFollowUp.add(paneId);
       return cardReading;
     }
     // OmO, GJC and Letta panes have trackers of their own, whose status stands: none is read, and a wait begun before
     // its tracker found the pane ends there
-    const run = cards.tick(cardRoster, (pane) => pane.agent_status === "working" || pane.agent_status === "unknown", (paneId) => omo.runs(paneId) || ownStatus.tracks(paneId), only)
+    const runtime = capabilities();
+    // Classic herdr already detects most prompts. Supplement just Claude and Codex using
+    // detection text from the running program, independent of a viewer's scroll position.
+    const run = cards.tick(cardRoster, (pane) => {
+      if (!checksPromptCards(runtime, pane.agent)) return false;
+      const status = knownStatus(pane.agent_status);
+      return status === "working" || status === "unknown";
+    }, (paneId) => omo.runs(paneId) || ownStatus.tracks(paneId), only)
       .catch(() => undefined).then(() => {
         if (!valid()) return;
         cardReading = null;
@@ -821,7 +835,7 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     return run;
   }
   // an answer from a card carries both the wait the pane was in as the answer began and the per-asking identity that it
-  // matched (`apps/host/panes/prompt-askings.ts`). Once delivered to a card the agent waits on on herdr-core:
+  // matched (`apps/host/panes/prompt-askings.ts`). Once delivered to a card the agent waits on:
   // - if that wait (or a wait begun in flight for the same asking) is active, mark it answered and trigger a read right
   //   away (or queue a follow-up behind an in-flight tick) so the first post-delivery read without a card ends it;
   // - if no wait exists yet, record the answered asking for this pane lifetime so a subsequent periodic `cardTick`
@@ -833,7 +847,9 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     const beganAsking = cards.askingOf(paneId);
     const paneLifetime = cardRoster.lifetime(paneId);
     return (delivered, asking) => {
-      if (!delivered || !valid() || cardsStopped || capabilities().agents !== "reported") return;
+      if (!delivered || !valid() || cardsStopped) return;
+      const agent = cardRoster.pane(paneId)?.agent;
+      if (!checksPromptCards(capabilities(), agent)) return;
       cards.answer(paneId, wait, asking, paneLifetime, beganAsking);
       if (cards.waiting(paneId)) void cardTick(new Set([paneId]), true);
     };
@@ -882,6 +898,9 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     };
     if (!stopped && agent === "codex" && codexTurnOver(status) && !ownStatus.wraps(paneId) && codex.turnOf(paneId) !== undefined) {
       const turn = codex.turnOf(paneId);
+      const stands = () => codex.turnOf(paneId) === turn && completions.current(paneId) === status;
+      const tellNow = (): void => { if (stands()) alert(paneId, alertStatus(status, waitingOn(paneId))); };
+      codexTells.set(paneId, tellNow);
       let timer: ReturnType<typeof setTimeout> | undefined;
       void Promise.race([codex.rest(paneId), new Promise<void>((resolve) => {
         timer = setTimeout(() => { if (timer !== undefined) codexLookTimers.delete(timer); resolve(); }, CODEX_LOOK_MS);
@@ -889,7 +908,8 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
       })])
         .then(() => {
           if (timer !== undefined) { clearTimeout(timer); codexLookTimers.delete(timer); }
-          if (current() && codex.turnOf(paneId) === turn && completions.current(paneId) === status) tell();
+          if (codexTells.get(paneId) === tellNow) codexTells.delete(paneId);
+          if (current() && stands()) tell();
         });
     } else tell();
     if (claudeFailedNow && status === "idle") failures.announceRest(paneId);

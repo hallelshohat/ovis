@@ -14,12 +14,13 @@ import { claudeGeneration, claudeWriteTarget, localClaude } from "../agents/clau
 import { codexResumeHint, type CodexResumeHint } from "../agents/codex/codex-resume-hint.ts";
 import { codexDisagrees, confirmCodexMessage } from "../agents/codex/codex-send.ts";
 import { servedSelection, servesCommands } from "../approvals/codex.ts";
+import { boxOnScreen } from "../dialogs/own-box.ts";
 import { withCheck } from "../herdr/channel.ts";
-import { HerdrError, type ProcessInfo } from "../herdr/client.ts";
+import { HerdrError, paneRead, type ProcessInfo } from "../herdr/client.ts";
 import { CONSOLE_HOSTS, startShellOf, windowsProgram } from "../herdr-core/core-wire-parts.ts";
 import { agyBinding, agySelection } from "../panes/agy-selection.ts";
 import type { PendingIdentity } from "../panes/pending-input.ts";
-import { plainPosixShell } from "../platform/shell-quote.ts";
+import { plainPosixShell, POSIX_SHELL_NAME } from "../platform/shell-quote.ts";
 import * as windowsProcesses from "../platform/windows-processes.ts";
 import { ovisWriter, type OvisSource, type Writer, type WriteTargetGuard } from "../terminal/input-ledger.ts";
 import { checkPiTarget, piBinding, piPinLost, piTarget, submittedPi } from "./pi-target.ts";
@@ -54,15 +55,17 @@ export function captureSubmittedTarget(
 ): SubmittedTarget {
   const agyOwned = !typed && agyOwnsPane(paneId);
   const codexServed = !typed && (servedSelection(paneId) !== null || servesCommands(paneId));
+  const omoDisplayedSession = typed ? null : omoSessionOf(paneId)?.sessionId ?? null;
   return {
     paneId,
     agyOwned,
     agyVisit: agyVisit(paneId),
-    claudeGeneration: typed ? undefined : claudeGeneration(paneId),
+    // a message sent from an OmO's conversation is for that OmO (verifyOmoArrival), never for the Claude it may run (#7020)
+    claudeGeneration: typed || omoDisplayedSession !== null ? undefined : claudeGeneration(paneId),
     codexServedAtArrival: codexServed,
     codexReport: typed || codexServed ? undefined : codexResumeHint(paneId) ?? undefined,
     codexSelection: codexServed ? (servedSelection(paneId)?.selection ?? null) : undefined,
-    omoDisplayedSession: typed ? null : omoSessionOf(paneId)?.sessionId ?? null,
+    omoDisplayedSession,
     pi: withPi ? submittedPi(paneId) : undefined,
   };
 }
@@ -143,7 +146,6 @@ export function verifyOmoArrival(
 const WINDOWS_SHELL = /(?:^|[\\/])(?:pwsh|powershell|cmd)(?:\.exe)?$/iu;
 const EXTRA_INTERACTIVE_SHELL = /(?:^|\/)-?(?:tcsh|csh|nu|elvish|xonsh)$/u;
 const EXTRA_SHELL_FLAGS = new Set(["-l", "--login", "-i", "--interactive"]);
-const POSIX_SHELL_NAME = /^-?(?:sh|bash|dash|zsh|ksh|mksh|ash|fish|tcsh|csh|nu|elvish|xonsh)$/u;
 
 function plainInteractiveShell(argv: readonly string[]): boolean {
   // Reuse herdr-core's `startShellOf` for Windows so default hc PowerShell panes
@@ -194,6 +196,16 @@ export async function windowsShellIdle(
     .every((entry) => CONSOLE_HOSTS.has(windowsProgram(entry.argv[0] ?? "")));
 }
 
+/**
+ * herdr can go on naming an agent that has exited (one its hooks reported, for as long as nothing else reports), and what
+ * is in front then is the pane's shell, with nothing below it on Windows: a chat message typed there would run as a command.
+ * `recognized`: the agent's own program is in front. Any other program, such as a wrapper of the agent's, is no shell.
+ */
+export async function agentLeftItsShell(identity: Pick<PendingIdentity, "agent" | "processPid">, recognized: boolean, processes: ProcessInfo | undefined): Promise<boolean> {
+  return identity.agent !== null && !recognized && isKnownShellForeground(processes, identity.processPid)
+    && await windowsShellIdle(identity.processPid, processes);
+}
+
 export interface TargetWriterDeps {
   readonly currentLifetime?: (() => string | undefined) | undefined;
   readonly omoSessionOf: (paneId: string) => { sessionId: string } | null | undefined;
@@ -230,7 +242,8 @@ export function isStandaloneCodexCommand(pane: HerdrPane | undefined, command: u
  * - Synchronous `stillCurrent()` (checked before async confirm, AFTER async confirm, in sync guard, and in `liveRequest`):
  *   Pi conflict, Codex `servedSelection`, Claude generation, Agy visit.
  * - Asynchronous `confirm()` (checked on the connected transport after connect / `hc attach`):
- *   Codex `confirmCodexMessage`, OmO `verifyLiveOmoOwner`, Agy `agySelection`, and foreground PID+birth (`stillInFront`).
+ *   Codex `confirmCodexMessage`, OmO `verifyLiveOmoOwner`, Agy `agySelection`, foreground PID+birth (`stillInFront`), and
+ *   on Windows Codex's own input box on the live screen.
  *
  * Centralizing these on `Writer` eliminates per-path bypasses (#6646, #6651, #6659, #6671).
  */
@@ -320,6 +333,13 @@ export function createTargetWriter(
         return fail(error);
       }
     }
+    // Windows names no foreground process group: herdr-core keeps Codex in front while the editor its Ctrl+G opens in the
+    // same console takes every key, a message's Enter too. Only Codex's own box on the screen read now tells them apart
+    const ownBox = boxOnScreen(identity.agent);
+    if (ownBox && (deps.platform ?? process.platform) === "win32") {
+      const screen = await paneRead({ paneId, source: "detection", format: "text" }).then((read) => read.text, () => "");
+      if (!ownBox.shown(screen)) return fail(withCheck(new HerdrError("agent_blocked", ownBox.refusal), "own-box-not-shown"));
+    }
     if (identity.agent === null
       && !await windowsShellIdle(identity.processPid, undefined, deps.platform, deps.processTable)) {
       return fail(targetChanged("shell-not-idle"));
@@ -352,16 +372,18 @@ export function createTargetWriter(
  * Chains a final live-screen/dialog confirmation AFTER the writer's own `targetGuard.confirm()`
  * (foreground PID/birth), so no async I/O yields between that final screen check and the
  * synchronous write guard (`stillCurrent` + `guard`) before transport bytes leave.
+ * `ask` takes that whole chain and may ask it again, never a part of it.
  */
-export function withFinalConfirm(writer: Writer, confirm?: () => Promise<boolean>): { writer: Writer; confirm?: (() => Promise<boolean>) | undefined } {
-  if (!confirm || writer.kind !== "ovis" || !writer.targetGuard?.confirm) return { writer, confirm };
+export function withFinalConfirm(writer: Writer, confirm?: () => Promise<boolean>, ask: (whole: () => Promise<boolean>) => Promise<boolean> = (whole) => whole()): { writer: Writer; confirm?: (() => Promise<boolean>) | undefined } {
+  if (!confirm) return { writer, confirm };
+  if (writer.kind !== "ovis" || !writer.targetGuard?.confirm) return { writer, confirm: () => ask(confirm) };
   const base = writer.targetGuard;
   return {
     writer: {
       ...writer,
       targetGuard: {
         ...base,
-        confirm: async () => await confirm() && await base.confirm!() && await confirm(),
+        confirm: () => ask(async () => await confirm() && await base.confirm!() && await confirm()),
       },
     },
   };

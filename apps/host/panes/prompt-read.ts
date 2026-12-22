@@ -52,7 +52,7 @@ import { claudePaneTarget, selectedClaudePane } from "../agents/claude/claude-se
 import { OpenCodePromptState } from "../agents/opencode/opencode-prompt.ts";
 import { approvalHub, chatSent, heldCandidate, heldCandidates } from "./command-sends.ts";
 import { agyAskSeen, answersUnderWay, answerTurns, appliedClaudeReads, asked, askings, contentId, defaultOpenCodeState, FALLBACK_LOGGED_MAX, fallbackLogged, FORM_SETTLE_MS, formsAnswered, type OmpLookups, ompLookups, openCodeClosed, promptEpoch, QUEUE_ROLLOUT_MS, queueFronts, queueRollouts, trustsAnswered, waitingAskingId } from "./prompt-askings.ts";
-import { hermesOwnsInput, idleShellHoldsInput, kiroOwnsInput, ompAskReader, ompOwnsInput, piAskReader, piAskRefusesKeys, piOwnsInput } from "./prompt-answer-keys.ts";
+import { ompAskReader, ownsInput, piAskReader, piAskRefusesKeys } from "./prompt-answer-keys.ts";
 
 /**
  * Codex 0.156 holds the questions it asked with request_user_input_async in a queue above
@@ -95,11 +95,13 @@ function claudeInputBoxEndsScreen(screen: string): boolean {
 }
 
 // A live OmO call can own the prompt in a pane herdr labels Claude.
-export function claudeCardTarget(pane: HerdrPane, prompt: InteractivePrompt | null) {
-  return prompt && parsedByPublicPrompt.get(prompt)?.omoQuestion ? undefined : claudePaneTarget(pane);
+function claudeCardTarget(pane: HerdrPane, prompt: InteractivePrompt | null) {
+  const parsed = prompt ? parsedByPublicPrompt.get(prompt) : undefined;
+  // the folder-trust check comes before any session exists: its pane has none to pin (claudePendingTarget)
+  return parsed?.omoQuestion ? undefined : claudePaneTarget(pane, parsed?.responder === "claude-confirm");
 }
 
-export async function readPrompt(paneId: string, codexHome?: string, openCodeStateDir?: string, openCodeState = defaultOpenCodeState, signal?: AbortSignal, settling?: (prompt: InteractivePrompt | null) => boolean): Promise<{ agent: string; status: string; prompt: InteractivePrompt | null; pane: HerdrPane; panes: HerdrPane[]; snapshot: SessionSnapshot; screen?: string | undefined; stale?: boolean; inputUnverified?: true | undefined; agyTarget?: string | undefined }> {
+export async function readPrompt(paneId: string, codexHome?: string, openCodeStateDir?: string, openCodeState = defaultOpenCodeState, signal?: AbortSignal, settling?: (prompt: InteractivePrompt | null) => boolean): Promise<{ agent: string; status: string; prompt: InteractivePrompt | null; pane: HerdrPane; panes: HerdrPane[]; snapshot: SessionSnapshot; screen?: string | undefined; stale?: boolean; inputUnverified?: true | undefined; agyTarget?: string | undefined; claudeTarget?: ReturnType<typeof claudeCardTarget> }> {
   const epoch = promptEpoch, before = openCodeState.checkpoint();
   const snapshot = await openCodeState.snapshot();
   if (epoch !== promptEpoch) throw new HerdrError("pane_not_found", "The terminal server was replaced");
@@ -125,13 +127,14 @@ export async function readPrompt(paneId: string, codexHome?: string, openCodeSta
     return { agent, status, prompt: null, pane, panes, snapshot, stale: true };
   }
   const drawn = fallback ? fallback.prompt : known.prompt;
-  const target = claudeCardTarget(pane, drawn);
-  if (target && drawn && !await target.confirm()) {
+  // the target this read confirms is the one an answer to its card sends every key to (answerPrompt)
+  const claudeTarget = claudeCardTarget(pane, drawn);
+  if (claudeTarget && drawn && !await claudeTarget.confirm()) {
     return { agent, status, prompt: drawn, pane, panes, snapshot, screen: fallback?.screen ?? known.screen,
       inputUnverified: true, stale: epoch !== promptEpoch || pane.agent_session?.selection !== undefined };
   }
   if (epoch !== promptEpoch || !selectionCurrent(pane)) return { agent, status, prompt: null, pane, panes, snapshot, stale: true };
-  const selection = agyTarget ?? pane.agent_session?.selection;
+  const selection = agyTarget ?? claudeTarget?.selection() ?? pane.agent_session?.selection;
   if (claudeRead !== 0) {
     let obsolete = signal?.aborted === true;
     if (!obsolete && claudeRead < (appliedClaudeReads.get(paneId) ?? 0)) {
@@ -150,7 +153,7 @@ export async function readPrompt(paneId: string, codexHome?: string, openCodeSta
   if (!fallback) {
     fallbackLogged.delete(paneId);
     const prompt = settling?.(known.prompt) ? known.prompt : asked(paneId, known.prompt, turns, selection);
-    return { agent, status, prompt, pane, panes, snapshot, screen: known.screen, inputUnverified: known.inputUnverified, agyTarget };
+    return { agent, status, prompt, pane, panes, snapshot, screen: known.screen, inputUnverified: known.inputUnverified, agyTarget, claudeTarget };
   }
   if (!fallback.prompt) {
     fallbackLogged.delete(paneId);
@@ -165,7 +168,7 @@ export async function readPrompt(paneId: string, codexHome?: string, openCodeSta
     fallbackLogged.add(paneId);
     console.warn(`prompt: ${agent} pane ${paneId} is blocked on a screen no reader knows; fallback card (${prompt.options.length} options)`);
   }
-  return { agent, status, prompt, pane, panes, snapshot, screen: fallback.screen, inputUnverified: known.inputUnverified, agyTarget };
+  return { agent, status, prompt, pane, panes, snapshot, screen: fallback.screen, inputUnverified: known.inputUnverified, agyTarget, claudeTarget };
 }
 
 /**
@@ -214,8 +217,9 @@ async function fallbackCard(paneId: string, agent: string, status: string | unde
     || (agent === "claude" && claudeInputBoxEndsScreen(screen))
     // nor an Antigravity question before its dialog is drawn whole: its own card follows a read later (agyAwaitsDraw)
     || (agent === "agy" && agyAwaitsDraw(paneId, screen))) return { prompt: null, screen };
-  // nor the keys of a dialog Antigravity or Devin left above the shell they exited to
-  if ((agent === "agy" || agent === "devin") && (await idleShellHoldsInput(paneId))) return { prompt: null, screen };
+  // nor the keys of a dialog left above the shell its agent exited to
+  const keyboard = agentDriver(agent).prompt?.keyboard;
+  if (keyboard?.fallback && !(await ownsInput(keyboard, paneId))) return { prompt: null, screen };
   const fallback = parseFallbackPrompt(agent, screen);
   if (agent === "gjc" && parsedByPublicPrompt.get(fallback)?.responder === "fallback-gjc-menu") {
     return { prompt: await withGjcFallback(paneId, fallback, screen, true), screen };
@@ -627,32 +631,23 @@ export async function readKnownPrompt(
     rebind = read.rebind;
     if (read.unverified) inputUnverified = true;
   }
-  // every omp card answers by keys, and so would a fallback card: offered only while omp holds the input
-  if (agent === "omp" && (prompt !== null || pane.agent_status === "blocked") && !(await ompOwnsInput(paneId))) {
-    // The screen can still show the old form, including a pasted multiline textarea.
-    return { prompt: null, screen, suppressFallback: true, inputUnverified: true };
-  }
-  // Hermes's approval answers by keys that grant or refuse: offered only while Hermes holds the input.
+  // Every card whose answer is keys is offered only while its agent has the input (Keyboard, agent-prompt.ts).
   // Looked at before the read that settles a key, never after it: a look between that read's check and
-  // the key would let a cursor moved meanwhile take the Enter. A Hermes suspended during that read takes
+  // the key would let a cursor moved meanwhile take the Enter. An agent suspended during that read takes
   // that one key at the shell's fresh prompt, where an arrow or Enter runs nothing, and refuses the next
-  if (agent === "hermes" && prompt !== null && parsedByPublicPrompt.get(prompt)?.responder === "hermes-approval" && !(await hermesOwnsInput(paneId))) {
-    return { prompt: null, screen, suppressFallback: true };
-  }
-  // Kiro's approval answers by keys that grant or refuse: offered only while Kiro holds the input
-  if (agent === "kiro" && prompt !== null && parsedByPublicPrompt.get(prompt)?.responder === "kiro-approval" && !(await kiroOwnsInput(paneId))) {
-    return { prompt: null, screen, suppressFallback: true };
-  }
+  const keyboard = dialogs?.keyboard;
+  const lostInput = async (afterTrust: boolean): Promise<boolean> => keyboard !== undefined && (keyboard.afterTrust === true) === afterTrust
+    && (prompt === null ? keyboard.drafts === true && pane.agent_status === "blocked" : (parsedByPublicPrompt.get(prompt)?.responder ?? "").startsWith(keyboard.cards ?? ""))
+    && !(await ownsInput(keyboard, paneId));
+  const terminalOnly = { prompt: null, screen, suppressFallback: true as const, ...(keyboard?.drafts && { inputUnverified: true as const }) };
+  if (await lostInput(false)) return terminalOnly;
   const answeredTrust = trustsAnswered.get(paneId);
   if (prompt !== null && answeredTrust !== undefined && answeredTrust.content === contentId(prompt) && Date.now() - answeredTrust.at < FORM_SETTLE_MS) {
     return { prompt: null, screen, suppressFallback: true };
   }
   // redrawn since, or long enough: the same trust drawn again is asked again
   if (answeredTrust !== undefined) trustsAnswered.delete(paneId);
-  // Antigravity's and Devin's cards answer by keys too: not offered while an idle shell holds the input
-  if ((agent === "agy" || agent === "devin") && prompt !== null && (await idleShellHoldsInput(paneId))) {
-    return { prompt: null, screen, suppressFallback: true };
-  }
+  if (await lostInput(true)) return terminalOnly;
   // Bind the same native request again after the settling read. A different request drawn alike must not take a key.
   const responder = prompt && parsedByPublicPrompt.get(prompt)?.responder;
   if (prompt && dialogs?.approval && dialogs.approval.responder === responder) {
@@ -672,11 +667,6 @@ export async function readKnownPrompt(
       return parsed ? publicPrompt(live.bind(paneId, parsed)) : card;
     };
     prompt = rebind(prompt);
-  }
-  // and every card pi's own dialogs and questionnaires draw, which answer by keys (pi-ask's form answers
-  // through the extension and returned above; omo's cards on a pane herdr names pi keep their own checks)
-  if (agent === "pi" && prompt !== null && parsedByPublicPrompt.get(prompt)?.responder?.startsWith("pi-") && !(await piOwnsInput(paneId))) {
-    return { prompt: null, screen, suppressFallback: true };
   }
   if (prompt && await claudeHeldIsGrey(paneId, prompt)) return { prompt: null, screen };
   // pi-ask's form with no card: pi-ask takes no typed keys (its docs/remote-events.md), so no card

@@ -4,7 +4,7 @@
  * `claude attach` client the session of the job it opened (claudeAttachSession).
  */
 
-import { constants, type Dirent, lstatSync, readFileSync } from "node:fs";
+import { constants, type Dirent, lstatSync } from "node:fs";
 import { type FileHandle, lstat, open, readFile, readdir, readlink, realpath, stat } from "node:fs/promises";
 import nodePath, { basename, dirname, isAbsolute, join, normalize, type PlatformPath } from "node:path";
 import { directoryKey, withoutVerbatimPrefix } from "../../platform/directory-key.ts";
@@ -427,12 +427,8 @@ export async function claudeProcessRecord(
   try {
     const path = join(configDir, "sessions", `${pid}.json`);
     let text: string | null;
-    let pinned: PinnedRecord | undefined;
-    // Claude rewrites its record on each status change (2.1.347): a moved stat alone is no switch while the record
-    // still names the same process and session.
-    const guard = capture && ((unchanged: () => boolean) => capture(() => unchanged() || (pinned !== undefined && sameRecordSession(path, pinned))));
     try {
-      text = await readSmallFile(path, 16 * 1024, guard);
+      text = await readSmallFile(path, 16 * 1024, capture);
     } catch (error) {
       if (unreadable === "throw" && !absent(error)) throw new UnreadableClaudeRecord(path, { cause: error });
       throw error;
@@ -461,7 +457,6 @@ export async function claudeProcessRecord(
       const started = fileTimeMs(procStart);
       if (started === null || (await table()).find((row) => row.pid === pid)?.started !== started) return null;
     } else if (await darwinProcessStart(pid) !== procStart.replace(/\s+/g, " ").trim()) return null;
-    pinned = { pid, kind, procStart, startedAt, sessionId: record.sessionId };
     const waiting = "status" in record && record.status === "waiting" && "waitingFor" in record && typeof record.waitingFor === "string" ? record.waitingFor : null;
     return { sessionId: record.sessionId, waitingFor: waiting, jobId: "jobId" in record && typeof record.jobId === "string" ? record.jobId : null };
   } catch (error) {
@@ -473,23 +468,8 @@ export async function claudeProcessRecord(
   }
 }
 
-type RecordGuard = (unchanged: () => boolean) => void;
-
-interface PinnedRecord { pid: number; kind: string; procStart: string | null; startedAt: number | null; sessionId: string }
-
-/** Whether the PID record at `path` still names the process and session a validated read found; false on any error. */
-function sameRecordSession(path: string, pinned: PinnedRecord): boolean {
-  try {
-    const info = lstatSync(path);
-    if (!info.isFile() || info.size > 16 * 1024) return false;
-    const record: unknown = JSON.parse(readFileSync(path, "utf8"));
-    return record !== null && typeof record === "object" &&
-      "pid" in record && record.pid === pinned.pid && "kind" in record && record.kind === pinned.kind &&
-      ("procStart" in record ? record.procStart : null) === pinned.procStart &&
-      ("startedAt" in record ? record.startedAt : null) === pinned.startedAt &&
-      "sessionId" in record && record.sessionId === pinned.sessionId;
-  } catch { return false; }
-}
+/** `writtenAt`: when the file last changed, by the file system's clock, in ms. */
+export type RecordGuard = (unchanged: () => boolean, writtenAt: number) => void;
 
 /**
  * A small file Claude Code keeps (a PID record, a job's state), or null when it is no regular file or
@@ -507,7 +487,7 @@ export async function readSmallFile(path: string, max: number, capture?: RecordG
         return now.dev === info.dev && now.ino === info.ino && now.size === info.size
           && now.ctimeNs === info.ctimeNs && now.mtimeNs === info.mtimeNs;
       } catch { return false; }
-    });
+    }, Number(info.ctimeNs > info.mtimeNs ? info.ctimeNs : info.mtimeNs) / 1e6);
     const bytes = Buffer.alloc(max + 1);
     let length = 0;
     // One read may return less than the file holds; only a read of nothing is its end.
@@ -732,12 +712,16 @@ export async function attachClientJob(
  * The session a pane's one Claude process names in its own PID record, which Claude rewrites when
  * /clear or /resume switches it to another session in the same process, or, for a `claude attach`
  * client, the session of the job it opened (claudeAttachSession); null when the pane has no single
- * Claude process or neither can be trusted (claudeProcessSession).
+ * Claude process or neither can be trusted (claudeProcessSession). With `strict`, a record that cannot be
+ * opened, two stores that claim the process, and an attach client throw instead. A strict null still does not
+ * prove there is no record: a torn or oversized one, a store that is not there yet or not known (on Windows only
+ * the record names it), or a failed Windows process table read returns null too.
  */
 export async function claudeForegroundSession(
   processes: readonly { pid: number; name?: string | null; argv0?: string | null; argv?: readonly string[] | null }[],
   home = userHome(),
   capture?: RecordGuard,
+  strict = false,
 ): Promise<string | null> {
   const claude = processes.filter((entry) => isClaudeProcess({ name: entry.name ?? undefined, argv0: entry.argv0 ?? undefined, argv: entry.argv ?? undefined }));
   if (claude.length !== 1) return null;
@@ -746,9 +730,12 @@ export async function claudeForegroundSession(
     const dir = await processClaudeConfigDir(only.pid, only.argv ?? [only.argv0 ?? only.name ?? ""], home) || defaultClaudeConfigDir(home);
     // a `claude attach` client keeps no PID record: its job's state names the session it shows (#1876)
     const attach = await attachClientJob(dir, only.pid, only.argv);
-    if (attach !== null) return attach.job === null ? null : await claudeJobSession(dir, attach.job, capture);
-    return (await claudeProcessRecord(home, only.pid, dir, process.platform, recentProcessTable, "none", "interactive", capture))?.sessionId ?? null;
-  } catch {
+    if (attach !== null && strict) throw new Error("a claude attach client's session is its job's");
+    // the state's own time says nothing of the client, which can open another job
+    if (attach !== null) return attach.job === null ? null : await claudeJobSession(dir, attach.job, capture && ((unchanged) => capture(unchanged, Infinity)));
+    return (await claudeProcessRecord(home, only.pid, dir, process.platform, recentProcessTable, strict ? "throw" : "none", "interactive", capture))?.sessionId ?? null;
+  } catch (error) {
+    if (strict) throw error;
     // two stores claim the process, or one cannot be read: no session to pin
     return null;
   }

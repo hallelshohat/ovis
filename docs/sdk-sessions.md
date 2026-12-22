@@ -138,6 +138,9 @@ recover any settings you changed.
 
 On Windows, Ovis cannot confirm which conversation a local Codex terminal shows, so
 `sessions.list()` gives it no target. Its row has `targetRefusal.code` `platform_unsupported`.
+On Linux and macOS the code is `codex_target_off` on herdr-core without
+[`OVIS_CODEX_SHELL=1`](#follow-codex-in-an-interactive-shell), and `codex_first_prompt` on Herdr until Codex has had its
+first prompt with Herdr's Codex integration installed.
 Run `/statusline` in local Codex and enable `thread-id` to show the ID.
 When two panes show the same answer, Chat can use the visible ID to find the matching
 conversation. With `/side` open, Chat checks which editor has focus. A new thread
@@ -276,7 +279,7 @@ carry are left out of the network events it hears (a script it runs in the page 
 shows), it sends no file, opens no other page and keeps the page's 1280x800 view, and while the person holds the page
 its input, navigations and scripts fail with `browser_control_paused`. The connection closes when the control ends.
 
-The [ovis-workspace skill](../skills/ovis-workspace/SKILL.md#drive-a-page) walks an agent through it, refusals included.
+The ovis-workspace skill's [browser guide](../skills/ovis-workspace/references/browser.md) walks an agent through it, refusals included.
 Ovis installs that skill for the agents on its PC and keeps it current with the running version
 ([Keeping the skill at hand](agent-setup.md#keeping-the-skill-at-hand), `ovis skill status`).
 
@@ -303,20 +306,57 @@ console.log(latest.state, latest.report)
 
 Keep the key before starting. If the reply is lost, submit the identical request with the same
 key to the same host using the same identity. A different request with that key is refused.
-`tasks.list()` and `tasks.read(id)` recover past tasks. Both the caller and the new tab run on
-this PC. For a worker already open, use [tasks.assign](#reuse-a-worker-with-its-current-permissions).
+`tasks.list()` and `tasks.read(id)` recover past tasks. Both the source pane and the new tab run on
+the directly connected PC. For a worker already open, use [tasks.assign](#reuse-a-worker-with-its-current-permissions).
 
-By default, `tasks.start` accepts `codex`, `claude`, `agy` and `pi`. It opens one ordinary tab in the
-source workspace using the harness defaults. It does not copy another tab's launch choices
-or read a browser's saved permission selection. Once the host can
-confirm the target conversation, it sends the prompt through the normal delegation path.
+By default, `tasks.start` accepts `codex`, `claude`, `agy` and `pi`. It opens one ordinary tab in the source
+workspace. It does not copy another tab's launch choices. The agent starts in the mode saved for it in this PC's
+**Settings → Permissions**. The same holds for `sessions.spawn` and for an `agent` in `workspaces.create`,
+`workspaces.create_tab` and `workspaces.worktrees_create`, with or without `args` for the model, effort, folders,
+conversation or prompt. Any other option in `args`, such as a permission mode or a list of allowed tools, is the
+call's own choice: the agent then starts exactly as `args` say, without the saved mode. The saved mode is the one
+shared between this PC's browsers: with none saved, the agent starts at its own default.
+
+Once the host can confirm the target conversation and the runtime shows the agent ready for a message, it sends the
+prompt through the normal delegation path. Herdr can show a new agent as `unknown` for seconds
+after its prompt is drawn. The task stays `opening` meanwhile.
 A short instruction appended to the prompt tells the worker to report the result.
-If the host cannot confirm the conversation, the task ends in `needs_terminal`. Inspect
-the tab in Terminal. The host never retries by sending to an unbound occupant.
+If the tab, agent or runtime changes before that, or the tab shows another conversation than the one
+first confirmed, the task ends in `needs_terminal`. Inspect the tab in Terminal. The host never
+retries by sending to an unbound occupant.
+
+A new agent can stop first at a question only a person may answer, such as folder trust or a
+sign-in. The task then stays `opening` with `waiting: true`, and its `reason` is `task_folder_trust`
+for Antigravity's trust prompt or `task_target_unconfirmed` for anything else that keeps the
+conversation unconfirmed, or for a confirmed agent that is not shown ready after 10 seconds.
+A wait already open returns at once. Ask the person to answer in that tab. The host answers nothing.
+Once the same process in the same tab shows a verified conversation at rest, the host sends the
+prompt, once, under the same task ID. While that agent works on what the person asked it there,
+`waiting` is `false` and the task has no `reason`: nobody is needed, and the prompt follows when it rests.
+While the host cannot tell which process runs there, it sends nothing, and after 10 seconds it asks
+for the person again with `task_target_unconfirmed`. Do not start
+or assign the task again during the wait: `tasks.assign` to that tab is refused as `task_worker_busy`
+until the prompt is sent. The host follows the tab for 30 minutes, then ends the task in `needs_terminal`.
+`tasks.cancel` ends it sooner. Neither sends anything, so you can then select that tab again and give
+its verified target a new `tasks.assign` with a new key. The wait also ends if the caller
+loses access (`task_access`), and a host restart ends it as `unknown`.
+
+A new Codex whose conversation was never confirmed can have a reason of its own. The host gives it after 10 seconds:
+
+| `reason` | `state` | What to tell the person |
+| --- | --- | --- |
+| `codex_target_off` | `needs_terminal` | herdr-core needs the Ovis host to run with `OVIS_CODEX_SHELL=1`. Set it, restart Ovis, then start a new task. |
+| `codex_version_unsupported` | `needs_terminal` | herdr-core needs Codex 0.169.0 or later, below 0.179.1. The tab's first lines name the version it runs. |
+| `platform_unsupported` | `needs_terminal` | Ovis cannot confirm a Codex conversation on Windows. |
+| `codex_first_prompt` | `opening`, `waiting` | On Herdr, Codex names its conversation only with its first prompt, and only with Herdr's integration (`herdr integration install codex`). After the person sends a first message in that tab, the task sends itself. |
+
+Nothing was sent in any of these. An agent without this limit, such as Claude Code, can take the work instead.
 
 Each wait returns on a question, report or end state, or after at most 60 seconds. A timeout
 returns the latest state. Use `taskNeedsAttention` from `@ovis/sdk/core` to decide when to stop
-waiting. A question needs the person. A task released with `tasks.cancel(id, { by: own.paneId })`
+waiting. A question needs the person, or a coordinator they told to run without them. Folder trust needs the person
+unless they also named trust (`ovis sdk guide orchestration`). While `waiting` is true every wait returns at once, so pause
+between reads. A task released with `tasks.cancel(id, { by: own.paneId })`
 can still be running. Cancellation never closes a tab.
 
 The worker can submit one result using its own pane ID.
@@ -325,22 +365,34 @@ The worker can submit one result using its own pane ID.
 ovis sdk call tasks.report --input '{"id":"TASK_ID","by":"WORKER_PANE","outcome":"completed","summary":"Ran 12 tests","artifacts":["reports/check.txt"]}'
 ```
 
+A task can end without a report. Its `reason` says what the host saw:
+
+| `state` | `reason` | What it means |
+| --- | --- | --- |
+| `accepted` | none | The pane took the prompt. Nothing shows it running yet. |
+| `working` | none | The worker's turn is running, or resting on its own background work. |
+| `done` | `task_report_missing` | Codex named its turn and that turn finished. The worker reported nothing. |
+| `unknown` | `task_report_missing` | The worker went back to rest. Claude Code, Antigravity and Pi name no turn, so the host cannot say how it ended. |
+| `unknown` | `task_turn_unknown` | The worker ran, and the host lost sight of the turn: its pane closed or its time ran out. |
+| `unknown` | `task_delivery_unknown` | The host did not see the worker go from rest to work. The prompt may or may not have arrived. |
+
+None of these is a result. Read the worker's conversation, and never resend a prompt whose delivery
+is unknown. A worker can still report after its turn ended, which clears the reason.
+
 The report can say `completed`, `blocked` or `failed`. It accompanies the turn state, even
 when the agent cannot prove the turn ended. It is a claim to verify. Ovis checks the
 worker's conversation again and treats `by` as a cooperative caller identifier. It never
 opens or uploads reported paths. Review files with the existing workspace-scoped file tools.
 
-The host keeps up to 256 native task records and 256 background task records in separate files.
-Finished tasks expire from lookups 24 hours after their last update. After a restart, a background
-turn with a confirmed host, thread and turn ID keeps its reservation until Ovis can confirm the
-outcome. Read the task to refresh its state. A full background journal leaves native capacity available.
+The host keeps up to 256 task records. Finished tasks expire 24 hours after their last update.
 The private journal in the host state folder stores request digests, pane IDs, state and
 worker reports. Keep credentials out of reports. After a host restart, unfinished native work
-is `unknown`. Check Terminal before taking another action. Recovery does not start workers.
+is `unknown` with `host_restarted`. Check Terminal before taking another action. Recovery does not start workers.
 
 ### Reuse a worker with its current permissions
 
-Open an ordinary Antigravity tab in the same workspace. If you want the agent to run commands
+Open an ordinary Antigravity tab in any workspace of the same PC, for example one worktree per
+worker. If you want the agent to run commands
 without asking, choose **Run without asking** when launching that tab. Use this only in a
 workspace you trust. Auto can still request approval for commands such as `tasks.report`.
 Project trust is a separate decision. Select the same running tab for subsequent reviews.
@@ -353,7 +405,7 @@ selected pane ID and the complete current target from the same `sessions.list` r
 
 ```ts
 const worker = (await pc.sessions.list()).find(row => row.paneId === selectedPaneId)
-if (worker?.agent !== "agy" || worker.workspaceId !== own.workspaceId || !worker.target
+if (worker?.agent !== "agy" || !worker.target
     || !["idle", "done"].includes(worker.displayStatus ?? worker.status)) throw new Error("Check the selected tab in Terminal")
 const key = crypto.randomUUID()
 const task = await pc.tasks.assign({
@@ -369,76 +421,10 @@ is busy or has changed. A background wait or an unresolved failure also prevents
 Reuse the same key and exact request after a lost response. For a plain
 reply without a worker report, use [sessions.delegate](#hand-a-task-to-another-agent).
 
-If a new Agy launch ends with `task_folder_trust`, Ovis has sent no task. Once you decide to
-trust the folder, check the tab again and select it with `tasks.assign` and a new key. An
-approval during a delivered task is different. Respond in the worker tab and follow the original ID.
-
-On an owner-operated host using the [local SDK](fap-drivers.md#use-the-local-sdk), add
-`borrow: "full-access"` to the same `tasks.assign` request only when you choose FAP tracking
-for the existing tab. This applies to Claude Code, Codex and Antigravity. It explicitly
-accepts the running agent's own permissions. The tab stays in place. A single native task
-ID tracks the assignment and its report. Use `tasks.cancel(id, { by: own.paneId })` to
-return control. The terminal may continue work that was already delivered.
-
-### Run a tracked background review
-
-Choose FAP explicitly for a new background thread. A running terminal keeps its own backend and
-permissions. Open the [driver guide](fap-drivers.md) to check the local installation. A tracked
-background task requires a direct owner connection to the Ovis host running your pane. A watch-only
-device, a Portal or open LAN visit, and a connection through another PC cannot start one.
-
-Run `ovis sdk call agents.harnesses` on that PC. Check `available` on the chosen harness and
-surface and find `read-only` in the surface's `capabilities.presets` before requesting a review.
-Examples of driver and surface pairs include `claude` with `print`, `codex` with `exec`,
-`agy` with `default` and `agy-acp` with `acp-v1`. The host checks its own permission ceiling
-and the selected surface again. A refusal leaves the backend and permissions unchanged.
-
-```ts
-const key = crypto.randomUUID()
-const task = await pc.tasks.start({
-    from: own.paneId, key, agent: "agy-acp", backend: "fap", surface: "acp-v1",
-    permission: "read-only", prompt: "Review the current diff without editing. Give file and line for each finding.",
-})
-const result = await pc.tasks.wait(task.id, { waitMs: 60000 })
-console.log(result.state, result.threadId, result.turnId, result.report?.summary)
-```
-
-The CLI and MCP use a separate tool for this opt-in. The full `createOvisClient` accepts
-`fapMode: "operate"` for writes. An explicit `fapMode: "read"` blocks background writes.
-
-```sh
-ovis sdk call tasks.background --input '{"from":"YOUR_PANE","agent":"agy-acp","surface":"acp-v1","permission":"read-only","key":"UUID","prompt":"Review the diff without editing."}'
-ovis sdk call tasks.wait --input '{"id":"TASK_ID","waitMs":60000}'
-ovis sdk call tasks.read --input '{"id":"TASK_ID"}'
-```
-
-Ovis uses the caller's working folder. Explicit `full-access` on ordinary background workers
-uses `requests: "preset"` for automatic tool decisions. Other presets and interactive terminals
-use `requests: "wait"`. A driver that relays
-permission questions lets a person respond from the thread view. Native folder trust and
-terminal-only prompts still require a person in the relevant terminal. Keep a conversation
-under one writer, especially with Antigravity. Its ACP and terminal processes can overwrite
-one another's turns if both have the same conversation open.
-
-`tasks.list` shows the journal. Use `tasks.read` or `tasks.wait` to refresh the recorded
-`hostId`, `threadId` and `turnId` after reconnecting. A successful turn supplies a bounded
-summary in `report`. Native workers continue to use `tasks.report` for explicit reports and
-uploads. When the original turn cannot be confirmed, inspect its thread before proceeding.
-An `unknown` state can mean that the host lost the receipt after dispatch.
-
-To stop the selected background turn, use
-`pc.tasks.cancel(task.id, { by: own.paneId, backend: "fap" })` or
-`ovis sdk call tasks.interrupt --input '{"id":"TASK_ID","by":"YOUR_PANE"}'`. Check the
-returned state. The operation leaves the thread open.
-
-If the recorded host or turn is permanently unavailable, an owner can stop tracking an
-`unknown` task with `pc.tasks.release(task.id, { by: own.paneId })` or
-`ovis sdk call tasks.release --input '{"id":"TASK_ID","by":"YOUR_PANE"}'`.
-This never contacts the worker. Its process may still be running. The local record and retry key
-expire 24 hours after release. Check the worker independently before repeating its assignment.
-
-For ordered alternatives, quota-aware selection, dependencies, and explicitly shared summaries
-on one or more directly connected PCs, see [worker plans](worker-plans.md).
+The worker may be in another workspace. It must be a different pane on the PC the delegator runs on,
+and it must still be in the workspace it was selected in when the prompt is sent. The task's
+`workspaceId` stays the delegator's. For a question before or during a task, respond in the worker
+tab and follow the original ID.
 
 ### Run two independent reviews
 
@@ -448,13 +434,13 @@ Ovis checkout, preview either plan without contacting a host or spending account
 
 ```sh
 bun scripts/parallel-reviews.ts codex
-bun scripts/parallel-reviews.ts agy --fap
+bun scripts/parallel-reviews.ts agy
 ```
 
 Choose `codex`, `claude` or `agy`. Each worker starts its own conversation. To run a plan,
 set `OVIS_URL` to this terminal's loopback Ovis origin and append `--live RUN_ID` to the same
 command using the preview's `runId`. Live runs can consume account usage. Native workers keep
-their own permission settings. The FAP example requests the `read-only` preset.
+their own permission settings.
 
 The script prints each task ID, waits once per worker in parallel and returns both results.
 It exits nonzero if either report is missing or incomplete. Use the returned IDs to continue
@@ -463,8 +449,8 @@ reuse the exact request and run ID on the same host within the journal retention
 Review each finding against the diff before integrating changes.
 
 For a larger task tree, pass an existing Ovis task UUID as `parentId` when starting or
-assigning a worker in the same workspace. The caller must have initiated the parent or be
-its assigned worker. The link groups tasks in the UI. Schedule dependencies explicitly and
+assigning a worker. The caller must have initiated the parent or be its assigned worker, and its
+pane must still be in the workspace it had in that task. The two may be in different workspaces. Schedule dependencies explicitly and
 cancel each task separately. Only one worker should edit a given file at a time.
 
 ### Publish a small result
@@ -481,8 +467,7 @@ await pc.tasks.report(taskId, {
 const file = await pc.tasks.artifact(taskId, "result.txt")
 ```
 
-Drivers on the same PC can open **View worker report** from the Chat card. The report
-contains paths, byte counts and SHA-256 digests. The bytes stay in private storage alongside
+The report contains paths, byte counts and SHA-256 digests. The bytes stay in private storage alongside
 the journal until the host prunes the expired task. Retrieve a snapshot from another PC with
 `client.machine(id).tasks.artifact(taskId, path)`. The operation requires owner access at the
 entry PC. It returns only an explicitly published upload with a matching digest.
@@ -490,9 +475,10 @@ entry PC. It returns only an explicitly published upload with a matching digest.
 ## Open a worker on another PC
 
 Select the destination PC and a workspace from that PC. The launch endpoint opens a new tab
-using native defaults. It accepts neither a prompt nor an existing pane as a destination.
+in the permission mode saved on that PC. It accepts neither a prompt nor an existing pane as a destination.
 The SDK sends an optional prompt on the caller's authorized connection after verifying the
 returned selection. This keeps the original access checks on the input path.
+The launch answers once the new agent is shown ready, or 10 seconds after its conversation is confirmed.
 
 ```ts
 const destination = client.machine(machineId)
@@ -587,6 +573,12 @@ ovis sdk call jobs.wait --input '{"machineId":"builder","id":"JOB_ID","waitMs":6
 ovis sdk call jobs.cancel --input '{"machineId":"builder","id":"JOB_ID"}'
 ```
 
+Use `await builder.jobs.waitAll([buildId, testId], { waitMs: 5000, signal })` to check up to
+eight jobs on the same PC in parallel. Duplicate IDs share a wait. Results stay in input order,
+and a job can still be running at the deadline. A failed request rejects the batch. You can
+check the same IDs again without spawning new jobs. Cancelling a wait leaves the jobs running.
+On a PC without job support, `exec_unsupported` leaves the terminal untouched.
+
 `jobs.list` shows the most recently observed states. After reconnecting, use
 `builder.jobs.get(jobId)` to read status, output, wait or cancel. Each wait lasts up to 60
 seconds. A finished job reports the program's exit status. The output combines both streams
@@ -606,12 +598,13 @@ The underlying terminal history follows herdr-core's own retention policy.
 
 `ovis sdk guide` lists the six guides built into the CLI. Use `ovis sdk guide machines` for
 command examples and `ovis sdk guide recovery` for a lost response. MCP grants for
-`sessions.spawn`, `tasks.assign`, `tasks.background`, `tasks.interrupt`, `tasks.release`, `tasks.artifact`,
-and each `jobs.*` tool require the exact tool names in
-`--only`. A wildcard alone will not enable them.
+`sessions.spawn`, `tasks.assign`, `tasks.artifact` and each `jobs.*` tool require the exact tool names in `--only`.
 
-[The live matrix](live-agent-matrix.md) supports a single ordered pair or the complete set.
-`bun scripts/native-agents-live.ts` reports local prerequisites without launching agents.
+[The live matrix](live-agent-matrix.md) checks each task operation with each agent on both runtimes.
+`bun scripts/native-agents-live.ts` reports local prerequisites without launching agents. With
+`--live` it starts a disposable host for each runtime and prints one JSON line per cell.
+
+The `handoffs` mode of the same script has one agent delegate to another, for a single ordered pair or the complete set.
 On a disposable test PC with signed-in Claude Code, Codex and Antigravity, set
 `OVIS_MATRIX_URL` to a dedicated loopback Ovis origin with no terminals or tasks.
 Configure its own CLI and skills to use that host. Set `OVIS_MATRIX_TOKEN` only for a host
@@ -684,27 +677,3 @@ ovis mcp --stdio --only 'sessions.list,sessions.read,sessions.prompt,sessions.an
 
 Grant `sessions.answer` only to clients you trust to submit approvals. A prompt ID
 identifies the displayed card. It cannot tell the host who made the choice.
-
-For a [tracked background task](#run-a-tracked-background-review), use `pc.tasks.start`
-with `backend: "fap"`. For direct thread operations use `client.agents` and the `agents.*` tools. An orchestrator
-that uses the FAP Link interface can opt into the SDK's Ovis extensions on a host with FAP enabled.
-
-```ts
-import { createOvisLink } from "@ovis/sdk/fap"
-
-const link = createOvisLink({ url: process.env.OVIS_URL!, token: process.env.OVIS_TOKEN })
-try {
-	console.log(await link.hello())
-	console.log(await link.call("thread_list", {}))
-	console.log(await link.call("ovis_session_list", {}))
-} finally {
-	await link.close()
-}
-```
-
-The adapter defaults to read access. Request `fapMode: "operate"` for writes. Check the
-operations returned by `hello()`. Supported `sessions.NAME` tools appear as `ovis_session_NAME`.
-Prompt cards and pane events are available through the native SDK. Use the link's tools
-without `machineId`. The result contains the native reply under `value`. The adapter translates
-these extensions locally. The host's raw `/ws/fap` operations stay unchanged. Standard thread
-calls and subscriptions still use the FAP host.

@@ -13,6 +13,8 @@ import { isWssOrigin, SERVER_ID_PATTERN } from "../../../../packages/mux/relay-o
 import type { InstallPlan } from "./pc-install.ts";
 import type { WebForwards } from "./port-forward.ts";
 import type { BridgeDescriptor } from "./bridge.ts";
+import type { LeftoverBridge } from "./bridge-proof.ts";
+import type { LeftoverBridges } from "./leftover-bridges.ts";
 import { importPublicKey } from "../../../../packages/mux/relay-e2ee.ts";
 import { deriveServerId } from "../../../../packages/crypto/relay-server-proof.ts";
 import type { MachineBridge } from "../../herdr-core/machine-bridge.ts";
@@ -64,6 +66,10 @@ export interface Runtime {
   move?: { herdr?: Machine["herdr"]; snapshot?: SessionSnapshot; snapshotServer?: string | undefined; ownOvisAt?: SshTarget | null } | undefined;
   finishes: FinishEpochLedger;
   failures: RemoteFailures;
+  /** the older bridges left running on that PC (Machine.leftover_bridge names the first) */
+  leftovers: LeftoverBridges<LeftoverBridge, SshConnection>;
+  /** when, by `now`, that PC was last asked about them */
+  leftoversAskedAt?: number;
   ownOffer?: PcUpdateOffer | null | undefined;
   /** the release that offer names (its latest_revision): an update asked for installs only that one */
   offerRevision?: string | undefined;
@@ -175,6 +181,8 @@ export const NOT_BRIDGE_APPROVED = "Review the bridge update in this PC's dialog
  * Each read has that PC build its whole plan, so not more often.
  */
 export const MOVE_OFFER_MS = { idle: 60_000, active: 5000 };
+/** how often pages have a PC asked about its older bridges (MachineManager.rosterShown); a PC that connects is asked at once */
+export const LEFTOVER_ASK_MS = 60_000;
 export const HC_MACHINE_MANAGED = "This PC is a machine of herdr-core: add, rename or remove it with `hc machine` or in the Herdr app.";
 export const SOURCE_CHECK_INTERVAL_MS = 1000;
 export const DEMANDED_RETRY_INTERVAL_MS = 5000;

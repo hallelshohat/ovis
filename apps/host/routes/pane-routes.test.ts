@@ -5,15 +5,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { commandScansSettled, scanPaneCommands, setCommandsWait } from "../panes/commands.ts";
 import { paneCommands } from "../panes/command-catalog.ts";
+import * as filePool from "../platform/file-pool.ts";
 import { FileBusyError, filePoolSize, setFilePoolOptions } from "../platform/file-pool.ts";
+import { commandOutcomes, noteSubmitted, prepareCommandSend } from "../panes/command-sends.ts";
 import { HerdrError } from "../herdr/client.ts";
 import * as herdr from "../herdr/client.ts";
-import { HERMES_ECHO_RE } from "../dialogs/hermes.ts";
-import { registry } from "../dialogs/registry.ts";
-import { findLastIndex } from "../dialogs/shared.ts";
+import { HERDR_ERROR_STATUSES } from "../herdr/worded-errors.fixture.ts";
 import * as directories from "../services/files/directories.ts";
 import { AgentController, SessionManager } from "../core/index.ts";
 import { handlePaneRequest } from "./pane-routes.ts";
+import { handleSessionHistoryRequest } from "./session-history-routes.ts";
 import { createServer } from "../index.ts";
 import { resolveAgent } from "../agents/common/pane-context.ts";
 import { paneAgentOf, versionSourceOf } from "../panes/pane-agent.ts";
@@ -23,7 +24,7 @@ import * as processStart from "../platform/process-start.ts";
 import { requestIdContext } from "../platform/http.ts";
 import { HERDR, HERDR_CORE, serveRuntime } from "../runtime/capabilities.ts";
 import { PANE_SUMMARY_DEADLINE_MS, PANE_SUMMARY_KEEP_MS, PANE_SUMMARY_MAX_IDS, PANE_SUMMARY_PANE_MS, type PaneSummaries } from "../../../packages/protocol/pane-summary.ts";
-import type { ConversationResponse, ConversationTurn, PaneContext } from "../../../packages/protocol/protocol.ts";
+import type { ConversationResponse, ConversationTurn, HerdrPane, PaneContext } from "../../../packages/protocol/protocol.ts";
 
 let agents: AgentController;
 let root: string;
@@ -366,15 +367,26 @@ async function hermesPane(paneId: string, run: (f: { skill(name: string): void; 
   }
 }
 
+/** A clock that stands still but for `took` a scan: at a second, its list is kept for 15. */
+function scanClock(took: number): Disposable & { now: number } {
+  const clock = { now: performance.now(), [Symbol.dispose]() { scans.mockRestore(); reads.mockRestore(); } };
+  const scan = filePool.fileTask;
+  const scans = spyOn(filePool, "fileTask").mockImplementation(((...args: Parameters<typeof scan>) => scan(...args).finally(() => { clock.now += took; })) as typeof scan);
+  const reads = spyOn(performance, "now").mockImplementation(() => clock.now);
+  return clock;
+}
+
 it("lists a Hermes skill added on disk before a successful reload on the next commands request", async () => {
-  const screen = readFileSync(join(import.meta.dir, "../fixtures/hermes-results/reload-skills-added-120.txt"), "utf8");
-  const lines = screen.split("\n");
-  const below = lines.slice(findLastIndex(lines, (line) => HERMES_ECHO_RE.exec(line.trimEnd())?.[1] === "/reload-skills") + 1).join("\n");
-  const reload = registry.readersFor("hermes").find((reader) => reader.id === "hermes-reload-skills")!;
+  const screen = (name: string) => readFileSync(join(import.meta.dir, `../fixtures/hermes-results/${name}.txt`), "utf8");
+  using _clock = scanClock(1_000);
   await hermesPane("w:hermes", async ({ skill, names }) => {
     expect(await names()).not.toContain("fixture-added");
     skill("fixture-added");
-    expect(reload.parse(below, { agent: "hermes", omoAsk: null, omoTrusted: false, omoOpen: [], sent: "/reload-skills", working: false })?.catalogChanged).toBeTrue();
+    expect(await names()).not.toContain("fixture-added");
+    const pane = paneInfo("w:hermes") as HerdrPane;
+    const sent = prepareCommandSend(pane, "/reload-skills", screen("help-120-cut"))!;
+    noteSubmitted("w:hermes", "/reload-skills", sent);
+    expect(await commandOutcomes("w:hermes", pane, null, screen("reload-skills-added-120"), sent.id)).toMatchObject([{ catalog_changed: true }]);
     expect(await names()).toContain("fixture-added");
   });
 });
@@ -497,10 +509,12 @@ it("hands a scan that finished after its request gave up to the next request onc
   }
 }, 30_000);
 
-it("reflects a /reload-skills typed in Hermes's own terminal on the next commands request", async () => {
+it("reflects a /reload-skills typed in Hermes's own terminal, which Ovis is not told of, once the kept list has had its time", async () => {
+  using clock = scanClock(1_000);
   await hermesPane("w:typed", async ({ skill, names }) => {
     expect(await names()).not.toContain("typed-reload-skill");
     skill("typed-reload-skill");
+    clock.now += 15_000;
     expect(await names()).toContain("typed-reload-skill");
   });
 });
@@ -1221,10 +1235,6 @@ it("wires HTTP /api/pane/input and /api/pane/keys through core.serialize and ret
   let active = 0;
   let maxActive = 0;
   const sendText = spyOn(herdr, "paneSendText").mockImplementation(async (paneId, text) => {
-    if (text === "fail-params") throw new HerdrError("invalid_params", "bad params");
-    if (text === "fail-blocked") throw new HerdrError("agent_blocked", "blocked");
-    if (text === "fail-closed") throw new HerdrError("closed", "socket closed");
-    if (text === "fail-socket") throw new HerdrError("socket_error", "socket broke");
     maxActive = Math.max(maxActive, ++active);
     order.push(`http-text:start:${paneId}:${text}`);
     textStarted.resolve();
@@ -1233,15 +1243,14 @@ it("wires HTTP /api/pane/input and /api/pane/keys through core.serialize and ret
     active--;
   });
   const sendKeys = spyOn(herdr, "paneSendKeys").mockImplementation(async (paneId, keys) => {
-    if (keys[0] === "fail-cancelled") throw new HerdrError("cancelled", "cancelled");
     maxActive = Math.max(maxActive, ++active);
     order.push(`http-keys:${paneId}:${keys.join(",")}`);
     active--;
   });
-  const post = (pathname: string, body: unknown) =>
+  const post = (pathname: string, body: unknown, sender: Record<string, string> = { origin: base }) =>
     fetch(`${base}${pathname}`, {
       method: "POST",
-      headers: { origin: base, "content-type": "application/json" },
+      headers: { ...sender, "content-type": "application/json" },
       body: JSON.stringify(body),
     });
   const realSerialize = app.context.services.core.serialize;
@@ -1283,15 +1292,18 @@ it("wires HTTP /api/pane/input and /api/pane/keys through core.serialize and ret
     expect(maxActive).toBe(1);
     expect(order).toEqual(["core:start", "core:end", "http-text:start:w:p1:after-core", "http-text:end:w:p1:after-core", "http-keys:w:p1:Enter"]);
 
-    for (const [pathname, body, status, code] of [
-      ["/api/pane/input", { pane_id: "w:p1", text: "fail-params" }, 400, "invalid_params"],
-      ["/api/pane/input", { pane_id: "w:p1", text: "fail-blocked" }, 409, "agent_blocked"],
-      ["/api/pane/input", { pane_id: "w:p1", text: "fail-closed" }, 502, "closed"],
-      ["/api/pane/input", { pane_id: "w:p1", text: "fail-socket" }, 502, "socket_error"],
-      ["/api/pane/keys", { pane_id: "w:p1", keys: ["fail-cancelled"] }, 409, "cancelled"],
-    ] as const) {
-      const response = await post(pathname, body);
-      expect([code, response.status, ((await response.json()) as { error: { code: string } }).error.code]).toEqual([code, status, code]);
+    for (const [code, status] of HERDR_ERROR_STATUSES) {
+      for (const [pathname, body, write, sender] of [
+        ["/api/pane/input", { pane_id: "w:p1", text: "refused" }, sendText, { origin: base }],
+        ["/api/pane/keys", { pane_id: "w:p1", keys: ["Enter"] }, sendKeys, { origin: base }],
+        // a script sends no Origin
+        ["/api/pane/keys", { pane_id: "w1:p1", keys: ["Enter"] }, sendKeys, {}],
+      ] as const) {
+        write.mockRejectedValueOnce(new HerdrError(code, `fixture ${code}`));
+        const response = await post(pathname, body, sender);
+        const answered = (await response.json()) as { error?: { code: string } };
+        expect([pathname, sender, body, code, response.status, answered.error?.code]).toEqual([pathname, sender, body, code, status, code]);
+      }
     }
   } finally {
     holdLane.resolve();
@@ -1449,3 +1461,26 @@ it("does not trip the omp start guard for empty HTTP /api/pane/input or /api/pan
     expect(typed).toContain("keys:w:omp-empty:Enter");
   });
 });
+
+// Letta Code and Prime Agent have no Chat: their panes are used in Terminal, as any agent nothing reads is
+for (const runtime of [HERDR, HERDR_CORE]) for (const agent of ["letta", "prime-agent"]) {
+  it(`answers for a ${agent} pane as for an agent without Chat on ${runtime.runtime}`, async () => {
+    const pane = `w:${crypto.randomUUID()}`;
+    panes[pane] = { agent, status: "idle", process: [{ pid: 2147483645, argv: [agent], cwd: root }] };
+    const ask = async (path: string) => {
+      const url = new URL(`http://x${path}?pane_id=${pane}`);
+      const response = (await handlePaneRequest(new Request(url), url, url.pathname, {}, agents))!;
+      return { status: response.status, body: await response.json() };
+    };
+    using _warn = spyOn(console, "warn").mockImplementation(() => {});
+    using _screen = spyOn(herdr, "paneRead").mockResolvedValue({ text: "Tutor is ready\n\n> \n" } as never);
+    serveRuntime(runtime);
+    try {
+      expect(await ask("/api/pane/conversation")).toEqual({ status: 200, body: { source: "scrollback", turns: [], unavailable: "no_reader" } });
+      expect(await ask("/api/pane/commands")).toEqual({ status: 200, body: { commands: [] } });
+      const history = new URL(`http://x/api/sessions/history?workspace_id=w&pane_id=${pane}&agent=${agent}`);
+      const refused = await handleSessionHistoryRequest(new Request(history), history, { readOnly: false, agents });
+      expect([refused.status, (await refused.json() as { error: { code: string } }).error.code]).toEqual([400, "invalid_agent"]);
+    } finally { serveRuntime(null); }
+  });
+}

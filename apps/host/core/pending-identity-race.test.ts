@@ -1,3 +1,4 @@
+import { claudeShowing } from "../agents/claude/claude-box.fake.ts";
 import { foregroundChoice, forgetAbsentClaudePanes } from "../agents/claude/claude-selection.ts";
 import { afterEach, expect, it, mock, spyOn } from "bun:test";
 import { appendFileSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -132,18 +133,20 @@ it.each([
     afterCheck();
     return { pane_id: "p", shell_pid: 41000, foreground_processes: foreground };
   });
-  let afterPaste = 0;
+  spyOn(client, "paneScrollInfo").mockResolvedValue(null);
+  let afterPaste = 0, screen = "";
   spyOn(client, "paneRead").mockImplementation(async () => {
     afterCheck();
     if (!pasted && ++boxReads === 3 && when === "box") switchSession();
     if (when === "enter" && pasted && ++afterPaste === 1) switchSession();
-    return { text: "" } as Awaited<ReturnType<typeof client.paneRead>>;
+    return { text: screen } as Awaited<ReturnType<typeof client.paneRead>>;
   });
   const writes: string[] = [];
-  spyOn(client, "paneSendText").mockImplementation(async (_id, _text, _socket, guard, confirm) => {
+  spyOn(client, "paneSendText").mockImplementation(async (_id, text, _socket, guard, confirm) => {
     await allowWrite(guard, confirm);
     writes.push("paste");
     pasted = true;
+    screen = claudeShowing(text);
     if (when === "paste") switchSession();
   });
   spyOn(client, "paneSendKeys").mockImplementation(async (_pane, keys, _socket, guard, confirm) => { await allowWrite(guard, confirm); writes.push(...keys); });
@@ -165,6 +168,42 @@ it.each([
     expect(frame.removed ?? []).toEqual([]);
     expect(frame.messages.map((message) => message.state)).toEqual([state]);
   }
+});
+
+// Reads of one pane's Claude overlap: the status poll's, the Chat's and a send's own checks. One that names another
+// conversation than a read which began later and ended first is refused as "cancelled": it is out of date, which says
+// nothing of the send's target.
+it.each([
+  { when: "before the paste", always: false, writes: ["paste", "Enter"], answer: { ok: true } },
+  { when: "before the paste", always: true, writes: [], answer: { ok: false, code: "cancelled" } },
+  { when: "after the paste", always: false, writes: ["paste", "Enter"], answer: { ok: true } },
+  { when: "after the paste", always: true, writes: ["paste"], answer: { ok: false, code: "pasted_not_sent" } },
+] as { when: string; always: boolean; writes: string[]; answer: object }[])("looks again when another read of the Claude overtakes a send's own $when (each time: $always)", async ({ when, always, writes: expected, answer }) => {
+  const writes: string[] = [], frames: ServerMessage[] = [];
+  let overtaking = false, again = false, confirming = false, submitted = false, screen = "";
+  spyOn(claudeSessions, "claudeForegroundSession").mockImplementation(async () => {
+    if (!submitted || overtaking || confirming || (writes.length > 0) !== (when === "after the paste")) return "A";
+    if (!always && again) { again = false; return "A"; }
+    again = overtaking = true;
+    await foregroundChoice("p");
+    overtaking = false;
+    return "B";
+  });
+  spyOn(processStart, "processStartedAtAsync").mockResolvedValue(1_000);
+  spyOn(client, "paneProcessInfo").mockResolvedValue({ pane_id: "p", shell_pid: 41000, foreground_processes: [{ pid: 41001, name: "claude", argv: ["claude"] }] });
+  spyOn(client, "paneScrollInfo").mockResolvedValue(null);
+  spyOn(client, "paneRead").mockImplementation(async () => ({ text: screen }) as Awaited<ReturnType<typeof client.paneRead>>);
+  // the writer's own confirm refuses an overtaken read as before: one more look there could pass a switch it had seen
+  const write = async (guard?: () => boolean, confirm?: () => Promise<boolean>) => { confirming = true; await allowWrite(guard, confirm); confirming = false; };
+  spyOn(client, "paneSendText").mockImplementation(async (_id, text, _socket, guard, confirm) => { await write(guard, confirm); writes.push("paste"); screen = claudeShowing(text); });
+  spyOn(client, "paneSendKeys").mockImplementation(async (_pane, keys, _socket, guard, confirm) => { await write(guard, confirm); writes.push(...keys); });
+  const pane = { pane_id: "p", terminal_id: "p", workspace_id: "w", tab_id: "t", agent: "claude", agent_status: "idle", cwd: "/tmp", focused: false, revision: 0 } as HerdrPane;
+  const { owner, delivery } = attachedQueue(() => ({ ...pane }), (frame) => frames.push(frame));
+  await foregroundChoice("p");
+  submitted = true;
+  await delivery.pendingFrames.submit(owner, { type: "submit", id: 1, pane_id: "p", text: "FOLLOWUP", payload: "FOLLOWUP", delivery: "queue", agent_only: true });
+  expect(frames.find((frame) => frame.type === "submit-result")).toMatchObject(answer);
+  expect(writes).toEqual(expected);
 });
 
 it.each(["blocked", "working", "queue held", "foreground changed", "foreground disappeared", "lease lost", "unchanged", "same-process Pi session changed #4232", "Pi switched during paste #4232",

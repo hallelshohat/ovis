@@ -29,7 +29,7 @@ import type { AttachmentView, TerminalSighting } from "./terminals.ts";
 import type { AgentStatus, ClientMessage, HerdrPane, PendingMessage, PendingRemoval, SessionSnapshot } from "../../../packages/protocol/protocol.ts";
 import type { Writer } from "../terminal/input-ledger.ts";
 import { typingGuards } from "../terminal/input-guard.ts";
-import { claudeGeneration, foregroundChoice, localClaude } from "../agents/claude/claude-selection.ts";
+import { claudeGeneration, foregroundChoice, localClaude, unlessOvertaken } from "../agents/claude/claude-selection.ts";
 import { claudeForegroundSession, isClaudeProcess } from "../agents/claude/claude-sessions.ts";
 import { HerdrError, type HerdrFailureView, paneGet, paneProcessInfo, paneRead, type ProcessInfo } from "../herdr/client.ts";
 import { withCheck } from "../herdr/channel.ts";
@@ -58,8 +58,10 @@ import type { OmoStatus } from "../agents/common/line-status.ts";
 import { heldOmoProcess, omoForegroundSession, type OmoForegroundSession } from "../agents/omo/omo.ts";
 import { AGENT_NOT_READY, CodexOwnScreenRefusal, createPendingTextDispatch, type PendingContextRead, TARGET_CHANGED, targetChanged } from "./pending-dispatch.ts";
 import { createPendingFrames } from "./pending-frames.ts";
-import { hasVerifiedOmoPin, omoRequiresLivePin, omoSwitchedFrom, omoUnpinned, ownsOmoPin } from "./omo-target.ts";
+import { hasVerifiedOmoPin, omoRequiresLivePin, omoSwitchedFrom, omoUnpinned, otherReaderBeside, ownsOmoPin } from "./omo-target.ts";
 import type { DeviceStore } from "../services/access/devices.ts";
+import { boxOnScreen } from "../dialogs/own-box.ts";
+import { capabilities } from "../runtime/capabilities.ts";
 import { captureSubmittedTarget, createTargetWriter, isKnownShellForeground, type TargetWriterOptions, windowsShellIdle } from "./target-guard.ts";
 
 export type Frame<T extends ClientMessage["type"]> = Extract<ClientMessage, { type: T }>;
@@ -697,7 +699,7 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
         else if (firstOmo.state !== "held" || omoLive.state !== "held" || firstOmo.sessionId !== omoLive.sessionId) omoChanged = true;
       }
       const processBirth = pid === null ? null : await processStartedAtAsync(pid);
-      const choice = localClaude(base.agent) ? await foregroundChoice(paneId, info ?? null) : null;
+      const choice = localClaude(base.agent) ? await unlessOvertaken((again) => foregroundChoice(paneId, again ? undefined : info ?? null)) : null;
       const claudeSession = localClaude(base.agent) ? choice?.value ?? null
         : base.agent === "claude" ? await claudeForegroundSession(info?.foreground_processes ?? []) : null;
       const after = await readForeground(paneId, base.agent ?? kind);
@@ -712,7 +714,11 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
         // only positive evidence of the agent's own program counts: a session holder record outlives an exec at its PID,
         // so an argv-silent OmO known by that record alone is refused (fail closed)
         const recognized = (settled && choice !== null) || (entry !== undefined && runsAgentProgram(entry, base.agent)
-          && (process.platform !== "win32" || entry.pid !== after?.shell_pid));
+          && (process.platform !== "win32" || entry.pid !== after?.shell_pid
+            // herdr-core names a terminal's own program in front only where it is no shell, and an agent whose own box
+            // every write looks for (own-box.ts) cannot be mistaken for what it opened. Herdr 1 says no such thing of its
+            // panes' own program (#7306)
+            || (capabilities().foreground === "leader" && !after?.other_machine && boxOnScreen(base.agent) !== undefined)));
         const liveOmoHeld = !omoChanged && settled && omoLive?.state === "held" && omoLive.pid === processPid && omoLive.started !== null && omoLive.started === processBirth;
         // On the send path, OmO session ownership comes from the live foreground process (terminal.get), never the
         // display tracker's cached terminal.list discovery. Windows has no OS start time to verify holder records.
@@ -738,7 +744,8 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
     const omoPane = pane ?? omoPaneOf(paneId);
     const foreground = (await readForeground(paneId, pinned.agent))?.foreground_processes ?? [];
     if (pid !== null && !foreground.some((entry) => entry.pid === pid)) return false;
-    return ownsOmoPin(await omoForegroundSession(omoPane, foreground, undefined, pid), pinned, pid);
+    const live = await omoForegroundSession(omoPane, foreground, undefined, pid);
+    return ownsOmoPin(live, pinned, pid) && live.state === "held" && !otherReaderBeside(live.pid, foreground);
   }
   /** Check the foreground again after the awaits. Herdr cannot compare and send in the same call. */
   async function stillInFront(paneId: string, current: number | null | undefined, pinned: PendingIdentity | null = null, agentOnly = false, pane?: HerdrPane): Promise<void> {
@@ -777,7 +784,7 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
     if (pid == null && session === null && !checkOmo && !agentOnly && !needsMatch) return;
     let foreground = await inFront();
     if (session !== null) {
-      const live = localClaude(pinned?.agent) ? (await foregroundChoice(paneId))?.value : await claudeForegroundSession(foreground);
+      const live = localClaude(pinned?.agent) ? (await unlessOvertaken(() => foregroundChoice(paneId)))?.value : await claudeForegroundSession(foreground);
       if (live !== session) throw targetChanged("claude-foreground-stamp");
       foreground = await inFront();
     }
@@ -905,7 +912,7 @@ export function createPendingDelivery({ options, clients, devices, attachments, 
         || (waits && prompt !== null && waitingKindOf(prompt) !== undefined && !registry.waits(current.agent ?? "", screen)));
     if (own !== null && !waitingCard) throw own;
     if (current.agent && pane.agent_status !== "blocked" && !waitingCard && agentPickerWaits(current.agent, screen)) throw agentPickerRefusal();
-    if (current.agent && ((!waitingCard && (waits || registry.waits(current.agent, screen))) || (pane.agent_status === "blocked" && !collapsed))) {
+    if (current.agent && ((!waitingCard && (waits || registry.waits(current.agent, screen, isAgentAtRest(pane.agent_status)))) || (pane.agent_status === "blocked" && !collapsed))) {
       throw new HerdrError("agent_blocked", "The agent is waiting for an answer in the terminal");
     }
     if (current.agent && pane.agent_status !== "working" && !isAgentAtRest(pane.agent_status) && !collapsed && !waitingCard) {

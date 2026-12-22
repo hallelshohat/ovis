@@ -11,7 +11,7 @@ import * as copilotStore from "./copilot-store.ts";
 import { copilotProcessSession, copilotTranscriptFile as selectedTranscriptFile, copilotUnwrittenSession as selectedUnwrittenSession, heldSessions, readCopilotProcessSession } from "./copilot-store.ts";
 import { ConversationUnavailable, HistoryChanged, paneConversation, toolOutput, transcriptToolOutput } from "../../panes/conversation.ts";
 import { forgetTranscriptState } from "../../panes/transcript-state.ts";
-import { readToldSessions } from "../../panes/transcript-paths.ts";
+import { copilotTranscriptPath, readToldSessions } from "../../panes/transcript-paths.ts";
 import { transcriptPage } from "../../panes/transcript-pages.ts";
 import { parseConversationMetadata } from "../../panes/conversation-metadata.ts";
 import * as herdr from "../../herdr/client.ts";
@@ -1311,6 +1311,101 @@ it.skipIf(process.platform !== "linux")("retries a failed Copilot process lookup
     expect(ownCalls).toBe(1);
   } finally {
     info.mockRestore(); environment.mockRestore(); rpc.mockRestore(); snapshots.mockRestore();
+    forgetTranscriptState();
+  }
+});
+
+it.skipIf(process.platform !== "linux")("asks herdr again for a missing argv once the process no longer sleeps, and tells that failure from an unproved process set", async () => {
+  await using own = await logFixture([]);
+  const snapshot = { panes: [{ pane_id: "asleep", agent: "copilot", cwd: own.root }], agents: [] } as unknown as SessionSnapshot;
+  const snapshots = spyOn(herdr, "sessionSnapshot").mockResolvedValue(snapshot);
+  const rpc = spyOn(herdr, "herdrRpc").mockResolvedValue({ process_info: { foreground_processes: [] } });
+  const environment = spyOn(processEnv, "processEnviron").mockImplementation(() => own.environment);
+  // herdr leaves out the argv while the process is in an uninterruptible sleep, here for `sleepMs` from the first ask
+  let sleepMs = 0;
+  let asks: number[] = [];
+  let asked = () => {};
+  const asleep = () => performance.now() - asks[0]! < sleepMs;
+  const state = spyOn(processOwner, "processInDeepSleep").mockImplementation((pid) => pid === own.pid && asleep());
+  const info = spyOn(herdr, "paneProcessInfo").mockImplementation(async (paneId) => {
+    asks.push(performance.now());
+    asked();
+    return { pane_id: paneId, foreground_processes: [{ pid: own.pid, name: "copilot", ...(asleep() ? {} : { argv: ["copilot"] }) }] };
+  });
+  const read = (ms: number, signal?: AbortSignal) => {
+    sleepMs = ms;
+    asks = [];
+    return copilotTranscriptPath(snapshot.panes[0]!, snapshot.panes, undefined, undefined, signal);
+  };
+  try {
+    appendFileSync(own.log, register(session));
+    writeFileSync(join(own.root, "session-state", session, "events.jsonl"), start + prompt("first"));
+    const awake = await read(0);
+    expect(asks).toHaveLength(1);
+    expect((await read(20)).path).toBe(awake.path);
+    expect(asks).toHaveLength(2);
+    await expect(read(Infinity)).rejects.toMatchObject({ diagnostic: "copilot_process_unread", message: "no_session_path" });
+    expect(asks).toHaveLength(2);
+    // the request leaves during the wait: herdr is not asked again, and nothing is read from the answer without the argv
+    const leaving = new AbortController();
+    asked = () => { setTimeout(() => leaving.abort(), 5); };
+    await expect(read(Infinity, leaving.signal)).rejects.toMatchObject({ diagnostic: "copilot_process_unread" });
+    expect(asks).toHaveLength(1);
+  } finally {
+    state.mockRestore(); info.mockRestore(); environment.mockRestore(); rpc.mockRestore(); snapshots.mockRestore();
+    forgetTranscriptState();
+  }
+});
+
+it.skipIf(process.platform !== "linux")("never takes another Copilot pane listed without its argv to hold no session", async () => {
+  await using own = await logFixture([]);
+  await using peer = await logFixture([]);
+  await using tool = Bun.spawn(["sleep", "60"]);
+  const panes = ["own", "peer"].map((pane_id) => ({ pane_id, agent: "copilot", cwd: own.root })) as unknown as SessionSnapshot["panes"];
+  const environment = spyOn(processEnv, "processEnviron").mockImplementation((pid) => pid === own.pid ? own.environment : peer.environment);
+  type Listed = { pid: number; name: string; argv?: string[] };
+  // an npm install's Copilot is a Node process, which calls itself MainThread: without its argv its name does not tell it
+  const npm: Listed = { pid: peer.pid, name: "MainThread", argv: ["node", "/usr/bin/copilot"] };
+  const unread: Listed = { pid: peer.pid, name: "MainThread" };
+  const child: Listed = { pid: tool.pid, name: "sleep" };
+  let asleep: number[] = [];
+  let answers: (Listed[] | Error)[] = [];
+  let asks = 0;
+  const state = spyOn(processOwner, "processInDeepSleep").mockImplementation((pid) => asleep.includes(pid));
+  const info = spyOn(herdr, "paneProcessInfo").mockImplementation(async (paneId) => {
+    if (paneId === "own") return { pane_id: paneId, foreground_processes: [{ pid: own.pid, name: "copilot", argv: ["copilot"] }] };
+    const answer = answers[Math.min(asks++, answers.length - 1)]!;
+    if (answer instanceof Error) throw answer;
+    return { pane_id: paneId, foreground_processes: answer };
+  });
+  /** The sessions the peer is taken to hold when herdr gives `listed`, one answer after the other, while `sleeping` sleep. */
+  const claims = async (listed: (Listed[] | Error)[], sleeping: number[] = []) => {
+    [answers, asleep, asks] = [listed, sleeping, 0];
+    return [...(await copilotTranscriptPath(panes[0]!, panes)).peerClaims];
+  };
+  try {
+    appendFileSync(own.log, register(session));
+    writeFileSync(join(own.root, "session-state", session, "events.jsonl"), start + prompt("first"));
+    appendFileSync(peer.log, register(other));
+    // asked for again also where its sleep ended before anyone looked
+    expect(await claims([[unread], [npm]])).toEqual([other]);
+    expect(asks).toBe(2);
+    await expect(claims([[unread]], [peer.pid])).rejects.toMatchObject({ diagnostic: "copilot_process_unread" });
+    expect(asks).toBe(2);
+    // a child that sleeps is no Copilot, alone (herdr-core lists only the one in front) or beside one with its argv
+    expect(await claims([[child]], [tool.pid])).toEqual([]);
+    expect(await claims([[npm, child]], [tool.pid])).toEqual([other]);
+    expect(asks).toBe(1);
+    expect(await claims([[unread, child], [npm, child]], [tool.pid])).toEqual([other]);
+    // one the first answer names keeps its claim when a child has the terminal in the second
+    expect(await claims([[{ ...unread, name: "copilot" }], [{ ...child, argv: ["sleep", "60"] }]])).toEqual([other]);
+    // a pane that closed since holds nothing; one that is there but not told of may hold this session
+    expect(await claims([new herdr.HerdrError("pane_not_found", "pane peer not found")])).toEqual([]);
+    await expect(claims([new herdr.HerdrError("timeout", "herdr did not answer")])).rejects.toMatchObject({ diagnostic: "copilot_process_lookup_failed" });
+    appendFileSync(peer.log, register(session));
+    for (const first of [npm, unread]) await expect(claims([[first], [npm]])).rejects.toMatchObject({ diagnostic: "copilot_peer_conflict" });
+  } finally {
+    state.mockRestore(); info.mockRestore(); environment.mockRestore();
     forgetTranscriptState();
   }
 });
@@ -2670,6 +2765,40 @@ it.skipIf(process.platform !== "linux")("collapses a classic-herdr npm launcher 
     await own.close();
     await conflictPeer.close();
     await otherPeer.close();
+  }
+}, 20_000);
+
+it.skipIf(process.platform !== "linux")("reads the npm launcher's one child past a thread that ended, never past another failure or a child listed twice (#5443)", async () => {
+  const own = await launcherFixture({ session, uiServer: false });
+  const task = `/proc/${own.launcherPid}/task`;
+  const { readdirSync } = fs;
+  const { readdir } = fsp;
+  const collapsed = async (thread: string) => {
+    let seen = 0;
+    const more = (path: unknown, listed: unknown) => path === task ? (seen++, [...listed as string[], thread]) : listed;
+    using _sync = spyOn(fs, "readdirSync").mockImplementation(((path: string, ...rest: []) => more(path, readdirSync(path, ...rest))) as never);
+    using _later = spyOn(fsp, "readdir").mockImplementation((async (path: string, ...rest: []) => more(path, await readdir(path, ...rest))) as never);
+    const left = await copilotForeground.collapseCopilotLauncher([own.launcherEntry, own.childEntry])
+      .then((entries) => entries.map((entry) => entry.pid), (error: NodeJS.ErrnoException) => error.code);
+    expect(seen).toBeGreaterThan(0);
+    return left;
+  };
+  try {
+    expect(await collapsed("999999999")).toEqual([own.launcherPid]);
+    expect(await collapsed(`${own.launcherPid}/stat`)).toBe("ENOTDIR");
+    expect(await collapsed(String(own.launcherPid))).toEqual([own.launcherPid, own.childPid]);
+  } finally { await own.close(); }
+}, 20_000);
+
+it.skipIf(process.platform !== "linux")("counts an empty argument between a Copilot npm launcher and its child (#5443)", async () => {
+  const given = await launcherFixture({ session, uiServer: false, args: ["--ui-server", "", ""] });
+  const added = await launcherFixture({ session, uiServer: false, appendChildArgs: [""] });
+  try {
+    expect(await copilotForeground.collapseCopilotLauncher([given.launcherEntry, given.childEntry])).toEqual([given.launcherEntry]);
+    expect(await copilotForeground.collapseCopilotLauncher([added.launcherEntry, added.childEntry])).toHaveLength(2);
+  } finally {
+    await given.close();
+    await added.close();
   }
 }, 20_000);
 

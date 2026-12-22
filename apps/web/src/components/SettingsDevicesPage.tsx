@@ -33,7 +33,7 @@ import { RelayUsageGroup } from "./RelayUsage.tsx";
 import { AccountSection, type AccountState } from "./AccountSection.tsx";
 import { AccountHead, HostedAccountGroup } from "./AccountHead.tsx";
 import { useAccountRowHint } from "../lib/account/accountRowHint.ts";
-import { useAccountDevices } from "../lib/account/removeDevice.ts";
+import { useAccountDevices } from "../lib/account/accountLists.ts";
 import { shellAccountActions, useHostedAccount } from "../lib/account/hostedSignIn.ts";
 import { AccountPcRows, NameTail, NoAccountPcHint } from "./AccountPcs.tsx";
 import { nameTails, tailedName } from "../lib/pcNames.ts";
@@ -53,7 +53,8 @@ import { ACCOUNT_QR_WATCH_EVENT, accountQrNoticeWaiting } from "../lib/accountQr
 import { ADD_CONNECTION_EVENT, takeAddConnection, type AddConnectionTab } from "../lib/addConnectionRequest.ts";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
 import { otherPcServer } from "../lib/relay/otherPcs.ts";
-import { SAVED_PCS_CHANGED_EVENT, watchSavedDeviceWrites } from "../lib/relay/device.ts";
+import type { RelayDevice } from "../lib/relay/device.ts";
+import { useSavedPairings } from "../lib/relay/useSavedPairings.ts";
 
 
 function deviceKind(label: string, t: ReturnType<typeof useT>): string | null {
@@ -131,7 +132,7 @@ export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines,
   const hosted = useHostedAccount();
   const hostedSignIn = hosted.signIn;
   const { refreshOwnId, accountCheck } = usePagePcs();
-  const accountList = useAccountDevices(!relayReadOnly || accountCheck !== null, undefined, accountCheck?.account);
+  const accountList = useAccountDevices(!relayReadOnly || accountCheck !== null, accountCheck?.account);
   const tellsQrNotice = accountService !== null && account.reachable && relayOffered(relay) && !relayReadOnly;
   useEffect(() => {
     if (!tellsQrNotice) return;
@@ -157,8 +158,8 @@ export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines,
   const joinBySignIn = account.account !== null && pcAccount === account.account && relay.status?.phase === "online";
   // where Add PC over SSH adds the PC to the account (MachineDialog asks the same), the relay tab lists the PCs to add
   const addsOverSsh = sshAddListed({ pcAddFromAccount, auth, signedInAccount: account.signedIn ? account.account : null, pcAccount });
-  // the PCs in the account, which the relay tab's list says so of: one only listed or admitted is still offered Add
-  const accountPcs = useMemo(() => account.pcs?.filter((pc) => pc.listed && pc.joined === true).map((pc) => pc.server_id) ?? [], [account.pcs]);
+  // the PCs in the account, which the relay tab's list says so of: one only listed or admitted is still offered Add; null while they are not known
+  const accountPcs = useMemo(() => account.pcs?.filter((pc) => pc.listed && pc.joined === true).map((pc) => pc.server_id) ?? null, [account.pcs]);
   const openAccount = useCallback(() => {
     setConnecting(false);
     const group = document.querySelector<HTMLElement>('.settings-dialog [data-section="account"]');
@@ -384,12 +385,6 @@ function RelayControls({ relay, closesGate, onReset }: { relay: RelayState; clos
   );
 }
 
-interface SavedPairing {
-  readonly serverId: string;
-  readonly deviceId: string;
-  readonly publicSpki: string;
-}
-
 export function MyPcRows({ machines, accountPcs, accountReachable, onAccountChanged, relayKey, watching, selectedMachineId = null, selectedAccountId = null, selectedLinkId = null, onSetup, selfAction, children }: { machines: readonly Machine[]; accountPcs: readonly MyPc[] | null; relayKey: string;
   /** the account service answered: a list it could not give is no list to find a PC missing from */
   accountReachable: boolean;
@@ -404,41 +399,8 @@ export function MyPcRows({ machines, accountPcs, accountReachable, onAccountChan
   selfAction?: (slot: HTMLDivElement | null) => void;
   children?: ReactNode }) {
   const t = useT();
-  const [removing, setRemoving] = useState<{ readonly machine: Machine; readonly name: string; readonly saved?: SavedPairing } | null>(null);
-  const [savedPairings, setSavedPairings] = useState<ReadonlyMap<string, SavedPairing>>(() => new Map());
-  useEffect(() => watchSavedDeviceWrites(), []);
-  useEffect(() => {
-    let live = true;
-    let seq = 0;
-    const loadSaved = (): void => {
-      const mine = ++seq;
-      void import("../lib/relay/device.ts")
-        .then(({ indexedDeviceStore }) => indexedDeviceStore.list())
-        .then((rows) => {
-          if (!live || mine !== seq) return;
-          const next = new Map<string, SavedPairing>();
-          for (const row of rows) {
-            if (row.device_id !== null) next.set(row.server_id, { serverId: row.server_id, deviceId: row.device_id, publicSpki: row.public_spki });
-          }
-          setSavedPairings((prev) => prev.size === next.size && [...prev].every(([id, old]) => {
-            const current = next.get(id);
-            return current?.deviceId === old.deviceId && current.publicSpki === old.publicSpki;
-          }) ? prev : next);
-        })
-        .catch(() => { /* IndexedDB unavailable */ });
-    };
-    const onVisibility = (): void => { if (typeof document === "undefined" || !document.hidden) loadSaved(); };
-    loadSaved();
-    window.addEventListener(SAVED_PCS_CHANGED_EVENT, loadSaved);
-    window.addEventListener("focus", loadSaved);
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      live = false;
-      window.removeEventListener(SAVED_PCS_CHANGED_EVENT, loadSaved);
-      window.removeEventListener("focus", loadSaved);
-      document.removeEventListener("visibilitychange", onVisibility);
-    };
-  }, []);
+  const [removing, setRemoving] = useState<{ readonly machine: Machine; readonly name: string; readonly saved?: RelayDevice } | null>(null);
+  const savedPairings = useSavedPairings();
   const page = usePagePcs();
   const links = useLinkPcs(machines);
   const local = machines.find((machine) => machine.kind === "local");
@@ -478,7 +440,7 @@ export function MyPcRows({ machines, accountPcs, accountReachable, onAccountChan
           const otherServer = otherPcServer(machine.id);
           // A browser-saved pairing can be removed from this browser; account-opened rows are managed via the account.
           if (otherServer !== null) {
-            const saved = savedPairings.get(otherServer);
+            const saved = savedPairings.find((row) => row.server_id === otherServer);
             const items: RowMenuItem[] = !watching && saved
               ? [{ id: "remove", label: t("Remove PC…"), icon: Trash2, danger: true, run: () => setRemoving({ machine, name: tailedName(machine.name, tail), saved }) }]
               : [];
@@ -506,8 +468,8 @@ export function MyPcRows({ machines, accountPcs, accountReachable, onAccountChan
           if (removing.saved !== undefined) {
             const { indexedDeviceStore } = await import("../lib/relay/device.ts");
             // Another window may have paired this PC again while the dialog was open.
-            const { serverId, deviceId, publicSpki } = removing.saved;
-            await indexedDeviceStore.removeRow(serverId, deviceId, publicSpki);
+            const { server_id, device_id, public_spki } = removing.saved;
+            await indexedDeviceStore.removeRow(server_id, device_id, public_spki);
           } else {
             await machineRequest(`/${encodeURIComponent(removing.machine.id)}`, "DELETE");
           }

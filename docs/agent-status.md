@@ -97,14 +97,20 @@ cannot assign those finishes to another conversation.
    of the same conversation can enrich the report. A second distinct selection of that ID
    starts another visit. This distinction is for [status continuity](../packages/protocol/agent-status.ts)
    only. Recheck the full session binding for actions.
+   A status names no conversation, and a new one is learned only from a later read. Once it is,
+   what the former conversation asked is no longer notified. If the pane asks now, its question is
+   read again before its notification goes out. A finish is still notified, named by its place (the
+   pane's own label or its folder, and the tab) because it may be either conversation's.
 4. [PaneTurn](../apps/host/core/status-turns.ts) keeps hook prompts, late stops and failures
    together. A move transfers the turn. Pending messages and approvals still follow their
    separate target and permission checks. Unfinished screen reads stay at the old address.
    Work queued on that address before a move can date the next finish until the destination
    reports. It cannot reopen the old agent or release a message there.
 5. The collector compares observations across a short subscription gap and replays a missed
-   transition once. After an outage of unknown length it resynchronizes silently. Legacy
-   herdr supplies no shared sequence between an event and a snapshot on another connection.
+   transition once, also when a person came to the pane meanwhile: nothing says which was first,
+   and a spare alert costs less than a missed one. After an outage of unknown length it
+   resynchronizes silently. Legacy herdr supplies no shared sequence between an event and a
+   snapshot on another connection.
 6. The browser checks the occupant again before replaying frames held during a
    [roster read](../apps/web/src/lib/rosterLedger.ts) or a
    [paint](../apps/web/src/lib/snapshot.ts). The sidebar keeps working rows in place
@@ -136,19 +142,10 @@ without a more specific rule keeps the runtime's status, including `unknown`.
 | [Command Code](../apps/host/approvals/cmd.ts) | Its extension can announce the beginning and end of a run. The queue still waits for terminal readiness. |
 | [OmO, GJC and Letta](../apps/host/agents/common/line-status.ts) | Each supplies its own reducer and discovery rules. A changed roster invalidates unfinished discovery. The hub tracks provider aliases and background work separately. Letta can also signal a pending approval in its title. |
 | [Antigravity](../apps/host/agents/agy/agy-status.ts) | While the runtime reports work, the live footer can prove that the prompt has returned. A submission invalidates earlier samples. Failed or ambiguous samples fall back to the runtime. |
-| [Prompt cards](../apps/host/panes/card-waits.ts) | A verified on-screen question can show as blocked while the agent reports work. An answer belongs to one asking and one occupant. |
+| [Prompt cards](../apps/host/panes/card-waits.ts) | A verified on-screen question can show as blocked during work or an unknown status. On herdr, the extra check covers Codex and Claude only. An answer belongs to one asking and one occupant. |
 | [OpenCode input](../packages/protocol/opencode-input.ts) | A resting agent can have a draft in its terminal. The live frame identifies a draft even when the viewport is scrolled or a different part of the screen is repainting. |
 | [Background tasks](../apps/host/panes/background-wait.ts) | A running count and a wait on the current turn are separate facts. In the [task registry](../packages/protocol/task-agents.ts), Antigravity, Grok and Pi can hold a finish. Kimi and Muse supply a count only. |
 | [Plans and context](../apps/host/panes/session-plan.ts) | Both the terminal and selection must match. A lookup that returns after a switch or close cannot replace a newer plan. |
-| [FAP](../apps/web/src/lib/fap/useFapThread.ts) | An opt-in thread has its own event sequence and turn IDs. A late end retires only the ended turn's requests. A late response cannot clear a replacement question with the same ID. |
-
-The [FAP event log](https://github.com/sisyphuslabs/fap/blob/2b7c5e74772d26a0bc75677ec998aa243874b28b/docs/protocol/events.mdx#L229-L238)
-assigns increasing sequence numbers across event kinds. Gaps are valid. The
-[cursor](https://github.com/sisyphuslabs/fap/blob/2b7c5e74772d26a0bc75677ec998aa243874b28b/docs/protocol/events.mdx#L364-L377)
-precedes the first event a subscriber should apply. Vocabulary 2 includes the
-`turn_started` and `turn_ended` lifecycle events. A state summary from another turn
-cannot replace the active ID. Only the [running turn](https://github.com/sisyphuslabs/fap-drivers/blob/a0773849d78db2f6fbf7f8a40df985afed7bef61/scripts/src/core/requests/request-log.ts#L41-L62)
-can accept answers.
 
 ## Updating the contract
 
@@ -168,6 +165,7 @@ new agent, test startup, resume and a real prompt without changing its native ba
 | If a status is wrong | First regression test to extend |
 | --- | --- |
 | Only during a refresh, handoff or move | [Overlapping reads and occupant changes](../apps/host/core/status-consistency.test.ts) |
+| In the alert of a pane that changed its conversation | [First alert of a new conversation](../apps/host/core/status-new-conversation.test.ts) |
 | In a question or an error alert | [Prompt cards and held failures](../apps/host/core/card-waiting-hub.test.ts) |
 | Only on a remote PC | [Machine messages and roster refreshes](../apps/host/services/machines/machines-refresh.test.ts) |
 | Only after a browser refresh or a pause | [Roster replay](../apps/web/src/lib/rosterLedger.test.ts) and [sidebar holds](../apps/web/src/lib/sidebarActivity.hook.test.ts) |

@@ -27,8 +27,10 @@ import { FakeAccountService } from "../packages/mux/account-service-fake.ts";
 import type { PairedDevice, PairingCode, RelayStatus, RemoteAccess } from "../packages/protocol/protocol.ts";
 import { decodeOffer } from "../packages/mux/relay-offer.ts";
 import { appContext } from "./app-context.ts";
+import { gotoFirstLoad } from "./browser-page.ts";
 import { routeDrained } from "./drained-route.ts";
 import { openSettingsPage } from "./settings-page.ts";
+import { slowStep } from "./slow-step.ts";
 import { runClientDir } from "./built-client.ts";
 
 export interface RelayFixture {
@@ -72,9 +74,9 @@ export function startRelayFixture(options: { serveOnly?: boolean } = {}): RelayF
       assert.ok(devices.linkAccountKey(paired.device.id, key, key, account), "and linked itself to the account");
     },
     async stop() {
-      await service.shutdown();
-      await server.stop();
-      await relay.stop();
+      await slowStep("the relay fixture's PC link", () => service.shutdown());
+      await slowStep("the relay fixture's server", () => server.stop());
+      await slowStep("the relay fixture's relay", () => relay.stop());
       rmSync(stateDir, { recursive: true, force: true });
     },
   };
@@ -162,8 +164,7 @@ export async function openPhoneSettings(page: Page, origin: string): Promise<voi
   page.on("pageerror", noteError);
   page.on("console", noteConsole);
   try {
-    await page.goto(origin, { waitUntil: "domcontentloaded" });
-    await page.locator(".conn-live").waitFor({ state: "attached" });
+    await gotoFirstLoad(page, origin, { waitUntil: "domcontentloaded", waitFor: ".conn-live", state: "attached" });
   } catch (error) {
     // a page that stopped running scripts never answers: the read gives up, so the timeout above is still reported
     let gaveUp: ReturnType<typeof setTimeout> | undefined;

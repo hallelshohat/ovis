@@ -2,6 +2,7 @@ import { describe, expect, it, spyOn } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
+import { HC_UPDATE_FIRST, HC_UPDATE_REQUIRED, MIN_HC_VERSION } from "../../../../packages/protocol/hc-version.ts";
 import { DESKTOP_APP_UPDATES, type InstalledNotes, type UpdateNotes, type UpdateStatus } from "../../../../packages/protocol/update.ts";
 import * as desktopUpdate from "../lib/desktopUpdate.ts";
 import { SettingsProvider } from "../lib/settings.ts";
@@ -62,6 +63,54 @@ describe("the update offer line", () => {
     const html = offer("aaaa111", "aaaa111", { error: "The release server could not be reached." });
     expect(html).toContain("The update could not be installed.");
     expect(html).not.toContain('aria-label="Dismiss"');
+  });
+});
+
+describe("an update the PC's Bun is too old for", () => {
+  const sentence = "Ovis 0.5.19 needs Bun 1.5 or newer; this PC has 1.4.2. Run `bun upgrade` on the PC, then press Update and restart.";
+  const failed = (error: string): UpdatesModel => updates({ ...blocked, blocked_reason: null, phase: "error", available: true, latest_version: "0.5.19", latest_revision: "aaaa111", revision_bound_install: true, error });
+  const shown = (language: "en" | "ko" | "ja" | "zh", error: string) => withLanguages([language], () => [
+    renderToStaticMarkup(createElement(SettingsProvider, null, createElement(UpdateControls, { updates: failed(error) }))),
+    renderToStaticMarkup(createElement(SettingsProvider, null, createElement(UpdateNotice, { updates: failed(error), onOpen: () => undefined }))),
+  ]);
+
+  it.each([
+    ["en", sentence],
+    ["ko", "Ovis 0.5.19에는 Bun 1.5 이상이 필요한데 이 PC의 Bun은 1.4.2입니다."],
+    ["ja", "Ovis 0.5.19 には Bun 1.5 以降が必要ですが、この PC の Bun は 1.4.2 です。"],
+    ["zh", "Ovis 0.5.19 需要 Bun 1.5 或更高版本，而此 PC 上是 1.4.2。"],
+  ] as const)("says what the PC needs in Settings and on the line, in %s", (language, words) => {
+    for (const html of shown(language, sentence)) {
+      expect(html).toContain(words);
+      expect(html).toContain("`bun upgrade`");
+    }
+  });
+
+  it("finds it behind the command an older updater puts in front, and leaves that out", () => {
+    for (const html of shown("en", `/home/u/.bun/bin/bun --bun run failed: $ bun scripts/typecheck.ts\n${sentence}`)) {
+      expect(html).toContain(sentence);
+      expect(html).not.toContain("typecheck.ts");
+    }
+  });
+
+  it.each([
+    ["en", "Ovis needs herdr-core 0.1.23 or newer. Run `herdr-core update` on the PC, then press Update and restart."],
+    ["ko", "Ovis에는 herdr-core 0.1.23 이상이 필요합니다. PC에서 `herdr-core update`를 실행한 뒤"],
+    ["ja", "Ovis には herdr-core 0.1.23 以降が必要です。PC で `herdr-core update` を実行してから"],
+    ["zh", "Ovis 需要 herdr-core 0.1.23 或更高版本。请在 PC 上运行 `herdr-core update`，"],
+  ] as const)("says the PC's herdr-core is too old, whichever way the update learned it, in %s", (language, words) => {
+    const before = `/home/u/.bun/bin/bun --bun run failed: $ bun scripts/typecheck.ts\n${HC_UPDATE_FIRST}`;
+    const atStart = `${HC_UPDATE_REQUIRED} Previous version restored.`;
+    for (const error of [before, atStart]) for (const html of shown(language, error.replaceAll(MIN_HC_VERSION, "0.1.23"))) expect(html).toContain(words);
+  });
+
+  it("wraps on the line, where any other failure is one line and a Details button", () => {
+    expect(shown("en", sentence)[1]).toContain('class="update-notice is-line is-warning"');
+    expect(shown("en", "bun run build failed: 1")[1]).toContain("The update could not be installed.");
+  });
+
+  it("asks for a restart where Bun was replaced under Ovis", () => {
+    for (const html of shown("ko", "Bun was replaced on this PC after Ovis started. Restart Ovis there, then press Update and restart.")) expect(html).toContain("PC에서 Ovis를 다시 시작한 뒤");
   });
 });
 

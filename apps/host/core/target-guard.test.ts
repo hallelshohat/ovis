@@ -34,8 +34,11 @@ import { parsedByPublicPrompt } from "../dialogs/shared.ts";
 import { queuedQuestionCurrent, readKnownPrompt } from "../panes/prompt-read.ts";
 import { agySteeringPending, interruptCodexSteering } from "../agents/codex/codex-steering.ts";
 import { connectionData, type Client } from "./connections.ts";
+import { holdingCore, PAINTS } from "./holding-core.fake.ts";
 import { createSubmitText } from "./composer.ts";
 import { createPendingDelivery, type Frame } from "./pending.ts";
+import { claudeGeneration, forgetAbsentClaudePanes } from "../agents/claude/claude-selection.ts";
+import { observeClaude } from "../agents/claude/claude-generation.ts";
 import { captureSubmittedTarget, createTargetWriter, isKnownShellForeground, TARGET_CHANGED_FAULT, verifyAgyArrival, verifyCodexArrival, verifyOmoArrival, windowsShellIdle, type SubmittedTarget } from "./target-guard.ts";
 
 afterEach(() => {
@@ -244,7 +247,8 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
     }));
 
     const writes: string[] = [];
-    spyOn(herdr, "agentPrompt").mockImplementation(async (_target, text, _sock, guard, _hand, confirm) => {
+    const prompted = spyOn(herdr, "agentPrompt").mockResolvedValue(undefined);
+    spyOn(herdr, "paneSendText").mockImplementation(async (_pane, text, _socket, guard, confirm) => {
       // Holder switches from A to B during screen/attach window before write lands.
       liveSession = "session-B";
       if (confirm && !await confirm()) throw new herdr.HerdrError("cancelled", "withheld");
@@ -259,7 +263,9 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
     });
 
     await submit(1, "message for A only", { agent_only: true });
+    expect(liveSession).toBe("session-B");
     expect(writes).toEqual([]);
+    expect(prompted).not.toHaveBeenCalled();
     expect(result(1)).toMatchObject({ ok: false, code: "pending_target_changed" });
   });
 
@@ -1367,16 +1373,17 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
 
   it("#7039: still refuses a Windows pane herdr labels pi when no OmO session was verified for its terminal", () => onWindowsPiLabel(async (pane, writes, _hooks, windows) => {
     const sessionA = { sessionId: "session-A", cwd: "C:\\work" };
-    windows.rows = [WINDOWS_SHELL_ROW];
     const cases = [
       // no OmO tracked there: the send was checked against the shell, and herdr labels the pane pi when it is written to
-      { snapshot: { ...pane, agent: null }, session: null },
-      // an OmO was tracked in another terminal than the one in the pane now
-      { snapshot: { ...pane, agent: "omo", terminal_id: "t0" }, session: sessionA },
+      { snapshot: { ...pane, agent: null }, session: null, rows: [WINDOWS_SHELL_ROW] },
+      // an OmO was tracked in another terminal than the one in the pane now, where a Pi runs: with nothing below the shell
+      // the send is refused before it comes to the writer (agentLeftItsShell)
+      { snapshot: { ...pane, agent: "omo", terminal_id: "t0" }, session: sessionA, rows: [WINDOWS_SHELL_ROW, WINDOWS_PI_ROW] },
       // an OmO tracked with no session its writer could check again before the write
-      { snapshot: { ...pane, agent: "omo" }, session: null },
+      { snapshot: { ...pane, agent: "omo" }, session: null, rows: [WINDOWS_SHELL_ROW, WINDOWS_PI_ROW] },
     ];
-    for (const [index, { snapshot, session }] of cases.entries()) {
+    for (const [index, { snapshot, session, rows }] of cases.entries()) {
+      windows.rows = rows;
       const { submit, result } = makeDelivery({
         clientSnapshot: async () => ({ panes: [snapshot] }),
         submitText: submission({ attach: true, clearWait: 0, clearPoll: 1 }),
@@ -1458,6 +1465,34 @@ describe("Unified target guard: arrival capture & transport-boundary enforcement
     expect(altMAttempted).toBe(true);
     expect(keysSent).not.toContain("alt+m");
     expect(steerResult()).toMatchObject({ ok: false, code: "submit_changed" });
+  });
+
+  // hc holds a key sent by name until nobody has typed for 3 s, our own paste included, and the attach a key goes on at
+  // once takes time as well: alt+m sends what stands in agy's box by then
+  it.each([
+    ["goes at once", PAINTS.kitty, null, ['"\\r" on the paste', '"\\u001b[109;3u" on the paste']],
+    ["goes at once, no keyboard mode asked", PAINTS.legacy, null, ['"\\r" on the paste', '"\\u001bm" on the paste']],
+    ["stays away once a draft is typed while its attach opens", PAINTS.kitty, ["half a dra", ""], ['"\\r" on the paste']],
+    ["stays away once a password is asked for below the box", PAINTS.kitty, ["", "\n[sudo] password for user:"], ['"\\r" on the paste']],
+    ["stays away once a list opens below the box", PAINTS.kitty, ["", "\nPick one\n❯ 1. Yes\n  2. No\n↑/↓ navigate · enter select"], ['"\\r" on the paste']],
+  ])("agy's alt+m on herdr-core %s", async (_, paint, meanwhile, reached) => {
+    const box = (draft: string) => ["Thinking…", "▸ follow up (alt+m to send immediately)", "─".repeat(24), `> ${draft}`, "─".repeat(24)].join("\n");
+    const pane = { pane_id: "p", terminal_id: "t1", agent: "agy", agent_status: "working", agent_session: null, cwd: "/w" };
+    spyOn(agySelection, "agySelection").mockResolvedValue("agy-sel-1");
+    spyOn(agyStore, "agyVisit").mockReturnValue("visit-1");
+    spyOn(agyStore, "agyOwnsPane").mockReturnValue(true);
+    spyOn(herdr, "paneGet").mockResolvedValue(pane as never);
+    spyOn(herdr, "paneProcessInfo").mockResolvedValue({ pane_id: "p", shell_pid: 41000, foreground_processes: [{ pid: 41001, name: "agy", argv: ["agy"] }] } as never);
+    spyOn(processStart, "processStartedAtAsync").mockResolvedValue(1000);
+    let screen = box("");
+    spyOn(herdr, "paneRead").mockImplementation(async () => ({ text: screen } as never));
+    const { submit, result, steer } = makeDelivery({ clientSnapshot: async () => ({ panes: [pane] }), submitText: submission({ attach: true, clearWait: 0, clearPoll: 1 }) });
+    await submit(1, "follow up", { delivery: "hold" });
+    await withTempDir("agy-core", async (dir) => {
+      using core = holdingCore(join(dir, "s"), { paint, painted: () => { if (meanwhile && core.input.length === 1) screen = box(meanwhile[0]!) + meanwhile[1]!; } });
+      await steer((result(1)!.pending as { id: string }).id);
+      expect(core.input).toEqual(reached);
+    });
   });
 
   for (const scenario of ["stable", "replaced", "expired before paste", "expired after paste"]) it.skipIf(process.platform === "win32")(`#6654: rechecks a shell with the same PID at paste time (${scenario})`, async () => {
@@ -1607,5 +1642,57 @@ describe("the check behind a refused arrival", () => {
     expect(checks.map((error) => error.check)).toEqual([
       "codex-arrival-selection-changed", "codex-arrival-unexpected-selection", "omo-arrival-session-changed", "omo-arrival-agent-changed", "agy-owned-agent-changed",
     ]);
+  });
+});
+
+describe("the Claude generation a message arrives with (#7020)", () => {
+  afterEach(() => forgetAbsentClaudePanes([]));
+  const arrive = (omo: string | null) => {
+    observeClaude("p")(4242, crypto.randomUUID());
+    return captureSubmittedTarget("p", false, () => omo === null ? null : { sessionId: omo }, false).claudeGeneration;
+  };
+
+  it("is none for a message sent from an OmO's conversation, whatever Claude runs in its terminal", () => {
+    expect(arrive("omo-1")).toBeUndefined();
+  });
+
+  it("stays pinned where no OmO is on show", () => {
+    expect(arrive(null)).toBe(claudeGeneration("p")!);
+  });
+});
+
+describe("Codex's own box as the last check on Windows", () => {
+  const BOX = "› Ask Codex to do anything\n\n  stub default · C:\\work\n  ← for agents · ? for shortcuts";
+  const VIM = `hello\n~\n~\n"/c/work/.tmpLlsj99.md" 0 lines, 0 bytes`;
+  const gate = (platform: NodeJS.Platform, screen: string | Error) => {
+    const read = spyOn(herdr, "paneRead").mockImplementation(async () => {
+      if (screen instanceof Error) throw screen;
+      return { text: screen } as Awaited<ReturnType<typeof herdr.paneRead>>;
+    });
+    spyOn(codexSend, "confirmCodexMessage").mockResolvedValue(true);
+    const writer = createTargetWriter("composer", undefined, "p", { agent: "codex", terminalId: "p", session: null, processPid: 41002 } as Parameters<typeof createTargetWriter>[3], {
+      omoSessionOf: () => null, verifyLiveOmoOwner: async () => true, stillInFront: async () => {}, platform,
+    });
+    const guard = writer.kind === "ovis" ? writer.targetGuard : undefined;
+    if (!guard?.confirm) throw new Error("no confirm");
+    return { read, confirm: guard.confirm, refusal: () => guard.refusal?.() };
+  };
+
+  it("lets a write through over the box", async () => {
+    const { read, confirm } = gate("win32", BOX);
+    expect(await confirm()).toBe(true);
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([["an editor Codex opened", VIM], ["a screen that cannot be read", new Error("gone")]] as const)("refuses over %s", async (_what, screen) => {
+    const { confirm, refusal } = gate("win32", screen);
+    expect(await confirm()).toBe(false);
+    expect(refusal()).toMatchObject({ code: "agent_blocked", check: "own-box-not-shown" });
+  });
+
+  it("asks nothing more where the foreground process group tells", async () => {
+    const { read, confirm } = gate("linux", VIM);
+    expect(await confirm()).toBe(true);
+    expect(read).not.toHaveBeenCalled();
   });
 });

@@ -191,6 +191,11 @@ export class GhosttyTerminal {
   );
   private dims: CellDimensions | null = null;
   private fromBottom = 0;
+  private historyRevision = 0;
+  get searchRevision(): number { return this.historyRevision; }
+  get scrollOffsetPixels(): number { return this.subRow; }
+
+  search(query: string) { return this.vt?.search(query) ?? []; }
   /** pixels the view sits further up than `fromBottom`, under one row: a trackpad or a swipe scrolls between rows */
   private subRow = 0;
   /** the view the row drawn over the first was read for (renderer.shift), or null */
@@ -669,6 +674,7 @@ export class GhosttyTerminal {
    * rows it shows, so the offset is read back from it, and a selection follows the rows history let go of.
    */
   private afterWrite(): void {
+    this.historyRevision++;
     this.frames.afterOutput = true;
     try { this.followWrite(); } finally { this.frames.afterOutput = false; }
   }
@@ -725,6 +731,7 @@ export class GhosttyTerminal {
   oscStringState(): OscStringState { return this.stream.oscStringState(); }
 
   reset(): void {
+    this.historyRevision++;
     this.resets++;
     this.escPending = false;
     this.stream.reset();
@@ -746,6 +753,7 @@ export class GhosttyTerminal {
 
   resize(cols: number, rows: number): void {
     if (cols === this.cols && rows === this.rows) return;
+    this.historyRevision++;
     this.inputLayer?.dropPredictions();
     this.cols = cols;
     this.rows = rows;
@@ -762,6 +770,9 @@ export class GhosttyTerminal {
       && this.dims.grid.width === dims.grid.width && this.dims.grid.height === dims.grid.height) return;
     this.dims = dims;
     Object.assign(this.screen.style, { width: `${dims.grid.width}px`, height: `${dims.grid.height}px` });
+    // Center only the fraction of a row left over after fitting. A growing pane can be
+    // much taller than the grid it still shows while a split closes.
+    this.element?.style.setProperty("--ghostty-grid-limit", `${dims.grid.height + dims.cell.height}px`);
     this.fitEngine();
   }
 

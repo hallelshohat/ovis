@@ -8,6 +8,7 @@ import { ACTIVE_LATE_DAYS, COUNTS_LATE_DAYS, emptyUsage, harnessOf, TELEMETRY_CO
 import { NOTICE_VERSION } from "../../../packages/protocol/telemetry-notice.ts";
 import { telemetrySettingsSnapshot } from "../../web/src/lib/settings.ts";
 import { DEFAULT_SETTINGS, type Settings } from "../../web/src/lib/settings-model.ts";
+import { countRuntime } from "../runtime/quality.ts";
 import { handleTelemetryRequest, Telemetry } from "./telemetry.ts";
 import { COUNTS_SETTLE_MS, installMethod, telemetryBlocked, USAGE_RESEND_MS, visitSurface, type VisitPane } from "./telemetry-records.ts";
 
@@ -464,10 +465,11 @@ describe("daily active message", () => {
   });
 
   test("every supported agent kind is a telemetry harness, or other until the Worker lists it", () => {
-    // the deployed Worker refuses a harness it does not list, so these count as other until a deploy adds them
-    const undeployed = new Set(["letta", "copilot", "dsh-tui", "cmd", "gemini"]);
-    for (const kind of undeployed) expect(harnessOf(kind)).toBe("other");
-    const missing = [...SUPPORTED_AGENT_KINDS].filter((kind) => !undeployed.has(kind) && !(TELEMETRY_HARNESSES as readonly string[]).includes(kind));
+    const named = ["copilot", "kimi", "kiro", "muse", "gemini", "cmd", "dsh-tui"] as const;
+    for (const kind of named) expect(harnessOf(kind)).toBe(kind);
+    for (const kind of ["letta", "prime-agent", "unknown", "dsh", "kimi-code"]) expect(harnessOf(kind)).toBe("other");
+    const removed = new Set(["letta", "prime-agent"]);
+    const missing = [...SUPPORTED_AGENT_KINDS].filter((kind) => !removed.has(kind) && !(TELEMETRY_HARNESSES as readonly string[]).includes(kind));
     if (missing.length > 0) throw new Error(`${missing.join(", ")}: add it to TELEMETRY_HARNESSES and deploy the Worker`);
     expect(missing).toEqual([]);
   });
@@ -2236,4 +2238,53 @@ describe("agents and answers", () => {
     await telemetry.active([{ agent: "claude", ovis: true, version: "2.1.0" }]);
     expect(telemetry.status().active.usage).toEqual(emptyUsage());
   });
+});
+
+test("local runtime diagnostics require opt-in, the notice and an enabled switch", () => {
+  const log = spyOn(console, "info").mockImplementation(() => {});
+  try {
+    for (const mode of ["default", "no notice", "off", "environment", "enabled"]) {
+      const { telemetry } = setup({ runtime: "herdr-core", env: {
+        ...(mode !== "default" && { OVIS_RUNTIME_METRICS: "1" }),
+        ...(mode === "environment" && { DO_NOT_TRACK: "1" }),
+      } });
+      if (mode !== "no notice") telemetry.change({ notice_seen: true, notice_version: NOTICE_VERSION });
+      telemetry.start();
+      countRuntime("move_committed");
+      if (mode === "off") telemetry.change({ enabled: false });
+      telemetry.stop();
+    }
+    expect(log.mock.calls.map(([line]) => JSON.parse(line))).toEqual([
+      { event: "runtime.quality", runtime: "herdr-core", counts: { move_committed: 1 } },
+    ]);
+  } finally { log.mockRestore(); }
+});
+
+test("local diagnostics start on acknowledgement, reset on re-enable and reject an off/on from a second host", () => {
+  const log = spyOn(console, "info").mockImplementation(() => {});
+  const env = { OVIS_RUNTIME_METRICS: "1" };
+  const { telemetry, stateDir } = setup({ env });
+  try {
+    telemetry.start();
+    countRuntime("submit_refused");
+    telemetry.change({ notice_seen: true, notice_version: NOTICE_VERSION });
+    countRuntime("launch_started");
+    telemetry.stop();
+    telemetry.start();
+    countRuntime("launch_failed");
+    telemetry.change({ enabled: false });
+    countRuntime("submit_refused");
+    telemetry.change({ enabled: true });
+    countRuntime("submit_accepted");
+    telemetry.stop();
+    telemetry.start();
+    const second = setup({ stateDir, env }).telemetry;
+    second.change({ enabled: false });
+    countRuntime("model_in_terminal");
+    second.change({ enabled: true });
+    telemetry.stop();
+    expect(log.mock.calls.map(([line]) => JSON.parse(line).counts)).toEqual([
+      { launch_started: 1 }, { submit_accepted: 1 },
+    ]);
+  } finally { telemetry.stop(); log.mockRestore(); }
 });

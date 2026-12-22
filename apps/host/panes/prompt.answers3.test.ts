@@ -9,7 +9,7 @@ import { openOmoAsks } from "../agents/omo/omo-questions.ts";
 
 import { promptWaitEnded } from "./prompt-askings.ts";
 import { answerKeys } from "./prompt-answer-keys.ts";
-import { parseInteractivePrompt, onPromptAnswering } from "./prompt-read.ts";
+import { currentPrompt, parseInteractivePrompt, onPromptAnswering, readPrompt } from "./prompt-read.ts";
 
 import { parseFallbackPrompt } from "../dialogs/fallback.ts";
 
@@ -18,7 +18,7 @@ import { hermesLauncherArgv } from "../fixtures/hermes-installed-launcher.ts";
 
 import { labels, CLAUDE_EFFORT_HINT, CLAUDE_MODEL_CLOSED, CLAUDE_MODEL_HINT, CLAUDE_ULTRACODE_SET, claudeEffort, claudeFruitQuestion, claudeModelList, codexModels, piThinking } from "./prompt.fixture.ts";
 
-import { answer, card, dismiss, expectAnswer, withCard, withPane, heldScreen, twoShared, decoyShared, clippedSharedForm, menu, RESUME, gjcSelector, moving, gjcCustomScreen, openCodeEditorCases, dialog, ALLOW, rows, input, CHECKS, KINDS, ompPicker, pastSettle, type Pane } from "./prompt.answers.fixture.ts";
+import { answer, card, claudesWithNoSession, dismiss, expectAnswer, withCard, withPane, heldScreen, twoShared, decoyShared, clippedSharedForm, menu, RESUME, gjcSelector, moving, gjcCustomScreen, openCodeEditorCases, dialog, ALLOW, rows, input, CHECKS, KINDS, ompPicker, pastSettle, type Pane } from "./prompt.answers.fixture.ts";
 
 describe("an answer and the menu it was made for (3/4)", () => {
   // #2106 review: omp 18.13's approval menu on a terminal without extended key reporting, where Ctrl+J and Ctrl+M arrive
@@ -382,111 +382,6 @@ ${["Linux", "macOS", "Other (type your own)"].map((label, index) => `│${cursor
     }
   });
 
-  describe("Letta's /model search, typed a key at a time", () => {
-    // letta-code 0.34.31's picker on its Recents tab, with what the search line shows
-    const recents = readFileSync(new URL("../fixtures/letta/model-recents-0.34.31.txt", import.meta.url), "utf8");
-    const lettaModels = (search: string) => search === "" ? recents : recents.replace("(type to filter)", search);
-
-    test("types the search into the picker while it shows each key", async () => {
-      await withCard("letta", "idle", lettaModels(""), async (pane, prompt) => {
-        let search = "";
-        pane.onSent = (sent) => { if (sent.startsWith("text:")) search += sent.slice(5); pane.screen = lettaModels(search); };
-        await expectAnswer(pane, prompt.id, { custom_text: "son" }, 200, ["text:s", "text:o", "text:n"]);
-      });
-    });
-
-    test("types on into a picker whose search matches nothing", async () => {
-      // letta-code's empty list: no rows and no footer, only its line saying so
-      const noMatch = (search: string) => `${lettaModels(search).slice(0, lettaModels(search).indexOf("Claude Opus 5.5 · Anthropic")).replace(/\n[^\n]*$/, "")}\n  No models match your search.\n`;
-      await withCard("letta", "idle", lettaModels(""), async (pane, prompt) => {
-        let search = "";
-        pane.onSent = (sent) => { search += sent.slice(5); pane.screen = search.includes("x") ? noMatch(search) : lettaModels(search); };
-        await expectAnswer(pane, prompt.id, { custom_text: "xyz" }, 200, ["text:x", "text:y", "text:z"]);
-      });
-    });
-
-    test("serves no second model card for a pick while Letta redraws after it", async () => {
-      const effort = readFileSync(new URL("../fixtures/letta/effort-0.34.31.txt", import.meta.url), "utf8");
-      await withCard("letta", "idle", lettaModels(""), async (pane, prompt) => {
-        let reads = -1;
-        pane.onSent = (sent) => { if (sent === "enter") reads = 0; };
-        pane.onRead = () => { if (reads >= 0 && ++reads === 5) pane.screen = effort; };
-        expect(await answer(prompt.id, { option_index: 0 })).toEqual({ status: 200, code: undefined });
-        // the card read right after the answer: a model list again would take a second tap's Enter
-        expect((await card())?.question ?? "").not.toStartWith("Select model");
-        pane.screen = effort;
-        expect((await card())?.question).toStartWith("Select reasoning level");
-      });
-    });
-
-    test("serves no fresh card for a picked model list until the screen changes", async () => {
-      const effort = readFileSync(new URL("../fixtures/letta/effort-0.34.31.txt", import.meta.url), "utf8");
-      await withCard("letta", "idle", lettaModels(""), async (pane, prompt) => {
-        expect(await answer(prompt.id, { option_index: 0 })).toEqual({ status: 200, code: undefined });
-        const again = await card();
-        expect(again, "a card for the unchanged list would take a second Enter").toBeNull();
-        expect(pane.sent).toEqual(["enter"]);
-        pane.screen = effort;
-        expect((await card())?.question).toStartWith("Select reasoning level");
-        pane.screen = lettaModels("");
-        expect((await card())?.question).toStartWith("Select model");
-      });
-    });
-
-    test("holds the picked list when Letta redraws it with other counts before the next step", async () => {
-      const effort = readFileSync(new URL("../fixtures/letta/effort-0.34.31.txt", import.meta.url), "utf8");
-      const refreshed = lettaModels("").replace("Recommended [12]", "Recommended [13]");
-      await withCard("letta", "idle", lettaModels(""), async (pane, prompt) => {
-        let reads = 0;
-        pane.onRead = () => { if (++reads === 2) pane.screen = refreshed; };
-        await expectAnswer(pane, prompt.id, { option_index: 0 }, 200, ["enter"]);
-        expect(await card(), "the list the Enter went to, redrawn, is no new asking").toBeNull();
-        pane.screen = effort;
-        expect((await card())?.question).toStartWith("Select reasoning level");
-      });
-    });
-
-    test("stops a search once the picker shows another tab", async () => {
-      const recommended = readFileSync(new URL("../fixtures/letta/model-recommended-0.34.31.txt", import.meta.url), "utf8");
-      await withCard("letta", "idle", lettaModels(""), async (pane, prompt) => {
-        pane.onSent = (sent) => { if (sent === "text:a") pane.screen = recommended.replace("(type to filter)", "a"); };
-        const result = await answer(prompt.id, { custom_text: "abc" });
-        expect(pane.sent, "another tab must not take the rest of the search").toEqual(["text:a"]);
-        expect(result).toEqual({ status: 409, code: "prompt_changed" });
-      });
-    });
-
-    test("refuses a search with a control character before any key", async () => {
-      await withCard("letta", "idle", lettaModels(""), async (pane, prompt) => {
-        // Enter would pick the top row, Esc close the picker and leave the rest to Letta's input
-        for (const text of ["son\rnet", "so\u001bhi", "a\tb", "a\u007fb", "a\u0085b"]) {
-          expect(await answer(prompt.id, { custom_text: text })).toEqual({ status: 400, code: "invalid_answer" });
-        }
-        expect(pane.sent).toEqual([]);
-      });
-    });
-
-    test("sends no further key into Letta's input once the picker closes under the search", async () => {
-      await withCard("letta", "idle", lettaModels(""), async (pane, prompt) => {
-        pane.onSent = (sent) => { if (sent === "text:a") pane.screen = "\n> \n"; };
-        const result = await answer(prompt.id, { custom_text: "abc" });
-        expect(pane.sent, "a closed picker must not receive the remaining keys").toEqual(["text:a"]);
-        expect(result).toEqual({ status: 409, code: "prompt_changed" });
-      });
-    });
-
-    test("sends no further key into Letta's input when the picker closes during the look before it", async () => {
-      await withCard("letta", "idle", lettaModels(""), async (pane, prompt) => {
-        let search = "";
-        pane.onSent = (sent) => { search += sent.slice(5); pane.screen = lettaModels(search); };
-        const beforeKey = async (): Promise<void> => { if (pane.sent.length === 1) pane.screen = "\n> \n"; };
-        const result = await answer(prompt.id, { custom_text: "abc" }, { beforeKey });
-        expect(pane.sent, "a closed picker must not receive the remaining keys").toEqual(["text:a"]);
-        expect(result).toEqual({ status: 409, code: "prompt_changed" });
-      });
-    });
-  });
-
   test("turns Claude's Ultracode on from the effort card with Tab, then s once the slider shows it flipped (#2232)", async () => {
     await withPane("claude", "idle", claudeEffort(2), async (pane) => {
       pane.onSent = (sent) => {
@@ -552,6 +447,7 @@ ${["Linux", "macOS", "Other (type your own)"].map((label, index) => `│${cursor
   test.each([
     ["a tool approval", (at: number) => `● Bash(touch made.txt)\n${"─".repeat(80)}\n Bash command\n   touch made.txt\n   Create the file\n Do you want to proceed?\n${rows(["Yes", "Yes, and always allow access to /tmp/x from this project", "No"], at, true)}\n Esc to cancel · Tab to amend\n`, { option_index: 0 }],
     ["the folder-trust check", (at: number) => ` Accessing workspace:\n\n /tmp/garden\n\n Quick safety check: Is this a project you created or one you trust? (Like your own code, a well-known open source\n project, or work from your team).\n\n${rows(["No, exit", "Yes, I trust this folder"], at, false)}\n\n Enter to confirm · Esc to cancel\n`, { option_index: 1 }],
+    ["the folder-trust check as Claude Code draws it now", (at: number) => `${"─".repeat(60)}\n Trust this folder?\n\n B:\\Claude\\scratch-claude\n\n Files here can run code without asking. Learn more\n\n${rows(["No, exit", "Yes, I trust this folder"], at, false)}\n\n enter to confirm · esc to cancel\n`, { option_index: 1 }],
     ["a plan, with feedback", (at: number, typed = "Tell Claude what to change") => `Ready to code?\n\nHere is Claude's plan:\nAdd a heading to the README file.\n\nClaude has written up a plan and is ready to execute. Would you like to proceed?\n\n${rows(["Yes, auto-accept edits", "Yes, manually approve edits", typed], at, true, "")}\n     shift+tab to approve with this feedback\n`, { custom_text: "Keep the intro" }],
   ] as const)("answers %s only once Claude has closed it, so the read right after gets no card", async (_name, dialog, choice) => {
     await withPane("claude", "blocked", dialog(0), async (pane) => {
@@ -565,6 +461,70 @@ ${["Linux", "macOS", "Other (type your own)"].map((label, index) => `│${cursor
       expect(await answer(before.id, choice)).toEqual({ status: 200, code: undefined });
       const after = await card();
       expect(after === null ? null : { title: after.title, options: after.options.map((option) => option.label), sameId: after.id === before.id }).toBeNull();
+    });
+  });
+
+  const trust = (at: number) => `${"─".repeat(60)}\n Trust this folder?\n\n /tmp/garden\n\n${rows(["No, exit", "Yes, I trust this folder"], at, false)}\n\n enter to confirm · esc to cancel\n`;
+
+  test.each([
+    ["another process", [52, 2]],
+    ["the same pid used again", [51, 2]],
+  ] as [string, [number, number]][])("answers the folder-trust check of a Claude with no session, and not with the card of one that has gone (%s)", async (_name, later) => {
+    await withPane("claude", "blocked", trust(0), async (pane) => {
+      using claude = claudesWithNoSession();
+      claude.runs([51, 1]);
+      const gone = (await card())!;
+      expect((await card())!.id).toBe(gone.id);
+      claude.runs(later);
+      // the first read already shows the new Claude's own card, also to a second device and to a push
+      const shown = (await card())!;
+      expect(shown.id).not.toBe(gone.id);
+      expect((await currentPrompt("p_1", {}))?.prompt.id).toBe(shown.id);
+      await expectAnswer(pane, gone.id, { option_index: 1 }, 409, []);
+      pane.onSent = (sent) => {
+        if (sent === "down") pane.screen = trust(1);
+        if (sent === "enter") dismiss(pane);
+      };
+      await expectAnswer(pane, shown.id, { option_index: 1 }, 200, ["down", "enter"]);
+    });
+  });
+
+  test("pins a Claude with no session only for its folder-trust check, also as Claude Code draws it on Windows", async () => {
+    await withPane("claude", "blocked", trust(0).replaceAll("\n", "\r\n").replace("/tmp/garden", "B:\\Claude\\scratch-claude"), async (pane) => {
+      using claude = claudesWithNoSession();
+      claude.runs([51, 1]);
+      const read = await readPrompt("p_1");
+      expect(read.prompt).toMatchObject({ title: "Trust this folder?", options: [{ label: "No, exit" }, { label: "Yes, I trust this folder" }] });
+      expect(read.claudeTarget?.current()).toBe(true);
+      pane.screen = ` Bash command\n   touch made.txt\n Do you want to proceed?\n${rows(["Yes", "No"], 0, true)}\n Esc to cancel\n`;
+      expect((await readPrompt("p_1")).inputUnverified).toBe(true);
+    });
+  });
+
+  test("sends no key to a Claude that takes the pane while an answer is under way, also once another device has read its card", async () => {
+    await withPane("claude", "blocked", trust(0), async (pane) => {
+      using claude = claudesWithNoSession();
+      claude.runs([51, 1]);
+      const shown = (await card())!;
+      // between the answer's own read and its first key
+      const read = await readPrompt("p_1");
+      expect(read.prompt?.id).toBe(shown.id);
+      claude.runs([52, 2]);
+      expect((await Promise.all([card(), card()])).map((seen) => seen?.id === shown.id)).toEqual([false, false]);
+      expect(await read.claudeTarget!.confirm(async () => true)).toBe(false);
+      expect(read.claudeTarget!.current()).toBe(false);
+      claude.runs([51, 1]);
+      expect((await answer(shown.id, { option_index: 1 }, { beforeKey: async () => { claude.runs([52, 2]); await card(); } })).status).toBe(409);
+      expect(pane.sent).toEqual([]);
+      // and between its first key and the next
+      claude.runs([51, 1]);
+      pane.onSent = (sent) => {
+        if (sent !== "down") return;
+        pane.screen = trust(1);
+        claude.runs([52, 2]);
+      };
+      expect((await answer(shown.id, { option_index: 1 })).status).toBe(409);
+      expect(pane.sent).toEqual(["down"]);
     });
   });
 
@@ -717,7 +677,7 @@ ${["Linux", "macOS", "Other (type your own)"].map((label, index) => `│${cursor
     await withPane("claude", "blocked", "", async (pane) => {
       show(pane, "review");
       press(pane, true);
-      expect(await answer((await card())!.id, { step_index: 0 })).toEqual({ status: 409, code: "prompt_changed" });
+      expect(await answer((await card())!.id, { step_index: 0 }, { answerDeadlineMs: 4_000 })).toEqual({ status: 409, code: "prompt_changed" });
       expect(pane.sent).toEqual(["left"]);
     });
     await withPane("claude", "blocked", states.review!.replace(ANSI_RE, ""), async (pane) => {

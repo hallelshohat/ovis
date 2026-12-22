@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium, type Page } from "playwright-core";
 import { appContext } from "./app-context.ts";
+import { gotoFirstLoad } from "./browser-page.ts";
 import { buildDemoApp } from "./demo-build.ts";
 import { chromePath } from "./chrome-path.ts";
 import { SHEET_HISTORY_KEY } from "../apps/web/src/lib/historyKeys.ts";
@@ -37,8 +38,7 @@ const browser = await chromium.launch({ executablePath: chromePath(), headless: 
 });
 const openPane = async (page: Page): Promise<void> => {
   // Once the document commits, the pane's connection is the readiness signal.
-  await page.goto(`http://127.0.0.1:${server.port}/?pane=w1C%3Ap1&view=chat`, { waitUntil: "commit" });
-  await page.locator(".conn-live").first().waitFor();
+  await gotoFirstLoad(page, `http://127.0.0.1:${server.port}/?pane=w1C%3Ap1&view=chat`, { waitUntil: "commit", waitFor: page.locator(".conn-live").first() });
 };
 try {
   const context = await appContext(browser, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
@@ -656,7 +656,7 @@ try {
   const beforePinch = await inputProbe();
   await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: 130, y: 400, id: 1 }, { x: 230, y: 400, id: 2 }] });
   await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-  await page.waitForFunction(() => JSON.parse(localStorage.getItem("ovis:settings") ?? "{}").terminalFontSize > 11);
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem("ovis:settings") ?? "{}").terminalFontSize > 13);
   const afterPinch = await inputProbe();
   assert.equal(afterPinch.wheels, beforePinch.wheels, "pinch still finishes without a wheel");
   assert.equal(afterPinch.claims, beforePinch.claims, "the drawer never owns a pinch");

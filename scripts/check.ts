@@ -68,6 +68,16 @@ export function plan(args: readonly string[]): { fast: boolean; lanes: Lane[]; c
 }
 
 /**
+ * What fast mode adds to `verify:tla --fast`: on a pull request, the commit it is compared with (ci.yml's RATCHET_BASE,
+ * its merge commit's first parent), so only the models that read a changed file run. Nothing in the merge queue or
+ * anywhere else: every model runs there.
+ */
+export function tlaSinceArgs(env: Readonly<Record<string, string | undefined>>): string[] {
+  const base = env["RATCHET_BASE"] ?? "";
+  return env["GITHUB_EVENT_NAME"] === "pull_request" && /^[0-9a-f]{40}$/.test(base) ? ["--since", base] : [];
+}
+
+/**
  * The environment of a command or lane that runs once this run has built dist/: its browser scripts serve that build
  * (scripts/built-client.ts) through OVIS_TEST_CLIENT_DIR, which they alone read, so none builds its own. OVIS_ASSETS,
  * where a server is told its install is, stays what it was: a command may start an install of its own.
@@ -792,7 +802,7 @@ export async function main(groupSeams: GroupSeams & {
     specs.push({ name: "generated themes are fresh", command: [bun, "run", "generate:themes", "--check"] });
     specs.push({ name: "typecheck", command: [bun, "run", "typecheck"] });
     specs.push({ name: "lint", command: [bun, "run", "lint"] });
-    specs.push({ name: "tla verification", command: [bun, "run", "verify:tla", "--fast"] });
+    specs.push({ name: "tla verification", command: [bun, "run", "verify:tla", "--fast", ...tlaSinceArgs(process.env)] });
     specs.push({ name: "build", command: [bun, "run", "build"] });
     specs.push({ name: "unit tests", command: [bun, "run", "test:unit"] });
   }
@@ -1208,8 +1218,7 @@ export async function main(groupSeams: GroupSeams & {
 
   let code = 0;
   try {
-    // CI's Fast checks in parts (UNIT_SHARD "k/n"): the first part runs every step and its share of the unit files, a
-    // later part only its share of the unit files, so nothing runs twice
+    // Only the first Fast checks shard runs steps shared by all shards.
     const laterUnitPart = todo.fast && /^([2-9]|[1-9]\d+)\/\d+$/.test(process.env["UNIT_SHARD"]?.trim() ?? "");
     if (laterUnitPart) {
       for (const label of ["workflow syntax", "generated types are fresh", "generated themes are fresh", "typecheck", "lint", "tla verification", "build"]) {
@@ -1217,8 +1226,11 @@ export async function main(groupSeams: GroupSeams & {
       }
       code = await run("unit tests", [bun, "run", "test:unit"], plain);
     } else if (todo.fast || todo.concurrent) {
-      const actionlintResult = await actionlint(run, plain, (reason) => skip("workflow syntax", reason), (message) => recordIssue("workflow syntax", message, "failure"));
-      code = actionlintResult;
+      if (todo.fast && process.env["GITHUB_EVENT_NAME"] === "pull_request") {
+        try { console.log((await import("./ratchets/net-lines.ts")).lineReport(process.env["RATCHET_BASE"], cwd)); }
+        catch { console.warn("Net lines unavailable for this pull request."); }
+      }
+      code = await actionlint(run, plain, (reason) => skip("workflow syntax", reason), (message) => recordIssue("workflow syntax", message, "failure"));
       for (const [label, command] of [
         ["generated types are fresh", [bun, "run", "generate:types", "--check"]],
         ["generated themes are fresh", [bun, "run", "generate:themes", "--check"]],
@@ -1231,7 +1243,7 @@ export async function main(groupSeams: GroupSeams & {
         // beside build and the unit tests; any error still fails the run once they end
         const typecheck = run("typecheck", [bun, "run", "typecheck"], { ...plain, OVIS_PC_ROW_RULE: "1" });
         const lint = run("lint", [bun, "run", "lint"], plain);
-        const tla = run("tla verification", [bun, "run", "verify:tla", "--fast"], plain);
+        const tla = run("tla verification", [bun, "run", "verify:tla", "--fast", ...tlaSinceArgs(process.env)], plain);
         code = await build(plain);
         if (todo.fast && code === 0 && !ending) code = await run("unit tests", [bun, "run", "test:unit"], plain);
         const [typecheckCode, lintCode, tlaCode] = await Promise.all([typecheck, lint, tla]);

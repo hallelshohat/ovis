@@ -7,7 +7,8 @@ import { TERMINAL_FAILED_EVENT } from "./ghostty/terminal.ts";
 import * as herdrUi from "./herdrUi.ts";
 import { NO_STICKY_MODIFIERS, terminalChord } from "./keys.ts";
 import { MachineSessionRegistry } from "./machineSession.ts";
-import { IDLE_RELEASE_MS, RESUME_HOLD_HINT_MS } from "./paneTerminalShared.ts";
+import { IDLE_RELEASE_MS } from "./paneTerminalShared.ts";
+import { RESUME_HOLD_HINT_MS } from "./paneWaitList.ts";
 import { readFileSync } from "node:fs";
 import { TOUCH_STROKE_CLAIMED } from "./touchClaim.ts";
 import { codexTranscriptRow } from "./terminalTouchSelection.ts";
@@ -804,6 +805,19 @@ describe("useTerminalMount input controllers", () => {
       Object.defineProperty(key, "keyCode", { value: 13 });
       term.textarea!.dispatchEvent(key);
       expect((await enter).text).toBe("\x1b\r");
+    });
+
+    it.each([
+      ["claude", "\x1b[13;5u"],
+      [null, "\x1b[13;28;10;1;8;1_\x1b[13;28;10;0;8;1_"],
+    ])("Ctrl+Enter on Herdr 1's Windows control session goes in the form its program reads (%s)", async (agent, bytes) => {
+      const { term, ws } = await mountTerminal({ deps: { agentRef: { current: agent } } });
+      await act(async () => { ws.receive({ type: "pane-geometry", pane_id: PANE, cols: 120, rows: 30, fixed: false, windows_fit: true }); });
+      const enter = sentFrame(ws, (frame) => frame.type === "input");
+      const key = new KeyboardEvent("keydown", { key: "Enter", code: "Enter", ctrlKey: true, bubbles: true, cancelable: true });
+      Object.defineProperty(key, "keyCode", { value: 13 });
+      term.textarea!.dispatchEvent(key);
+      expect((await enter).text).toBe(bytes);
     });
 
     it("typing the pane cannot take is held in the draft, and what follows joins it", async () => {

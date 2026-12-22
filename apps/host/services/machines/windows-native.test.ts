@@ -7,6 +7,7 @@
 import { afterEach, expect, it, mock, spyOn } from "bun:test";
 import { withTempDir } from "../../../../packages/protocol/fs-test-helpers.ts";
 import * as nodeFs from "node:fs";
+import { dlopen, FFIType } from "bun:ffi";
 import { closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, watch, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -18,15 +19,18 @@ import { claudeProcessSession, processClaudeConfigDir } from "../../agents/claud
 import { agentStartArgs } from "../../agents/claude/claude-settings-file.ts";
 import { Database } from "bun:sqlite";
 
+import { processAlive } from "../../platform/process-start.ts";
 import { directoryKey, sameDirectory } from "../../platform/directory-key.ts";
 import { gjcSessionFile, storeRelative } from "../../agents/common/held-transcript.ts";
-import { descendantArgv, windowsProcessTable } from "../../platform/windows-processes.ts";
+import { descendantArgv, windowsProcessStarted, windowsProcessTable } from "../../platform/windows-processes.ts";
 import { windowsBridgeFiles, windowsHost } from "./remote-host.ts";
 import { bridgeRegistry, descriptorPath, ensureBridgeRegistry, legacyRegistry, registerBridge } from "./bridge.ts";
-import { stopRegisteredBridge } from "./bridge-proof.ts";
+import { leftoverBridge, leftoverNow, stopRegisteredBridge } from "./bridge-proof.ts";
 import { registryUnsafe } from "./machine-setup.ts";
 import type { SshConnection } from "./ssh.ts";
+import { windowsCimBirth } from "../../platform/process-owner.ts";
 import { psQuote } from "../../platform/powershell.ts";
+import { startLine } from "../../herdr-core/core-wire-parts.ts";
 import { powershellNativeArgs, shellCommandLine } from "../../platform/shell-quote.ts";
 import { REMOTE_BUNDLE_VERSION } from "../../../../packages/protocol/machines.ts";
 import { isAgyProcessName } from "../../agents/agy/agy-store.ts";
@@ -110,6 +114,7 @@ it("waits past a half-written result until the whole file is renamed into place 
 });
 
 // A hosted Windows runner can take more than bun's default 5 s on any native call (#2104).
+// Parsing this whole native-only file with TypeScript can itself exceed Bun's default 5 s on a busy runner.
 it("gives every Windows-only case a budget sized for a busy hosted runner (#2104)", () => {
   const file = parseSourceFile(import.meta.path, readFileSync(import.meta.path, "utf8"));
   const cases: { name: string; budget: number | undefined }[] = [];
@@ -123,7 +128,7 @@ it("gives every Windows-only case a budget sized for a busy hosted runner (#2104
   visit(file);
   expect(cases.length).toBeGreaterThan(10);
   expect(cases.filter(({ budget }) => budget === undefined || budget < 30_000)).toEqual([]);
-});
+}, 30_000);
 
 it.skipIf(!onWindows)("waits when Windows accepts an interactive task without running it, but rejects a failed launcher", async () => {
   const root = mkdtempSync(join(tmpdir(), "ovis-desktop-not-run-"));
@@ -860,6 +865,29 @@ it.skipIf(!onWindows)("gives Claude Code a settings file whose path an npm insta
   } finally { rmSync(root, { recursive: true, force: true }); }
 }, 30_000);
 
+it.skipIf(!onWindows)("starts the claude a PowerShell profile adds to the PATH, and the native file only where there is none", () => withTempDir("ovis-claude-file-", async (rawFolder) => {
+  const root = realpathSync(rawFolder);
+  const profileBin = join(root, "profile bin");
+  const file = join(root, "O'Neil", "claude.cmd");
+  for (const [path, says] of [[join(profileBin, "claude.cmd"), "name"], [file, "file"]] as const) {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, `@echo ${says} %*\r\n`);
+  }
+  const system = join(process.env["SystemRoot"] ?? "C:\\Windows", "System32");
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !["path", "psmodulepath"].includes(name.toLowerCase())));
+  const run = async (shell: "powershell" | "pwsh", profile: string) => {
+    const line = startLine(shell, "claude", ["--model", "a b"], file).trimEnd();
+    const child = Bun.spawn([Bun.which(shell)!, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Buffer.from(`${profile}\n${line}`, "utf16le").toString("base64")],
+      { cwd: root, stdout: "pipe", stderr: "pipe", env: { ...env, Path: system } });
+    const [stdout, stderr] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+    return stdout.trim() || stderr;
+  };
+  for (const shell of ["powershell", ...(Bun.which("pwsh") ? ["pwsh"] as const : [])] as const) {
+    expect({ shell, ran: await run(shell, `$env:Path += ';' + ${psQuote(profileBin)}`) }).toEqual({ shell, ran: 'name --model "a b"' });
+    expect({ shell, ran: await run(shell, "") }).toEqual({ shell, ran: 'file --model "a b"' });
+  }
+}), 120_000);
+
 it.skipIf(!onWindows)("runs nothing an argument holds when herdr-core's PowerShell start reaches a .cmd agent, and passes what it lets through intact (#3084, #3092)", () => withTempDir("ovis-cmd-agent-", async (rawFolder) => {
   const root = realpathSync(rawFolder);
   const seen = join(root, "argv.jsonl");
@@ -908,3 +936,43 @@ it.skipIf(!onWindows)("runs nothing an argument holds when herdr-core's PowerShe
   // the start lets through each one cmd reads as text, and no other
   expect(letThrough).toEqual(shells.map((shell) => ({ shell, started: passed })));
 }), 120_000);
+
+// the older helper's notice (bridge-proof.ts leftoverNow): asked of Windows itself, not of an answer handed in
+it.skipIf(!onWindows)("keeps an older helper's notice while its process runs and lets it go once it ended", async () => {
+  const ssh = { runPowerShell: async (script: string) => {
+    const ran = Bun.spawnSync(["powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(`$ProgressPreference = 'SilentlyContinue'\n${script}`, "utf16le").toString("base64")], { stdout: "pipe", stderr: "pipe", windowsHide: true });
+    if (ran.exitCode !== 0) throw new Error(ran.stderr.toString());
+    return ran.stdout.toString();
+  } } as unknown as SshConnection;
+  const child = Bun.spawn([process.execPath, "-e", "setInterval(() => {}, 1000);"], { stdin: "ignore", stdout: "ignore", stderr: "ignore", windowsHide: true });
+  try {
+    const birth = { platform: "win32", value: windowsCimBirth(child.pid)! };
+    const registered = { pid: child.pid, socket_path: `none-${crypto.randomUUID()}`, bundle_version: "60", managed_remote: true };
+    const known = leftoverBridge({ ...registered, birth }, "windows"), unknown = leftoverBridge(registered, "windows");
+    expect([await leftoverNow(ssh, known), await leftoverNow(ssh, unknown)]).toEqual(["runs", "runs"]);
+    expect(await leftoverNow(ssh, leftoverBridge({ ...registered, birth: { ...birth, value: "1000" } }, "windows"))).toBe("gone");
+    child.kill(); await child.exited;
+    expect([await leftoverNow(ssh, known), await leftoverNow(ssh, unknown)]).toEqual(["gone", "gone"]);
+  } finally { child.kill(); }
+}, 60_000);
+
+it.skipIf(!onWindows)("tells a process that ended from a running one while its handle is held, when its start can still be read (#7428)", async () => {
+  const kernel = dlopen(join(process.env["SystemRoot"] ?? "C:\\Windows", "System32", "kernel32.dll"), {
+    OpenProcess: { args: [FFIType.u32, FFIType.i32, FFIType.u32], returns: FFIType.i64 },
+    CloseHandle: { args: [FFIType.i64], returns: FFIType.i32 },
+  });
+  const child = Bun.spawn([process.execPath, "-e", "await Bun.stdin.text()"], { stdin: "pipe", stdout: "ignore", stderr: "ignore" });
+  // PROCESS_QUERY_LIMITED_INFORMATION
+  const handle = kernel.symbols.OpenProcess(0x1000, 0, child.pid);
+  try {
+    const started = windowsProcessStarted(child.pid);
+    expect({ held: handle !== 0n, started: typeof started, alive: processAlive(child.pid) }).toEqual({ held: true, started: "number", alive: true });
+    await child.stdin.end();
+    await child.exited;
+    expect({ started: windowsProcessStarted(child.pid), alive: processAlive(child.pid) }).toEqual({ started, alive: false });
+  } finally {
+    child.kill();
+    kernel.symbols.CloseHandle(handle);
+    kernel.close();
+  }
+}, 30_000);

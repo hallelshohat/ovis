@@ -687,6 +687,89 @@ describe("herdr-core adapter", () => {
     expect(order).toEqual(["terminal.keys", "terminal.attach", "terminal.keys"]);
   });
 
+  /** hc's first paint for a program that asked for kitty's keys or none, and the same two in Windows' ConPTY */
+  const KITTY = "\u001b[=5;1u\u001b[?9001l", NO_MODE = "\u001b[=0;1u\u001b[?9001l", CONPTY_KITTY = "\u001b[=5;1u\u001b[?9001h", CONPTY = "\u001b[=0;1u\u001b[?9001h";
+  /** `t1` with that first paint of an attach; null: none comes. */
+  const paintedPane = async (paint: string | null, painted?: (core: FakeCore) => void) => {
+    const steps: string[] = [];
+    const made = await setup([terminal("t1")], {
+      "terminal.attach": () => {
+        const core = made.cores.at(-1)!, channel = core.channel();
+        if (paint !== null) setTimeout(() => { steps.push("paint"); painted?.(core); core.data(channel, paint); }, 0);
+        return { channel, terminal: terminal("t1") };
+      },
+      "terminal.keys": ({ keys }) => { steps.push(`by name: ${(keys as string[]).join(" ")}`); return { turn: 0 }; },
+    });
+    // through the ledger, as Ovis types: the sender's check runs before the call, at the write gate and once attached
+    const press = (keys: string[], attached: (core: FakeCore) => boolean | Promise<boolean> = () => true) => {
+      let checks = 0;
+      return paneSendKeys("t1", keys, made.socket, undefined, async () => {
+        steps.push("check");
+        return ++checks < 3 || attached(made.cores[0]!);
+      }, undefined, inputLedger.handOff("t1", ovisWriter("pending")), true);
+    };
+    const typed = () => made.cores[0]!.typed.map((write) => write.text);
+    // hc's answer comes behind whatever it sent before
+    const arrived = () => made.hc.call("terminal.list", {});
+    return { steps, press, typed, arrived, cores: made.cores };
+  };
+
+  it.each([
+    ["kitty's mode", KITTY, ["alt+enter"], "\u001b[13;3u"],
+    ["no mode", NO_MODE, ["ctrl+q"], "\u0011"],
+    ["OpenCode's two keys, in one write", KITTY, ["ctrl+x", "Enter"], "\u001b[120;5u\r"],
+    // read there as Ctrl+Q and Ctrl+Enter; a key record loses the Ctrl of the second for a program that reads text
+    ["Windows, no mode asked", CONPTY, ["ctrl+q"], "\u0011"],
+    ["Windows, kitty's mode asked", CONPTY_KITTY, ["ctrl+enter"], "\u001b[13;5u"],
+  ])("types direct keys as the bytes the program reads, after hc's paint said its mode and right after the last check (%s)", async (_, paint, keys, bytes) => {
+    const { steps, press, typed } = await paintedPane(paint);
+    await press(keys);
+    expect(steps).toEqual(["check", "check", "paint", "check"]);
+    expect(typed()).toEqual([bytes]);
+  });
+
+  it.each([
+    ["Ctrl+Enter has no code without a keyboard mode", NO_MODE, ["ctrl+enter"]],
+    ["kitty's report of every key as an escape code", "\u001b[=15;1u\u001b[?9001l", ["ctrl+q"]],
+    ["modifyOtherKeys alone", "\u001b[=0;1u\u001b[>4;2m\u001b[?9001l", ["ctrl+q"]],
+    ["Ctrl+Enter on Windows, no mode asked", CONPTY, ["ctrl+enter"]],
+    ["no paint within a second", null, ["ctrl+q"]],
+  ])("leaves direct keys without sure bytes to hc, checked there (%s)", async (_, paint, keys) => {
+    const { steps, press, typed } = await paintedPane(paint);
+    await press(keys);
+    expect(steps.slice(-2)).toEqual(["check", `by name: ${keys.join(" ")}`]);
+    expect(typed()).toEqual([]);
+  });
+
+  it("leaves a direct key to hc only once hc let go of the attach that gave it no bytes", async () => {
+    const { steps, press, typed, arrived, cores } = await paintedPane(NO_MODE, (core) => { core.answerClose = false; });
+    const pressed = press(["ctrl+enter"]);
+    const deadline = Date.now() + 2_000;
+    while (!cores[0]?.closed.length) { if (Date.now() > deadline) throw new Error("the attach was not closed"); await Bun.sleep(1); }
+    await arrived();
+    expect(steps.at(-1)).toBe("paint");
+    cores[0]!.answerClose = true;
+    cores[0]!.closeChannel(1);
+    await pressed;
+    expect(steps.slice(-2)).toEqual(["check", "by name: ctrl+enter"]);
+    expect(typed()).toEqual([]);
+  });
+
+  it("types direct keys in the mode the program has once the last check is done", async () => {
+    const { press, typed, arrived } = await paintedPane(KITTY);
+    await press(["ctrl+q"], async (core) => { core.data(1, "\u001b[=0;1u"); await arrived(); return true; });
+    expect(typed()).toEqual(["\u0011"]);
+  });
+
+  it("presses no direct key, by bytes or by name, once the last check refuses it or its stream ended", async () => {
+    const refused = await paintedPane(KITTY);
+    expect(await failure(refused.press(["ctrl+q"], () => false))).toBe("cancelled");
+    expect([refused.steps, refused.typed()]).toEqual([["check", "check", "paint", "check"], []]);
+    const ended = await paintedPane(KITTY);
+    expect(await failure(ended.press(["ctrl+q"], async (core) => { core.closeChannel(1); await ended.arrived(); return true; }))).not.toBeNull();
+    expect([ended.steps, ended.typed()]).toEqual([["check", "check", "paint", "check"], []]);
+  });
+
   it("refuses what only the Herdr app does, and a pane hc does not have, in herdr's codes", async () => {
     const { socket } = await setup([terminal("t1")]);
     expect(await failure(herdrRpc("pane.split", { target_pane_id: "t1", direction: "right" }, socket))).toBe("unsupported");
@@ -2602,6 +2685,20 @@ describe("herdr-core adapter, agents on Windows", () => {
     }
   });
 
+  it("quotes the agent's own file in cmd's line, as a home folder may hold a space", async () => {
+    const program = process.platform === "win32" ? "C:\\Users\\Jane Doe\\.local\\bin\\claude.exe" : "/home/Jane Doe/.local/bin/claude";
+    const { socket, typed } = await windows(["cmd.exe"], (line) => line ? [...idle, claude] : idle, "C:\\WINDOWS\\system32\\cmd.exe");
+    await agentStart({ name: "claude-1", kind: "claude", paneId: "t1", args: ["--model", "m"], agentProgram: program }, socket);
+    expect(typed()).toBe(`"${program}" "--model" "m"\r`);
+  });
+
+  it("starts a name PowerShell itself finds before the agent's own file, as its profile can add to the PATH", async () => {
+    const program = process.platform === "win32" ? "C:\\Users\\O'Neil\\.local\\bin\\claude.exe" : "/home/O'Neil/.local/bin/claude";
+    const { socket, typed } = await windows(HC_SHELL, (line) => line ? [...idle, claude] : idle);
+    await agentStart({ name: "claude-1", kind: "claude", paneId: "t1", args: ["--model", "m"], agentProgram: program }, socket);
+    expect(typed()).toBe(`& $(if (Get-Command 'claude' -ErrorAction Ignore) { 'claude' } else { '${program.replace("'", "''")}' }) '--model' 'm'\r`);
+  });
+
   it("holds what is typed behind the start line while it reads the table, and not while the start waits for its agent", async () => {
     const reading = Promise.withResolvers<void>();
     const read = Promise.withResolvers<void>();
@@ -3635,6 +3732,91 @@ describe("reads of the core at once", () => {
     expect((await first).panes.map((pane) => pane.pane_id)).toEqual(["t1"]);
     for (const shown of await Promise.all(later)) expect(shown.panes.map((pane) => pane.pane_id)).toEqual(["t1", "t2"]);
     expect(lists - before).toBe(2);
+  });
+});
+
+describe("this PC's core with other machines added to it", () => {
+  const LAB = { name: "lab", id: "lab-id", host: "lab", state: "connected", target: "lab", version: "0.1.23" };
+  const inTab = (address: string, extra: Partial<HcTerminal> = {}) => terminal(address, { labels: { "herdr.space": "S", "herdr.tab": "T" }, ...extra });
+
+  /** A core whose `terminal.list` has asked `lab` too, and whose `events.subscribe` answers with what it holds, as hc's do. */
+  async function linked(held: HcTerminal[], extra: Record<string, Handler> = {}) {
+    const ends: string[] = [];
+    const docs = new Map<string, { value: unknown; version: number }>();
+    const { socket, cores } = await setup(held, {
+      "doc.get": ({ name }) => docs.get(String(name)) ?? { value: null, version: 0 },
+      "doc.set": ({ name, value, version }) => { docs.set(String(name), { value, version: Number(version) + 1 }); return { version: Number(version) + 1 }; },
+      "terminal.list": () => ({ terminals: held.filter((entry) => entry.state === "live"), machines: [LAB], hidden_finished: 0 }),
+      "events.subscribe": () => ({ channel: cores.at(-1)!.channel(), seq: 1, terminals: [...held] }),
+      "terminal.run": ({ labels, cwd }) => { const made = terminal(`t${held.length + 1}`, { labels: labels as Record<string, string>, cwd: String(cwd) }); held.push(made); return made; },
+      "terminal.kill": ({ terminal: id }) => { ends.push(`kill ${String(id)}`); return {}; },
+      "terminal.rm": ({ terminal: id }) => { ends.push(`rm ${String(id)}`); held.splice(held.findIndex((entry) => entry.address === id), 1); return {}; },
+      ...extra,
+    });
+    const asked = (method: string) => cores.flatMap((core) => core.calls).filter((call) => call.method === method).length;
+    return { socket, cores, ends, asked };
+  }
+
+  it("waits for them once, then reads the terminals this core holds now", async () => {
+    const held = [inTab("t1"), inTab("t2"), terminal("t8", { state: "finished" }), terminal("lab/t1")];
+    const { socket, cores, asked } = await linked(held);
+    const shown = async () => (await sessionSnapshot(socket)).panes.map((pane) => [pane.pane_id, pane.revision]);
+    expect(await shown()).toEqual([["t1", 0], ["t2", 0]]);
+    held[0] = inTab("t1", { turn: 4 });
+    held.push(inTab("t3"));
+    expect(await shown()).toEqual([["t1", 4], ["t2", 0], ["t3", 0]]);
+    held.splice(1, 1);
+    expect(await shown()).toEqual([["t1", 4], ["t3", 0]]);
+    expect(asked("terminal.list")).toBe(1);
+    // each stream was opened for its answer alone
+    expect(asked("events.subscribe")).toBe(2);
+    expect(cores[0]!.closed).toHaveLength(2);
+  });
+
+  it("ends a terminal another client started in a tab before hc told of it, when that tab closes", async () => {
+    const held = [inTab("t1"), terminal("t2", { labels: { "herdr.space": "S", "herdr.tab": "U" } })];
+    const { socket, ends, asked } = await linked(held);
+    await recordEvents(socket, [{ type: "layout.updated" }]);
+    await sessionSnapshot(socket);
+    await sessionSnapshot(socket);
+    held.push(inTab("t3"));
+    await tabClose("T", socket);
+    expect(ends.toSorted()).toEqual(["kill t1", "kill t3", "rm t1", "rm t3"]);
+    expect(asked("terminal.list")).toBe(1);
+  });
+
+  it("splits a pane and moves its divider without asking them again", async () => {
+    const { socket, asked } = await linked([inTab("t1")]);
+    await sessionSnapshot(socket);
+    const made = await herdrRpc<{ pane: HerdrPane }>("pane.split", { target_pane_id: "t1", direction: "right" }, socket);
+    expect(made.pane).toMatchObject({ pane_id: "t2", tab_id: "T" });
+    await herdrRpc("layout.set_split_ratio", { tab_id: "T", path: [], ratio: 0.3 }, socket);
+    expect((await sessionSnapshot(socket)).layouts[0]!.panes.map((pane) => pane.pane_id)).toEqual(["t1", "t2"]);
+    expect(asked("terminal.list")).toBe(1);
+  });
+
+  it("fails a read whose line to hc ends under it, and reads on the next line without waiting for them again", async () => {
+    let drop = false;
+    const held = [inTab("t1")];
+    const { socket, cores, asked } = await linked(held, {
+      "events.subscribe": () => {
+        if (drop) cores.at(-1)!.kill();
+        return { channel: cores.at(-1)!.channel(), seq: 1, terminals: [...held] };
+      },
+    });
+    await sessionSnapshot(socket);
+    drop = true;
+    expect(await failure(sessionSnapshot(socket))).toBe("connect_failed");
+    drop = false;
+    expect((await sessionSnapshot(socket)).panes.map((pane) => pane.pane_id)).toEqual(["t1"]);
+    expect([cores.length, asked("terminal.list")]).toEqual([2, 1]);
+  });
+
+  it("still lists for one of those machines shown as its own PC, whose terminals this core only mirrors", async () => {
+    const { socket, cores } = await setup([terminal("lab/t1"), terminal("t5")], { "terminal.list": () => ({ terminals: [terminal("lab/t1"), terminal("t5")], machines: [LAB], hidden_finished: 0 }) }, undefined, "lab");
+    for (let read = 0; read < 2; read++) expect((await sessionSnapshot(socket)).panes.map((pane) => pane.pane_id)).toEqual(["t1"]);
+    const methods = cores[0]!.calls.map((call) => call.method);
+    expect([methods.filter((method) => method === "terminal.list").length, methods.includes("events.subscribe")]).toEqual([2, false]);
   });
 });
 

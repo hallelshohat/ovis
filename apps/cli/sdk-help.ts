@@ -6,26 +6,28 @@ export function sdkHelp(subcommand?: string): string {
   switch (subcommand ?? "") {
     case "list":
       return [
-        "Usage: ovis sdk list [--read-only] [--json]",
+        "Usage: ovis sdk list [--read-only] [--json] [--url <url>]",
         "",
         "List all tools registered in OVIS_SDK_SURFACE.",
         "",
         "Flags:",
         "  --read-only         Show only read-only tools",
         "  --json              Output tool definitions as JSON",
+        "  --url <url>         Accepted as in ovis sdk call. The list is this command's own: no host is asked",
         "  -h, --help          Show this help",
         "",
       ].join("\n");
     case "guide":
-      return "Usage: ovis sdk guide <topic>\n\nTopics: sdk, agents, machines, orchestration, browser, recovery\n";
+      return "Usage: ovis sdk guide <topic>\n\nTopics: sdk, agents, machines, orchestration, worktrees, browser, recovery\n";
     case "describe":
       return [
-        "Usage: ovis sdk describe <toolName> [--json]",
+        "Usage: ovis sdk describe <toolName> [--json] [--url <url>]",
         "",
         "Show a tool's description, read-only flag, and JSON Schema.",
         "",
         "Flags:",
         "  --json         Output the raw surface entry as JSON",
+        "  --url <url>    Accepted as in ovis sdk call. The schema is this command's own: no host is asked",
         "  -h, --help     Show this help",
         "",
       ].join("\n");
@@ -53,10 +55,6 @@ export function sdkHelp(subcommand?: string): string {
         "",
         "Inspect and invoke SDK tools on an existing Ovis host.",
         "Use tasks.start for a new native tab or tasks.assign for a selected agent pane.",
-        "Use tasks.background for a tracked FAP task and tasks.interrupt for its recorded turn.",
-        "With the owner's confirmation, tasks.release ends local tracking of an unknown FAP task. The worker may still run.",
-        "Background tasks require owner access to this PC and an explicit surface and permission preset.",
-        "Use sessions.* for native Ovis agent panes and agents.* for FAP threads.",
         "",
         "Commands:",
         "  list [--read-only] [--json]               List available SDK tools",
@@ -99,7 +97,7 @@ export function mcpHelp(): string {
     "  --read-only                   List and allow only passive reads",
     "  --only <csv>                  Allow only matching tools or prefixes (e.g. sessions.*,terminals.read)",
     "                                Name sessions.prompt, sessions.answer, sessions.spawn, tasks.assign, tasks.artifact,",
-    "                                tasks.background, tasks.interrupt, tasks.release, machines.exec and each jobs tool explicitly",
+    "                                machines.exec and each jobs tool explicitly",
     "  --exclude <csv>               Exclude matching tools or prefixes (e.g. workspaces.*,files.upload_image)",
     "",
     "Other:",

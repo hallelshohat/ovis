@@ -6,6 +6,7 @@ import { LAUNCHED_BY_RUST } from "./platform/launcher-channel.ts";
 import { launcherUpdates } from "./services/updates/launcher-updates.ts";
 import { claimServerState, machineEngine, machineFailure, machineHerdrBinary, machineSnapshot, machineSocket, machineSocketRefusal, machineUnauthorized, MACHINE_DIRECT_CARRIER_ENABLED, ownerSocketPath } from "./services/machines/machine-profile.ts";
 import { ProfileFolderError, profileFolderRefusal } from "./platform/profile-marker.ts";
+import { refuseStart, tellRefusal } from "./platform/start-refusal.ts";
 import { holdForLife, OwnerGuardBusy } from "./platform/owner-guard.ts";
 import { fleetPreview } from "./platform/preview.ts";
 import { createCore, serverPorts, StoppedSessions, type SocketData } from "./core/index.ts";
@@ -48,7 +49,6 @@ import { agentCatalogFor } from "./routes/agent-catalog-routes.ts";
 import { AGENT_CATALOG, catalogPlatform } from "../../packages/protocol/agent-catalog.ts";
 import { AgentInstaller } from "./panes/agent-catalog-install.ts";
 import { herdrSocketPath, ping } from "./herdr/client.ts";
-import { localHcConnection } from "./services/fap/native-hc.ts";
 import { coreConnection, coreRestoreScreen, coreSeenMarker, hcBin, hcMachine, heldCoreEndpoint, runtime, type RuntimeAgents, setRuntime, startCoreConfig, startRuntime, stopServedRuntime } from "./herdr-core/runtime.ts";
 import { platformProcesses, ResumeReports } from "./agents/resume-report.ts";
 import { opencodeDatabasePath, opencodeRootSessions, opencodeSessionsTitled, opencodeTabsOn } from "./agents/opencode/opencode.ts";
@@ -99,7 +99,6 @@ import { UsageAccountList } from "./services/usage/usage-account-list.ts";
 import { PeerUsageSync } from "./services/usage/usage-peer.ts";
 import { VoiceService } from "./services/voice.ts";
 import { homedir, hostname as hostName } from "node:os";
-import { startViewBroker } from "./services/fap/view-broker.ts";
 import { installAgentSkills } from "./services/agent-skills.ts";
 import { loopbackRelay, registerBridge, relayTarget } from "./services/machines/bridge.ts";
 import { cameThroughChannel, newBridgeKey, serveBridgeChannel } from "./services/machines/bridge-channel.ts";
@@ -170,7 +169,6 @@ export function herdrCoreInstaller(): HcInstaller {
 
 /** what herdr-core reads off this PC's agents (herdr-core/runtime.ts RuntimeAgents) */
 export const herdrCoreAgents: RuntimeAgents = {
-  localConnection: localHcConnection,
   codexSession,
   adapter: {
     opencodeTitled: (title) => opencodeSessionsTitled(opencodeDatabasePath(), title),
@@ -751,15 +749,10 @@ export function createServer(
   // what a restart of the runtime stops is recorded from the first roster on, so it can be offered after the next one
   const stoppedSessions = new StoppedSessions(serverPorts(stateDir, core));
   stoppedSessions.start();
-  const workerViews = options.fapDisabled || options.localFiles === false || options.profile === "machine" ? undefined : startViewBroker({
-    browser: id => browserControls?.forTerminal(id) ?? null,
-    tasks: () => core.nativeTasks.list(),
-  });
   const missionBoard = options.missionBoard;
   const missionControl = missionBoard ? createMissionControlFeed({ ...missionBoard, ...(options.codexHome ? { codexHome: options.codexHome } : {}), historyPath: join(stateDir, "mission-control-history.json") }) : null;
   const unsentStart = missionBoard ? createUnsentStartWatch({ dataDir: missionBoard.dataDir, read: createMissionSource(missionBoard) }) : null;
   const services: RequestServices = {
-    workerViews,
     stoppedSessions,
     runtimeMove: options.runtimeService ? moveService({
       stateDir, port: server.port ?? DEFAULT_PORT, serving: runtime, facts: () => options.runtimeService?.facts(),
@@ -906,7 +899,7 @@ export function createServer(
   core.start();
 
   // Safe single-line terminal command typing (e.g. Claude Code /model & /effort switches) on local herdr-core.
-  if (capabilities().attach === "hc" && process.platform !== "win32" && hcMachine() === null) {
+  if (capabilities().attach === "hc" && hcMachine() === null) {
     useTerminalCommandDeps({
       heldApprovals: (pane) => approvals.held(pane),
       freeInput: (pane, kind, sent, deadline, mayType) => core.freeAgentInput(pane, kind, sent, deadline, mayType),
@@ -941,7 +934,6 @@ export function createServer(
       services.runtimeMove?.stop();
       stoppedSessions.stop();
       // here, not in stopHost: a failed listen stops the host before the panels exist
-      workerViews?.stop();
       browserPanels?.stop();
       browserControls?.stop();
       const stopped = stopHost(() => {
@@ -975,13 +967,12 @@ export async function serve(): Promise<void> {
   try { await startServing(); }
   catch (error) {
     await stopServedRuntime().catch((stopError: unknown) => console.error("The herdr-core runtime did not stop cleanly after a failed start:", stopError));
-    if (error instanceof StateFolderRefusal) {
-      console.error(`Ovis cannot start: ${error.message}.`);
-      process.exit(1);
-    }
+    if (error instanceof StateFolderRefusal) await refuseStart(error, CANNOT_START);
     throw error;
   }
 }
+
+const CANNOT_START = "Ovis cannot start: ";
 
 async function startServing(): Promise<void> {
   const profile = process.env["OVIS_PROFILE"] === "machine";
@@ -1007,16 +998,10 @@ async function startServing(): Promise<void> {
   } else {
     // the settings that name the state folder, checked before defaultStateDir's join drops what they hold
     try { refuseStateSettings(process.env); }
-    catch (err) {
-      console.error(`Ovis cannot start: ${err instanceof Error ? err.message : String(err)}.`);
-      process.exit(1);
-    }
+    catch (err) { return refuseStart(err, CANNOT_START); }
     // a folder a machine profile marked is its own, with or without the preview, before anything reads, moves or writes it
     const refusal = profileFolderRefusal(defaultStateDir());
-    if (refusal !== null) {
-      console.error(refusal);
-      process.exit(1);
-    }
+    if (refusal !== null) return refuseStart(refusal);
   }
   // SSH connection folders an earlier server left in /tmp; here, not in createServer, so tests never touch them
   if (!profile) void sweepSshDirs();
@@ -1024,25 +1009,16 @@ async function startServing(): Promise<void> {
   // below names it: the runtime's start, the folder's claim, telemetry, recover/ and the account state
   let stateDir: string;
   try { stateDir = stateFolderEntry(ownership?.stateDir ?? defaultStateDir()); }
-  catch (err) {
-    console.error(`Ovis cannot start: ${err instanceof Error ? err.message : String(err)}.`);
-    process.exit(1);
-  }
+  catch (err) { return refuseStart(err, CANNOT_START); }
   if (!profile && fleetPreview() && process.platform !== "win32") {
     // the folder's own check first (stateFolderRefusal, as the launch plan and the supervisor run it): serve.own is
     // made in no folder this server will refuse
     const refused = stateFolderRefusal(stateDir, process.env);
-    if (refused !== null) {
-      console.error(refused);
-      process.exit(1);
-    }
+    if (refused !== null) return refuseStart(refused);
     try {
       holdForLife(join(stateDir, "serve.own"), "shared");
     } catch (err) {
-      if (err instanceof OwnerGuardBusy) {
-        console.error(`A machine profile serves the Ovis state folder ${stateDir}, so no server was started; give this one another OVIS_STATE_DIR.`);
-        process.exit(1);
-      }
+      if (err instanceof OwnerGuardBusy) return refuseStart(`A machine profile serves the Ovis state folder ${stateDir}, so no server was started; give this one another OVIS_STATE_DIR.`);
       console.error(`The state folder's hold could not be taken, so a machine profile could start on it beside this server: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
@@ -1075,14 +1051,13 @@ async function startServing(): Promise<void> {
       fallback = started.fallback;
     }
   } catch (err) {
-    console.error(`Ovis cannot start: ${err instanceof Error ? err.message : String(err)}.`);
-    process.exit(1);
+    return refuseStart(err, CANNOT_START);
   }
   // a profile may have marked the folder while the runtime started: looked for again before this server says what it
   // serves or writes its first file there (telemetry.json); createServer looks once more
   const markedSince = profile ? null : profileFolderRefusal(stateDir);
   if (markedSince !== null) {
-    console.error(markedSince);
+    await tellRefusal(markedSince);
     await herdrCore?.stop().catch((stopError: unknown) => console.error("The herdr-core runtime did not stop cleanly:", stopError));
     process.exit(1);
   }
@@ -1096,7 +1071,7 @@ async function startServing(): Promise<void> {
       stateFolderHold = herdrCore?.held ?? lease;
     }
     catch (err) {
-      console.error(`Ovis cannot start: ${err instanceof Error ? err.message : String(err)}.`);
+      await tellRefusal(err, CANNOT_START);
       await herdrCore?.stop().catch((stopError: unknown) => console.error("The herdr-core runtime did not stop cleanly:", stopError));
       process.exit(1);
     }
@@ -1141,7 +1116,7 @@ async function startServing(): Promise<void> {
     instance.warmAgentCatalog();
   } catch (err) {
     if (err instanceof ProfileFolderError) {
-      console.error(err.message);
+      await tellRefusal(err);
       await herdrCore?.stop().catch((stopError: unknown) => console.error("The herdr-core runtime did not stop cleanly:", stopError));
       process.exit(1);
     }
@@ -1160,7 +1135,7 @@ async function startServing(): Promise<void> {
       : code === "EADDRNOTAVAIL"
         ? "this PC has no such address; try HOST=127.0.0.1"
         : "the port needs permission; try a PORT above 1024";
-    console.error(`Ovis cannot listen on ${host}:${port}: ${reason}.`);
+    await tellRefusal(`Ovis cannot listen on ${host}:${port}: ${reason}.`);
     await herdrCore?.stop().catch((stopError: unknown) => console.error("The herdr-core runtime did not stop cleanly:", stopError));
     process.exit(1);
   }

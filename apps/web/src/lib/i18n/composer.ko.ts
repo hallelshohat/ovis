@@ -7,6 +7,7 @@
  * Register and fixed terms follow ../i18n.ko.ts; a key another feature also uses goes there.
  */
 export const COMPOSER_KO: Record<string, string> = {
+  "Enter /model at the agent’s prompt. Opening Terminal won’t type anything.": "에이전트 입력창에 /model을 입력하세요. 터미널을 열어도 자동으로 입력되지 않습니다.",
   "This draft belongs to another Codex conversation. Switch back or edit it to send it here.": "다른 Codex 대화에서 작성한 초안입니다. 원래 대화로 돌아가거나 초안을 수정한 뒤 여기에서 보내세요.",
   "Deny": "거부",
   "Next question": "다음 질문",
@@ -236,8 +237,6 @@ export const COMPOSER_KO: Record<string, string> = {
   "Type your answer": "답 입력",
   "Type your own answer": "직접 답 입력",
   "Search models": "모델 검색",
-  "Show the {tab} tab": "{tab} 탭 보기",
-  "{question}. {count} more models in this tab: search, or show another tab.": "{question}. 이 탭에 모델이 {count}개 더 있어요. 검색하거나 다른 탭을 보세요.",
   "Yes (y)": "예 (y)",
   "No (n)": "아니요 (n)",
   "Save the typed answer": "입력한 답 저장",
@@ -335,4 +334,5 @@ export const COMPOSER_KO: Record<string, string> = {
   "Attached 1 line ({chars} chars) as {name}.": "1줄({chars}자)을 {name} 파일로 첨부했습니다.",
   "Paste as text": "텍스트로 붙여넣기",
   "Approve": "승인",
+  "Reasoning": "추론 강도",
 };

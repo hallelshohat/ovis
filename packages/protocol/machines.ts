@@ -8,7 +8,7 @@ export const LOCAL_MACHINE = "local";
 /** Whether the page reading this roster drives `pc` (not a view-only PC). */
 export const drivenHere = (pc: Pick<Machine, "view_only">): boolean => pc.view_only !== true;
 export const BRIDGE_PROTOCOL = 1;
-export const REMOTE_BUNDLE_VERSION = "61";
+export const REMOTE_BUNDLE_VERSION = "64";
 export interface PaneTarget { machine_id: string; pane_id: string }
 export type MachineState = "connecting" | "connected" | "reconnecting" | "disconnected" | "error";
 export interface SshTarget {
@@ -72,6 +72,7 @@ export interface Machine {
    * An older bridge of this app's, found only in the folder older releases used, left running on this SSH PC beside the
    * new one (the app never stops a process it knows from that folder alone). `command` stops only it on that PC, by its
    * pid once its start time and command line still match; null when none can be told, and a restart of that PC stops it.
+   * Absent once that PC said its process is gone, asked when it connects and when a page asks for the PCs.
    */
   leftover_bridge?: { command: string | null };
   enabled: boolean;

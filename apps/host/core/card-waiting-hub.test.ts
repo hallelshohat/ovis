@@ -183,9 +183,37 @@ describe("a herdr-core pane whose agent asks on screen what it did not report", 
     expect((await h.snapshot()).panes[0]).toMatchObject({ agent_status: "blocked", agent_kind: "permission", agent_message: "approve Write" });
   });
 
-  it("leaves classic herdr's statuses, rows and alerts exactly as they were", async () => {
-    serving(false);
+  it.each([true, false])("reports a live approval once and preserves the delivery state (core %s)", async core => {
+    serving(core);
     const h = await started(pane("codex", "working"));
+    const sent = pushHears(h);
+    let drawn = approval;
+    let typed = 0;
+    codexScreen(() => drawn, async () => { typed++; });
+    await h.status.cardTick();
+    await h.status.cardTick();
+    expect((await h.snapshot()).panes[0]?.agent_status).toBe("blocked");
+    expect((await h.status.deliverySnapshot()).panes[0]?.agent_status).toBe("working");
+    expect([sent(), typed]).toEqual([1, 0]);
+    drawn = codexComposer;
+    await h.status.cardTick();
+    await h.status.cardTick();
+    expect((await h.snapshot()).panes[0]?.agent_status).toBe("working");
+    expect([sent(), typed]).toEqual([1, 0]);
+  });
+
+  it.each([true, false])("checks an unrecognized state for a question without inferring rest (core %s)", async core => {
+    serving(core);
+    const h = await started(pane("claude", "unrecognized"), null);
+    screen(question);
+    await h.status.cardTick();
+    expect((await h.snapshot()).panes[0]?.agent_status).toBe("blocked");
+    expect((await h.status.deliverySnapshot()).panes[0]?.agent_status).not.toBe("idle");
+  });
+
+  it("leaves other classic herdr agents to their native detectors", async () => {
+    serving(false);
+    const h = await started(pane("omp", "working"));
     const plain = JSON.stringify(await h.snapshot());
     const alerts = [...h.alerts];
     const shown = screen(question);
@@ -949,6 +977,19 @@ describe("answering cards before or during a poll (#4228)", () => {
     if (delivery === "queue") expect(q.typed.some((entry) => entry.includes("after approval"))).toBe(true);
     else expect(q.typed).toEqual([]);
     expect(q.typed.some((entry) => entry.includes("steer attempt"))).toBe(false);
+  });
+
+  it.each([false, true])("refuses a queue request over a menu on classic herdr whether its card was read yet (%s) or not", async (read) => {
+    serving(false);
+    const h = await started(pane("codex", "working"));
+    screen({ kind: "permission", id: "appr1" });
+    if (read) await h.status.cardTick();
+    expect(h.status.cards.waiting("t1")).toBe(read);
+    const q = cardQueue("working", approval, id => h.status.cards.waiting(id));
+    q.watchTerminal();
+    expect(await q.submit(1, "queue", "over the menu")).toMatchObject({ ok: false, code: "agent_blocked" });
+    expect(await q.submit(2, "hold", "kept for later")).toMatchObject({ ok: true, pending: { state: "held" } });
+    expect(q.typed).toEqual([]);
   });
 
   it("drains only the message queued while working when a form over a clear screen closes", async () => {

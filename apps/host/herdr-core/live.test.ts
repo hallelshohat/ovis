@@ -4,15 +4,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HC_METHODS } from "../../../scripts/hc-types.ts";
 import { corePids, stopTestCores } from "../../../scripts/test-hc.ts";
-import { herdrRpc, paneMoveBeside, paneMoveToNewTab, paneRead, paneSendText, ping, sessionSnapshot, tabRename, workspaceClose, workspaceCreate, workspaceRename } from "../herdr/client.ts";
+import { herdrRpc, paneMoveBeside, paneMoveToNewTab, paneRead, paneSendKeys, paneSendText, ping, sessionSnapshot, tabRename, workspaceClose, workspaceCreate, workspaceRename } from "../herdr/client.ts";
 import { startCoreWire } from "./core-wire.ts";
 import { CoreAttachSession, PAINT_END } from "./attach-session.ts";
+import { encodeChord } from "./key-encoding.ts";
+import { KeyModeTracker } from "./key-modes.ts";
 import { HcConnection } from "../../../packages/hc/connection.ts";
 import { spawnHcConnect } from "./hc-connect.ts";
 import { listHcMachines } from "./machine-bridge.ts";
 import { MachineScopedConnection } from "./machine-scope.ts";
 import { startShellAgent } from "../agents/shell-agents.ts";
 import { shellCommandLine } from "../platform/shell-quote.ts";
+import { ownTerminals } from "../../../packages/hc/own-terminals.ts";
 import { buildSnapshot } from "../../../packages/hc/snapshot.ts";
 import type { HerdrPane } from "../../../packages/protocol/protocol.ts";
 
@@ -377,6 +380,46 @@ describe.skipIf(!bin)("hc client against a real hc", () => {
     }
   }, TEST_MS);
 
+  it("types a direct chord at once after a paste, as the bytes hc itself writes for it in each keyboard mode", async () => {
+    const socket = join(dir, "herdr-chord.sock");
+    const adapter = startCoreWire(hc, socket);
+    const program = "process.stdin.setRawMode(true); process.stdin.on('data', (b) => process.stdout.write(`<${b.toString('hex')}>`)); process.stdout.write(process.argv.at(-1) + 'ready')";
+    const keys = ["alt+enter", "ctrl+q", "ctrl+x", "ctrl+enter", "shift+enter", "alt+q", "alt+up", "alt+m", "esc", "space", "up", "down", "left", "right"];
+    try {
+      await Promise.all(["", "\u001b[>1u", "\u001b[>5u", "\u001b[>7u", "\u001b[>1u\u001b[>4;2m", "\u001b[?1h", "\u001b[>1u\u001b[?1h"].map(async (mode) => {
+        const { address } = await hc.call("terminal.run", { argv: [process.execPath, "-e", program, mode] });
+        const tracker = new KeyModeTracker();
+        let screen = "";
+        const watch = await hc.open("terminal.attach", { terminal: address, cols: 80, rows: 24, observe: true }, {
+          onData: (payload) => { const text = new TextDecoder("latin1").decode(payload); tracker.feed(text); screen += text; wake(); },
+          onClose: () => {},
+        });
+        const next = async (press: () => Promise<unknown>) => {
+          screen = "";
+          await press();
+          await until("the program's bytes", () => screen.includes(">"));
+          return Buffer.from(/<([0-9a-f]+)>/.exec(screen)![1]!, "hex").toString("latin1");
+        };
+        await until("the program", () => screen.includes("ready") && tracker.keyboard !== null);
+        for (const key of keys) {
+          const ours = encodeChord(key, tracker.keyboard!);
+          const hcs = await next(() => hc.call("terminal.keys", { terminal: address, keys: [key] }));
+          if (ours !== null) expect({ mode, key, bytes: ours }).toEqual({ mode, key, bytes: hcs });
+        }
+        const direct = encodeChord("alt+enter", tracker.keyboard!)!;
+        await next(() => paneSendText(address, "paste", socket));
+        const pressed = Date.now();
+        expect(await next(() => paneSendKeys(address, ["alt+enter"], socket, undefined, undefined, undefined, undefined, true))).toBe(direct);
+        // by name hc would hold it for 3 s
+        expect(Date.now() - pressed).toBeLessThan(2_000);
+        await watch.channel.close();
+        await hc.call("terminal.kill", { terminal: address });
+      }));
+    } finally {
+      await adapter.stop();
+    }
+  }, TEST_MS);
+
   it("brings a pane of another tab beside a pane by its labels and Ovis's document, its program running on", async () => {
     const socket = join(dir, "herdr.sock");
     const adapter = startCoreWire(hc, socket);
@@ -511,5 +554,31 @@ describe.skipIf(!bin)("another machine of a real hc's core", () => {
       return read.text.includes("lab-42") ? read.text : null;
     });
     expect(text).toContain("lab-42");
+  }, TEST_MS);
+
+  it("reads this PC's own terminals as hc lists them, while that machine does not answer", async () => {
+    const own = new HcConnection(() => spawnHcConnect(bin!, envs[0]!));
+    try {
+      const { terminals, machines } = await own.call("terminal.list", {});
+      expect(machines.map((machine) => machine.name)).toEqual(["lab"]);
+      // the list named a machine: from here on the read asks this core alone
+      const read = ownTerminals(own);
+      await read();
+      const byAddress = (records: { address: string }[]) => records.toSorted((left, right) => left.address.localeCompare(right.address));
+      expect(byAddress((await read()).terminals)).toEqual(byAddress(terminals.filter((entry) => !entry.address.includes("/"))));
+      const labPids = pids[1]!;
+      for (const pid of labPids) process.kill(pid, "SIGSTOP");
+      try {
+        const listed = own.call("terminal.list", {}).then(() => "list");
+        const made = await own.call("terminal.run", { argv: ["bash"] });
+        const seen = read().then((answer) => answer.terminals.map((entry) => entry.address));
+        expect(await Promise.race([listed, seen])).toContain(made.address);
+        await listed;
+      } finally {
+        for (const pid of labPids) process.kill(pid, "SIGCONT");
+      }
+    } finally {
+      own.close();
+    }
   }, TEST_MS);
 });

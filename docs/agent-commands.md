@@ -2,8 +2,8 @@
 
 How the chat lists an agent's `/` commands and skills, sends them, and says what became of them.
 It covers every agent the bridge knows (Claude Code, Codex, OpenCode, pi, omp, OmO, gjc, Hermes,
-Grok, Antigravity, Devin CLI, Command Code, GitHub Copilot CLI and Letta Code) and is written for
-people who change that code.
+Grok, Antigravity, Devin CLI, Command Code and GitHub Copilot CLI) and is written for people who
+change that code.
 For what a user sees, read the [user guide](guide.md#features).
 
 ## The three contracts
@@ -234,7 +234,6 @@ agent's resume arguments and leaves these preferences alone.
 | --- | --- | --- |
 | New native session | `GET /api/agents/models` on the selected PC | A launch ID or a manually entered ID, using the agent's own flags |
 | Running native session | `GET /api/pane/model` | One listed ID and the binding returned with that list |
-| FAP thread | The confirmed harness's `models` and the thread's `config` events | A model or reasoning level through the thread operation the link advertises |
 
 The launch capabilities and flags live in [agentLaunchMode.ts](../apps/web/src/lib/agentLaunchMode.ts).
 A driver can supply a launch list with `models` and a separate live control with `model` in

@@ -57,11 +57,11 @@ it("lists a bare slash's commands under their source's heading, in the groups' o
   expect(texts(".composer-menu .menu-item-main")).toEqual(["/new", "/mine", "/hello", "/tidy", "/lint"]);
   // a grouped row says no source of its own; its description is cut to the first sentence
   expect(texts(".composer-menu .menu-item-hint")[0]).toBe("Start over");
-  // a skill names its owner to assistive tech only, beside its icon
+  // a skill has the book; its heading says whose it is, and a screen reader hears it in the row
   const skill = all(".composer-menu .menu-item")[3]!;
-  expect(skill.dataset.origin).toBe("user");
-  expect(skill.querySelector(".visually-hidden")?.textContent).toBe("Your skill");
-  expect(skill.querySelector("svg")).not.toBeNull();
+  expect(skill.getAttribute("aria-label")).toBe("/tidy, a skill of yours, Your skill");
+  expect(all(".composer-menu .menu-item").map((row) => row.querySelector("svg.lucide-book-open") !== null)).toEqual([false, false, false, true, true]);
+  expect(texts(".composer-menu .composer-menu-source")).toEqual([]);
   expect(all('[role="option"]').map((row) => row.getAttribute("aria-selected"))).toEqual(["true", "false", "false", "false", "false"]);
   expect(box().getAttribute("aria-expanded")).toBe("true");
   expect(box().getAttribute("aria-activedescendant")).toBe(`composer-menu-${pane}-0`);
@@ -81,13 +81,39 @@ it("moves the choice with the arrow keys and inserts the chosen command", async 
   expect(all(".composer-menu")).toHaveLength(0);
 });
 
-it("names each row's source in a filtered list, and a click picks that row", async () => {
+it("names a filtered row's source after its description, a built-in one's for a screen reader only, and a click picks that row", async () => {
   await page.render(<Composer {...props()} />);
   await page.type(box(), "/hel");
   expect(texts(".composer-menu .menu-heading")).toEqual([]);
-  expect(texts(".composer-menu .menu-item-hint")).toEqual(["Project · a project command"]);
+  expect(texts(".composer-menu .menu-item-hint")).toEqual(["a project command"]);
+  expect(texts(".composer-menu .composer-menu-source")).toEqual(["Project"]);
+  await page.type(box(), "/new");
+  expect(texts(".composer-menu .menu-item-main")).toEqual(["/new"]);
+  expect(texts(".composer-menu .menu-item-hint")).toEqual(["Start over"]);
+  expect(texts(".composer-menu .composer-menu-source")).toEqual([]);
+  expect(all(".composer-menu .menu-item").map((row) => row.getAttribute("aria-label"))).toEqual(["/new, Start over, Built in"]);
+  await page.type(box(), "/hel");
   await click(all(".composer-menu .menu-item")[0]!);
   expect(box().value).toBe("/hello ");
+});
+
+it("says at a filtered skill's end where it comes from, unless a plugin skill's name does", async () => {
+  await page.close();
+  const skill = (name: string, origin: SlashCommand["origin"]): SlashCommand => ({ name, description: "", source: "skill", origin });
+  page = openComposerPage({ commands: [skill("sk-mine", "user"), skill("sk-repo", "project"), skill("sk-agent", "bundled"), skill("sk-kit", "plugin"), skill("sk:kit", "plugin"), skill("skill:sk", "plugin")], settings: () => settings });
+  await page.render(<Composer {...props()} />);
+  await page.type(box(), "/sk");
+  const rows = all(".composer-menu .menu-item").map((row) => [row.querySelector(".menu-item-main")?.textContent, row.querySelector(".composer-menu-source")?.textContent, row.getAttribute("aria-label")]);
+  expect(rows).toEqual([
+    ["/sk-agent", "Built in", "/sk-agent, Built-in skill"],
+    ["/sk-kit", "Plugins", "/sk-kit, Plugin skill"],
+    ["/sk-mine", "User", "/sk-mine, Your skill"],
+    ["/sk-repo", "Project", "/sk-repo, Project skill"],
+    ["/sk:kit", undefined, "/sk:kit, Plugin skill"],
+    // some agents write skill: before every skill's name, which names no plugin
+    ["/skill:sk", "Plugins", "/skill:sk, Plugin skill"],
+  ]);
+  expect(all(".composer-menu .menu-item svg.lucide-book-open")).toHaveLength(6);
 });
 
 it("closes the menu with its close button and with Escape, and says when no command matches", async () => {

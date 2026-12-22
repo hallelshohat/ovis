@@ -12,7 +12,8 @@ import type { AccountSession } from "../../../../packages/account/store.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import { nativeTransport, setTransport } from "../lib/transport.ts";
 import { ADDED_POLL_MS } from "../lib/useRelay.ts";
-import { ADDING_MS, AddThisPc, ANSWER_MS, REOPEN_MS, SIGNED_IN_RETRY_MS, WAITING_MS } from "./AddThisPc.tsx";
+import { ANSWER_MS, REOPEN_MS, SIGNED_IN_RETRY_MS, WAITING_MS } from "../lib/account/addPcWait.ts";
+import { ADDING_MS, AddThisPc } from "./AddThisPc.tsx";
 import type { SignInAgain } from "./useSignInAgainHere.ts";
 
 const at = Date.parse("2026-11-10T03:00:00Z");
@@ -279,6 +280,43 @@ describe("AddThisPc", () => {
     await press(renderer, "Add this PC to my account");
     expect(puts).toEqual([`${ACCOUNT}/${SERVER}`]);
     expect(words(renderer)).toContain("choose Add on desk at home");
+  });
+
+  test("a second press while the first one's listing is under way does nothing", async () => {
+    const renderer = await mount();
+    const answer = hold("putPc");
+    await press(renderer, "Add this PC to my account");
+    expect(directory).toEqual(["putPc"]);
+    await press(renderer, "Add this PC to my account");
+    await act(async () => { answer(); });
+    expect([directory, admitted]).toEqual([["putPc"], [ACCOUNT]]);
+    expect(words(renderer)).toContain("choose Add on desk");
+  });
+
+  test("a second press under a name of its own, while that listing is under way, does nothing", async () => {
+    listedNow = [OTHER_SERVER];
+    const renderer = await mount();
+    await press(renderer, "Add this PC to my account");
+    await page.type(renderer.querySelector<HTMLInputElement>("form input")!, "desk at home");
+    const answer = hold("putPc");
+    await press(renderer, "Add this PC to my account");
+    await press(renderer, "Add this PC to my account");
+    await act(async () => { answer(); });
+    expect(puts).toEqual([`${ACCOUNT}/${SERVER}`]);
+    expect(words(renderer)).toContain("choose Add on desk at home");
+  });
+
+  test("a press whose listing never answers holds the button for a minute, no longer", async () => {
+    useFakeClock();
+    const renderer = await mount();
+    hold("putPc");
+    await press(renderer, "Add this PC to my account");
+    await act(async () => { jest.advanceTimersByTime(ADDING_MS - 1); });
+    await press(renderer, "Add this PC to my account");
+    expect(directory).toEqual(["putPc"]);
+    await act(async () => { jest.advanceTimersByTime(1); });
+    await press(renderer, "Add this PC to my account");
+    expect(directory).toEqual(["putPc", "putPc"]);
   });
 
   // PADD-5: the owner needs a single refresh after the listing, including when the PC was admitted in one press.

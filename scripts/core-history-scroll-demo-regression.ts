@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import type { Page } from "playwright-core";
 import panes from "../apps/web/site/demo/fixtures/panes.json";
+import { gotoFirstLoad } from "./browser-page.ts";
 import { withDemoBrowser } from "./demo-browser.ts";
 import { appFaces } from "./app-faces.ts";
 import { CLEAR_HISTORY } from "../apps/host/herdr-core/attach-session.ts";
@@ -221,6 +222,26 @@ await withDemoBrowser({ tempPrefix: "herdr-core-history-demo-", afterTransport: 
       assert.ok(second > 150, `a swipe during the last one's glide scrolls the history (it moved ${second}px from ${touchedAt})`);
       assert.equal(await input.evaluate((node) => document.activeElement === node), true, "a swipe that stops a glide keeps the input's focus (a hardware keyboard types on)");
       console.log(`PASS a second swipe during a glide scrolls ${second}px`);
+
+      // The demo advertises terminal-history over the socket, without changing its roster identity.
+      await page.locator(".pane-frame.is-current .terminal-jump-bottom").tap();
+      await atBottom(page);
+      const before = (await inputs(page)).length;
+      await page.keyboard.press("ControlOrMeta+Shift+F");
+      const find = page.getByRole("searchbox", { name: "Find in terminal" });
+      await find.fill("HIST-01");
+      await page.getByRole("button", { name: "Previous match" }).tap();
+      await page.locator(".find-bar-count", { hasText: "10 of 10" }).waitFor();
+      await page.locator(".terminal-find-hit.is-current").waitFor();
+      assert.ok((await drawn(page)).some(row => row.includes("HIST-019")), "the phone shows the older matching row");
+      await page.getByRole("button", { name: "Next match" }).tap();
+      await page.locator(".find-bar-count", { hasText: "1 of 10" }).waitFor();
+      assert.ok((await drawn(page)).some(row => row.includes("HIST-010")), "Next wraps to the first match");
+      await page.getByRole("button", { name: "Close search" }).tap();
+      await page.locator(".pane-frame.is-current .terminal-jump-bottom").tap();
+      await atBottom(page);
+      assert.equal((await inputs(page)).length, before, "search and jump send nothing to the terminal");
+      console.log("PASS core: a phone finds older output, wraps and jumps back locally");
     } finally {
       await context.close();
     }
@@ -233,8 +254,7 @@ await withDemoBrowser({ tempPrefix: "herdr-core-history-demo-", afterTransport: 
       page.setDefaultTimeout(10000);
       const errors: string[] = [];
       page.on("pageerror", (error) => errors.push(error.message));
-      await page.goto(`${baseUrl}?pane=${encodeURIComponent(panes.shell)}&view=terminal&server=${kind}&copy=on`);
-      await page.locator(".conn-live").waitFor();
+      await gotoFirstLoad(page, `${baseUrl}?pane=${encodeURIComponent(panes.shell)}&view=terminal&server=${kind}&copy=on`, { waitFor: ".conn-live" });
       await appFaces(page);
       await showsNewest(page);
       await settled(page);
@@ -655,8 +675,7 @@ await withDemoBrowser({ tempPrefix: "herdr-core-history-demo-", afterTransport: 
       await page.addInitScript(() => localStorage.setItem("ovis:settings", JSON.stringify({
         language: "en", terminalInputMode: "direct", keyBarItems: [{ type: "control", control: "paste" }],
       })));
-      await page.goto(`${baseUrl}?pane=${encodeURIComponent(panes.shell)}&view=terminal&server=core`);
-      await page.locator(".conn-live").waitFor();
+      await gotoFirstLoad(page, `${baseUrl}?pane=${encodeURIComponent(panes.shell)}&view=terminal&server=core`, { waitFor: ".conn-live" });
       await showsNewest(page);
       const pasteKey = page.locator('.pane-frame.is-current [data-key="paste"]');
       await page.evaluate(() => navigator.clipboard.writeText("web-paste-fixture"));
@@ -684,8 +703,7 @@ await withDemoBrowser({ tempPrefix: "herdr-core-history-demo-", afterTransport: 
       page.setDefaultTimeout(10000);
       const errors: string[] = [];
       page.on("pageerror", (error) => errors.push(error.message));
-      await page.goto(`${baseUrl}?pane=${encodeURIComponent(panes.api)}&view=terminal&server=core`);
-      await page.locator(".conn-live").waitFor();
+      await gotoFirstLoad(page, `${baseUrl}?pane=${encodeURIComponent(panes.api)}&view=terminal&server=core`, { waitFor: ".conn-live" });
       await appFaces(page);
       await showsNewest(page);
       await settled(page);
@@ -775,8 +793,7 @@ await withDemoBrowser({ tempPrefix: "herdr-core-history-demo-", afterTransport: 
       page.setDefaultTimeout(10000);
       const errors: string[] = [];
       page.on("pageerror", (error) => errors.push(error.message));
-      await page.goto(`${baseUrl}?pane=${encodeURIComponent(panes.shell)}&view=terminal&server=core`);
-      await page.locator(".conn-live").waitFor();
+      await gotoFirstLoad(page, `${baseUrl}?pane=${encodeURIComponent(panes.shell)}&view=terminal&server=core`, { waitFor: ".conn-live" });
       await appFaces(page);
       await showsNewest(page);
       await settled(page);

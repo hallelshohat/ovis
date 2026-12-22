@@ -99,6 +99,8 @@ export const SIDEBAR_KO: Record<string, string> = {
   "Open #{number} on GitHub": "GitHub에서 #{number} 열기",
   "Pull requests on this worktree": "이 워크트리의 풀 리퀘스트",
   "Back to pull requests": "풀 리퀘스트 목록으로 돌아가기",
+  "Background agents": "백그라운드 에이전트",
+  "Selected": "선택됨",
   "Pull request #{number}, open": "풀 리퀘스트 #{number}, 열림",
   "Pull request #{number}, draft": "풀 리퀘스트 #{number}, 초안",
   "Pull request #{number}, merged": "풀 리퀘스트 #{number}, 병합됨",

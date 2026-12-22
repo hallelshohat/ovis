@@ -7,6 +7,7 @@ import { remoteWebUrl } from "../../../packages/protocol/pr-status.ts";
 import type { ServerContext } from "./dispatch.ts";
 import { homedir } from "node:os";
 import { isAbsolute, resolve } from "node:path";
+import { fromSdkCaller } from "../../../packages/protocol/delegation.ts";
 import { MAX_LABEL_CHARS } from "../../../packages/protocol/labels.ts";
 import { MAX_INVENTORY_WORKSPACES, type WorktreeInventoryEntry } from "../../../packages/protocol/workspace-lifecycle.ts";
 import { hasNoControlCharacters, firstMessageFault } from "../../../packages/protocol/launch-rules.ts";
@@ -116,6 +117,7 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
   /** false: the folders are another machine's, which hc checks as it starts the shell there */
   localFolders = true,
   scope: FileSafetyScope = {}): Promise<Response | null> {
+  const asAsked = (agent: AgentLaunch | undefined) => agent && fromSdkCaller(request.headers) ? agents.asSaved(agent) : agent;
   if (pathname === "/api/workspace/directories" && request.method === "POST") {
     setRequestRoute(pathname);
     let payload: unknown;
@@ -372,6 +374,7 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
     if (requester !== null && (typeof requester !== "string" || requester.length === 0 || requester.length > 128)) {
       return badRequest("invalid_first_message", "first_message_connection must be the id of this page's connection");
     }
+    const agent = asAsked(payload.agent as AgentLaunch | undefined);
     // agent.start can legitimately take a minute; Bun's default idle timeout is shorter.
     if (payload.agent) bunServer.timeout(request, 75);
     try {
@@ -380,7 +383,7 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
         ...(cwd === undefined || cwd === null ? {} : { cwd }),
         ...(typeof payload.label === "string" ? { label: payload.label } : {}),
         ...(payload.env === undefined ? {} : { env: payload.env as Record<string, string> }),
-      }, payload.agent as AgentLaunch | undefined, typeof payload.first_message !== "string" ? undefined : {
+      }, agent, typeof payload.first_message !== "string" ? undefined : {
         text: payload.first_message, requester, ask: askFirstMessage, queue: queueFirstMessage,
       });
       // Let the page select the new pane immediately, without waiting for the collector's debounce.
@@ -595,7 +598,8 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
       if (!current()) return disconnected();
       askedFirst?.at(opened.root_pane.pane_id);
       let pid: number | null = null;
-      const launched = agent ? await agents.launch(opened.root_pane.pane_id, agent as AgentLaunch, (value) => { pid = value; }, undefined, current) : {};
+      const starting = asAsked(agent as AgentLaunch | undefined);
+      const launched = starting ? await agents.launch(opened.root_pane.pane_id, starting, (value) => { pid = value; }, undefined, current) : {};
       if (!current()) return disconnected();
       let firstMessageReceipt: { id: string; held?: string } | { error: { code: string; message: string } } | null | undefined;
       if (askedFirst && typeof rawFirstMessage === "string" && agent) {

@@ -7,6 +7,7 @@
  * Register and fixed terms follow ../i18n.ja.ts; a key another feature also uses goes there.
  */
 export const COMPOSER_JA: Record<string, string> = {
+  "Enter /model at the agent’s prompt. Opening Terminal won’t type anything.": "エージェントのプロンプトで /model を入力してください。ターミナルを開いても自動入力されません。",
   "This draft belongs to another Codex conversation. Switch back or edit it to send it here.": "この下書きは別の Codex の会話で作成されました。元の会話に戻るか、ここで送るには下書きを編集してください。",
   "Deny": "拒否",
   "Next question": "次の質問",
@@ -236,8 +237,6 @@ export const COMPOSER_JA: Record<string, string> = {
   "Type your answer": "回答を入力",
   "Type your own answer": "回答を直接入力",
   "Search models": "モデルを検索",
-  "Show the {tab} tab": "{tab} タブを表示",
-  "{question}. {count} more models in this tab: search, or show another tab.": "{question}。このタブにはさらに {count} 個のモデルがあります。検索するか、別のタブを表示してください。",
   "Yes (y)": "はい (y)",
   "No (n)": "いいえ (n)",
   "Save the typed answer": "入力した回答を保存",
@@ -335,4 +334,5 @@ export const COMPOSER_JA: Record<string, string> = {
   "Paste as text": "テキストとして貼り付け",
   "Attached 1 line ({chars} chars) as {name}.": "1 行（{chars} 文字）を {name} として添付しました。",
   "Approve": "承認",
+  "Reasoning": "推論",
 };

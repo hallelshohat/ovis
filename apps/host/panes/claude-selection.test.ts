@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { command, pauseRead, permissionHooks, screenPermission } from "./claude-permission.fake.ts";
@@ -10,8 +10,13 @@ import * as herdr from "../herdr/client.ts";
 import { claudeQueue } from "../core/claude-queue.fake.ts";
 import { parseInteractivePrompt, readPrompt, withHeldPermission } from "./prompt-read.ts";
 import { answerPrompt } from "./prompt-answer.ts";
+import { claudesWithNoSession } from "./prompt.answers.fixture.ts";
+import { recentProcessTable } from "../agents/common/agent-processes.ts";
+import * as processStart from "../platform/process-start.ts";
+import * as windowsProcesses from "../platform/windows-processes.ts";
 import { claudeTranscriptPath } from "../agents/claude/transcript-claude.ts";
-import { claudeGeneration, claudeObservationEpoch, claudeWriteTarget, foregroundChoice, forgetAbsentClaudePanes, selectedClaudePane } from "../agents/claude/claude-selection.ts";
+import * as claudeSessions from "../agents/claude/claude-sessions.ts";
+import { claudeGeneration, claudeGenerationAt, claudeObservationEpoch, claudePendingTarget, claudeWriteTarget, currentClaudePane, foregroundChoice, forgetAbsentClaudePanes, selectedClaudePane, selectedPane } from "../agents/claude/claude-selection.ts";
 
 const pane = "claude-selection";
 const original = crypto.randomUUID();
@@ -132,6 +137,70 @@ describe.skipIf(process.platform !== "linux")("foreground Claude selection", () 
     expect(queue.list()).toMatchObject([{ state: "queued" }]);
     expect(await queue.drain()).toEqual(mode === "stable" ? ["paste", "Enter"] : []);
     expect(queue.list()).toMatchObject(mode === "stable" ? [] : [{ state: "held" }]);
+  });
+
+  // the first message after a start: nothing has asked for this Claude's conversation yet
+  describe("a message sent at once before anyone looked at this Claude", () => {
+    const record = () => join(root, "sessions", `${front.pid}.json`);
+    /** The message comes a minute after Claude started and made its record. */
+    const later = () => {
+      const now = Date.now.bind(Date);
+      spyOn(Date, "now").mockImplementation(() => now() + 60_000);
+    };
+    /** The record written by that clock: a file's own times go by the real one. */
+    const rewritten = (sessionId: string) => {
+      select(sessionId);
+      utimesSync(record(), Date.now() / 1000, Date.now() / 1000);
+    };
+
+    it("goes to the conversation Claude's record named before the message came", async () => {
+      later();
+      const bound = await claudeQueue(pane, Promise.resolve()).now();
+      expect(bound).toEqual([claudeGeneration(pane, original)]);
+      expect(bound[0]).toBeDefined();
+    });
+
+    it.each([
+      ["names another conversation", () => rewritten(next)],
+      ["was written again, so nothing says what it named then", () => rewritten(original)],
+      ["is gone", () => rmSync(record())],
+    ])("is refused once the record %s since the message came", async (_what, happens) => {
+      later();
+      const lane = Promise.withResolvers<void>();
+      const queue = claudeQueue(pane, lane.promise);
+      const sent = queue.now();
+      happens();
+      lane.resolve();
+      expect(await sent).toEqual([]);
+      expect(queue.refusal()).toBe("pending_target_changed");
+    });
+
+    it("has no conversation proven by a record written again after it was opened, and before it is read", async () => {
+      later();
+      const read = claudeSessions.claudeForegroundSession;
+      spyOn(claudeSessions, "claudeForegroundSession").mockImplementationOnce((front, home, capture) =>
+        read(front, home, (unchanged, writtenAt) => { capture?.(unchanged, writtenAt); select(next); }));
+      expect(await claudeGenerationAt(pane, Date.now())).toBeUndefined();
+      // the read did name the new one, with the time of the old
+      expect(claudeGeneration(pane, next)).toBeString();
+    });
+
+    it.each([
+      ["has only just made its record", () => select(original)],
+      ["has not made its record yet", () => rmSync(record())],
+    ])("is told to wait while a Claude that just started %s", async (_what, happens) => {
+      happens();
+      const queue = claudeQueue(pane, Promise.resolve());
+      expect(await queue.now()).toEqual([]);
+      expect(queue.refusal()).toBe("agent_not_ready");
+    });
+
+    it("is refused while something else has the pane's input", async () => {
+      later();
+      const queue = claudeQueue(pane, Promise.resolve(), undefined, true);
+      expect(await queue.now()).toEqual([]);
+      expect(queue.refusal()).toBe("pending_target_changed");
+    });
   });
 
   it.each(["paste", "Enter"])("rereads the foreground at the queued %s write", async step => {
@@ -765,6 +834,54 @@ describe.skipIf(process.platform !== "linux")("foreground Claude selection", () 
     expect(claudeGeneration(pane)).toBe(state === "cleared" ? undefined : newer?.selection);
   });
 
+  describe("a read that another one overtook, beside a record that was only written again", () => {
+    /** The next read of the record tells no conversation, and one that began later has told the same one as before. */
+    const overtaken = () => spyOn(claudeSessions, "claudeForegroundSession").mockImplementationOnce(async () => {
+      expect((await foregroundChoice(pane))?.value).toBe(original);
+      return null;
+    });
+
+    it.each(["before the screen", "after it"])("ends a send's check for good, %s: it may have seen another conversation", async when => {
+      const target = claudeWriteTarget(pane, (await foregroundChoice(pane))?.selection);
+      if (when === "before the screen") overtaken();
+      expect(await target.confirm(async () => { if (when !== "before the screen") overtaken(); return true; })).toBe(false);
+      expect([target.selected(), target.rewritten()]).toEqual([true, false]);
+    });
+
+    it("is not what a check says whose record was written again while another read ran", async () => {
+      const target = claudeWriteTarget(pane, (await foregroundChoice(pane))?.selection);
+      expect(await target.confirm(async () => { select(original); await foregroundChoice(pane); return true; })).toBe(false);
+      expect([target.selected(), target.rewritten()]).toEqual([true, true]);
+      expect(await target.confirm(async () => true)).toBe(true);
+    });
+
+    it("proves no conversation for a first message", async () => {
+      const later = Date.now() + 60_000;
+      expect(await claudeGenerationAt(pane, later)).toBe(claudeGeneration(pane, original)!);
+      overtaken();
+      expect(await claudeGenerationAt(pane, later)).toBeUndefined();
+    });
+  });
+
+  it("does not repeat a read of the pane that failed for another reason", async () => {
+    const reads = spyOn(herdr, "paneGet").mockRejectedValue(new herdr.HerdrError("pane_not_found", "gone"));
+    await expect(selectedPane(pane)).rejects.toMatchObject({ code: "pane_not_found" });
+    expect(reads).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks for the process in front again when another read overtakes one that rests on a snapshot's processes", async () => {
+    spyOn(herdr, "snapshotProcessInfo").mockReturnValue({ pane_id: pane, foreground_processes: [{ pid: process.pid, name: "claude", argv: ["claude"] }] });
+    const overtaken = () => spyOn(claudeSessions, "claudeForegroundSession").mockImplementationOnce(async () => {
+      expect((await foregroundChoice(pane))?.value).toBe(original);
+      return null;
+    });
+    const raw = await herdr.agentGet(pane);
+    overtaken();
+    await expect(selectedClaudePane(raw)).rejects.toMatchObject({ code: "cancelled", check: "claude-read-overtaken" });
+    overtaken();
+    expect((await currentClaudePane(raw)).agent_session).toMatchObject({ value: original, selection: claudeGeneration(pane) });
+  });
+
   it.each(["switched", "returned", "unreadable", "unchanged"])("rechecks the record before returning a decision: %s", async state => {
     const switched = state !== "unchanged";
     const { approvals, held, ask } = launch();
@@ -840,5 +957,166 @@ describe.skipIf(process.platform !== "linux")("foreground Claude selection", () 
     const afterSweep = await post;
     expect(afterSweep.agent_session?.value).toBe(original);
     expect(afterSweep.agent_session?.selection).toBeDefined();
+  });
+});
+
+// Claude's folder-trust check comes before it writes its PID record, so no session can be pinned for it: the pane's one
+// Claude process is, and only while it has named no session
+describe("pre-session Claude target", () => {
+  const paneId = "claude-pending";
+
+  it("belongs to the one Claude its first confirm finds, and to no other process, two of them, or a named session", async () => {
+    using claude = claudesWithNoSession(paneId);
+    const found = async (...claudes: [number, number][]) => {
+      claude.runs(...claudes);
+      const target = claudePendingTarget(paneId);
+      expect(target.current()).toBe(false);
+      expect(await target.confirm(async () => true)).toBe(true);
+      expect(target.current()).toBe(true);
+      return target;
+    };
+    const first = await found([4101, 1]);
+    claude.runs([4102, 2]);
+    expect(await first.confirm()).toBe(false);
+    expect(first.current()).toBe(false);
+    // a target that lost its Claude stays lost, and a new one is of the new Claude
+    claude.runs([4101, 1]);
+    expect(await first.confirm()).toBe(false);
+    const second = await found([4102, 2]);
+    expect(second.selection()).not.toBe(first.selection());
+    claude.runs([4102, 2], [4103, 3]);
+    expect(await second.confirm()).toBe(false);
+    const third = await found([4102, 2]);
+    claude.session.mockResolvedValue(crypto.randomUUID());
+    expect(await third.confirm()).toBe(false);
+    expect(third.current()).toBe(false);
+  });
+
+  it("tells a later Claude with the same pid by its start, and takes none whose start is not known", async () => {
+    using claude = claudesWithNoSession(paneId);
+    claude.runs([4101, 1]);
+    const target = claudePendingTarget(paneId);
+    expect(await target.confirm()).toBe(true);
+    claude.runs([4101, 2]);
+    expect(await target.confirm()).toBe(false);
+    if (process.platform === "win32") spyOn(windowsProcesses, "tryWindowsProcessTable").mockResolvedValue(null);
+    else spyOn(processStart, "processStartIdentity").mockReturnValue(null);
+    expect(await claudePendingTarget(paneId).confirm()).toBe(false);
+  });
+
+  it("refuses when another Claude takes the pane during the last dialog read", async () => {
+    using claude = claudesWithNoSession(paneId);
+    claude.runs([4401, 1]);
+    let reads = 0;
+    expect(await claudePendingTarget(paneId).confirm(async () => {
+      if (++reads === 2) claude.runs([4402, 2]);
+      return true;
+    })).toBe(false);
+    expect(reads).toBe(2);
+  });
+
+  it.each([["linux", false], ["win32", false], ["win32", true]] as const)("refuses when its Claude ends while its session record is read, and right after the last look (%s, table by PowerShell: %p)", async (os, cim) => {
+    const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+    Object.defineProperty(process, "platform", { ...platform, value: os });
+    try {
+      using claude = claudesWithNoSession(paneId, cim);
+      claude.runs([4501, 1]);
+      const target = claudePendingTarget(paneId);
+      expect(await target.confirm(async () => true)).toBe(true);
+      let looks = 0;
+      claude.session.mockImplementation(async () => {
+        if (++looks === 3) claude.runs([4502, 2]);
+        return null;
+      });
+      expect(await target.confirm(async () => true)).toBe(false);
+      expect(looks).toBe(3);
+      // between a confirm that held and the key itself
+      const next = claudePendingTarget(paneId);
+      expect(await next.confirm(async () => true)).toBe(true);
+      claude.runs([4503, 3]);
+      expect(next.current()).toBe(false);
+      // it ended or was suspended, and the system still tells its start
+      const last = claudePendingTarget(paneId);
+      expect(await last.confirm(async () => true)).toBe(true);
+      claude.leaves();
+      expect(last.current()).toBe(false);
+    } finally { Object.defineProperty(process, "platform", platform); }
+  });
+
+  it.skipIf(process.platform !== "linux")("refuses once the kernel gives the terminal to another foreground group, its Claude still running", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ovis-pending-"));
+    mkdirSync(join(dir, "sessions"));
+    const ready = Promise.withResolvers<void>(), switched = Promise.withResolvers<void>();
+    let output = "";
+    const child = Bun.spawn(["bash", "-c", "set -m; echo ready; read -r line; bash -c 'echo switched; read -r line'; :"], {
+      env: { PATH: process.env["PATH"] ?? "", CLAUDE_CONFIG_DIR: dir },
+      terminal: { cols: 80, rows: 24, data: (_terminal, bytes) => {
+        output += new TextDecoder().decode(bytes);
+        if (output.includes("ready")) ready.resolve();
+        if (output.includes("switched")) switched.resolve();
+      } },
+    });
+    using _front = spyOn(herdr, "paneProcessInfo").mockResolvedValue({
+      pane_id: paneId, foreground_processes: [{ pid: child.pid, name: "claude", argv: ["claude"] }],
+    });
+    try {
+      await ready.promise;
+      const target = claudePendingTarget(paneId);
+      expect(await target.confirm(async () => true)).toBe(true);
+      expect(target.current()).toBe(true);
+      child.terminal!.write("\n");
+      await switched.promise;
+      expect(target.current()).toBe(false);
+      expect(await claudePendingTarget(paneId).confirm()).toBe(false);
+    } finally {
+      child.terminal?.close();
+      child.kill();
+      await child.exited;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("looks in a process table read now on Windows, not in the one the polls share for a few seconds", async () => {
+    const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+    Object.defineProperty(process, "platform", { ...platform, value: "win32" });
+    try {
+      using claude = claudesWithNoSession(paneId);
+      windowsProcesses.forgetWindowsProcessTable();
+      claude.runs([51, 1]);
+      const target = claudePendingTarget(paneId);
+      expect(await target.confirm()).toBe(true);
+      expect((await recentProcessTable()).map((row) => row.pid)).toEqual([51]);
+      claude.runs([52, 2]);
+      expect(await target.confirm(async () => true)).toBe(false);
+      const next = claudePendingTarget(paneId);
+      expect(await next.confirm(async () => true)).toBe(true);
+      expect(next.selection()).toBe("pending:52@2");
+    } finally { Object.defineProperty(process, "platform", platform); }
+  });
+
+  it("takes no unreadable PID record for a Claude with no session", async () => {
+    const pid = 4_190_002;
+    const dir = mkdtempSync(join(tmpdir(), "ovis-pending-"));
+    // a directory where the record should be: there, and not readable as one
+    mkdirSync(join(dir, "sessions", `${pid}.json`), { recursive: true });
+    const argv = process.platform === "win32" ? "claude.exe" : "claude";
+    claudeSessions.processDirs.set(`${pid}\0${argv}`, { read: { source: { state: "override", dir }, legacy: dir }, at: Date.now() });
+    using claude = claudesWithNoSession(paneId);
+    claude.session.mockRestore();
+    claude.runs([pid, 1]);
+    try {
+      expect(await claudePendingTarget(paneId).confirm()).toBe(false);
+      rmSync(join(dir, "sessions"), { recursive: true });
+      expect(await claudePendingTarget(paneId).confirm()).toBe(true);
+    } finally {
+      claudeSessions.processDirs.delete(`${pid}\0${argv}`);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses when the dialog no longer matches", async () => {
+    using claude = claudesWithNoSession(paneId);
+    claude.runs([4201, 1]);
+    expect(await claudePendingTarget(paneId).confirm(async () => false)).toBe(false);
   });
 });
