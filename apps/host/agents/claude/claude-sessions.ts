@@ -15,8 +15,8 @@ import { type Held, heldWalkable, openHeldDirectory } from "../../platform/held-
 import { recentProcessTable } from "../common/agent-processes.ts";
 import { exitedUnreaped } from "../../platform/process-owner.ts";
 import { processAlive, processStartIdentity, processStartedAtAsync, processStartUpperBoundAsync } from "../../platform/process-start.ts";
-import { psEnvironmentLine } from "../../platform/process-env.ts";
 import { type ProcessRow, windowsProcessStarted } from "../../platform/windows-processes.ts";
+import { darwinLstart, darwinProcess } from "../../platform/darwin-process.ts";
 import { userHome } from "../../../../packages/protocol/user-home.ts";
 import { claudeAttachArgs, isClaudeCliScript, isNodeExecutable, JOB_ID, type ClaudeAttach } from "./claude-argv.ts";
 import { type AttachedTerminals, type ClaudeMoved, type JobWorker, movedConversation, WallClock } from "./claude-shown-job.ts";
@@ -81,15 +81,6 @@ const PROCESS_DIR_TTL_MS = 30_000;
 /** A read that told no store is kept only this long: a store folder made a moment later answers on the next try. */
 const PROCESS_MISS_TTL_MS = 2_000;
 const missed = (read: SourceRead) => read.source.state === "unreadable" || read.source.state === "ambiguous";
-
-/**
- * The CLAUDE_CONFIG_DIR in one `ps -E -o command=` line: the last assignment, to the next `NAME=`.
- * As with CODEX_HOME, ps cannot distinguish an argument or a value containing ` NAME=` from an
- * assignment. A process that overwrites its argument/environment memory may expose no value.
- */
-export function configDirInPsLine(text: string): string | null {
-  return [...text.matchAll(/(?:^|\s)CLAUDE_CONFIG_DIR=(.*?)(?=\s+[A-Za-z_][A-Za-z0-9_]*=|\s*$)/g)].at(-1)?.[1] || null;
-}
 
 /**
  * What one store is known by, so that a directory reached two ways (another letter case, the
@@ -207,9 +198,7 @@ async function readClaudeSource(pid: number, home: string, platform: string, tab
     if (platform === "linux") return await environSource(await readFile(`/proc/${pid}/environ`, "utf8"), await readlink(`/proc/${pid}/cwd`).catch(() => null));
     if (platform === "darwin") {
       const environ = darwinProcess.environment(pid);
-      const read = environ === null ? unreadable : await environSource(environ);
-      const text = (await psEnvironmentLine(pid)) ?? "";
-      return { ...read, legacy: await namedDirectory(configDirInPsLine(text)) };
+      return environ === null ? unreadable : await environSource(environ);
     }
     return unreadable;
   } catch (error) {
@@ -383,20 +372,6 @@ export async function openClaudeFile(path: string): Promise<FileHandle | null> {
   return null;
 }
 
-/**
- * macOS has no /proc: Claude records the process's start as `ps -o lstart` text in UTC, which a reused PID cannot repeat.
- * It records the C locale's order ("Fri Oct  9"); an en_GB server's ps would print "Fri  9 Oct" and match no record.
- */
-async function darwinProcessStart(pid: number): Promise<string | null> {
-  const child = Bun.spawn(["/bin/ps", "-o", "lstart=", "-p", String(pid)], { stdout: "pipe", stderr: "ignore", env: { ...process.env, LC_ALL: "C", TZ: "UTC" } });
-  const timer = setTimeout(() => child.kill(), 3000);
-  try {
-    const text = (await new Response(child.stdout).text()).replace(/\s+/g, " ").trim();
-    await child.exited;
-    return text || null;
-  } finally { clearTimeout(timer); }
-}
-
 /** Windows: Claude records the start as FILETIME (100 ns since 1601), the process table in ms since 1970. */
 function fileTimeMs(text: string): number | null {
   return /^\d+$/.test(text) ? Number(BigInt(text) / 10_000n - 11_644_473_600_000n) : null;
@@ -433,7 +408,7 @@ async function sameStart(pid: number, procStart: string, platform: string, table
     const started = fileTimeMs(procStart);
     return started !== null && (await table()).find((row) => row.pid === pid)?.started === started;
   }
-  return await darwinProcessStart(pid) === procStart.replace(/\s+/g, " ").trim();
+  return darwinLstart(pid) === procStart.replace(/\s+/g, " ").trim();
 }
 
 interface ProcessRecord {

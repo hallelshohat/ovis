@@ -401,7 +401,7 @@ export async function codexFreshSession(paneId: string, cwds: readonly string[],
   // back to the default store, where this pane's conversation is not
   let home = configured;
   if (home === undefined) {
-    const homes = await Promise.all(list.map((codex) => certainProcessCodexHome(codex.pid, codex.argv ?? [])));
+    const homes = await Promise.all(list.map((codex) => certainProcessCodexHome(codex.pid)));
     const [first] = homes;
     if (first == null || homes.some((known) => known === null)) return null;
     home = first;

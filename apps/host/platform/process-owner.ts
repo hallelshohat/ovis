@@ -8,6 +8,7 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { statOf } from "./linux-process.ts";
+import { darwinLstart } from "./darwin-process.ts";
 import { windowsProcessStarted } from "./windows-processes.ts";
 
 /**
@@ -60,6 +61,8 @@ function birthValue(pid: number): Pick<ProcessBirth, "value" | "source"> | null 
       return ticks && /^\d+$/.test(ticks) && boot ? { value: `${boot}:${ticks}` } : null;
     }
     if (process.platform === "darwin") {
+      const native = darwinLstart(pid);
+      if (native !== null) return { value: native };
       const ps = Bun.spawnSync(["/bin/ps", "-o", "lstart=", "-p", String(pid)], {
         stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: 2000, env: { ...process.env, LC_ALL: "C", TZ: "UTC" },
       });

@@ -10,7 +10,7 @@ import { linuxChildren } from "../../platform/foreground-job.ts";
 import { argvWords } from "../../platform/linux-process.ts";
 import { processStartIdentity } from "../../platform/process-start.ts";
 import { windowsFileUsersAsync } from "../../platform/windows-restart-manager.ts";
-import { envEntry, psEnvironmentLine, readLinuxEnviron } from "../../platform/process-env.ts";
+import { envEntry, readProcessEnviron } from "../../platform/process-env.ts";
 import { codexAppServerSocket, codexConversationMode } from "../../herdr-core/codex-executable.ts";
 import { record, string } from "./codex-transcript-parser.ts";
 import { linuxLockKey, windowsHolderBirth, WRITER_LOCK } from "./codex-held-threads.ts";
@@ -115,7 +115,7 @@ async function lockedStore(pid: number, fallback: string): Promise<ProcessStore 
     for (const child of await linuxChildren(pid)) {
       const argv = argvWords(readFileSync(`/proc/${child}/cmdline`, "utf8"));
       if (codexAppServerSocket(argv) === null) continue;
-      const home = await certainProcessCodexHome(child, argv);
+      const home = await certainProcessCodexHome(child);
       if (home !== null) homes.add(home);
     }
     // one read of /proc/locks may leave a held lock out (codex-held-threads.ts): a process no read has shown on a store
@@ -222,16 +222,8 @@ function openProcessCodexHome(pid: number): string | null {
 async function readProcessCodexHome(pid: number): Promise<string | null> {
   let home: string | null = null;
   try {
-    if (process.platform === "linux") {
-      const entries = await readLinuxEnviron(pid);
-      home = entries ? envEntry(entries, "CODEX_HOME") : null;
-    } else if (process.platform === "darwin") {
-      // the environment follows the arguments, space-separated: the last match is the
-      // environment's, and its value runs to the next `NAME=` (a path may hold spaces).
-      // ponytail: a value holding ` NAME=` is cut there, and with none in the environment an
-      // argument spelled CODEX_HOME=/path would be taken. /proc on Linux has neither problem
-      home = codexHomeInPsLine((await psEnvironmentLine(pid)) ?? "");
-    }
+    const entries = await readProcessEnviron(pid);
+    home = entries ? envEntry(entries, "CODEX_HOME") : null;
   } catch { home = null; }
   return home !== null && (await isCodexHomeDir(home)) ? home : null;
 }
@@ -241,49 +233,23 @@ async function readProcessCodexHome(pid: number): Promise<string | null> {
  * (#1191): the CODEX_HOME directory it names, else .codex in the HOME it names, or null. Null
  * covers an environment that cannot be read (another user's process, a gone one, Windows), a
  * CODEX_HOME that is relative or no directory (Codex places one itself, while paneCodexHome falls
- * back to the default store for it), no HOME or a relative one, and on macOS a command line that
- * spells CODEX_HOME= or HOME= itself, which `ps -E` cannot tell from the environment. Never this
- * server's own home: the pane's Codex may run with another HOME.
+ * back to the default store for it), or no absolute HOME. Never this server's own home.
  */
-export async function certainProcessCodexHome(pid: number, argv: readonly string[]): Promise<string | null> {
-  let named: string | null = null;
-  let home: string | null = null;
-  try {
-    if (process.platform === "linux") {
-      const environment = await readLinuxEnviron(pid);
-      if (environment === null) return null;
-      named = envEntry(environment, "CODEX_HOME") ?? "";
-      home = envEntry(environment, "HOME");
-    } else if (process.platform === "darwin" && !argv.some((word) => word.includes("HOME="))) {
-      // ps draws another user's process without its environment, and then names no HOME either
-      const line = await psEnvironmentLine(pid);
-      if (line !== null) {
-        named = codexHomeInPsLine(line) ?? "";
-        home = [...line.matchAll(/(?:^|\s)HOME=(.*?)(?=\s+[A-Za-z_][A-Za-z0-9_]*=|\s*$)/g)].at(-1)?.[1] ?? null;
-      }
-    }
-  } catch { return null; }
-  if (named === null) return null;
+export async function certainProcessCodexHome(pid: number): Promise<string | null> {
+  let environment: string[] | null;
+  try { environment = await readProcessEnviron(pid); } catch { return null; }
+  if (environment === null) return null;
+  const named = envEntry(environment, "CODEX_HOME") ?? "";
+  const home = envEntry(environment, "HOME");
   // Codex reads an empty CODEX_HOME as none, and then keeps its store in the HOME it runs with
   if (named === "") return home !== null && isAbsolute(home) ? join(home, ".codex") : null;
   return (await isCodexHomeDir(named)) ? named : null;
 }
 
-/** An absolute path to a directory that is there: `ps` cannot tell an argument from the environment, a store can be checked. */
+/** An absolute path to an existing directory. */
 async function isCodexHomeDir(home: string): Promise<boolean> {
   if (!isAbsolute(home)) return false;
   try { return (await stat(home)).isDirectory(); } catch { return false; }
-}
-
-/**
- * CODEX_HOME in one `ps -E -o command=` line: the environment follows the arguments,
- * space-separated, so the last assignment is taken and its value runs to the next `NAME=`
- * (a path may hold spaces). A value holding ` NAME=` is cut there; an argument spelled
- * `CODEX_HOME=/path` is taken when the environment has none, which the directory check above
- * narrows. /proc on Linux has neither problem.
- */
-export function codexHomeInPsLine(text: string): string | null {
-  return [...text.matchAll(/(?:^|\s)CODEX_HOME=(.*?)(?=\s+[A-Za-z_][A-Za-z0-9_]*=|\s*$)/g)].at(-1)?.[1] || null;
 }
 
 /**

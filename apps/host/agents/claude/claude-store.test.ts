@@ -9,7 +9,7 @@ import { darwinProcess, procArgsEnvironment } from "../../platform/darwin-proces
 import { claudeRestoredPaste, claudeSessionTempDir, claudeStoreOf, claudeProjectDir, claudeTranscriptFile, claudeRecordOnlyIn, forgetClaudeSessions, herdrLaunchSource, hintedClaudeSource, paneClaudeSource, processClaudeSource, processLaunchSource, windowsShellClaude } from "./claude-store.ts";
 import * as claudeStore from "./claude-store.ts";
 import { claudeAttachArgs } from "./claude-argv.ts";
-import { AmbiguousClaudeStore, claudeAttachedJob, claudeAttachSession, claudeForegroundSession, claudeJobSession, claudeProcessSession, claudeStoreKey, configDirInPsLine, isClaudeProcess, processClaudeConfigDir, runningProcess } from "./claude-sessions.ts";
+import { AmbiguousClaudeStore, claudeAttachedJob, claudeAttachSession, claudeForegroundSession, claudeJobSession, claudeProcessSession, claudeStoreKey, isClaudeProcess, processClaudeConfigDir, runningProcess } from "./claude-sessions.ts";
 import { WallClock } from "./claude-shown-job.ts";
 import * as claudeSessions from "./claude-sessions.ts";
 import { claudeCommandLines } from "./transcript-claude.ts";
@@ -1061,12 +1061,6 @@ describe("claudeTranscriptFile", () => {
 
 describe("CLAUDE_CONFIG_DIR", () => {
   afterEach(() => forgetClaudeSessions());
-  it("reads the last assignment of a ps line, through a path with spaces", () => {
-    expect(configDirInPsLine("claude --resume HOME=/h CLAUDE_CONFIG_DIR=/Users/me/.cac/envs/work/.claude PATH=/bin")).toBe("/Users/me/.cac/envs/work/.claude");
-    expect(configDirInPsLine("claude CLAUDE_CONFIG_DIR=/a b/.claude")).toBe("/a b/.claude");
-    expect(configDirInPsLine("claude HOME=/h")).toBeNull();
-  });
-
   it("finds a transcript in the given store instead of ~/.claude", async () => {
     forgetClaudeSessions();
     const home = mkdtempSync(join(tmpdir(), "herdr-claude-dir-"));
@@ -1081,7 +1075,7 @@ describe("CLAUDE_CONFIG_DIR", () => {
   });
 
   it.skipIf(process.platform !== "linux" && process.platform !== "darwin")("reads a running process's own store", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "herdr-claude-env-"));
+    const dir = mkdtempSync(join(tmpdir(), "herdr-claude-env NAME=value-"));
     // macOS hides system binaries' environments; use a started user process, as Claude is.
     const sleeper = (env: Record<string, string | undefined>) => Bun.spawn(
       [process.execPath, "-e", "console.log('ready'); await Bun.sleep(5000)"], { env, stdout: "pipe" },

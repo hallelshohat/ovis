@@ -1,5 +1,6 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 import { darwinParent, darwinStartTime, darwinTerminal, procTerminalDevice } from "./darwin-process.ts";
+import { parseLstart, readProcessBirth } from "./process-owner.ts";
 
 /** A 648-byte kinfo_proc that started at `seconds` (plus `micros`) on terminal device `device`. */
 function kinfo(seconds: number, micros: number, device: number): Uint8Array {
@@ -68,4 +69,20 @@ describe("macOS kernel process record", () => {
     expect(darwinStartTime(2147483647)).toBeNull();
     expect(darwinTerminal(2147483647)).toBeNull();
   });
+});
+
+it.skipIf(process.platform !== "darwin")("reads the existing macOS birth format without spawning ps", () => {
+  const ps = Bun.spawnSync(["/bin/ps", "-o", "lstart=", "-p", String(process.pid)], {
+    env: { ...process.env, LC_ALL: "C", TZ: "UTC" },
+  });
+  const value = parseLstart(ps.stdout.toString());
+  expect(value).not.toBeNull();
+
+  const spawn = spyOn(Bun, "spawnSync");
+  try {
+    expect(readProcessBirth(process.pid)).toEqual({ state: "identified", birth: { platform: "darwin", value } });
+    expect(spawn).not.toHaveBeenCalled();
+  } finally {
+    spawn.mockRestore();
+  }
 });

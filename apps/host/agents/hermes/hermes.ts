@@ -7,7 +7,7 @@ import { stat } from "node:fs/promises";
 
 import type { ConversationMetadata, ConversationPart, ConversationTurn, HerdrPane } from "../../../../packages/protocol/protocol.ts";
 import { agentGet, paneProcessInfo } from "../../herdr/client.ts";
-import { envEntry, psEnvironmentLine, readLinuxEnviron } from "../../platform/process-env.ts";
+import { envEntry, readProcessEnviron } from "../../platform/process-env.ts";
 import { answerVersion, ConversationNotStarted, ConversationUnavailable, type ConversationPage, HistoryChanged, type RecognizedConversation, TRANSCRIPT_WINDOW_BYTES } from "../common/conversation-shared.ts";
 import type { HermesMessage } from "../../dialogs/hermes-record.ts";
 import { readSqliteSnapshot, SnapshotUnavailable } from "../../platform/sqlite-snapshot.ts";
@@ -97,11 +97,6 @@ export function hermesDbPath(hermesHome = defaultHermesHome()): string {
 const processHomes = new Map<string, { home: string | null; at: number }>();
 const PROCESS_HOME_TTL_MS = 30_000;
 
-/** The HERMES_HOME in one macOS `ps -E -o command=` line. */
-export function hermesHomeInPsLine(text: string): string | null {
-  return [...text.matchAll(/(?:^|\s)HERMES_HOME=(.*?)(?=\s+[A-Za-z_][A-Za-z0-9_]*=|\s*$)/g)].at(-1)?.[1] || null;
-}
-
 /** The HERMES_HOME a process started with, cached because a process's environment does not change. */
 export async function processHermesHome(pid: number, argv: readonly string[] = []): Promise<string | null> {
   const key = `${pid}\0${argv.join("\0")}`;
@@ -109,12 +104,8 @@ export async function processHermesHome(pid: number, argv: readonly string[] = [
   if (known && Date.now() - known.at < PROCESS_HOME_TTL_MS) return known.home;
   let home: string | null = null;
   try {
-    if (process.platform === "linux") {
-      const entries = await readLinuxEnviron(pid);
-      home = entries ? envEntry(entries, "HERMES_HOME") : null;
-    } else if (process.platform === "darwin") {
-      home = hermesHomeInPsLine((await psEnvironmentLine(pid)) ?? "");
-    }
+    const entries = await readProcessEnviron(pid);
+    home = entries ? envEntry(entries, "HERMES_HOME") : null;
     if (home === null || !isAbsolute(home) || !(await stat(home)).isDirectory()) home = null;
   } catch { home = null; }
   remember(processHomes, key, { home, at: Date.now() }, 256);
