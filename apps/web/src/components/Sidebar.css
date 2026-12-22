@@ -119,13 +119,15 @@
 }
 .workspace-stack-pips {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-half);
-  max-width: calc(3 * var(--space-6));
+  max-width: min(100%, calc(3 * var(--space-6)));
 }
 .workspace-stack-pips i {
-  flex: 0 1 var(--space-3);
+  flex: 1 1 var(--space-1);
   min-width: var(--hairline);
   width: var(--space-3);
+  max-width: var(--space-3);
   height: var(--space-1);
   border-radius: var(--radius-sm);
   background: var(--border-hairline-active);
