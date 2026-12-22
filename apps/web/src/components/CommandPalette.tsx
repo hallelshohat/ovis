@@ -497,7 +497,7 @@ export function CommandPalette({ open, initialQuery = "", onClose, machines: lis
         const pane = snapshot?.panes.find((candidate) => candidate.pane_id === panes.get(task.id));
         return pane ? [{ kind: "task", task, machine, machineId, paneId: pane.pane_id, pane }] : [];
       });
-      if (rows.length > 0) list.push({ id: "tasks", heading: t("Tasks"), branch: null, placeNamesWorkspace: false, rows });
+      if (rows.length > 0) list.push({ id: "tasks", heading: t("Tasks"), branch: null, rows });
     }
     if (!actionsOnly) {
       const panes = rankMachinePanes(text, machines, filter, branches, t, statusOf);
