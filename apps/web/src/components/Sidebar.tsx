@@ -900,8 +900,8 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
     const statusPanes = [...panes, ...foldedWorkspaces.flatMap((child) => panesByWorkspace.get(child.workspace_id) ?? EMPTY_PANES)];
     const task = nested ? layer?.task ?? stack?.task ?? boardTaskOf(workspace, liveBoardTasks) : null;
     const taskPrefix = task ? `${task.name} ` : "";
-    const tokenParts = nested ? workspaceTokenParts(workspace.tokens) : [];
-    const hasMeta = task !== null || tokenParts.length > 0;
+    const hasMeta = task !== null;
+    const tokenParts = hasMeta ? workspaceTokenParts(workspace.tokens) : [];
     const boardStatus = tokenParts.find(({ name }) => name === "board")?.value;
     const layerNote = layer ? waitsText(layer.task) : null;
     const stackNote = stack ? stackProgressText(stack.progress) : null;

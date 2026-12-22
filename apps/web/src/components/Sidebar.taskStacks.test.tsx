@@ -219,6 +219,17 @@ describe("task stacks in the sidebar", () => {
     expect(meta(row("ws261"))).toBeUndefined();
   });
 
+  it("keeps all metadata visible on a linked worktree outside the board", async () => {
+    listed = [parent, second, third];
+    const tokens = { progress: "45% 11m", artifact: "Updated the import preview and recorded the comparison", summary: "The new import path handles larger batches without delaying startup" };
+    await draw({ tokens });
+    const worktree = row("ws261");
+    expect([...worktree.querySelectorAll(".workspace-tokens .workspace-token")].map((token) => token.textContent))
+      .toEqual([tokens.progress, tokens.artifact, tokens.summary]);
+    expect(meta(worktree)).toBeUndefined();
+    expect(meta(row("ws256"))).toBe("MAIN-256");
+  });
+
   it("keeps queued layers and omits a live workspace hidden by the filter", async () => {
     await draw({ query: "ws256" });
     expect(document.querySelectorAll('[data-workspace="ws261"]')).toHaveLength(0);
