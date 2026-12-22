@@ -1,5 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { paneTokenRuleMatches, paneTokenValues, workspaceTokenParts, type AgentRowTokens } from "./pane-tokens.ts";
+import { boardStatusText, paneTokenRuleMatches, paneTokenValues, workspaceTokenParts, type AgentRowTokens } from "./pane-tokens.ts";
+
+test.each([
+  ["✓ done · Merged: https://github.com/acme-corp-inc/", "✓ Merged"],
+  ["✓ done", "✓ done"],
+  ["· asks · Next: pick one", "asks · Next: pick one"],
+  ["✋ blocked · see https://x.test/a then reply", "✋ blocked · see then reply"],
+  ["✗ failed · Could not commit the work", "✗ failed · Could not commit the work"],
+  ["https://x.test/a", ""],
+])("boardStatusText(%p)", (raw, shown) => expect(boardStatusText(raw)).toBe(shown));
 
 describe("paneTokenValues", () => {
   const tokens = { quota: "5h 95% · Wk 67%", summary: "reviewing auth", progress: "40% 12m" };

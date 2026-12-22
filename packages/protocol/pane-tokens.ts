@@ -101,6 +101,11 @@ export interface WorkspaceTokenPart {
   tone: PrTone;
 }
 
+export function boardStatusText(value: string): string {
+  const text = value.replace(/^· /, "").replace(/\s*https?:\/\/\S+/gi, "").trim();
+  return text === "✓ done · Merged:" ? "✓ Merged" : text.replace(/[:·\s]+$/, "");
+}
+
 /** Sidebar tokens: board, progress, then the remaining text tokens by name, excluding PR and background metadata. */
 export function workspaceTokenParts(tokens: Readonly<Record<string, unknown>> | null | undefined): WorkspaceTokenPart[] {
   if (!tokens) return [];

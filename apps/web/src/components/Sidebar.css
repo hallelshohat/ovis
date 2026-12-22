@@ -98,49 +98,79 @@
 /* Tree connector pseudo-elements (worktrees & workspace-nested agents) */
 .worktree-children {
   --worktree-indent: var(--side-box);
+  isolation: isolate;
 }
 
 .task-stack-children {
   --worktree-indent: calc(2 * var(--side-box));
+  position: relative;
 }
 
 .workspace-stack-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-half) var(--space-2);
   margin: 0;
-  padding: 0 var(--side-box) var(--space-1) var(--worktree-indent);
+  padding: 0 var(--side-box) var(--space-1) calc(var(--worktree-indent) + var(--side-box));
   color: var(--text-dim);
   font-size: var(--fs-xs);
   overflow-wrap: anywhere;
 }
-
-.workspace-stack-layer,
-.workspace-stack-task {
-  flex: none;
-  font-size: var(--fs-2xs);
-  white-space: nowrap;
-  color: var(--text-dim);
-  font-family: var(--font-mono);
+.workspace-stack-pips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-half);
+  max-width: min(100%, calc(3 * var(--space-6)));
+}
+.workspace-stack-pips i {
+  flex: 1 1 var(--space-1);
+  min-width: var(--hairline);
+  width: var(--space-3);
+  max-width: var(--space-3);
+  height: var(--space-1);
+  border-radius: var(--radius-sm);
+  background: var(--border-hairline-active);
+}
+.workspace-stack-pips i[data-state="merged"] { background: var(--syntax-meta); }
+.workspace-stack-pips i[data-state="open"] { background: var(--status-working); }
+.worktree-children .workspace > :is(.workspace-board-pending, .pr-badge) {
+  margin-inline-start: calc(var(--worktree-indent) + var(--side-box));
 }
 
-.worktree-children :is(.workspace-group, .task-stack-queued) > .workspace-header::before,
-.worktree-children :is(.workspace-group, .task-stack-queued) > .workspace-header::after,
+.worktree-children :is(.workspace-group, .task-stack-queued) {
+  --worktree-rail: calc(var(--worktree-indent) - var(--side-box) / 2);
+}
+.worktree-children :is(.workspace-group, .task-stack-queued)::before,
+.worktree-children :is(.workspace-group, .task-stack-queued)::after,
+.task-stack-children:not(:last-child)::before {
+  z-index: 1;
+}
+
+.worktree-children :is(.workspace-group, .task-stack-queued)::before,
+.worktree-children :is(.workspace-group, .task-stack-queued)::after,
+.task-stack-children:not(:last-child)::before,
 .workspace-agent-select::before,
-.workspace-agent-select::after,
-.worktree-children .workspace-group:not(:last-child) .workspace-agent::before {
+.workspace-agent-select::after {
   position: absolute;
   content: "";
   background: var(--border-hairline-active);
   pointer-events: none;
 }
-.worktree-children :is(.workspace-group, .task-stack-queued) > .workspace-header::before {
+.worktree-children :is(.workspace-group, .task-stack-queued)::before,
+.task-stack-children:not(:last-child)::before {
   top: 0;
   bottom: 0;
-  left: calc(var(--worktree-indent) - var(--side-box) / 2);
+  left: var(--worktree-rail, calc(var(--side-box) / 2));
   width: var(--hairline);
 }
-.worktree-children :is(.workspace-group, .task-stack-queued):last-child > .workspace-header::before { bottom: 50%; }
-.worktree-children :is(.workspace-group, .task-stack-queued) > .workspace-header::after {
-  top: 50%;
-  left: calc(var(--worktree-indent) - var(--side-box) / 2);
+.worktree-children :is(.workspace-group, .task-stack-queued):is(:last-child, :has(+ .task-stack-children:last-child))::before {
+  bottom: auto;
+  height: calc(var(--side-row) / 2);
+}
+.worktree-children :is(.workspace-group, .task-stack-queued)::after {
+  top: calc(var(--side-row) / 2);
+  left: var(--worktree-rail);
   width: calc(var(--side-box) / 2 - var(--space-1));
   height: var(--hairline);
 }
@@ -157,14 +187,87 @@
   width: calc(var(--side-box) / 2 - var(--space-1));
   height: var(--hairline);
 }
-.worktree-children .workspace-group:not(:last-child) .workspace-agent::before {
-  top: 0;
-  bottom: 0;
-  left: calc(var(--side-box) / 2);
-  width: var(--hairline);
+.worktree-children .workspace-header > .task-stack-toggle {
+  --stack-toggle-size: calc(var(--space-4) + var(--space-half));
+  position: absolute;
+  z-index: 2;
+  top: calc((var(--side-row) - var(--stack-toggle-size)) / 2);
+  left: calc(var(--worktree-rail) - var(--stack-toggle-size) / 2);
+  width: var(--stack-toggle-size);
+  height: var(--stack-toggle-size);
+  background: var(--bg-nav);
+}
+@media (hover: hover) {
+  .worktree-children .workspace-header:hover > .task-stack-toggle { background: var(--side-hover); }
+}
+.worktree-children .is-selected:not(.has-selected-agent) > .workspace-header > .task-stack-toggle { background: var(--side-selected); }
+@media (pointer: coarse) {
+  .workspace-header > .task-stack-toggle::before {
+    content: "";
+    position: absolute;
+    inset-block: calc((var(--stack-toggle-size) - var(--touch-target)) / 2);
+    inset-inline: calc((var(--stack-toggle-size) - var(--side-box)) / 2);
+  }
 }
 
 /* Workspace row selection & hover fills (also asserted in Sidebar.appLayout.test.tsx) */
+.worktree-children .workspace-header .sidebar-mark,
+.worktree-children .workspace-header .workspace-select {
+  min-height: var(--side-row);
+}
+
+.worktree-children .workspace-header .workspace-copy {
+  padding-block: calc((var(--side-row) - var(--fs-md) * var(--lh-tight)) / 2) var(--space-half);
+}
+.worktree-children .workspace-rename-input { align-self: center; }
+
+.worktree-children .workspace-header > .workspace-pr-badge {
+  margin-block-start: calc((var(--side-row) - var(--chip-h)) / 2);
+}
+
+.workspace-header.has-meta { justify-content: flex-end; }
+.workspace-header.has-meta > .workspace-pr-badge {
+  position: relative;
+  z-index: 1;
+  margin-block: 0 var(--space-1);
+}
+
+.workspace-task-meta {
+  flex: 1 1 calc(var(--side-box) + 5rem);
+  min-width: 0;
+  margin: 0 0 var(--space-1);
+  padding-inline-start: var(--side-box);
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+  line-height: var(--lh-tight);
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+.has-meta:has(> .workspace-pr-badge) > .workspace-task-meta {
+  margin-block-start: calc((var(--chip-h) - var(--fs-xs) * var(--lh-tight)) / 2);
+}
+
+.has-meta > .workspace-select:not(:has(input))::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.has-meta > .workspace-select > .sidebar-pane-meta > .sidebar-status {
+  position: relative;
+  z-index: 1;
+}
+.has-meta > .workspace-actions {
+  position: absolute;
+  inset: 0 var(--space-6) auto auto;
+  z-index: 1;
+  height: var(--side-row);
+  border-radius: var(--radius-sm);
+  background: inherit;
+}
+@media (pointer: coarse) {
+  .has-meta > .workspace-select > .workspace-copy { padding-inline-end: var(--space-6); }
+}
+
 .workspace-header {
   transition: background-color var(--dur-fast) var(--ease-out);
 }
@@ -310,8 +413,8 @@
 }
 
 @media (hover: hover) and (pointer: fine) and (min-width: 769px) {
-  .machine-workspaces:not(.is-two-line) .workspace-header:is(:hover, :focus-within) .workspace-copy,
-  .machine-workspaces:not(.is-two-line) .workspace-header:has(> .workspace-actions [aria-expanded="true"]) .workspace-copy {
+  .machine-workspaces:not(.is-two-line) .workspace-header:not(.has-meta):is(:hover, :focus-within) .workspace-copy,
+  .machine-workspaces:not(.is-two-line) .workspace-header:not(.has-meta):has(> .workspace-actions [aria-expanded="true"]) .workspace-copy {
     -webkit-mask-image: linear-gradient(to left, transparent var(--space-6), var(--bg-panel) calc(var(--space-6) + var(--space-4)));
     mask-image: linear-gradient(to left, transparent var(--space-6), var(--bg-panel) calc(var(--space-6) + var(--space-4)));
   }
