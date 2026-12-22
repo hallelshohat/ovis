@@ -225,6 +225,15 @@ describe("task stacks in the sidebar", () => {
     expect(stack().querySelectorAll(`[data-task="${first.id}"]`)).toHaveLength(0);
     expect(layer(stack().querySelector(`[data-task="${second.id}"]`)!)).toBe("2/3");
     expect(note(row("ws256"))).toBe("0 of 3 merged, next: MAIN-261");
+    expect(pips(row("ws256"))).toEqual(["open", "waiting", "waiting"]);
+  });
+
+  it("counts hidden merged children in both the pips and progress text", async () => {
+    listed = [parent, { ...first, merged: true }, second, third];
+    await draw({ query: "ws256" });
+    expect(document.querySelector('[data-workspace="ws261"]')).toBeNull();
+    expect(pips(row("ws256"))).toEqual(["merged", "waiting", "waiting"]);
+    expect(note(row("ws256"))).toBe("1 of 3 merged, next: MAIN-262");
   });
 
   it("keeps the pinned child only in Pinned", async () => {

@@ -1122,7 +1122,7 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
             <Ellipsis aria-hidden="true" />
           </button>
         </div>
-        {hasMeta && <WorkspaceTaskMeta name={task?.name} layer={layer?.layer} note={layerNote}>{metaTokens}</WorkspaceTaskMeta>}
+        {hasMeta && <WorkspaceTaskMeta name={task?.name} layer={layer?.layer} waits={layerNote}>{metaTokens}</WorkspaceTaskMeta>}
         {hasPrBadge && prContext && (
           <WorkspacePrBadge
             prs={workspacePrs}
@@ -1143,7 +1143,7 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
       {boardPending && <p className="workspace-board-pending" role="status">{boardPending.word}</p>}
       {stack && stackNote && <p className="workspace-stack-note">
         {stack.children.length > 0 && <span className="workspace-stack-pips" aria-hidden="true">
-          {stack.children.map(({ task, workspace }) => <i key={task.id} data-state={task.merged ? "merged" : workspace ? "open" : "waiting"} />)}
+          {stack.pipStates.map((state, index) => <i key={index} data-state={state} />)}
         </span>}
         <span>{stackNote}</span>
       </p>}
@@ -1166,7 +1166,7 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
             <span className="workspace-name wrap-anywhere text-md leading-[var(--lh-tight)]">{task.title}</span>
           </span>
         </div>
-        <WorkspaceTaskMeta name={task.name} layer={layer} note={label} />
+        <WorkspaceTaskMeta name={task.name} layer={layer} note={waits ? null : label} waits={waits} />
         <span className={cn(PANE_META_CLASS, "bottom-auto h-[var(--side-row)]")}>
           <StatusBadge compact status={waits ? "waiting" : settledStatus} label={label} />
         </span>
@@ -1256,16 +1256,18 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
   );
 });
 
-function WorkspaceTaskMeta({ name, layer, note, children = [] }: {
-  name?: string | undefined; layer?: string | undefined; note?: string | null; children?: ReactNode[];
+function WorkspaceTaskMeta({ name, layer, note, waits, children = [] }: {
+  name?: string | undefined; layer?: string | undefined; note?: string | null; waits?: string | null; children?: ReactNode[];
 }) {
   const parts = [
     ...[name, layer].filter(Boolean).map((value) => <span className="whitespace-nowrap">{value}</span>),
     ...children,
     ...(note ? [<span className="whitespace-nowrap">{note}</span>] : []),
+    ...(waits ? [<span>{waits.split(/(\s+)/u).map((word, index) => index % 2 === 0
+      ? <span key={index} className="inline-block max-w-full">{word}</span> : word)}</span>] : []),
   ];
   if (!parts.length) return null;
-  return <p className="workspace-task-meta">{parts.map((part, index) => <Fragment key={index}>
+  return <p className={cn("workspace-task-meta", waits && "has-waits")}>{parts.map((part, index) => <Fragment key={index}>
     {index > 0 && " · "}{part}
   </Fragment>)}</p>;
 }

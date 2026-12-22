@@ -238,12 +238,14 @@
   color: var(--text-dim);
   font-size: var(--fs-xs);
   line-height: var(--lh-tight);
-  overflow: hidden;
   overflow-wrap: anywhere;
+  pointer-events: none;
+}
+.workspace-task-meta:not(.has-waits) {
+  overflow: hidden;
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
-  pointer-events: none;
 }
 .has-meta:has(> .workspace-pr-badge) > .workspace-task-meta {
   margin-block-start: calc((var(--chip-h) - var(--fs-xs) * var(--lh-tight)) / 2);
