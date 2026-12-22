@@ -250,6 +250,10 @@
   position: absolute;
   inset: 0;
 }
+.has-meta > .workspace-select .badge-restore-error {
+  position: relative;
+  z-index: 1;
+}
 .has-meta > .workspace-actions {
   position: absolute;
   inset: 0 var(--space-6) auto auto;

@@ -989,7 +989,8 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
           // A sibling's unread completion must not mask work in the pane named on this row.
           const rowStatus = groupStatus === "done" && !foldedChildDone && sidebarStatus(machineId, pane) === "working"
             ? "working" : groupStatus;
-          const statusDescriptionText = online && pane.restore_error ? t("NOT RESTORED") : statusDescription(rowStatus, t);
+          const restoreError = online ? pane.restore_error : undefined;
+          const restoreDescription = restoreError ? `${t("NOT RESTORED")} — ${restoreError}` : null;
           // Two lines lead with the workspace's name, as herdr's sidebar does, and say under it what the pane it opens is on;
           // a shell's "~" (its home folder) names nothing, nor does the pane id a pane without a title falls back to
           const rawPaneTitle = displayPaneTitle(pane);
@@ -1020,14 +1021,14 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
           onDragEnd={() => setDragWorkspaceId(null)}
           aria-keyshortcuts={fixed ? undefined : "Alt+ArrowUp Alt+ArrowDown"}
           aria-description={[
-            task ? statusDescriptionText : null,
+            task ? restoreDescription ?? statusDescription(rowStatus, t) : null,
             fixed ? null : `${t("Reorder workspace {name}", { name: workspace.label })} · ${t("Drag to reorder · Alt+↑/↓")}`,
           ].filter(Boolean).join(" · ") || undefined}
           data-pane={pane.pane_id}
           aria-current={selected ? "true" : undefined}
           aria-expanded={foldable ? !agentsAway : undefined}
           aria-label={task ? rowTitle : undefined}
-          title={[`${pane.pane_id} — ${rowTitle}`, branchNote, ...paths, paneTitle(pane), agentsTitle(workspace), boardStatus, layerNote].filter(Boolean).join(" — ")}
+          title={[`${pane.pane_id} — ${rowTitle}`, branchNote, ...paths, paneTitle(pane), agentsTitle(workspace), boardStatus, layerNote, task ? restoreDescription : null].filter(Boolean).join(" — ")}
           onPointerEnter={() => { if (online && !selected && pane.agent != null) scheduleHoverPrefetch(`sidebar-ws:${machineId}:${pane.pane_id}`, () => warmPaneSwitch(pressPane, machineId, pane.pane_id)); }}
           onPointerLeave={() => cancelHoverPrefetch()}
           onFocus={() => { if (online && !selected && pane.agent != null) scheduleHoverPrefetch(`sidebar-ws:${machineId}:${pane.pane_id}`, () => warmPaneSwitch(pressPane, machineId, pane.pane_id)); }}
@@ -1084,7 +1085,7 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
           </span>}
           <span className={cn(PANE_META_CLASS, nested && "bottom-auto h-[var(--side-row)]")}>
             <span className="visually-hidden">{markName(pane)}</span>
-            {online && pane.restore_error ? <RestoreErrorBadge reason={pane.restore_error} /> : <StatusBadge compact status={rowStatus} />}
+            {restoreError ? <RestoreErrorBadge reason={restoreError} /> : <StatusBadge compact status={rowStatus} />}
           </span>
         </div>;
         }}</RosterPanes>

@@ -32,11 +32,12 @@ const second = { ...first, id: "main/262", name: "MAIN-262", title: "RD-16759 2/
 const third = { ...second, id: "main/263", name: "MAIN-263", title: "RD-16759 3/3", waitsFor: [second.name] };
 const tasks = [parent, first, second, third, { ...parent, id: "main/300", name: "MAIN-300", worktree: "/w/300" }];
 
-const roster = (workspaces: WorkspaceInfo[], blocked: string[] = []): SessionSnapshot => ({
+const roster = (workspaces: WorkspaceInfo[], blocked: string[], restoreError?: string): SessionSnapshot => ({
   protocol: 22, version: "test", workspaces, layouts: [], agents: [],
   tabs: workspaces.map((w) => ({ tab_id: w.active_tab_id, workspace_id: w.workspace_id, label: w.label, number: 1, pane_count: 1, focused: false, agent_status: "idle" })),
   panes: workspaces.map((w) => ({ pane_id: `${w.workspace_id}:p`, workspace_id: w.workspace_id, tab_id: w.active_tab_id, terminal_id: `${w.workspace_id}:term`, revision: 1, focused: false,
-    agent: "claude", agent_status: blocked.includes(w.workspace_id) ? "blocked" : "idle" })),
+    agent: "claude", agent_status: blocked.includes(w.workspace_id) ? "blocked" : "idle",
+    ...(w.workspace_id === "ws261" && restoreError ? { restore_error: restoreError } : {}) })),
 });
 const actions = new Proxy({}, { get: () => () => {} }) as AppActions;
 
@@ -79,8 +80,8 @@ describe("task stacks in the sidebar", () => {
     setSidebarPins(pinsBefore);
   });
 
-  async function draw({ blocked = [], query = "", tokens }: { blocked?: string[]; query?: string; tokens?: WorkspaceInfo["tokens"] } = {}) {
-    const snapshot = roster(workspaces.map((w) => w.workspace_id === "ws261" && tokens ? { ...w, tokens } : w), blocked);
+  async function draw({ blocked = [], query = "", tokens, restoreError }: { blocked?: string[]; query?: string; tokens?: WorkspaceInfo["tokens"]; restoreError?: string } = {}) {
+    const snapshot = roster(workspaces.map((w) => w.workspace_id === "ws261" && tokens ? { ...w, tokens } : w), blocked, restoreError);
     const filter = sidebarFilter(query, [{ id: "local", name: "Host", snapshot }], { machineId: "local", paneId: "repo:p" }, (word) => word);
     await page.render(
       <SettingsProvider><AppLayoutContext.Provider value={TUI}>
@@ -208,6 +209,15 @@ describe("task stacks in the sidebar", () => {
     await draw({ blocked: ["ws261"] });
     await act(async () => toggle().click());
     expect(row("ws256").querySelector(".sidebar-status")?.getAttribute("data-status")).toBe("blocked");
+  });
+
+  it("includes the live child's restore reason in its warning and row description", async () => {
+    const restoreError = "The saved working directory no longer exists.";
+    await draw({ restoreError });
+    const select = row("ws261").querySelector(".workspace-select");
+    expect(select?.querySelector(".badge-restore-error")?.getAttribute("title")).toContain(restoreError);
+    expect(select?.getAttribute("title")).toContain(restoreError);
+    expect(select?.getAttribute("aria-description")).toContain(restoreError);
   });
 
   it("preserves the original rows without the board", async () => {
