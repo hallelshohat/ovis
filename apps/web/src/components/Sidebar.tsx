@@ -1267,7 +1267,7 @@ function WorkspaceTaskMeta({ name, layer, note, waits, children = [] }: {
       ? <span key={index} className="inline-block max-w-full">{word}</span> : word)}</span>] : []),
   ];
   if (!parts.length) return null;
-  return <p className={cn("workspace-task-meta", waits && "has-waits")}>{parts.map((part, index) => <Fragment key={index}>
+  return <p className="workspace-task-meta">{parts.map((part, index) => <Fragment key={index}>
     {index > 0 && " · "}{part}
   </Fragment>)}</p>;
 }
