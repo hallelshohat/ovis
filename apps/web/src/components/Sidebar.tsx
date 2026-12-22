@@ -1137,7 +1137,12 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
       {!hasMeta && <WorkspaceTokens workspace={workspace} />}
       <PrBadge workspace={workspace} />
       {boardPending && <p className="workspace-board-pending" role="status">{boardPending.word}</p>}
-      {stackNote && <p className="workspace-stack-note">{stackNote}</p>}
+      {stack && stackNote && <p className="workspace-stack-note">
+        {stack.children.length > 0 && <span className="workspace-stack-pips" aria-hidden="true">
+          {stack.children.map(({ task, workspace }) => <i key={task.id} data-state={task.merged ? "merged" : workspace ? "open" : "waiting"} />)}
+        </span>}
+        <span>{stackNote}</span>
+      </p>}
       {inlineError?.workspaceId === workspace.workspace_id && <p className={INLINE_ERROR_CLASS} role="alert">{inlineError.message}{inlineError.detail !== null && <><br /><code>{inlineError.detail}</code></>}</p>}
       {/* the worktrees drawn under it go on from the same branch: the last agent is a tee, not an elbow */}
       {workers.length > 0 && <ul className={cn("workspace-agents m-0 p-0 list-none", nested ? "[--agent-indent:calc(var(--worktree-indent)+var(--side-box))]" : "[--agent-indent:var(--side-box)]")} aria-label={hasShellWorkers ? t("Panes in {name}", { name: rowTitle }) : t("Agents in {name}", { name: rowTitle })} data-more={children.some((child) => !collapsed || child.workspace_id === viewedWorkspaceId) ? "" : undefined}>{workers.map(renderAgentRow)}</ul>}
@@ -1149,7 +1154,7 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
     const settledStatus = task.merged ? "done" : "idle";
     const label = task.merged ? t("Merged") : waits ?? task.state;
     const pending = board.pending(task.id);
-    return <li key={task.id} className={`workspace task-stack-queued${pending ? " is-board-pending" : ""}`} data-task={task.id} aria-busy={pending ? true : undefined}>
+    return <li key={task.id} className={cn("workspace task-stack-queued relative", pending && "is-board-pending")} data-task={task.id} aria-busy={pending ? true : undefined}>
       <div className="workspace-header has-meta relative flex flex-wrap items-start min-w-0 pl-[var(--worktree-indent)] pr-[var(--space-6)]">
         <div className="flex flex-[1_0_100%] items-start min-w-0" title={`${task.name} · ${task.title} · ${label}`}>
           <span className="sidebar-mark" aria-hidden="true"><CircleDashed /></span>

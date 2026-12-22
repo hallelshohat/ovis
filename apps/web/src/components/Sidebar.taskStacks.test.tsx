@@ -97,6 +97,7 @@ describe("task stacks in the sidebar", () => {
   const note = (node: Element) => node.querySelector(".workspace-stack-note")?.textContent;
   const meta = (node: Element) => node.querySelector(".workspace-task-meta")?.textContent;
   const layer = (node: Element) => meta(node)?.split(" · ")[1];
+  const pips = (node: Element) => [...node.querySelectorAll(".workspace-stack-pips i")].map((pip) => pip.getAttribute("data-state"));
   const openMenu = async (id: string) => { await act(async () => row(id).querySelector<HTMLElement>(".row-menu-toggle")!.click()); };
 
   it("nests the stack under the parent", async () => {
@@ -104,6 +105,7 @@ describe("task stacks in the sidebar", () => {
     expect(stack().previousElementSibling).toBe(row("ws256"));
     expect(stack().querySelector('[data-workspace="ws261"]')!).toBe(row("ws261"));
     expect(note(row("ws256"))).toBe("0 of 3 merged, next: MAIN-261");
+    expect(pips(row("ws256"))).toEqual(["open", "waiting", "waiting"]);
     expect(row("ws261").querySelector(".workspace-name")?.textContent).toBe("RD-16759 1/3");
     expect(meta(row("ws261"))).toBe("MAIN-261 · 1/3");
     expect(row("ws256").querySelector(".workspace-name")?.textContent).toBe("ws256 RD-16759");
@@ -228,7 +230,15 @@ describe("task stacks in the sidebar", () => {
     listed = [parent, first];
     await draw({ query: "ws256" });
     expect(note(row("ws256"))).toBe("0 of 1 merged, next: MAIN-261");
+    expect(pips(row("ws256"))).toEqual([]);
     expect(document.querySelectorAll('[aria-label="Child tasks for MAIN-256"]')).toHaveLength(0);
+  });
+
+  it("shows a merged pip for a completed child and keeps the next task in the note", async () => {
+    listed = [parent, { ...first, merged: true }, second, third];
+    await draw();
+    expect(pips(row("ws256"))).toEqual(["merged", "waiting", "waiting"]);
+    expect(note(row("ws256"))).toBe("1 of 3 merged, next: MAIN-262");
   });
 
   it.each(["success", "failure"])("keeps the newer progress after a stale board %s", async (stale) => {
