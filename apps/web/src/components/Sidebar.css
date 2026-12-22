@@ -250,7 +250,7 @@
   position: absolute;
   inset: 0;
 }
-.has-meta > .workspace-select .badge-restore-error {
+.has-meta > .workspace-select > .sidebar-pane-meta > .sidebar-status {
   position: relative;
   z-index: 1;
 }
