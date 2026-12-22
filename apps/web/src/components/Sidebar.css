@@ -165,6 +165,62 @@
 }
 
 /* Workspace row selection & hover fills (also asserted in Sidebar.appLayout.test.tsx) */
+.worktree-children .workspace-header .sidebar-mark,
+.worktree-children .workspace-header .workspace-select {
+  min-height: var(--side-row);
+}
+
+.worktree-children .workspace-header .workspace-copy {
+  padding-block: calc((var(--side-row) - var(--fs-md) * var(--lh-tight)) / 2) var(--space-half);
+}
+
+.worktree-children .workspace-header > .workspace-pr-badge {
+  margin-block-start: calc((var(--side-row) - var(--chip-h)) / 2);
+}
+
+.workspace-header.has-meta { justify-content: flex-end; }
+.workspace-header.has-meta > .workspace-pr-badge {
+  position: relative;
+  z-index: 1;
+  margin-block: 0 var(--space-1);
+}
+
+.workspace-task-meta {
+  flex: 1 1 calc(var(--side-box) + 5rem);
+  min-width: 0;
+  margin: 0 0 var(--space-1);
+  padding-inline-start: var(--side-box);
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+  line-height: var(--lh-tight);
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  pointer-events: none;
+}
+.has-meta:has(> .workspace-pr-badge) > .workspace-task-meta {
+  margin-block-start: calc((var(--chip-h) - var(--fs-xs) * var(--lh-tight)) / 2);
+}
+
+.has-meta > .workspace-select:not(:has(input))::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.has-meta > .workspace-actions {
+  position: absolute;
+  inset: 0 var(--space-6) auto auto;
+  z-index: 1;
+  height: var(--side-row);
+  border-radius: var(--radius-sm);
+  background: inherit;
+}
+@media (pointer: coarse) {
+  .has-meta > .workspace-select > .workspace-copy { padding-inline-end: var(--space-6); }
+}
+
 .workspace-header {
   transition: background-color var(--dur-fast) var(--ease-out);
 }
@@ -310,8 +366,8 @@
 }
 
 @media (hover: hover) and (pointer: fine) and (min-width: 769px) {
-  .machine-workspaces:not(.is-two-line) .workspace-header:is(:hover, :focus-within) .workspace-copy,
-  .machine-workspaces:not(.is-two-line) .workspace-header:has(> .workspace-actions [aria-expanded="true"]) .workspace-copy {
+  .machine-workspaces:not(.is-two-line) .workspace-header:not(.has-meta):is(:hover, :focus-within) .workspace-copy,
+  .machine-workspaces:not(.is-two-line) .workspace-header:not(.has-meta):has(> .workspace-actions [aria-expanded="true"]) .workspace-copy {
     -webkit-mask-image: linear-gradient(to left, transparent var(--space-6), var(--bg-panel) calc(var(--space-6) + var(--space-4)));
     mask-image: linear-gradient(to left, transparent var(--space-6), var(--bg-panel) calc(var(--space-6) + var(--space-4)));
   }
