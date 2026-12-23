@@ -363,7 +363,7 @@ export async function handlePaneRequest(request: Request, url: URL, pathname: st
     if (!paneId) return badRequest("missing_pane_id", "pane_id is required");
     try {
       const { cwd: foregroundCwd, pane } = await paneContext(paneId);
-      const deps = pullRequestDeps();
+      const deps = pullRequestDeps(merge);
       const snapshot = await sessionSnapshot();
       const checkout = snapshot.workspaces.find((workspace) => workspace.workspace_id === pane.workspace_id)?.worktree?.checkout_path;
       const paneCwd = pane.cwd ?? foregroundCwd;

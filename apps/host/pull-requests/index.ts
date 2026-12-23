@@ -7,6 +7,7 @@
 import { byAttention, type GhStatus, type PanePullRequests, type PrEvent, type PullRequest } from "../../../packages/protocol/pull-requests.ts";
 import { bunRun, ghListHead, ghRepo, ghView, ghViewer, GH_TIMEOUT_MS, type OwnedPullRequest, type Run } from "./gh.ts";
 import { runBoard, type BoardRunner } from "../board-routes.ts";
+import { remember } from "../platform/remember.ts";
 import { boardPrContext, resetBoardPrCache } from "./board.ts";
 import { resetSourceCache, type Chat, type ChatSources } from "./sources.ts";
 
@@ -14,7 +15,7 @@ export const OPEN_TTL_MS = 60_000;
 const REPO_TTL_MS = 10 * 60_000;
 const OBSERVED_PER_PANE = 50;
 
-export interface PrDeps { board: BoardRunner; run: Run; now: () => number; currentBranch: (cwd: string) => Promise<string | null> }
+export interface PrDeps { board: BoardRunner; run: Run; now: () => number; currentBranch: (cwd: string, fresh?: boolean) => Promise<string | null> }
 /** `chat`: the conversation the pane shows now (sources.ts); null for a pane with none, a shell. */
 export interface PrInput { paneId: string; cwd: string; chat: Chat | null; fresh: boolean }
 
@@ -26,6 +27,7 @@ const viewers = new Map<string, { status: GhStatus; login: string | null; at: nu
 /** the branches seen in a chat while it was open, by pane and chat: a new chat in the pane starts with none */
 const observed = new Map<string, { branch: string; at: string }[]>();
 const inflight = new Map<string, Promise<PanePullRequests>>();
+const branches = new Map<string, { at: number; read: Promise<string | null> }>();
 
 let runner: Run = bunRun;
 let boardRunner: BoardRunner = runBoard;
@@ -38,8 +40,8 @@ export function setPullRequestRunner({ run, board }: Pick<PrDeps, "run" | "board
   return () => { runner = previous.run; boardRunner = previous.board; };
 }
 
-export function pullRequestDeps(): PrDeps {
-  return { board: boardRunner, run: runner, now: Date.now, currentBranch: gitBranchOf(runner) };
+export function pullRequestDeps(uncachedBranch = false): PrDeps {
+  return { board: boardRunner, run: runner, now: Date.now, currentBranch: uncachedBranch ? gitBranchOf(runner) : cachedBranch };
 }
 
 /** A merged PR is read again on the next answer, not taken from the open one kept here. */
@@ -48,7 +50,7 @@ export function forgetPullRequest(url: string): void {
 }
 
 export function resetPullRequestCache(): void {
-  for (const map of [prs, lists, repos, viewers, observed, inflight]) map.clear();
+  for (const map of [prs, lists, repos, viewers, observed, inflight, branches]) map.clear();
   resetSourceCache();
   resetBoardPrCache();
 }
@@ -59,6 +61,15 @@ export function gitBranchOf(run: Run): (cwd: string) => Promise<string | null> {
     const branch = result?.code === 0 ? result.stdout.trim() : "";
     return branch && branch !== "HEAD" ? branch : null;
   };
+}
+
+function cachedBranch(cwd: string, fresh = false): Promise<string | null> {
+  const at = Date.now();
+  const hit = branches.get(cwd);
+  if (!fresh && hit && at - hit.at < OPEN_TTL_MS) return hit.read;
+  const read = gitBranchOf(runner)(cwd);
+  remember(branches, cwd, { at, read }, 256);
+  return read;
 }
 
 export async function gitCheckoutOf({ run, cwd }: { run: Run; cwd: string }): Promise<string | null> {
@@ -79,7 +90,7 @@ async function read(input: PrInput, deps: PrDeps): Promise<PanePullRequests> {
   const now = deps.now();
   const sources: ChatSources = input.chat ? await input.chat.read().catch(() => ({ urls: [], branches: [], started_at: null })) : { urls: [], branches: [], started_at: null };
   // a chat's branches are the chat's: resumed in another pane, it keeps them (by pane only with no chat)
-  const current = await deps.currentBranch(input.cwd).catch(() => null);
+  const current = await deps.currentBranch(input.cwd, input.fresh).catch(() => null);
   const board = await boardPrContext({ cwd: input.cwd, run: deps.board, fresh: input.fresh, now });
   const identity = board?.id ?? input.chat?.id ?? input.paneId;
   const timeline = branchTimeline(`${input.cwd}\0${identity}`, sources, current, now);

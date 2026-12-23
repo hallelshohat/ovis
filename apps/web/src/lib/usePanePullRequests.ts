@@ -1,7 +1,7 @@
 /**
  * A pane's pull requests, shared by everything that shows them (its sidebar rows, the composer
  * strip, the header, the inspector): one request per PC and pane however many ask, read again every
- * PR_POLL_MS while the page is seen and online, and fresh once a chat has been quiet for
+ * PR_POLL_MS while the page is seen and online, and again once a chat has been quiet for
  * TURN_SETTLE_MS after its transcript changed (a turn ended, a push went out). Every live agent's
  * PRs are kept warm in the background (usePullRequestPrefetch), BACKGROUND_READS at a time, and
  * entering a pane reads it again at once unless its answer is newer than ENTER_FRESH_MS.
@@ -156,12 +156,12 @@ function schedule(machineId: string, paneId: string): void {
   }, delay);
 }
 
-/** The chat's transcript changed: read again, fresh, once it has been quiet for TURN_SETTLE_MS. */
+/** Read new chat links after a turn without invalidating the shared GitHub results. */
 export function pullRequestsChanged(machineId: string, paneId: string): void {
   const own = entries.get(keyOf(machineId, paneId));
   if (!own || own.users === 0) return;
   if (own.settle) clearTimeout(own.settle);
-  own.settle = setTimeout(() => { own.settle = null; void readPullRequests(machineId, paneId, true); }, TURN_SETTLE_MS);
+  own.settle = setTimeout(() => { own.settle = null; void readPullRequests(machineId, paneId, false, true); }, TURN_SETTLE_MS);
 }
 
 /** Read again now, fresh (after a merge, or when the person asks). */
