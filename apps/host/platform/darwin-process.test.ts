@@ -76,7 +76,7 @@ it.skipIf(process.platform !== "darwin")("reads the existing macOS birth format 
     env: { ...process.env, LC_ALL: "C", TZ: "UTC" },
   });
   const value = parseLstart(ps.stdout.toString());
-  expect(value).not.toBeNull();
+  if (value === null) throw new Error("Could not read process start from ps");
 
   const spawn = spyOn(Bun, "spawnSync");
   try {

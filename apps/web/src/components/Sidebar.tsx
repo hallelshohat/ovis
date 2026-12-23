@@ -942,7 +942,6 @@ export const Sidebar = memo(function Sidebar({ snapshot: rawSnapshot, online, se
         ? [<WorkspaceToken key={part.name} {...part} value={value} />] : [];
     });
     const boardPending = workspace.worktree?.is_linked_worktree ? [...board.pendingAll.entries()].find(([key, entry]) => key.startsWith(`${machineId}\n`) && entry.worktree === workspace.worktree!.checkout_path)?.[1] : undefined;
-    const hasPrBadge = workspacePrs.length > 0 && !editingWorkspace && Boolean(prContext);
     return <li aria-busy={boardPending ? true : undefined}
       className={cn(
         "workspace workspace-group pane-item relative flex flex-col rounded-md transition-opacity duration-[var(--dur-fast)] ease-out motion-reduce:transition-none",

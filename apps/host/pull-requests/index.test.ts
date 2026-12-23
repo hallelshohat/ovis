@@ -62,7 +62,7 @@ it("shares background branch lookups per directory, but not refreshes or merge c
   const clock = spyOn(Date, "now").mockReturnValue(10);
   try {
     const read = (cwd: string, fresh = false) => pullRequestDeps().currentBranch(cwd, fresh);
-    expect(await Promise.all([read("/w"), read("/w"), read("/other")])).toEqual(Array(3).fill("feat/replay-metric"));
+    expect(await Promise.all([read("/w"), read("/w"), read("/other")])).toEqual(["feat/replay-metric", "feat/replay-metric", "feat/replay-metric"]);
     await read("/w");
     expect(calls).toHaveLength(2);
     await read("/w", true);

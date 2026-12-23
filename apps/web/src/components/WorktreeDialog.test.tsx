@@ -24,10 +24,12 @@ describe("WorktreeDialog", () => {
   let createdAgent: unknown;
   let modelList: Promise<Response>;
   const HTMLElementBefore = Object.getOwnPropertyDescriptor(globalThis, "HTMLElement");
+  const NodeFilterBefore = Object.getOwnPropertyDescriptor(globalThis, "NodeFilter");
 
   beforeEach(() => {
     page = openPage("http://ovis.test/");
     Object.defineProperty(globalThis, "HTMLElement", { configurable: true, value: page.window.HTMLElement });
+    Object.defineProperty(globalThis, "NodeFilter", { configurable: true, value: page.window.NodeFilter });
     Object.defineProperty(page.window, "matchMedia", {
       configurable: true,
       writable: true,
@@ -66,6 +68,8 @@ describe("WorktreeDialog", () => {
     mock.restore();
     if (HTMLElementBefore) Object.defineProperty(globalThis, "HTMLElement", HTMLElementBefore);
     else Reflect.deleteProperty(globalThis, "HTMLElement");
+    if (NodeFilterBefore) Object.defineProperty(globalThis, "NodeFilter", NodeFilterBefore);
+    else Reflect.deleteProperty(globalThis, "NodeFilter");
   });
 
   const dispatchEscape = async (target: EventTarget = document.activeElement ?? document.body): Promise<void> => {
@@ -186,7 +190,7 @@ describe("WorktreeDialog", () => {
       String(input instanceof Request ? input.url : input).includes("/worktree/create")
         ? Response.json({ error: { code: "worktree_create_failed", message: refusal } }, { status: 400 })
         : answers(input, init), { preconnect: answers.preconnect }));
-    await page.render(<SettingsProvider><MachineContext.Provider value="local"><WorktreeDialog workspace={workspace} mode="create" onClose={() => {}} onOpened={() => {}} onOpenPane={() => {}} /></MachineContext.Provider></SettingsProvider>);
+    await page.render(<SettingsProvider><MachineContext.Provider value="local"><WorktreeDialog workspace={workspace} workspaces={[workspace]} mode="create" onClose={() => {}} onOpened={() => {}} onOpenPane={() => {}} /></MachineContext.Provider></SettingsProvider>);
     const alert = () => document.querySelector(".worktree-modal [role=alert]")?.textContent;
     const create = async (branch: string): Promise<string | null | undefined> => {
       await page.type(document.querySelector<HTMLInputElement>(".worktree-code-input")!, branch);

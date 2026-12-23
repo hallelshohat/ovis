@@ -9,7 +9,6 @@ import { constants, type Dirent, lstatSync } from "node:fs";
 import { type FileHandle, lstat, open, readFile, readdir, readlink, realpath, stat } from "node:fs/promises";
 import nodePath, { basename, dirname, isAbsolute, join, normalize, type PlatformPath } from "node:path";
 import { directoryKey, withoutVerbatimPrefix } from "../../platform/directory-key.ts";
-import { darwinProcess } from "../../platform/darwin-process.ts";
 import { statWords } from "../../platform/linux-process.ts";
 import { type Held, heldWalkable, openHeldDirectory } from "../../platform/held-open.ts";
 import { recentProcessTable } from "../common/agent-processes.ts";
@@ -229,8 +228,8 @@ export async function processRead(pid: number, argv: readonly string[], home: st
 
 /**
  * The config dir a Claude process's transcripts are looked for in, null for the default one. `onProven`: the one its
- * environment or PID record proves, which names its account. The two can differ on macOS, where the lookup reads the
- * flattened `ps` line (configDirInPsLine). Not called where the server's own dir stands in, nor where two are exported.
+ * environment or PID record proves, which names its account. Not called where the server's own dir stands in, nor
+ * where two are exported.
  */
 export async function processClaudeConfigDir(
   pid: number,
@@ -457,10 +456,6 @@ export async function claudeProcessRecord(
   try {
     const path = join(configDir, "sessions", `${pid}.json`);
     let text: string | null;
-    let pinned: PinnedRecord | undefined;
-    // Claude rewrites its record on each status change (2.1.347): a moved stat alone is no switch while the record
-    // still names the same process and session.
-    const guard: RecordGuard | undefined = capture && ((unchanged, writtenAt) => capture(() => unchanged() || (pinned !== undefined && sameRecordSession(path, pinned)), writtenAt));
     try {
       text = await readPidRecord(path, capture);
     } catch (error) {
@@ -475,7 +470,6 @@ export async function claudeProcessRecord(
       const started = await processStartedAtAsync(pid);
       if (started === null || started > record.startedAt) return null;
     } else if (!await sameStart(pid, record.procStart, platform, table)) return null;
-    pinned = { pid, kind, procStart: record.procStart, startedAt: record.startedAt, sessionId: record.sessionId };
     const { sessionId, waitingFor, jobId, parkedJobId } = record;
     return { sessionId, waitingFor, jobId, parkedJobId };
   } catch (error) {
