@@ -1,5 +1,5 @@
 import { Inspector } from "./components/Inspector.tsx";
-import { PrHeaderButton, PrSheet, PullRequestPanel } from "./components/PullRequestPanel.tsx";
+import { PrHeaderButton, PrSheet, PullRequestPanel } from "./components/ChatPullRequestPanel.tsx";
 import { agentDisplayLabel } from "./lib/compose.ts";
 import { PullRequestsContext, usePullRequestInspector, usePullRequestPrefetch } from "./lib/usePanePullRequests.ts";
 import { RosterContext, useRosterMachines, useRosterOptionalPane } from "./lib/rosterStore.ts";

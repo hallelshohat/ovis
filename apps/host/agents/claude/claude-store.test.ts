@@ -1502,12 +1502,12 @@ describe("a Claude process's store source", () => {
   it("macOS proves the store the kernel names, never one that `ps` shows inside another value", async () => {
     const [store, other, home] = [tempDir(), tempDir(), tempDir()];
     using _environment = spyOn(darwinProcess, "environment").mockReturnValue(`CLAUDE_CONFIG_DIR=${store}\0NOTE=example CLAUDE_CONFIG_DIR=${other}\0HOME=${home}`);
-    using _spawned = spyOn(Bun, "spawn").mockImplementation((() => ({ stdout: new Response(`claude CLAUDE_CONFIG_DIR=${store} NOTE=example CLAUDE_CONFIG_DIR=${other} HOME=${home}\n`).body, exited: Promise.resolve(0), kill: () => {} })) as unknown as typeof Bun.spawn);
+    using spawned = spyOn(Bun, "spawn");
     forgetClaudeSessions();
     const proven: string[] = [];
-    // the transcript is still looked for where `ps` says
-    expect(await processClaudeConfigDir(4242, ["claude"], home, "darwin", undefined, (dir) => { proven.push(dir); })).toBe(other);
+    expect(await processClaudeConfigDir(4242, ["claude"], home, "darwin", undefined, (dir) => { proven.push(dir); })).toBe(store);
     expect(proven).toEqual([store]);
+    expect(spawned).not.toHaveBeenCalled();
   });
 
   it.skipIf(process.platform !== "linux")("herdr's launch source is the environment of the server on its socket", async () => {
