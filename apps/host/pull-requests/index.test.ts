@@ -1,10 +1,10 @@
-import { afterAll, beforeEach, describe, expect, it } from "bun:test";
+import { afterAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BoardRunner } from "../board-routes.ts";
 import type { Run } from "./gh.ts";
-import { OPEN_TTL_MS, panePullRequests, resetPullRequestCache, type PrDeps } from "./index.ts";
+import { OPEN_TTL_MS, panePullRequests, pullRequestDeps, resetPullRequestCache, setPullRequestRunner, type PrDeps } from "./index.ts";
 import { fileChat, type Chat } from "./sources.ts";
 import { parseGrokTranscript } from "../agents/grok/grok.ts";
 
@@ -55,6 +55,28 @@ const chat = (): Chat => ({ id: "chat", read: async () => ({
   branches: [{ branch: "feat/idempotent", at: "2026-10-28T13:00:00Z" }, { branch: "feat/replay-metric", at: "2026-10-28T13:52:00Z" }], started_at: "2026-10-28T13:00:00Z",
 }) });
 const deps = (run: Run, now = Date.parse("2026-10-28T14:30:00Z")): PrDeps => ({ board: noBoard, run, now: () => now, currentBranch: async () => "feat/replay-metric" });
+
+it("shares background branch lookups per directory, but not refreshes or merge checks", async () => {
+  const { run, calls } = fakeGh();
+  const restore = setPullRequestRunner({ run, board: noBoard });
+  const clock = spyOn(Date, "now").mockReturnValue(10);
+  try {
+    const read = (cwd: string, fresh = false) => pullRequestDeps().currentBranch(cwd, fresh);
+    expect(await Promise.all([read("/w"), read("/w"), read("/other")])).toEqual(Array(3).fill("feat/replay-metric"));
+    await read("/w");
+    expect(calls).toHaveLength(2);
+    await read("/w", true);
+    await read("/w");
+    expect(calls).toHaveLength(3);
+    clock.mockReturnValue(10 + OPEN_TTL_MS);
+    await read("/w");
+    await pullRequestDeps(true).currentBranch("/w");
+    expect(calls).toHaveLength(5);
+  } finally {
+    clock.mockRestore();
+    restore();
+  }
+});
 
 describe("a pane's pull requests", () => {
   it("lists the chat's PRs by attention, and its events in time order", async () => {

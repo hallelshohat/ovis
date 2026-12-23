@@ -1,8 +1,32 @@
-import { describe, expect, it, setSystemTime } from "bun:test";
+import { describe, expect, it, jest, setSystemTime } from "bun:test";
 import type { PanePullRequests } from "../../../../packages/protocol/pull-requests.ts";
-import { BACKGROUND_READS, ENTER_FRESH_MS, enterPullRequests, nextDelay, prefetchTargets, PR_POLL_MS, readPullRequests, setPullRequestFetcher, shownPullRequests } from "./usePanePullRequests.ts";
+import { BACKGROUND_READS, ENTER_FRESH_MS, enterPullRequests, nextDelay, prefetchTargets, PR_POLL_MS, pullRequestsChanged, readPullRequests, refreshPullRequests, setPullRequestFetcher, shownPullRequests, TURN_SETTLE_MS, watchPullRequests } from "./usePanePullRequests.ts";
 
 describe("pull request polling", () => {
+  it("uses cached GitHub results after a turn but bypasses them on manual refresh", async () => {
+    jest.useFakeTimers();
+    const reads: boolean[] = [];
+    const restore = setPullRequestFetcher(async (_pane, fresh) => {
+      reads.push(fresh);
+      return { gh: "ok", pull_requests: [], events: [], linked: 0 };
+    });
+    const pane = "settle:p";
+    const release = watchPullRequests("local", pane);
+    try {
+      await readPullRequests("local", pane, false);
+      pullRequestsChanged("local", pane);
+      pullRequestsChanged("local", pane);
+      jest.advanceTimersByTime(TURN_SETTLE_MS);
+      expect(reads).toEqual([false, false]);
+      await refreshPullRequests("local", pane);
+      expect(reads).toEqual([false, false, true]);
+    } finally {
+      release();
+      restore();
+      jest.useRealTimers();
+    }
+  });
+
   it("reads every minute while the page is seen and online, and waits otherwise", () => {
     expect(nextDelay(true, true)).toBe(PR_POLL_MS);
     expect(PR_POLL_MS).toBe(60_000);
