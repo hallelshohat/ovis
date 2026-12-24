@@ -12,6 +12,7 @@ import { defaultThemeSetting } from "./themeBoot.ts";
 
 /** A setting that is not counted, and why. Every other one is in TELEMETRY_COUNTED_SETTINGS. */
 export const NOT_COUNTED: Readonly<Record<Exclude<keyof Settings, TelemetrySettingName>, string>> = {
+  machineOrder: "an ordered list of PC identifiers",
   palette: "follows theme, darkTheme and lightTheme, which are counted; kept for older tabs",
   paletteLight: "a copy of lightTheme for older tabs",
   paletteDark: "a copy of darkTheme for older tabs",

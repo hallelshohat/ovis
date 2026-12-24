@@ -109,8 +109,7 @@ describe("Mission Control board stream", () => {
       id: "example/1", repo: "example", n: 1, title: "Verify the feed", stage: "working", secret: "not-in-the-feed", at: Date.now(),
     }));
     const token = "mission-control-contract-token";
-    const bridgeToken = "mission-control-contract-bridge";
-    const app = createServer({ port: 0, token, bridgeToken, stateDir: join(root, "ovis"), missionBoard: { dataDir, configDir } });
+    const app = createServer({ port: 0, token, stateDir: join(root, "ovis"), missionBoard: { dataDir, configDir } });
     try {
       const url = `http://localhost:${app.port}/api/board/mission-control`;
       expect((await fetch(url)).status).toBe(401);
@@ -127,7 +126,7 @@ describe("Mission Control board stream", () => {
         expect(chunk).not.toContain("not-in-the-feed");
       } finally { await reader.cancel(); }
       // no-smell: This contract exercises the proxy with one known PC endpoint.
-      const manager = { endpoint: () => ({ url: `http://localhost:${app.port}`, token: bridgeToken }) } as unknown as MachineManager;
+      const manager = { endpoint: () => ({ url: `http://localhost:${app.port}`, token }) } as unknown as MachineManager;
       const proxied = await handleMachineRequest(new Request("http://localhost/api/machines/remote/board/mission-control"), manager);
       expect(proxied.headers.get("content-type")).toBe("text/event-stream");
       const forwarded = proxied.body!.getReader();
@@ -157,7 +156,7 @@ describe("Mission Control board stream", () => {
       `  echo '{"ok":false,"msg":"Starting the Coordinator: enter again in a moment."}'`,
       'else exit 18; fi',
     ].join("\n"), { mode: 0o700 });
-    const app = createServer({ port: 0, token, bridgeToken, stateDir: root });
+    const app = createServer({ port: 0, token, stateDir: root });
     try {
       const host = `http://localhost:${app.port}`;
       const url = `${host}/api/board/coordinator`;
@@ -167,7 +166,7 @@ describe("Mission Control board stream", () => {
       expect((await fetch(url, { method: "POST", headers: device })).status).toBe(403);
       expect((await fetch(url, { method: "POST", headers: { authorization: `Bearer ${bridgeToken}` } })).status).toBe(401);
       // no-smell: This contract exercises the proxy with one known PC endpoint.
-      const manager = { endpoint: () => ({ url: host, token: bridgeToken }), trackTerminal: () => () => {} } as unknown as MachineManager;
+      const manager = { endpoint: () => ({ url: host, token }), trackTerminal: () => () => {} } as unknown as MachineManager;
       const startRemote = new Request("http://localhost/api/machines/remote/board/coordinator", { method: "POST", headers: { "x-herdr-machine": "1" } });
       const proxied = await handleMachineRequest(startRemote, manager);
       expect(await proxied.json()).toEqual({ state: "starting" });

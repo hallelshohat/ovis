@@ -317,8 +317,9 @@ export function MachineSidebar(props: Props) {
   });
   // PCs can move within their own section only: an offline PC must stay below the offline fold.
   const machineOrder = settings.machineOrder;
+  const coarse = useMediaQuery("(pointer: coarse)");
   const [pcDrag, setPcDrag] = useState<{ source: string; over: string | null; side: "before" | "after" } | null>(null);
-  const pcArrange = (id: string, neighbours: readonly Machine[]): PcArrange | null => filter.active || neighbours.length < 2 ? null : {
+  const pcArrange = (id: string, neighbours: readonly Machine[]): PcArrange | null => props.watching || coarse || filter.active || neighbours.length < 2 ? null : {
     drop: pcDrag !== null && pcDrag.over === id && pcDrag.source !== id ? pcDrag.side : undefined,
     dragging: pcDrag?.source === id,
     onMove: (direction) => {
@@ -707,8 +708,8 @@ function MachineGroup({ machine, headerless = false, offlineFolded = false, canH
     </p>}
     {!folded && boardTasks}
     {contextMenu && <RowMenu anchor={contextMenu.anchor} point={contextMenu.point} restoreFocusTo={contextMenu.previousFocus} title={machine.name} items={[{ id: "rename-pc", label: t("Rename PC…"), icon: Pencil, run: () => setRenameDialogOpen(true) }]} onClose={() => setContextMenu(null)} />}
-    {renameDialogOpen && <RenamePcDialog name={machine.name} herdr={false} onClose={() => setRenameDialogOpen(false)}
-      onRename={async (next) => { await machineRequest(`/${machine.id}`, "PATCH", { name: next }); setName(next); setRenameDialogOpen(false); }} />}
+    {renameDialogOpen && <RenamePcDialog name={machine.name} onClose={() => setRenameDialogOpen(false)}
+      onRename={async (next) => { await machineRequest(`/${encodeURIComponent(machine.id)}`, "PATCH", { name: next }); setName(next); setRenameDialogOpen(false); }} />}
     {menu && <RowMenu anchor={menu.anchor} point={menu.point} restoreFocusTo={titleButton.current} title={machine.name} items={menuItems()} onClose={closeMenu} header={<span className="machine-menu-head flex min-w-0 flex-col gap-[var(--space-half)] leading-[var(--lh-tight)]">
       <span className="machine-menu-name truncate text-sm font-semibold text-text-strong [.row-sheet-head_&]:text-md">{machine.name}</span>
       <span className="machine-menu-state text-xs text-text-dim">{[stateLine, logoutWarningText(machineLogoutWarning(machine), t)].filter(Boolean).join(" · ")}</span>
