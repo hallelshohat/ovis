@@ -1,8 +1,7 @@
 /**
  * Rename a remote PC, from its header's right-click menu in the sidebar. The name field takes the
  * focus with the old name selected; Enter saves, Escape and the scrim cancel. The rename runs here,
- * so a refusal (herdr's, or the server's own checks) shows in the dialog and the name stays to fix.
- * A PC saved in herdr is renamed in herdr (herdr machine rename): the server says so by doing it.
+ * so a refusal from the server shows in the dialog and the name stays to fix.
  */
 import { DIALOG_TITLE_CLASS, UiDialogBody, UiDialogFooter, UiDialogHeader } from "./ui/Dialog.tsx";
 import { useEffect, useId, useRef, useState } from "react";
@@ -21,14 +20,12 @@ export const PC_NAME_MAX = 100;
 
 interface Props {
   name: string;
-  /** a PC saved in herdr: herdr keeps its name, and the dialog says the rename reaches herdr */
-  herdr: boolean;
   /** resolves once the PC is renamed; the owner then takes the dialog down */
   onRename: (name: string) => Promise<void>;
   onClose: () => void;
 }
 
-export function RenamePcDialog({ name, herdr, onRename, onClose }: Props) {
+export function RenamePcDialog({ name, onRename, onClose }: Props) {
   const t = useT();
   const id = useId();
   const field = useRef<HTMLInputElement>(null);
@@ -75,9 +72,8 @@ export function RenamePcDialog({ name, herdr, onRename, onClose }: Props) {
             <label className="field">
               <span className="field-label">{t("PC name")}</span>
               <input ref={field} className="input" value={value} maxLength={PC_NAME_MAX} disabled={pending} autoComplete="off" spellCheck={false}
-                aria-invalid={error !== null || undefined} aria-describedby={herdr ? `${id}-hint` : undefined} onChange={(event) => { setValue(event.target.value); setError(null); }} />
+                aria-invalid={error !== null || undefined} onChange={(event) => { setValue(event.target.value); setError(null); }} />
             </label>
-            {herdr && <p className="field-hint" id={`${id}-hint`}>{t("Saved in herdr: herdr gets the new name too.")}</p>}
             {error && <p className="confirm-error m-0 mt-2 text-xs text-status-blocked [overflow-wrap:anywhere]" role="alert">{error}</p>}
           </UiDialogBody>
           <UiDialogFooter>

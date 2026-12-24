@@ -256,7 +256,6 @@ async function rowLayouts({ browser, url }: { browser: import("playwright-core")
       }
       if (process.env.UI_EVIDENCE_DIR) await page.screenshot({ path: join(process.env.UI_EVIDENCE_DIR, `row-layout-${width}.png`), animations: "disabled" });
       await page.goto(`${url}?settings=alerts`);
-      await openSettingsFolds(page);
       const hint = page.getByTestId("push-health-hint");
       await hint.waitFor({ state: "attached" });
       assert(await hint.evaluate((node) => parseFloat(getComputedStyle(node).paddingInlineStart) > 0), "the standalone push-health hint keeps its icon indent");

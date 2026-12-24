@@ -369,12 +369,12 @@ export async function handlePaneRequest(request: Request, url: URL, pathname: st
       const paneCwd = pane.cwd ?? foregroundCwd;
       const cwd = checkout ?? await gitCheckoutOf({ run: deps.run, cwd: paneCwd }) ?? paneCwd;
       // the chat the pane shows now: a transcript file is read itself, a shared store through the chat's pages
-      const chat = await paneTranscript(paneId, options.codexHome, undefined, options.devinDbPath, options.opencodeDb, options.hermesHome, options.grokHome).then((found): Chat => {
+      const chat = await paneTranscript(paneId, options.codexHome, undefined, options.opencodeDb, options.hermesHome, options.grokHome).then((found): Chat => {
         if (PER_CHAT_FILES.has(found.source)) return fileChat(found.path);
         const session = "session" in found ? found.session : "sessionId" in found ? found.sessionId : "";
         const id = `${found.source}:${found.path}:${session}`;
         return { id, read: () => conversationSources(id, async (page) => {
-          const conversation = await paneConversation(paneId, options.codexHome, page, options.devinDbPath, options.opencodeDb, options.hermesHome, options.grokHome);
+          const conversation = await paneConversation(paneId, options.codexHome, page, options.opencodeDb, options.hermesHome, options.grokHome);
           return { turns: conversation.turns, cursor: conversation.cursor };
         }) };
       }, () => null);

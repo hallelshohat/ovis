@@ -10,7 +10,7 @@ import { MachineSidebar } from "./MachineSidebar.tsx";
 
 // Two PCs with no roster yet: each group draws its header and "No saved sessions", nothing that asks a server.
 const pc = (id: string, name: string, kind: Machine["kind"]): Machine => ({ id, name, kind, enabled: true, state: "disconnected", snapshot: null, error: null } as Machine);
-const machines = [pc("local", "workstation", "local"), pc("lab", "lab", "ssh")];
+const machines = [pc("local", "workstation", "local"), pc("lab", "lab", "address")];
 
 /** a drag's data as the browser hands it to each handler; `types` is all a dragover may read */
 function transfer(types: string[], data: Record<string, string> = {}) {
@@ -67,12 +67,12 @@ describe("a PC dragged by its header in the sidebar", () => {
     descriptors.clear();
   });
 
-  async function mount(onMove?: (id: string, targetId: string, side: DropSide) => void) {
+  async function mount(onMove?: (id: string, targetId: string, side: DropSide) => void, watching = false) {
     const actions = { openSettings() {} } as unknown as AppActions;
     await act(async () => {
       renderer = create(<SettingsProvider>
-        <MachineSidebar machines={machines} selectedMachineId="local" selectedPaneId={null} activity={{} as never} actions={actions}
-          onSelect={() => {}} onNew={() => {}} onSetup={() => {}} onUsageLogin={() => {}} onMove={onMove} />
+        <MachineSidebar machines={machines} watching={watching} selectedMachineId="local" selectedPaneId={null} activity={{} as never} actions={actions}
+          onSelect={() => {}} onNew={() => {}} onUsageLogin={() => {}} onMove={onMove} />
       </SettingsProvider>, { createNodeMock: () => ({ getBoundingClientRect: () => box, querySelector: () => null, contains: () => false, focus() {} }) });
     });
     const mounted = renderer!;
@@ -112,11 +112,11 @@ describe("a PC dragged by its header in the sidebar", () => {
   });
 
   it("is not draggable for a watching device, nor on a touch screen", async () => {
-    const watching = await mount(undefined);
-    expect(watching.header("workstation").props.draggable).toBe(false);
+    const watching = await mount(undefined, true);
+    expect(watching.header("workstation").props.draggable).toBeUndefined();
     await act(async () => { renderer?.unmount(); });
     coarse = true;
     const touch = await mount(() => {});
-    expect(touch.header("lab").props.draggable).toBe(false);
+    expect(touch.header("lab").props.draggable).toBeUndefined();
   });
 });

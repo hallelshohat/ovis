@@ -721,88 +721,126 @@ export function createServer(
   const unsentStart = missionBoard ? createUnsentStartWatch({ dataDir: missionBoard.dataDir, read: createMissionSource(missionBoard) }) : null;
   const services: RequestServices = {
   get tunnel() { return tunnel; },
-  next: next = nextOvis(stateDir, {
-    usage() {
-      const { showUsage } = preferences.get().settings;
-      return typeof showUsage === "boolean" ? showUsage : null;
-    },
-    pulls: () => preferences.get().settings.showPullRequests !== false,
-    settings: () => nextSettings(preferences.get().settings),
-    hidden() {
-      const skipped = skippedAccounts();
-      return removedReadable ? skipped : null;
-    },
-    order: () => {
-      const saved: unknown = preferences.get().settings.usageOrder;
-      return Array.isArray(saved) ? saved.filter((key): key is string => typeof key === "string") : [];
-    },
-    access: alertAccess(devices),
-    // asked for once the runtime has answered, so the socket that is there now is that of the one which did
-    run() { const identity = core.sessions.lifetime.observe(); return identity === null ? undefined : herdrLifetime(identity); },
-    muted: (pane, pc = LOCAL_MACHINE) => paneAlertsMuted(preferences.get().muted_panes, pc, pane),
-    mute(pane, on, pc = LOCAL_MACHINE) {
-      const key = paneStorageId(pc, pane), others = (preferences.get().muted_panes ?? []).filter((one) => one !== key);
-      const wanted = sharedPreferencesBody({ settings: {}, muted_panes: on ? [...others, key] : others });
-      // what is not read back would leave no pane muted
-      if (!wanted) throw new Error("No more panes can be muted");
-      preferences.set(wanted);
-    },
-    here: core.usedTill,
-    lost: core.lostAt,
-    ...options.telemetry ? { counts: nextCounts(options.telemetry, (visit) => core.countVisit(undefined, visit)) } : {},
-    finish: (pane) => core.workers.alertOf(pane),
-    starter: (pane) => core.started.starterOf(pane),
-    context(pane) {
-      const context = core.contextOf(pane);
-      return context?.window ? { used: context.used, window: context.window } : undefined;
-    },
-    page: (pane) => browserControls?.drivenBy(pane) ?? browserPanels?.openedByAgent(pane),
-    typed: core.personTyped,
-    seen: (pane) => { core.workers.seen(pane); },
-    asks,
-    stopped: nextStopped(stoppedSessions),
-    installedAgents: async () => {
-      const platform = catalogPlatform(process.platform);
-      const rows = await Promise.all(AGENT_CATALOG.map(async (entry) => {
-        const { executable, reportedVersion, state } = await agentDetector.probe(entry, platform, false);
-        return executable ? { id: entry.id, executable, version: reportedVersion ?? state.version, path: agentDetector.commandPath(executable) } : null;
-      }));
-      return rows.filter((row) => row !== null);
-    },
-    pins: nextPins(preferences),
-    ...nextHost(machines),
-    alerts: {
-      subscribed(device, owner) { const known = push.parse({ endpoint: device.endpoint, keys: device.keys }); if (known) push.subscribe(known, choicesOf(device), deviceOf(owner)); },
-      unsubscribed: (endpoint) => { push.unsubscribe(endpoint); },
-      told: (endpoint, pane, pc) => push.told(endpoint, pc ?? LOCAL_MACHINE, pane),
-      tell: (endpoint, pane, pc) => { push.tell(endpoint, pc ?? LOCAL_MACHINE, pane); },
-      busy: core.inUse,
-    },
-  }),
+    next: next = nextOvis(stateDir, {
+      usage() {
+        const { showUsage } = preferences.get().settings;
+        return typeof showUsage === "boolean" ? showUsage : null;
+      },
+      pulls: () => preferences.get().settings.showPullRequests !== false,
+      settings: () => nextSettings(preferences.get().settings),
+      hidden() {
+        const skipped = skippedAccounts();
+        return removedReadable ? skipped : null;
+      },
+      order: () => {
+        const saved: unknown = preferences.get().settings.usageOrder;
+        return Array.isArray(saved) ? saved.filter((key): key is string => typeof key === "string") : [];
+      },
+      access: alertAccess(devices),
+      // asked for once the runtime has answered, so the socket that is there now is that of the one which did
+      run() { const identity = core.sessions.lifetime.observe(); return identity === null ? undefined : herdrLifetime(identity); },
+      muted: (pane, pc = LOCAL_MACHINE) => paneAlertsMuted(preferences.get().muted_panes, pc, pane),
+      mute(pane, on, pc = LOCAL_MACHINE) {
+        const key = paneStorageId(pc, pane), others = (preferences.get().muted_panes ?? []).filter((one) => one !== key);
+        const wanted = sharedPreferencesBody({ settings: {}, muted_panes: on ? [...others, key] : others });
+        // what is not read back would leave no pane muted
+        if (!wanted) throw new Error("No more panes can be muted");
+        preferences.set(wanted);
+      },
+      here: core.usedTill,
+      lost: core.lostAt,
+      ...options.telemetry ? { counts: nextCounts(options.telemetry, (visit) => core.countVisit(undefined, visit)) } : {},
+      finish: (pane) => core.workers.alertOf(pane),
+      starter: (pane) => core.started.starterOf(pane),
+      context(pane) {
+        const context = core.contextOf(pane);
+        return context?.window ? { used: context.used, window: context.window } : undefined;
+      },
+      page: (pane) => browserControls?.drivenBy(pane) ?? browserPanels?.openedByAgent(pane),
+      typed: core.personTyped,
+      seen: (pane) => { core.workers.seen(pane); },
+      asks,
+      stopped: nextStopped(stoppedSessions),
+      installedAgents: async () => {
+        const platform = catalogPlatform(process.platform);
+        const rows = await Promise.all(AGENT_CATALOG.map(async (entry) => {
+          const { executable, reportedVersion, state } = await agentDetector.probe(entry, platform, false);
+          return executable ? { id: entry.id, executable, version: reportedVersion ?? state.version, path: agentDetector.commandPath(executable) } : null;
+        }));
+        return rows.filter((row) => row !== null);
+      },
+      pins: nextPins(preferences),
+      ...nextHost(machines),
+      alerts: {
+        subscribed(device, owner) { const known = push.parse({ endpoint: device.endpoint, keys: device.keys }); if (known) push.subscribe(known, choicesOf(device), deviceOf(owner)); },
+        unsubscribed: (endpoint) => { push.unsubscribe(endpoint); },
+        told: (endpoint, pane, pc) => push.told(endpoint, pc ?? LOCAL_MACHINE, pane),
+        tell: (endpoint, pane, pc) => { push.tell(endpoint, pc ?? LOCAL_MACHINE, pane); },
+        busy: core.inUse,
+      },
+    }),
   stoppedSessions,
-  runtimeMove: options.runtimeService ? moveService({
-    stateDir, port: server.port ?? DEFAULT_PORT, serving: runtime, facts: () => options.runtimeService?.facts(),
-    lock: { path: moveLockPath(herdrSocketPath()) },
-    herdrSocket: herdrSocketPath(),
-    stores: { codexHome: options.codexHome, opencodeDb: options.opencodeDb, hermesHome: options.hermesHome, piReader },
-    holdsPending: core.holdsPending,
-    trackers: core.readPaneServices,
-    inputEmpty: core.inputEmpty,
-    lane: core.serialize,
-    settleAfterTyping: core.settleAfterTyping,
-    accepted: () => options.launchAccepted?.() ?? true,
-    switching: () => options.runtimeService?.switching?.() ?? false,
-    switchRuntime: () => { const answer = options.runtimeService!.request("herdr-core"); return answer.ok ? null : answer.message; },
-    ...(options.herdrCoreInstaller ? { installer: options.herdrCoreInstaller } : {}),
-  }) : null,
-  options, stateDir, relay: ovisRelay, relayReceiptIds: new RelayReceiptIds(), dispatch: handleRequest, hostname, token, bootId, devices, joins, accountMailbox, accountHolds, accountRows, preferences, herdrSidebar, identityOf, serveOnly, tailnetNodes, whoisNode: (address: string) => tailnet.node(address), shellAgents, agentDetector, agentOffered, agentInstaller, openCodeState, approvals, cliProxyRoutes, usageLogin, usage, usageAccounts, systemSampler, fontsDir: join(stateDir, "fonts"), browserSnapshot, core, seen, piReader, orderSequence, clientConnectionLog, requestLog, auditLog,
+    runtimeMove: options.runtimeService ? moveService({
+      stateDir, port: server.port ?? DEFAULT_PORT, serving: runtime, facts: () => options.runtimeService?.facts(),
+      lock: { path: moveLockPath(herdrSocketPath()) },
+      herdrSocket: herdrSocketPath(),
+      stores: { codexHome: options.codexHome, opencodeDb: options.opencodeDb, hermesHome: options.hermesHome, piReader },
+      holdsPending: core.holdsPending,
+      trackers: core.readPaneServices,
+      inputEmpty: core.inputEmpty,
+      lane: core.serialize,
+      settleAfterTyping: core.settleAfterTyping,
+      accepted: () => options.launchAccepted?.() ?? true,
+      switching: () => options.runtimeService?.switching?.() ?? false,
+      switchRuntime: () => { const answer = options.runtimeService!.request("herdr-core"); return answer.ok ? null : answer.message; },
+      ...(options.herdrCoreInstaller ? { installer: options.herdrCoreInstaller } : {}),
+    }) : null,
+  options,
+  stateDir,
+  relay: ovisRelay,
+  relayReceiptIds: new RelayReceiptIds(),
+  dispatch: handleRequest,
+  hostname,
+  token,
+  bootId,
+  devices,
+  joins,
+  accountMailbox,
+  accountHolds,
+  accountRows,
+  preferences,
+  herdrSidebar,
+  identityOf,
+  serveOnly,
+  tailnetNodes,
+  whoisNode: (address: string) => tailnet.node(address),
+  shellAgents,
+  agentDetector,
+  agentOffered,
+  agentInstaller,
+  openCodeState,
+  approvals,
+  cliProxyRoutes,
+  usageLogin,
+  usage,
+  usageAccounts,
+  systemSampler,
+  fontsDir: join(stateDir, "fonts"),
+  browserSnapshot,
+  core,
+  seen,
+  piReader,
+  orderSequence,
+  clientConnectionLog,
+  requestLog,
+  auditLog,
   accountMove,
   browserPanels,
   browserControls,
-  tailscaleBinary: options.tailscaleBinary,
-windowSecret,
-missionControl,
-};
+    tailscaleBinary: options.tailscaleBinary,
+  windowSecret,
+  missionControl,
+  };
   const { alerts: newAlerts } = services.next;
   push.besideNew({
     has: (endpoint) => newAlerts.has(endpoint),

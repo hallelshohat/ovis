@@ -53,7 +53,7 @@ const BASE: Record<string, string> = {
   "Hide on this device": "이 기기에서 숨기기",
   "{agent} needs input in {workspace}": "{workspace}에서 {agent}의 요청에 응답이 필요합니다",
   "{agent} finished in {workspace}": "{workspace}에서 {agent}의 작업이 끝났습니다",
-  "A key may not have reached the terminal: the connection ended before it was confirmed.": "키가 터미널에 닿지 않았을 수 있습니다: 확인되기 전에 연결이 끊겼습니다.",,
+  "A key may not have reached the terminal: the connection ended before it was confirmed.": "키가 터미널에 닿지 않았을 수 있습니다: 확인되기 전에 연결이 끊겼습니다.",
   "Edit": "수정",
   "Move {name} up": "{name} 위로 이동",
   "Move {name} down": "{name} 아래로 이동",
