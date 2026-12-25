@@ -726,7 +726,7 @@ export function createServer(
   const missionControl = missionBoard ? createMissionControlFeed({ ...missionBoard, ...(options.codexHome ? { codexHome: options.codexHome } : {}), historyPath: join(stateDir, "mission-control-history.json") }) : null;
   const unsentStart = missionBoard ? createUnsentStartWatch({ dataDir: missionBoard.dataDir, read: createMissionSource(missionBoard) }) : null;
   const services: RequestServices = {
-  get tunnel() { return tunnel; },
+    get tunnel() { return tunnel; },
     next: next = nextOvis(stateDir, {
       usage() {
         const { showUsage } = preferences.get().settings;
@@ -849,7 +849,6 @@ export function createServer(
   browserPanels,
   browserControls,
     tailscaleBinary: options.tailscaleBinary,
-  windowSecret,
   missionControl,
   };
   const { alerts: newAlerts } = services.next;
