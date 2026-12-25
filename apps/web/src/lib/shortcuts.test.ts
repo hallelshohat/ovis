@@ -8,6 +8,17 @@ function keyEvent(key: string, patch: Partial<ShortcutEventLike> = {}): Shortcut
   return { key, ctrlKey: false, metaKey: false, shiftKey: true, altKey: false, ...patch };
 }
 
+function onMac(userAgent: string, run: () => void): void {
+  const saved = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  Object.defineProperty(globalThis, "navigator", { value: { userAgent, platform: "MacIntel" }, configurable: true });
+  try {
+    run();
+  } finally {
+    if (saved) Object.defineProperty(globalThis, "navigator", saved);
+    else Reflect.deleteProperty(globalThis, "navigator");
+  }
+}
+
 describe("matchShortcut", () => {
   it("uses Command on Apple platforms and Control elsewhere", () => {
     expect(matchShortcut(keyEvent("K", { metaKey: true }), true)).toBe("palette");
@@ -156,19 +167,15 @@ describe("settings on a Mac", () => {
   });
 
   it("is the Mac app's page alone, on a Mac", () => {
-    const saved = Object.getOwnPropertyDescriptor(globalThis, "navigator");
-    const as = (userAgent: string) => Object.defineProperty(globalThis, "navigator", { value: { userAgent, platform: "MacIntel" }, configurable: true });
-    try {
-      as("Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15 OvisMac/1.0.0");
+    onMac("Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15 OvisMac/1.0.0", () => {
       expect([settingsCommaHere(true), settingsCommaHere(false)]).toEqual([true, false]);
       expect(shortcutConflict("palette", ["meta+,"], {}, true)).toBe(true);
       expect(shortcutConflict("palette", ["meta+,"], { settings: null }, true)).toBe(false);
-      as("Mozilla/5.0 (Macintosh) AppleWebKit/537.36 Chrome/140.0.0.0 Safari/537.36");
+    });
+    onMac("Mozilla/5.0 (Macintosh) AppleWebKit/537.36 Chrome/140.0.0.0 Safari/537.36", () => {
       expect(settingsCommaHere(true)).toBe(false);
       expect(shortcutConflict("palette", ["meta+,"], {}, true)).toBe(false);
-    } finally {
-      if (saved) Object.defineProperty(globalThis, "navigator", saved);
-    }
+    });
   });
 
   it("is macOS alone: Ctrl+, stays the terminal's, and other modifiers are no binding", () => {
@@ -407,7 +414,7 @@ describe("close pane", () => {
 describe("previous and next tab and workspace", () => {
   const bracket = (key: "{" | "}", code: "BracketLeft" | "BracketRight", patch: Partial<ShortcutEventLike> = {}) => keyEvent(key, { code, ...patch });
 
-  it("switches tabs with the browser's own tab keys, which the installed app's page gets", () => {
+  it("switches tabs with the browser's own tab keys, which the installed app's page gets", () => onMac("OvisMac/1.0.0", () => {
     for (const id of ["previous-tab", "next-tab"] as const) expect(SHORTCUTS.some((shortcut) => shortcut.id === id)).toBe(true);
     expect(shortcutKeys("previous-tab", {})).toEqual(["["]);
     expect(shortcutKeys("next-tab", {})).toEqual(["]"]);
@@ -420,9 +427,9 @@ describe("previous and next tab and workspace", () => {
     expect(matchShortcut(keyEvent("ArrowLeft", { ctrlKey: true }), false)).toBeNull();
     expect(shortcutConflict("previous-tab", shortcutKeys("previous-tab", {}), {})).toBe(false);
     expect(matchShortcut(bracket("{", "BracketLeft", { metaKey: true }), true, { "previous-tab": null })).toBeNull();
-  });
+  }));
 
-  it("switches tabs in a browser on a Mac with Control, as that takes ⇧⌘[ and ⇧⌘] for its own tabs", () => {
+  it("switches tabs in a browser on a Mac with Control, as that takes ⇧⌘[ and ⇧⌘] for its own tabs", () => onMac("Mozilla/5.0 (Macintosh)", () => {
     const pressed = bracket("}", "BracketRight", { ctrlKey: true }), inApp = [true, {}, true, false] as const;
     expect(matchShortcut(pressed, true)).toBe("next-tab");
     expect(matchShortcut(bracket("{", "BracketLeft", { ctrlKey: true }), true)).toBe("previous-tab");
@@ -438,9 +445,9 @@ describe("previous and next tab and workspace", () => {
     expect(defaultShortcutTaken("next-tab", { "next-workspace": "]" }, true)).toBe(false);
     expect(defaultShortcutTaken("next-tab", { "next-workspace": "ctrl+shift+]" }, true)).toBe(true);
     expect(matchShortcut(bracket("}", "BracketRight", { ctrlKey: true, altKey: true }), true)).toBeNull();
-  });
+  }));
 
-  it("keep a key already recorded on them, and flag it as the new default's conflict", () => {
+  it("keep a key already recorded on them, and flag it as the new default's conflict", () => onMac("OvisMac/1.0.0", () => {
     const overrides = sanitizeShortcutOverrides({ "previous-workspace": "[" }, true);
     expect(matchShortcut(bracket("{", "BracketLeft", { metaKey: true }), true, overrides)).toBe("previous-workspace");
     expect(shortcutConflict("previous-tab", shortcutKeys("previous-tab", {}), overrides)).toBe(true);
@@ -448,7 +455,7 @@ describe("previous and next tab and workspace", () => {
     expect(shortcutDisplayKeys("previous-tab", overrides)).toEqual([]);
     expect(shortcutDisplayKeys("next-tab", overrides)).toEqual(["Mod", "Shift", "]"]);
     expect(shortcutDisplayKeys("next-tab", { "next-workspace": "]" })).toEqual([]);
-  });
+  }));
 
   it("leaves the workspace steps with no key until one is chosen in Settings, and then work like any other binding", () => {
     for (const id of ["previous-workspace", "next-workspace"] as const) {
