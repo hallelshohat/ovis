@@ -46,6 +46,20 @@ it("shows the sign of every kind of file on the page, on code and in a message, 
   expect(faint).toEqual([]);
 });
 
+it("sees that an agent works wherever its ring stands, reads the words in that colour, and tells it from a question and from what is done, in every theme", () => {
+  /** Where a colour is on the wheel, in degrees. */
+  const hue = ([r, g, b]: Colour): number => Math.atan2(Math.sqrt(3) * (g! - b!), 2 * r! - g! - b!) * 180 / Math.PI;
+  const wrong = themes.flatMap(({ of, colours }) => {
+    const its = (name: string): string => colours.get(name)!, page = parts(its("panel")), list = over(its("chrome"), page), own = parts(its("working"));
+    // the list with its rows, the closed list, the head of a pane, the tabs, and the chip below a chat, which says it in words too
+    const grounds: [place: string, ground: Colour, least: number][] = [["list", list, 4.5], ...["row", "row-hover", "hover", "tab"].map((name): [string, Colour, number] => [name, over(its(name), list), 3]),
+      ["head", page, 3], ["bg", parts(its("bg")), 3], ["pill", over(its("pill"), over(its("box"), page)), 3], ["chip", over(its("working-soft"), over(its("box"), page)), 4.5], ["chip on the page", over(its("working-soft"), page), 4.5]];
+    return [...grounds.filter(([, ground, least]) => apart(own, ground) < least).map(([place]) => `${of} ${place}`),
+      ...["blocked", "done"].filter((other) => Math.abs(hue(own) - hue(parts(its(other)))) < 25).map((other) => `${of}: as ${other}`)];
+  });
+  expect(wrong).toEqual([]);
+});
+
 it("reads the words that were found on their mark, in every theme", () => {
   const [, ground, words] = /\n::highlight\(found\) \{ background-color: var\(--([\w-]+)\); color: var\(--([\w-]+)\); \}/.exec(styles)!;
   expect(themes.filter(({ colours }) => apart(parts(colours.get(ground!)!), parts(colours.get(words!)!)) < 4.5).map(({ of }) => of)).toEqual([]);

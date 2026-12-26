@@ -105,13 +105,11 @@ textarea::placeholder { transform: translateZ(0); }
 .wide { display: inline-block; width: 2ch; text-align: center; }
 
 @keyframes spin { to { transform: rotate(1turn); } }
-/* What says that an agent works moves for hours: in steps, so that it draws a few times a second and not sixty. The signs of
-   the list are many, and take no layer each (parts.tsx); in a chat only places move, which the browser does without the page. */
-.breathes { background: var(--working); transition: background-color .2s steps(6); }
-.breathes[data-out] { background: color-mix(in srgb, var(--working) 68%, transparent); }
-/* iOS before 16.2 */
-@supports not (color: color-mix(in srgb, red, red)) { .breathes[data-out] { opacity: .68; } }
+/* What says that an agent works moves for hours: in steps, so that it draws a few times a second and not sixty. In a chat only
+   places move, which the browser does without the page. */
 @keyframes billow { 0%, 100% { transform: var(--at-0); } 25% { transform: var(--at-1); } 50% { transform: var(--at-2); } 75% { transform: var(--at-3); } }
+/* the ring of an agent at work, a moving picture that the build draws in the colour of each theme (turning.ts) */
+.turns { background: var(--ring) 0 0 / 100%; }
 /* a band of the ground goes over the words */
 .shines { position: relative; overflow: hidden; }
 .shines::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent 36%, color-mix(in srgb, var(--panel) 72%, transparent) 50%, transparent 64%); transform: translateX(-100%); animation: shine 2.8s steps(24) infinite; }
@@ -130,5 +128,5 @@ textarea::placeholder { transform: translateZ(0); }
 /* What opens over the page comes out of its button. It is gone at once: a movement would keep the focus until its end. */
 .shadow-menu[data-open] { transform-origin: var(--transform-origin, center); animation: opens .12s ease-out; }
 @keyframes opens { from { opacity: 0; scale: .97; } }
-/* what goes round without an end would flicker instead */
-@media (prefers-reduced-motion: reduce) { .breathes[data-out] { background: var(--working); opacity: 1; } *, ::before, ::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition: none !important; } }
+/* what goes round without an end would flicker instead; the ring is one picture then */
+@media (prefers-reduced-motion: reduce) { .turns { background: var(--working); -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 11 11' fill='none' stroke='%23000' stroke-width='2'%3E%3Ccircle cx='5.5' cy='5.5' r='4.5' opacity='.27'/%3E%3Cpath d='M2.318 2.318a4.5 4.5 0 0 1 6.364 0'/%3E%3C/svg%3E") 0 0 / 100%; } *, ::before, ::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition: none !important; } }

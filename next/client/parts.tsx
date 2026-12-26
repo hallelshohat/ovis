@@ -59,33 +59,12 @@ const hueOf = (name: string): number => Array.from(name).reduce((hash, char) => 
 export function StatusSign({ status, failed = false, background = false }: { status: Status; failed?: boolean | undefined; background?: boolean | undefined }): ReactNode {
   if (failed) return <TriangleAlert size={14} className="flex-none text-blocked" role="img" aria-label={t.stopped} />;
   switch (status) {
-    case "working": return background ? <i className="mx-px block size-2 flex-none rounded-full border-2 border-working" role="img" aria-label={t.background} /> : <i className="mx-px block size-2 flex-none breathes rounded-full" ref={breathe} role="img" aria-label={t.working} />;
+    case "working": return <i className={`block size-2.75 flex-none ${background ? "rounded-full border-2 border-working" : "turns"}`} role="img" aria-label={background ? t.background : t.working} />;
     case "blocked": return <i className="w-2.5 flex-none text-center text-sm/none font-semibold text-blocked not-italic" role="img" aria-label={t.question}>?</i>;
     case "done": return <Check size={12} strokeWidth={2.5} className="flex-none text-done" role="img" aria-label={t.done} />;
     case "idle": case "unknown": return null;
   }
 }
-
-/**
- * All that works breathes as one: bright for a second, and dim for the next. An endless animation would give each of them
- * a layer of its own, and with forty of them each frame of a chat that is scrolled took the browser four times as long to put together.
- */
-const breathing = new Set<HTMLElement>();
-/** A timer may come a moment early: that is the next second already. */
-const now = (): number => performance.now() + 5;
-const isOut = (at: number): boolean => at % 2000 >= 1000;
-let turning: ReturnType<typeof setTimeout> | undefined;
-const turn = (): void => {
-  const at = now();
-  for (const sign of breathing) sign.toggleAttribute("data-out", isOut(at));
-  turning = breathing.size > 0 ? setTimeout(turn, 1000 - at % 1000) : undefined;
-};
-const breathe = (sign: HTMLElement): (() => void) => {
-  breathing.add(sign);
-  sign.toggleAttribute("data-out", isOut(now()));
-  turning ??= setTimeout(turn, 1000 - now() % 1000);
-  return () => { breathing.delete(sign); };
-};
 
 export const matching = (query: string): (() => boolean) => {
   const media = matchMedia(query), listen = (changed: () => void): (() => void) => { media.addEventListener("change", changed); return () => media.removeEventListener("change", changed); };

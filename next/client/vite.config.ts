@@ -5,6 +5,7 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, minifySync, type Plugin } from "vite";
 import { ONE_SIDED } from "./one-sided.ts";
+import { turning } from "./turning.ts";
 
 /**
  * Asks for a file of a link ahead. Safari before 17 knows no modulepreload and takes a preload for it, as Vite does for its own; so nothing in the entry stands in for it.
@@ -115,7 +116,7 @@ const pdfFiles = (): Plugin => {
 export default defineConfig({
   root: import.meta.dirname,
   base: "/next/",
-  plugins: [styleWithin, tailwindcss(), react(), pdfFiles(), facesEarly, plainSigns, shapesAlone],
+  plugins: [styleWithin, tailwindcss(), turning, react(), pdfFiles(), facesEarly, plainSigns, shapesAlone],
   // the sign-in to an account again is the old host's
   server: { proxy: Object.fromEntries(["/v1", "/api/usage/login"].map((path) => [path, { target: process.env["OVIS_URL"] ?? "http://localhost:7317", changeOrigin: false, ws: true }])) },
   // the phones the apps can be put on today, from iOS 15 on, and the other browsers of that year
