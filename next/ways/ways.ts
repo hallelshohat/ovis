@@ -1924,8 +1924,10 @@ export const WAYS: Ways = {
     deepEqual(pc.typed, ["pay gets Run the tests too", "pay gets And the linter"]);
     // one press is one, however long it takes and whatever comes meanwhile
     pc.delayMs = 2_000;
+    pc.came.length = 0;
     await press.tap();
-    await until(async () => await press.getAttribute("aria-disabled") === "true");
+    // only a press that has come there takes that long
+    await until(() => pc.came.includes("/v1/panes/pay/now"));
     pc.delayMs = 0;
     pc.queue("pay", ["Run the tests too", "Look at the log", "And the linter"]);
     await says("Claude has not read 3 messages yet");
@@ -6157,7 +6159,7 @@ export const WAYS: Ways = {
     await stays("file box opened beside chat");
   } },
 
-  "a phone turned over the words of a point that has points of its own keeps these at the upper edge": { async walk({ page, pc, open }) {
+  "a phone turned over the words of a point that has points of its own keeps these at the upper edge, whichever of its sizes comes first": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const words = "and more words that need several lines on a phone held upright, and fewer on one that lies on its side ".repeat(5).trim();
     pc.chats.set("pay", talk({ type: "user", text: "Explain everything" }, { type: "text", text: Array.from({ length: 30 }, (_, i) => `- Point ${i + 1}, ${words}\n  - Part ${i + 1}, ${words}`).join("\n"), ends: true }));
@@ -6175,6 +6177,35 @@ export const WAYS: Ways = {
       await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
       await until(async () => Math.abs(await offsetOf()) <= 6).catch(async () => { throw new Error(`Point 15 stood at ${await offsetOf()} px, ${width} px wide`); });
     }
+    /** The page gets these sizes some pictures after each other, as a busy browser tells of them. */
+    const gets = (...sizes: { width?: number; height?: number }[]): Promise<void> => page.evaluate(async (sizes) => {
+      for (const { width, height } of sizes) {
+        const { style } = document.getElementById("root")!;
+        if (width) style.width = `${width}px`;
+        if (height) style.height = `${height}px`;
+        for (let i = 0; i < 3; i += 1) await new Promise(requestAnimationFrame);
+      }
+    }, sizes);
+    const stays = (after: string): Promise<void> => until(async () => Math.abs(await offsetOf()) <= 6).catch(async () => { throw new Error(`Point 15 stood at ${await offsetOf()} px after ${after}`); });
+    for (const [width, height] of [[600, 390], [390, 844]] as const) { await gets({ height }, { width }); await stays(`a height of ${height} and then a width of ${width}`); }
+    for (const [width, height] of [[600, 390], [390, 844]] as const) { await gets({ width }, { height }); await stays(`a width of ${width} and then a height of ${height}`); }
+    // a keyboard that comes right before a turn or after it is no part of it
+    await gets({ height: 544 }, { width: 600 }, { height: 300 });
+    await stays("a keyboard and then a turn");
+    await gets({ width: 390 }, { height: 844 }, { height: 544 });
+    await Bun.sleep(1_200);
+    await gets({ height: 844 });
+    await stays("a turn and then a keyboard");
+    // nor is one that has just gone
+    await gets({ width: 600, height: 390 });
+    await stays("a keyboard that went and then a turn");
+    // and whoever goes elsewhere meanwhile is not led back
+    const own = log.getByText("Explain everything");
+    await gets({ height: 300 });
+    await page.keyboard.press("ControlOrMeta+Shift+KeyM");
+    await until(() => inView(own));
+    await gets({ width: 390 });
+    ok(await inView(own), "led back to Point 15");
   } },
 
   "a phone turned while the code block being read still grows keeps its lines at the upper edge": { async walk({ page, pc, open }) {
@@ -6205,6 +6236,15 @@ export const WAYS: Ways = {
     await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
     const afterTurn = await preTop();
     ok(Math.abs(afterTurn - afterGrow) <= 24, `jumped after turning while code block grew: ${afterTurn} vs ${afterGrow}`);
+    // nor does it go while a window is drawn narrower step by step and the block goes on
+    for (let step = 1; step <= 4; step += 1) {
+      pc.writes("pay", lines(400 + 40 * step));
+      await page.setViewportSize({ width: 844 - 10 * step, height: 390 });
+      await until(async () => await pre.evaluate((el, last) => el.textContent?.includes(last) ?? false, `line_${400 + 40 * step}`));
+    }
+    await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+    const afterSteps = await preTop();
+    ok(Math.abs(afterSteps - afterTurn) <= 24, `jumped while the window got narrower and the code block grew: ${afterSteps} vs ${afterTurn}`);
   } },
 
   "reopening a chat left mid-answer and turning the phone within 5 seconds keeps its place": { async walk({ page, pc, open }) {
@@ -6570,6 +6610,28 @@ export const WAYS: Ways = {
     await see(page.getByText("All of export."));
     await tab("pay").click();
     await until(async () => await line.count() === 1 && Math.abs(await rest(line) - at) <= 2);
+  } },
+
+  "a chat left in a window that became lower stands as it was left, and as before that once the window is as high again": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    const tab = (pane: string): Locator => page.locator(`.pane nav a[href$="/pane/${pane}"]`), line = page.getByText("Line 30.");
+    pc.gone("question:q1");
+    pc.chats.set("pay", talk(...Array.from({ length: 50 }, (_, i) => ({ type: "text" as const, text: `Line ${i}. ${"More words of it. ".repeat(60)}` }))));
+    pc.chats.set("export", talk({ type: "text", text: "All of export." }));
+    await open();
+    await see(page.getByText("Line 49."));
+    await line.evaluate((line) => line.scrollIntoView({ block: "center" }));
+    const high = await rest(line);
+    await page.setViewportSize({ width: 1280, height: 640 });
+    const low = await rest(line);
+    ok(high - low > 100, `${high} and then ${low}`);
+    for (const [height, left] of [[640, low], [800, high]] as const) {
+      await tab("export").click();
+      await see(page.getByText("All of export."));
+      await page.setViewportSize({ width: 1280, height });
+      await tab("pay").click();
+      const at = await rest(line);
+      ok(Math.abs(at - left) <= 2, `left at ${left}, and then at ${at} with a window of ${height}`);
+    }
   } },
 
   "whoever leaves in the middle of an answer that is written finds their line where it was, also once that is finished, and the end of the chat where it was never said": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
@@ -9215,13 +9277,19 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await first.fill("x".repeat(20_001));
     await see(page.getByText(/a message has 20,000 characters at most/));
     equal(await start.isDisabled(), true);
+    /** Presses Start, and is back once that has come to the PC, which takes three seconds for it. */
+    const starts = async (): Promise<void> => {
+      pc.delayMs = 3_000;
+      pc.came.length = 0;
+      await start.tap();
+      await see(page.getByText("Starting…"));
+      await until(() => pc.came.includes("/v1/layout"));
+      pc.delayMs = 0;
+    };
     // whoever comes back while it starts, and writes only a name, finds the message again where it was refused
     await first.fill("And the footer");
-    pc.delayMs = 3_000;
     pc.refuses = "No";
-    await start.tap();
-    await see(page.getByText("Starting…"));
-    pc.delayMs = 0;
+    await starts();
     await page.evaluate("navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { open: '/next/pane/count' } }))");
     await until(() => page.url().endsWith("/next/pane/count"));
     await page.goBack();
@@ -9236,12 +9304,9 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     const folder = page.getByRole("textbox", { name: "Folder", exact: true });
     await folder.fill("/home/me/notes");
     await first.fill("And the logout");
-    pc.delayMs = 3_000;
-    await start.tap();
-    await see(page.getByText("Starting…"));
+    await starts();
     const withFirst = await page.evaluate<string>("sessionStorage.getItem('ovis:next-new-work') ?? ''");
     ok(withFirst.includes("going:") && withFirst.includes("/home/me/notes") && withFirst.includes("And the logout") && !withFirst.includes("footer"), withFirst);
-    pc.delayMs = 0;
     await open("/next/new");
     await see(page.getByText(/It may have started all the same/));
     deepEqual([await folder.inputValue(), await name.inputValue(), await first.inputValue()], ["/home/me/notes", "", "And the logout"]);
@@ -9254,12 +9319,9 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     // without a first message, a changed folder still stays with the warning while the name does not leak
     await first.fill("");
     await name.fill("Diary");
-    pc.delayMs = 3_000;
-    await start.tap();
-    await see(page.getByText("Starting…"));
+    await starts();
     const onlyFolder = await page.evaluate<string>("sessionStorage.getItem('ovis:next-new-work') ?? ''");
     ok(onlyFolder.includes("going:") && onlyFolder.includes("/home/me/notes") && !onlyFolder.includes("Diary"), onlyFolder);
-    pc.delayMs = 0;
     await open("/next/new");
     await see(page.getByText(/It may have started all the same/));
     deepEqual([await folder.inputValue(), await name.inputValue()], ["/home/me/notes", ""]);
