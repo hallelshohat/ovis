@@ -1,10 +1,12 @@
-import { ArrowDown, ArrowUp, Bell, BellOff, Bot, ChevronDown, ChevronRight, FolderOpen, GitBranch, History, Pencil, Pin, PinOff, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Bell, BellOff, Bot, ChevronDown, ChevronRight, FolderInput, FolderOpen, FolderOutput, GitBranch, History, Pencil, Pin, PinOff, Trash2, X } from "lucide-react";
 import { type RefObject, useEffect, useRef, useState } from "react";
 import { panesIn } from "../../protocol/shape.ts";
 import type { Mute, PinChange, Tab, Workspace } from "../../protocol/v1.ts";
 import { peersOf, putRow } from "../arranged.ts";
 import { AskedMenu, type Subject, useAsked } from "../asked.tsx";
 import type { Drafts } from "../drafts.ts";
+import { assign, goneIn } from "../group-edit.ts";
+import { groupNameOf, groupsNow, keyIn, NOT_REGROUPED, unread } from "../groups.ts";
 import type { Choice } from "../more.tsx";
 import type { PcView } from "../pc.ts";
 import { linkToNew, ownOf, paneOf, pcOf, pinsIn, tabOf, tabsOf, todays, workspacesOf } from "../pcs.ts";
@@ -45,6 +47,14 @@ export function ListMenu({ pcs, list, drafts, chosen, isOpen, fold }: { pcs: rea
   // what is found stands as it was found
   useEffect(() => searching ? undefined : ordersRows(list.current!, (menu) => given.current!.peers(menu), (menu, before) => given.current!.put(menu, before)), [searching, list]);
 
+  // also from the form of new work, which is gone by then, and of what failed while there was no list
+  useEffect(() => {
+    const say = (): void => { if (unread.why !== null) setFailed(unread.why); unread.why = null; };
+    say();
+    addEventListener(NOT_REGROUPED, say);
+    return () => removeEventListener(NOT_REGROUPED, say);
+  }, []);
+
   const subject = (): Subject | null => {
     if (!pc) return null;
     if (kind === "pc") return { title: pc.name, choices: ofPc(pc) };
@@ -76,8 +86,16 @@ export function ListMenu({ pcs, list, drafts, chosen, isOpen, fold }: { pcs: rea
     ] };
     const panes = tab ? panesIn(tab.shape).length : 0;
     if (!pane) return null;
+    // a helper stands under its agent, whichever group that is in
+    const helps = pane.parent !== undefined && paneOf(pc, pane.parent)?.agent && !pins.some((one) => one.kind === "pane" && one.id === todays(pane));
+    const groups = pane.agent && !helps && !ownOf(pcs).watch ? groupsNow() : null, stands = groups && groupNameOf(groups, pc, pane), its = groups?.of[keyIn(pc.address, todays(pane))];
+    const regroup = (group: string | null): void => { setFailed(null); void assign(goneIn(pcs), ownOf(pcs), pc, pane, group).then((done) => { if (done && isOwn(pc.address)) used("agent_group"); }); };
+    const moves: Choice[] = !groups ? [] : [
+      ...groups.names.filter((name) => name !== stands).map((name) => ({ icon: FolderInput, label: words.moveToGroup(name), act: () => regroup(name) })),
+      ...its !== undefined && groups.names.includes(its) ? [{ icon: FolderOutput, label: words.leaveGroup(its), act: () => regroup(null) }] : [],
+    ];
     // a PC calls for those behind it too, and knows each pane as today's Ovis does
-    const itself = isReached(pc.address), own = pane.agent ? [...pinned("pane", todays(pane), words.pinAgent, words.unpinAgent), { icon: pane.quiet ? Bell : BellOff, label: pane.quiet ? words.unmute : words.mute, act: () => void tell(`${itself ? pc.address : ""}/v1/mute`, "POST", { pane: todays(pane), on: !pane.quiet, ...!itself && { pc: pc.id! } } satisfies Mute) }] : [];
+    const itself = isReached(pc.address), own = pane.agent ? [...pinned("pane", todays(pane), words.pinAgent, words.unpinAgent), ...moves, { icon: pane.quiet ? Bell : BellOff, label: pane.quiet ? words.unmute : words.mute, act: () => void tell(`${itself ? pc.address : ""}/v1/mute`, "POST", { pane: todays(pane), on: !pane.quiet, ...!itself && { pc: pc.id! } } satisfies Mute) }] : [];
     const [next, ...rest] = [...tab ? toWorkspace(pc, layout, workspace, tab, pane.title) : [], begin, ...tab ? [
       { icon: Pencil, label: t.renameTab, act: () => rename(tab) },
       { icon: X, label: panes > 1 ? words.closePanes(panes) : t.closeTab, ends: true as const, act: () => layout.close(tab) },

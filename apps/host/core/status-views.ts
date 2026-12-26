@@ -45,13 +45,17 @@ export function statusViews(source: ViewSources) {
     return { ...snapshot, panes: snapshot.panes.map(rest), agents: snapshot.agents.map(rest) };
   }
 
+  /** How full its conversation is, as its agent's own hook said last, or its record. */
+  const contextOf = (pane: HerdrPane): PaneContext | null =>
+    source.hookContext(pane.pane_id, pane.agent) ?? (source.plans.known(pane) ? source.plans.contextOf(pane.pane_id) : null);
+
   function withDetails(pane: HerdrPane): HerdrPane {
     const id = pane.pane_id;
     const background = source.backgroundOf(id);
     const waiting = source.waitingOn(id);
     const bound = source.plans.known(pane);
     const plan = bound ? source.plans.summaryOf(id) : null;
-    const context = source.hookContext(id, pane.agent) ?? (bound ? source.plans.contextOf(id) : null);
+    const context = contextOf(pane);
     const finish = source.finishes.owners?.alertOf(id);
     if (!background && !waiting && !plan && !context && !finish) return pane;
     return {
@@ -122,5 +126,5 @@ export function statusViews(source: ViewSources) {
     };
   }
 
-  return { failedRests, withDetails, passive, display, frame };
+  return { failedRests, withDetails, contextOf, passive, display, frame };
 }

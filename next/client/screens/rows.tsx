@@ -23,9 +23,13 @@ export const Asks = ({ name, of }: { name: string; of?: string | undefined }) =>
 /** The lines from a row to those under it: one down along them, one across to each. */
 export const TREE = "relative before:absolute before:top-0 before:bottom-0 before:left-4 before:w-px before:bg-hair-strong first:before:-top-1.5 last:before:bottom-1/2 after:absolute after:top-1/2 after:left-4 after:h-px after:w-2.75 after:bg-hair-strong";
 
+/** Since when one stands as it does. */
+export const Time = ({ lit, className = "", children }: { lit: boolean; className?: string; children: string }) => <small className={`flex-none tabular-nums ${SMALL} ${lit ? "text-dim" : "text-faint"} ${className}`}>{children}</small>;
+
 /** What stands dim behind a name, up to the end of the row. It gives way first, and what is left of it goes when that is only a few letters: it falls below the line, unseen. */
-// the first in it has the type of the name, whose line the smaller type then stands on
-export const Behind = ({ lit, children }: { lit: boolean; children?: ReactNode }) => <span className="-ml-2 flex h-5 min-w-0 flex-[1_99999999_auto] flex-wrap items-baseline overflow-hidden pl-2 leading-5"><i aria-hidden className="w-0">{"\u200b"}</i>{children && <span className={`max-w-max min-w-0 flex-[1_1_4.5em] truncate ${SMALL} ${lit ? "text-dim" : "text-faint"}`}>{children}</span>}</span>;
+// the first in it has the type of the name, whose line the smaller type then stands on. With a `time` that gives way next, and stands at the end: the words fall below it
+export const Behind = ({ lit, time, children }: { lit: boolean; time?: string | false | undefined; children?: ReactNode }) => <span className={`-ml-2 flex h-5 min-w-0 flex-[1_99999999_auto] flex-wrap items-baseline overflow-hidden pl-2 leading-5 ${time ? "flex-row-reverse" : ""}`}><i aria-hidden className="w-0">{"\u200b"}</i>
+  {time && <Time lit={lit} className="pl-2">{time}</Time>}{children && <span className={`${time ? "mr-auto" : ""} max-w-max min-w-0 flex-[1_1_4.5em] truncate ${SMALL} ${lit ? "text-dim" : "text-faint"}`}>{children}</span>}</span>;
 
 export const troubleIn = (sent: readonly Sent[], { pc, pane }: Place): boolean => sent.some((item) => item.address === pc.address && item.pane === pane.id && isTrouble(item));
 export const openIn = (sent: readonly Sent[], { pc, pane }: Place): boolean => sent.some((item) => item.address === pc.address && item.pane === pane.id && item.state === "waiting");

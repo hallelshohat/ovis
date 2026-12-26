@@ -829,7 +829,7 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
         if (request.method === "PUT") {
           await target.part(apiPath);
           if (target.watch || target.preferences403) return Response.json({ error: { code: "read_only", message: "this device can only watch" } }, { status: 403 });
-          if (target.preferencesFail) return Response.json({ error: { message: "save failed" } }, { status: 500 });
+          if (target.preferencesFail) return Response.json({ error: { code: "preferences_unwritable", message: "save failed" } }, { status: 500 });
           const body = await request.json() as { settings?: Record<string, unknown>; expected_revision?: number };
           const filtered = pickSharedSettings(body.settings ?? {});
           if (body.expected_revision !== undefined && body.expected_revision !== target.preferencesRev) {

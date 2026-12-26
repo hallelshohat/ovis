@@ -47,3 +47,11 @@ test("an agent stays pinned and locked under the id it gets, and no other is by 
   // one that is not pinned takes an id that a pinned one had
   expect(carry(LOCAL_MACHINE, "w1:p2", "w2:p5")).toEqual([["local:workspace:w1", "far:w2:p5"], []]);
 });
+
+test("an agent stays in its group under another id, and keeps the one a page of today's Ovis carried before", () => {
+  const kept: SharedPreferences = { revision: 1, settings: { agentGroupOf: { "local:w1:p1": "Tasks", "local:w2:p5": "Replies", "far:w1:p1": "Agents" } } };
+  let writes = 0;
+  const carry = (pc: string, from: string, to: string) => { carryPin({ get: () => kept, set: ({ settings }) => { writes++; Object.assign(kept.settings, settings); } }, pc, from, to); return kept.settings.agentGroupOf; };
+  expect(carry(LOCAL_MACHINE, "w1:p1", "w2:p5")).toEqual({ "local:w2:p5": "Tasks", "far:w1:p1": "Agents" });
+  expect([carry(LOCAL_MACHINE, "w1:p1", "w2:p5"), writes]).toEqual([{ "local:w2:p5": "Tasks", "far:w1:p1": "Agents" }, 1]);
+});

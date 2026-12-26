@@ -12,6 +12,7 @@ import type { PcView } from "./pc.ts";
 import { pcOf } from "./pcs.ts";
 import { pending, saved, set, settings } from "./settings.ts";
 import { BTN, BTN_GHOST, BTN_PRIMARY, Card, Choice, Fold, Found, INPUT, Row, says, Segmented, Sought, SwitchRow, Toggle, StillRow } from "./settings-parts.tsx";
+import { GroupNames } from "./settings-groups.tsx";
 import { isHeard, sharedValue } from "./settings-sync.ts";
 import { terminalSettings } from "./terminal/settings.ts";
 import { fetch } from "./way.ts";
@@ -423,7 +424,8 @@ function ExperimentalPage({ own, watchOnly, said, w }: { own: PcView; watchOnly:
   return <>
     {own.connection !== "live" && <p role="status" className="rounded-lg border border-hair bg-frame px-4 py-2.5 text-xs text-dim">{w.pcOffline(pcName)}</p>}
     <Card>
-      <StillRow of="namedGroups" icon={Tags} value={sharedValue("agentNamedGroups") === true} />
+      {shared(Tags, said.rows.namedGroups.label, said.rows.namedGroups.help, "agentNamedGroups")}
+      {sharedValue("agentNamedGroups") === true && <Found text={[said.rows.namedGroups.label, said.rows.namedGroups.help]}><GroupNames own={own} disabled={disabled} w={e} /></Found>}
       {shared(Lock, e.agentLocks, e.agentLocksDesc, "agentLocks")}
       <StillRow of="collie" mark={<Collie />} value={saved("ovis:collie") === true} />
       <SwitchRow icon={MousePointer2} label={said.terminal.codexDrag} help={said.help.codexDrag} usual={false} checked={terminalSettings.codexDrag} onChange={(v) => set("codexDrag", v, own)} />

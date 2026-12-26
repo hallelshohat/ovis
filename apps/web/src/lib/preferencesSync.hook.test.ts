@@ -288,6 +288,33 @@ describe("preferences sync real send path", () => {
     expect(client.saveError).toBeNull();
   });
 
+  it("keeps what another device did to the groups of other agents since this one read them", async () => {
+    const [first, second, third, fourth] = ["local:w1:p1", "local:w1:p2", "local:w1:p3", "local:w1:p4"] as const;
+    store.set({ settings: { agentGroupOf: { [first]: "Tasks" } } });
+    const client = await open(), inBoth = () => [store.get().settings.agentGroupOf, client.settings.agentGroupOf];
+    // a PC from before revisions reads past them and takes the write
+    await act(async () => { client.update({ agentGroupOf: { [first]: "Tasks", [second]: "Tasks" } }); });
+    await windows(1);
+    expect(inBoth()).toEqual([{ [first]: "Tasks", [second]: "Tasks" }, { [first]: "Tasks", [second]: "Tasks" }]);
+    // no event comes: only the refused write tells of the other device
+    clients.length = 0;
+    const meanwhile = (agentGroupOf: Record<string, string>) => { beforeConditionalPut = () => { beforeConditionalPut = () => undefined; store.set({ settings: { agentGroupOf } }); }; };
+    meanwhile({ [second]: "Tasks" });
+    await act(async () => { client.update({ agentGroupOf: { [first]: "Tasks", [second]: "Tasks", [third]: "Agents" } }); });
+    await windows(3);
+    expect(inBoth()).toEqual([{ [second]: "Tasks", [third]: "Agents" }, { [second]: "Tasks", [third]: "Agents" }]);
+    meanwhile({ [second]: "Tasks", [third]: "Agents", [fourth]: "Tasks" });
+    await act(async () => { client.update({ agentGroupOf: { [third]: "Agents" } }); });
+    await windows(3);
+    expect(inBoth()).toEqual([{ [third]: "Agents", [fourth]: "Tasks" }, { [third]: "Agents", [fourth]: "Tasks" }]);
+    // what was taken away stays away with the next change
+    await act(async () => { client.update({ language: "ko" }); });
+    await windows(1);
+    expect(inBoth()).toEqual([{ [third]: "Agents", [fourth]: "Tasks" }, { [third]: "Agents", [fourth]: "Tasks" }]);
+    expect(bodies.map((body) => body.expected_revision)).toEqual([1, 2, 3, 4, 5, undefined]);
+    expect(client.saveError).toBeNull();
+  });
+
   it.each(["manual", "automatic"] as const)("keeps the edit after repeated revision conflicts for %s retry", async (retry) => {
     store.set({ settings: {}, pins: ["local:w1:p1"] });
     const client = await open();
@@ -308,7 +335,7 @@ describe("preferences sync real send path", () => {
     expect(client.paused).toBe(false);
   });
 
-  it("sends an expected revision only for whole-list writes, including keepalive", async () => {
+  it("sends an expected revision only for writes of a whole list or of the groups, including keepalive", async () => {
     store.set({ settings: {}, pins: [] });
     const client = await open();
     await act(async () => { client.update({ language: "ko" }); });

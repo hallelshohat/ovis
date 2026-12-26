@@ -1,3 +1,4 @@
+import { inSteps } from "../protocol/context.ts";
 import { panesIn } from "../protocol/shape.ts";
 import { type Entity, type Event, keyOf, type Pane, type Pc, type Question, type Status, type Tab } from "../protocol/v1.ts";
 import { Refusal } from "./ask.ts";
@@ -42,7 +43,7 @@ export class List {
   /** By pane, until when it is looked at because something was typed into it. */
   #expected = new Map<string, number>();
 
-  constructor(private readonly runtime: Runtime, name: string, private readonly everyMs = 1_000, private readonly chats = new Chats(runtime), private readonly questions = new Questions(runtime, chats), private readonly rests = new Rests(runtime, chats), private readonly limits: Limits | null = null, private readonly known: (pane: string) => Pick<Pane, "quiet" | "finish" | "parent" | "page"> = () => ({}), private readonly told: () => Pick<Pc, "run" | "server" | "others" | "usage" | "stopped" | "settings"> = () => ({}), private readonly asksPulls: () => boolean = () => true) {
+  constructor(private readonly runtime: Runtime, name: string, private readonly everyMs = 1_000, private readonly chats = new Chats(runtime), private readonly questions = new Questions(runtime, chats), private readonly rests = new Rests(runtime, chats), private readonly limits: Limits | null = null, private readonly known: (pane: string) => Pick<Pane, "quiet" | "finish" | "parent" | "context" | "page"> = () => ({}), private readonly told: () => Pick<Pc, "run" | "server" | "others" | "usage" | "stopped" | "settings"> = () => ({}), private readonly asksPulls: () => boolean = () => true) {
     this.#pulls = new Pulls(chats);
     this.#called = new Called(chats);
     this.#pc = { kind: "pc", name, runtime: runtime.kind, version: null, problem: null, workspaces: [], looks: true };
@@ -131,6 +132,12 @@ export class List {
     this.#watching = false;
   }
 
+  /** What the host knows of a pane, its context in steps: the tokens themselves are others with each word an agent says. */
+  #hears(pane: string): ReturnType<List["known"]> {
+    const { context, ...known } = this.known(pane);
+    return { ...known, context: context && inSteps(context) };
+  }
+
   async #read(): Promise<void> {
     try {
       const { version, workspaces, tabs, panes: found, marks, logout, lost } = await this.runtime.read();
@@ -139,14 +146,14 @@ export class List {
       const here = new Set(found.map(({ id }) => id));
       // herdr tells of a closed tab, not of its panes: the host may still name one that ended with it
       const known = ({ id, parent }: Pane): Partial<Pane> => {
-        const { parent: opened, ...all } = this.known(id);
+        const { parent: opened, ...all } = this.#hears(id);
         return { ...all, ...!parent && opened && here.has(opened) ? { parent: opened } : {} };
       };
       this.#take([this.#pc, ...this.runtime.elsewhere || !this.asksPulls() ? placed : this.#pulls.place(placed, new Map(found.flatMap(({ id, agent, terminal }) => agent ? [[id, `${marks.get(id)} ${terminal}`]] : []))), ...tabs, ...rested.map((pane) => ({ ...pane, ...chats.has(pane.id) ? { chat: chats.get(pane.id)! } : {}, ...known(pane) })), ...this.#asking.values(), ...this.limits?.now() ?? []], first);
     } catch (error) {
       // what was known stays: a runtime that restarts must not empty anybody's list
       this.#pc = { ...this.#pc, problem: error instanceof Error ? error.message : String(error), off: this.#isOff(error) || undefined, ...this.told() };
-      const now = (pane: Pane): Pane => { const { quiet, finish, page } = this.known(pane.id); return { ...pane, quiet, finish, page }; };
+      const now = (pane: Pane): Pane => { const { quiet, finish, context, page } = this.#hears(pane.id); return { ...pane, quiet, finish, context, page }; };
       this.#take([this.#pc, ...[...this.#entities.values()].map(({ entity }) => entity.kind === "pane" ? now(entity) : entity).filter(({ kind }) => kind !== "pc" && kind !== "limit"), ...this.limits?.now() ?? []]);
     }
   }

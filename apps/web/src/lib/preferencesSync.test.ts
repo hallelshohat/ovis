@@ -33,6 +33,13 @@ describe("preferences sync", () => {
     expect(preferencesChange(taken.base, local({ ...mine, ...taken.patch }, []))?.settings).toEqual({ agentPermissions: { grok: "plan" } });
   });
 
+  it("keeps the group another device gave one agent while this one moves another", () => {
+    const before: Settings = { ...DEFAULT_SETTINGS, agentGroupOf: { "local:w1:p1": "Tasks" } };
+    const mine: Settings = { ...before, agentGroupOf: { "local:w1:p1": "Tasks", "local:w1:p2": "Replies" } };
+    const taken = takePreferences(base(before, null), local(mine, []), { revision: 2, settings: { agentGroupOf: { "local:w1:p1": "Agents", "local:w1:p3": "Tasks" } } }, null);
+    expect(taken.patch.agentGroupOf).toEqual({ "local:w1:p1": "Agents", "local:w1:p3": "Tasks", "local:w1:p2": "Replies" });
+  });
+
   it("sends the tab labels learned and dropped here, key by key", () => {
     const known: Baseline = { ...base(DEFAULT_SETTINGS, [], []), tabLabels: { "w1:p1|t1": "Server" } };
     expect(preferencesChange(known, { ...local(DEFAULT_SETTINGS, [], []), tabLabels: { "w1:p1|t1": "Server", "w1:p2|t2": "Learned" } })).toEqual({ settings: {}, tab_labels: { "w1:p2|t2": "Learned" } });

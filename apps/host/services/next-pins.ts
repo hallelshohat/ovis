@@ -44,11 +44,13 @@ export function nextPins(kept: Kept): Pins {
   };
 }
 
-/** An agent keeps its pin and its lock where herdr gives it another id. What was kept under that id was of a pane that is gone. */
+/** An agent keeps its pin, its lock and its group where herdr gives it another id. What was kept under that id was of a pane that is gone. */
 export function carryPin(kept: Kept, pc: string, from: string, to: string): void {
   if (from === to) return;
   const before = sidebarPinKey(pc, from), after = sidebarPinKey(pc, to), { pins, settings } = kept.get();
   const carried = (list: unknown): string[] | undefined => Array.isArray(list) && (list.includes(before) || list.includes(after)) ? list.filter((key) => key !== after).map((key) => key === before ? after : key) : undefined;
-  const pinned = carried(pins), locked = carried(settings.lockedAgents);
-  if (pinned || locked) kept.set({ settings: locked ? { lockedAgents: locked } : {}, ...pinned && { pins: pinned } });
+  const pinned = carried(pins), locked = carried(settings.lockedAgents), groups = settings.agentGroupOf;
+  // a page of today's Ovis that is open does that too: then nothing is left under the id before
+  const grouped = typeof groups === "object" && groups !== null && Object.hasOwn(groups, before) ? { agentGroupOf: Object.fromEntries(Object.entries(groups).filter(([key]) => key !== after).map(([key, name]: [string, unknown]) => [key === before ? after : key, name])) } : {};
+  if (pinned || locked || "agentGroupOf" in grouped) kept.set({ settings: { ...locked && { lockedAgents: locked }, ...grouped }, ...pinned && { pins: pinned } });
 }

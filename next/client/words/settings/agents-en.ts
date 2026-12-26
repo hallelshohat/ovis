@@ -66,6 +66,7 @@ export const agentsWords = {
     move: "Move…", installAndMove: "Install and move…", installAndMoveDesc: (version: string) => `Installs herdr-core ${version} into ~/.local/bin, then shows what moves before anything does.`,
   },
   experimental: {
+    groupName: (group: string) => `Group name: ${group}`, newGroup: "New group", addGroup: "Add group", removeGroup: (group: string) => `Remove group ${group}`, groupUp: (group: string) => `Move group ${group} up`, groupDown: (group: string) => `Move group ${group} down`,
     agentsHeading: "Agents", agentLocks: "Lock pinned agents",
     agentLocksDesc: "Adds Lock agent to a pinned agent's menu. Ovis then offers no way to close a locked agent's pane, tab or workspace, on any device; herdr itself or a script can still close it.",
     opencodeParentEnds: "OpenCode: subagent ends from their session",

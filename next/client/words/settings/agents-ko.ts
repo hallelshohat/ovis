@@ -68,6 +68,7 @@ export const agentsWords: AgentsSettingsWords = {
     move: "옮기기…", installAndMove: "설치하고 옮기기…", installAndMoveDesc: (version) => `herdr-core ${version}을 ~/.local/bin에 설치한 뒤, 무엇이 옮겨지는지 먼저 보여 줍니다.`,
   },
   experimental: {
+    groupName: (group) => `그룹 이름: ${group}`, newGroup: "새 그룹", addGroup: "그룹 추가", removeGroup: (group) => `${group} 그룹 삭제`, groupUp: (group) => `${group} 그룹 위로 이동`, groupDown: (group) => `${group} 그룹 아래로 이동`,
     agentsHeading: "에이전트", agentLocks: "에이전트 메뉴에 닫기 방지 추가",
     agentLocksDesc: "고정한 에이전트의 메뉴에 '에이전트 잠금'을 더합니다. 잠근 에이전트의 패널·탭·워크스페이스는 어느 기기의 Ovis에서도 닫을 수 없게 되지만, herdr에서 직접 닫거나 스크립트로 닫는 것은 막지 않습니다.",
     opencodeParentEnds: "OpenCode 완료 확인을 상위 세션에서 받기",

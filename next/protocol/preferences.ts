@@ -14,12 +14,13 @@ export const NEXT_SHARED_KEYS = [
   "claudeLaunchMode", "codexLaunchMode", "piApprovals", "agentPermissions",
   "claudeLaunchModel", "claudeLaunchEffort", "codexLaunchModel", "codexLaunchEffort", "agentModels",
   "usageCount", "usageGlance", "usageSort", "usageSource",
-  "restoreLostScreen", "agentLocks", "opencodeParentEnds", "ompHeldFiles",
+  "restoreLostScreen", "agentLocks", "opencodeParentEnds", "ompHeldFiles", "agentNamedGroups",
 ] as const satisfies readonly SharedPreferenceKey[];
 /** Shared settings projected onto Pc.settings for next/client. */
 export const NEXT_READ_KEYS = [
   "theme", "darkTheme", "lightTheme", "language", "showThinking", "showQuickReplies", "quickReplies",
   "claudeLaunchMode", "claudeLaunchModel", "claudeLaunchEffort", "codexLaunchMode", "codexLaunchModel", "codexLaunchEffort", "piApprovals", "agentPermissions", "agentModels",
+  "agentNamedGroups", "agentGroupNames", "agentGroupOf",
 ] as const satisfies readonly SharedPreferenceKey[];
 export const UPDATE_HEADER = "x-herdr-update";
 

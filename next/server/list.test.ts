@@ -373,3 +373,23 @@ it("takes an agent that says its commands still run as one at work in the backgr
   expect(read("claude-code", "2 shells still running")).toEqual({ status: "working", background: true });
   for (const said of [read("claude-code"), read("claude-code", "Fixing the login"), read("codex", "2 shells still running")]) expect(said).toEqual({ status: "working", since: 5 });
 });
+
+it("tells how much of a context is left in steps of one percent, also while the runtime does not answer, and that nobody knows it any more", async () => {
+  const now: { reading: Reading | null } = { reading };
+  let context: Pane["context"] = { used: 76_100, window: 200_000 };
+  const list = new List(fake(now), "desk", 1_000, undefined, undefined, undefined, null, () => ({ context })), told: unknown[] = [];
+  const end = await list.listen((event) => { if (event.type === "change") told.push(...event.put.flatMap((entity) => entity.kind === "pane" ? [entity.context] : [])); });
+  expect(list.pane("p")?.context).toEqual({ used: 76_000, window: 200_000 });
+  // of a few words more nobody hears, nor of the same again
+  for (const used of [76_400, 76_900, 76_900, 77_100]) { context = { used, window: 200_000 }; await list.refresh(); }
+  expect(told).toEqual([{ used: 78_000, window: 200_000 }]);
+  now.reading = null;
+  context = { used: 90_000, window: 200_000 };
+  await list.refresh();
+  now.reading = reading;
+  context = undefined;
+  await list.refresh();
+  expect(told.slice(1)).toEqual([{ used: 90_000, window: 200_000 }, undefined]);
+  expect(Object.keys(JSON.parse(JSON.stringify(list.pane("p"))) as object)).not.toContain("context");
+  end();
+});

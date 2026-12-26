@@ -1152,6 +1152,8 @@ export function createStatusHub<Owner, Lease>({ options, sessions, devices, pref
     get opencodeAgents() { return opencodeAgents; },
     get taskAgents() { return taskAgents; },
     get plans() { return plans; },
+    /** Of what runs in the pane now, from what is kept: nothing is read for it. */
+    contextOf: (paneId: string): PaneContext | null => { const pane = roster.pane(paneId); return pane && roster.change(pane) === null ? views.contextOf(pane) : null; },
     get cards() { return cards; },
     cardTick, clientSnapshot, passiveSnapshot, deliverySnapshot, currentHerdrLifetime, queueHeld, countVisit, machines, broadcastAll, logPushError, collector: tracked, hookTurn, contextChanged, codexLooks: () => codex.looks(),
     agyLooks: () => agy.settled() };

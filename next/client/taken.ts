@@ -2,8 +2,8 @@ import { remember } from "./remember.ts";
 import { all, apply, change, fields, notifySettings, paint, pending, said, saved, TOOK } from "./settings.ts";
 import { isOutdated } from "./words.ts";
 
-/** What a page looks like, of the settings somebody has for all their devices. */
-const LOOKS = ["theme", "darkTheme", "lightTheme", "language", "showThinking", "showQuickReplies", "quickReplies"];
+/** What a page looks like, and how its list stands, of the settings somebody has for all their devices. */
+const LOOKS = ["theme", "darkTheme", "lightTheme", "language", "showThinking", "showQuickReplies", "quickReplies", "agentNamedGroups", "agentGroupNames", "agentGroupOf"];
 const reloaded = performance.getEntriesByType("navigation").some((entry) => (entry as PerformanceNavigationTiming).type === "reload");
 
 type Kept = Record<string, unknown>;

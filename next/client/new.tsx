@@ -1,5 +1,5 @@
 import { Check, ChevronLeft, ExternalLink, Eye, EyeOff, Folder as FolderIcon, FolderOpen, FolderPlus, GitBranchPlus, History, X } from "lucide-react";
-import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { type Agents, type Change, type Conversations, type Folder, LaunchModel, type Models, type Pane, type Start, type Workspace } from "../protocol/v1.ts";
 import { make, nameOf } from "./box/files.ts";
 import { read } from "./box/read.ts";
@@ -8,6 +8,8 @@ import { t as chat } from "./chat/words.ts";
 import { ROW } from "./box/frame.tsx";
 import { t as files } from "./box/words.ts";
 import { cameFrom, go } from "./go.ts";
+import { assign, goneIn, groupIn, keepGroup } from "./group-edit.ts";
+import { groupsNow, machineOf } from "./groups.ts";
 import { composes } from "./keys.ts";
 import { change as ask } from "./layout.ts";
 import type { ScreenProps } from "./main.tsx";
@@ -15,8 +17,8 @@ import { type Outbox, uuid, within } from "./outbox.ts";
 import { Mark, TOOL, useNow } from "./parts.tsx";
 import { isSaid, type PcView } from "./pc.ts";
 import { agentsFace, isOn, linkTo, linkToNew, ownOf, paneOf, pcOf, panesOf, shownOf, workspacesOf } from "./pcs.ts";
-import { oldName, recall, remember } from "./remember.ts";
-import { saved } from "./settings.ts";
+import { recall, remember } from "./remember.ts";
+import { saved, settingsVersion, subscribeSettings } from "./settings.ts";
 import { startsWith } from "./starts.ts";
 import { fetch, HOME, isOwn } from "./way.ts";
 import { age, language, t } from "./words.ts";
@@ -26,11 +28,11 @@ import { drafts, newTree, TreeFields, treeName, Trees, treeWords, type Tree } fr
 /** The agent that was started last on this device, by its id; "" for a plain terminal. */
 const AGENT = "ovis:next-agent";
 const WORDS = {
-  en: { newIn: (name: string) => `New tab in ${name}`, pc: "PC", folder: "Folder", browse: "Browse", recentFolders: "Recent folders", agent: "Agent", onlyTerminal: "Terminal only", lookingForAgents: "Looking for the agents on this PC…", goneWorkspace: "This workspace is not open any more.",
+  en: { newIn: (name: string) => `New tab in ${name}`, group: "Group", whereGrouped: "Where the Agents list shows it", pc: "PC", folder: "Folder", browse: "Browse", recentFolders: "Recent folders", agent: "Agent", onlyTerminal: "Terminal only", lookingForAgents: "Looking for the agents on this PC…", goneWorkspace: "This workspace is not open any more.",
     goOnWith: "Go on with an earlier conversation", openNow: "open now", start: "Start", startAnyway: "Start all the same", starting: "Starting…", maybeStarted: "No answer from the PC. It may have started all the same: look in the list first.",
     firstMessage: "First message (optional)", tellFirst: "What should it do? It starts with this.", model: "Model", effort: "Effort", permissions: "Permissions", usual: "Agent default", once: "This launch only", startsWith: (how: string) => `Starts with ${how}, as in your settings.`, workspaceName: "Workspace name (optional)", tabName: "Tab name (optional)", noFolders: "No folders here.", noneSo: (part: string) => `No folder here has “${part}” in its name.`, nameFirst: "Make the new folder first, or cancel it.",
     may: { on: "Run without asking", acceptEdits: "Accept edits", auto: "Auto", plan: "Plan", dontAsk: "Don't ask", bypassPermissions: "Bypass permissions", readOnly: "Read only", fullAccess: "Full access" } },
-  ko: { newIn: (name: string) => `${name}에 새 탭`, pc: "PC", folder: "폴더", browse: "찾아보기", recentFolders: "최근 폴더", agent: "에이전트", onlyTerminal: "터미널만", lookingForAgents: "이 PC에 있는 에이전트를 찾는 중…", goneWorkspace: "이 워크스페이스는 이제 없어요.",
+  ko: { newIn: (name: string) => `${name}에 새 탭`, group: "그룹", whereGrouped: "에이전트 목록에서 묶어 표시할 그룹", pc: "PC", folder: "폴더", browse: "찾아보기", recentFolders: "최근 폴더", agent: "에이전트", onlyTerminal: "터미널만", lookingForAgents: "이 PC에 있는 에이전트를 찾는 중…", goneWorkspace: "이 워크스페이스는 이제 없어요.",
     goOnWith: "이전 대화 이어서 하기", openNow: "열려 있음", start: "시작", startAnyway: "그래도 시작", starting: "시작하는 중…", maybeStarted: "PC가 답하지 않았어요. 그래도 시작됐을 수 있으니 먼저 목록을 보세요.",
     firstMessage: "첫 메시지 (선택)", tellFirst: "무엇을 시킬까요? 이 말로 바로 시작해요.", model: "모델", effort: "추론 강도", permissions: "권한", usual: "에이전트 기본값", once: "이번 실행에만", startsWith: (how: string) => `설정해 둔 대로 ${how}로 시작해요.`, workspaceName: "워크스페이스 이름 (선택)", tabName: "탭 이름 (선택)", noFolders: "여기에는 폴더가 없어요.", noneSo: (part: string) => `이름에 “${part}”이(가) 들어간 폴더가 여기에 없어요.`, nameFirst: "새 폴더를 먼저 만들거나 취소하세요.",
     may: { on: "묻지 않고 실행", acceptEdits: "편집 자동 허용", auto: "자동", plan: "계획", dontAsk: "묻지 않기", bypassPermissions: "권한 확인 건너뛰기", readOnly: "읽기 전용", fullAccess: "전체 권한" } },
@@ -94,7 +96,7 @@ export function NewWork({ pcs, at, covered, outbox }: ScreenProps) {
           <h1 className="min-w-0 truncate font-semibold tracking-tight text-strong">{!workspace ? t.newWork : tree ? treeWords[tree === "make" ? "makeIn" : "openIn"](workspace.name) : WORDS.newIn(workspace.name)}</h1>
         </div>
       </header>
-      {/* its folders are known once it has told them */ pc && pc.seen !== null && named ? <Form key={pc.address} pc={pc} own={ownOf(pcs)} workspace={workspace} covered={covered} earlier={at["for"] === "earlier"} {...{ tree, setTree, outbox }}>{choice}</Form>
+      {/* its folders are known once it has told them */ pc && pc.seen !== null && named ? <Form key={pc.address} pcs={pcs} pc={pc} own={ownOf(pcs)} workspace={workspace} covered={covered} earlier={at["for"] === "earlier"} {...{ tree, setTree, outbox }}>{choice}</Form>
         : choice && pcs[0]!.seen !== null ? <div className="mx-auto w-full max-w-176 px-safe-4 py-5">{choice}</div>
         : <p className="m-auto p-8 text-center text-dim">{pcs[0]!.seen === null || pc?.seen === null ? t.connection.connecting : pc || may.length === pcs.length ? WORDS.goneWorkspace : t.onlyWatches}</p>}
     </main>
@@ -105,7 +107,7 @@ const CHOICE = "flex min-h-9 max-w-full items-center gap-2 rounded-md border bor
 
 const Field = ({ label, children }: { label: string; children: ReactNode }) => <section className="flex min-w-0 flex-col gap-2"><h2 className="text-sm text-dim">{label}</h2>{children}</section>;
 
-function Form({ pc, own, workspace, covered, earlier, tree: wants, setTree, outbox, children }: { outbox: Outbox; tree: Making; setTree: (tree: Making) => void; pc: PcView; own: PcView; workspace: Workspace | undefined; covered: boolean; /** Somebody came for a conversation there was before. */ earlier: boolean; children: ReactNode }) {
+function Form({ pcs, pc, own, workspace, covered, earlier, tree: wants, setTree, outbox, children }: { outbox: Outbox; tree: Making; setTree: (tree: Making) => void; pcs: readonly PcView[]; pc: PcView; own: PcView; workspace: Workspace | undefined; covered: boolean; /** Somebody came for a conversation there was before. */ earlier: boolean; children: ReactNode }) {
   const known = recent(pc);
   const draft = `${pc.address}|${workspace?.id ?? ""}`, /* herdr gives the number of a workspace again */ begun = `${draft}|${workspace?.name ?? ""}`, usual = workspace ? workFolder(pc, workspace) : known[0] ?? "~", [folder, pickFolder] = useState(() => (workspace?.folder === undefined && written.get(begun)?.folder) || usual), [browsing, setBrowsing] = useState(false), [every, showEvery] = useState(false), [pressed, setPressed] = useState(false), [meant, setMeant] = useState<string | null>(null);
   // work begun now would begin beside the folder somebody just gives a name
@@ -120,6 +122,9 @@ function Form({ pc, own, workspace, covered, earlier, tree: wants, setTree, outb
   // `maybe`: what nobody answered for. It is begun once more only as it was, and by somebody who was told
   const [state, setState] = useState<{ sending?: true; pane?: string; /** Not every PC tells at once that an agent runs there. */ agent?: boolean; failed?: string; maybe?: Change }>(() => written.get(begun)?.began ? { failed: WORDS.maybeStarted } : {});
   const { pane: made = null, failed } = state, starting = state.sending || (made !== null && isOn(pc)), stands = made !== null && paneOf(pc, made) !== undefined;
+  useSyncExternalStore(subscribeSettings, settingsVersion);
+  // that of the last work in this folder, until somebody chose here
+  const groups = groupsNow(), [grouped, setGrouped] = useState<string | null>(), group = !groups ? null : grouped === undefined ? groupIn(pc.address, folder, groups.names) : groups.names.find((name) => name === grouped) ?? null;
   const live = pc.connection === "live", choose = <T,>(before: T, pick: (value: T) => void) => (value: T): void => { pick(value); if (value !== before) setState({}); }, setFolder = choose(folder, (one: string) => { pickFolder(one); write(begun, { folder: one === usual ? undefined : one }); setPressed(false); setMeant(null); }), setPicked = choose(agent, (agent: string | null) => { pickAgent(agent); plan({ ...planned, agent: agent ?? undefined }); });
   /** What an agent is started with: as in the settings, but for what was chosen here, and only what this PC knows of it. */
   const kept = startsWith(agent ?? "", pcOf(own)?.settings, pcOf(pc)?.settings), one = agents?.find(({ id }) => id === agent);
@@ -158,6 +163,7 @@ function Form({ pc, own, workspace, covered, earlier, tree: wants, setTree, outb
     const change: Change = asked === maybe && "start" in asked && asked.start?.first ? { ...asked, start: { ...asked.start, first: { ...asked.start.first, request: uuid() } } } : asked;
     unname(() => null);
     setState({ sending: true });
+    const gone = groups ? goneIn(pcs) : [];
     // what may have been started once may be so still, whatever comes of this
     const again = asked === maybe ? { maybe } : {}, wanted = resumed(change), path = talksIn(folder);
     // it may be open by now, where another device went on with it or an agent changed to it
@@ -174,6 +180,11 @@ function Form({ pc, own, workspace, covered, earlier, tree: wants, setTree, outb
     // the folder and the words of a message are not lost where nobody can say what became of it
     if (!("pane" in outcome) && wrote) write(begun, { ...joined("failed" in outcome ? wrote : saved ?? {}, written.get(begun)), began: !("failed" in outcome) && saved !== null });
     if ("pane" in outcome && asks && "folder" in change && change.folder) rememberFolder(pc, change.folder);
+    if ("pane" in outcome && outcome.pane && groups && change.do !== "open_worktree") {
+      keepGroup(pc.address, folder, group);
+      // also into none: its id may have been that of another one before
+      void assign(gone, own, pc, { id: outcome.pane }, group);
+    }
     // it was started with that: this is where one sees it, until it is in the record, and gets it back where that could not be
     const told = "start" in change ? change.start?.first : undefined;
     // words that nobody was told wait here, where another beginning took the place of theirs
@@ -241,6 +252,12 @@ function Form({ pc, own, workspace, covered, earlier, tree: wants, setTree, outb
             </select>
             <p className="text-sm text-dim">{WORDS.once}</p>
           </Field>}</>}
+          {tree !== "open" && groups && <Field label={WORDS.group}>
+            <select className={FIELD} aria-label={WORDS.group} value={group ?? ""} onChange={({ target }) => setGrouped(target.value || null)}>
+              <option value="">{t.noGroup}</option>{groups.names.map((name) => <option key={name} value={name}>{name}</option>)}
+            </select>
+            <p className="text-sm text-dim">{WORDS.whereGrouped}</p>
+          </Field>}
           {isOn(pc) && !tree && <Talks pc={pc} folder={folder} maybe={maybe} sought={earlier} onPick={({ agent, resume }) => begin({ agent: agent.id, resume, ...may?.agent === agent.id && permits(agent.id, may.permission) })} />}
           {!tree && <Field label={workspace ? WORDS.tabName : WORDS.workspaceName}><input className={FIELD} value={name} maxLength={80} placeholder={workspace ? undefined : nameOf(folder)} aria-label={workspace ? WORDS.tabName : WORDS.workspaceName} onChange={({ target }) => { setName(target.value); write(begun, { name: target.value }); setState({}); }} autoComplete="off" /></Field>}
         </fieldset>
@@ -260,7 +277,7 @@ const looked = (pc: PcView, panes: readonly string[]): number => { const seen = 
 const workFolder = (pc: PcView, workspace: Workspace): string => workspace.folder ?? panesOf(pc, workspace).sort((a, b) => looked(pc, [a.id]) - looked(pc, [b.id]))[0]?.folder ?? "";
 
 /** Where today's client keeps the folders of a PC that work was begun in on this device, the last one first. */
-const foldersOf = (pc: PcView): string => `ovis:recent-directories:${isOwn(pc.address) ? "local" : oldName(pc.address)}`;
+const foldersOf = (pc: PcView): string => `ovis:recent-directories:${machineOf(pc.address)}`;
 const begunIn = (pc: PcView): string[] => { const kept = saved(foldersOf(pc)); return Array.isArray(kept) ? kept.filter((one) => typeof one === "string") : []; };
 function rememberFolder(pc: PcView, folder: string): void {
   if (/^(?:\/|[a-z]:[\\/]|\\\\)/i.test(folder)) remember(foldersOf(pc), JSON.stringify([folder, ...begunIn(pc).filter((one) => one !== folder)]));

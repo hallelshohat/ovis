@@ -115,7 +115,7 @@ export const words = {
     background: { label: "Background workspaces apart",
       help: "On this device, workspaces a tool marked as background (role=background in herdr) move below the others, under a folded heading. The one you have open and any whose agent is asking you something stay in sight." },
     context: { label: "Context left on agent rows",
-      help: "On this device, each agent's row shows how much of its context is left, as the ring in the message box does. It turns red at 20% or less, and shows only for agents whose context size is known." },
+      help: "On this device, each agent's row shows how much of its context is left, as a percentage. It turns red at 20% or less, and shows only for agents whose context size is known." },
     agentTree: { label: "Agents under workspaces",
       help: "On this device, the PCs list shows each workspace's agents under it." },
     hideAgents: { label: "Hide the Agents list" },

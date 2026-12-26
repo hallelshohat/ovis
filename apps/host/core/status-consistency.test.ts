@@ -49,6 +49,21 @@ describe("a status belongs to the selected conversation", () => {
       } finally { send.mockRestore(); }
     });
 
+  it("says how full the context of the agent in a pane is, and nothing once another program is there", async () => {
+    const file = planTranscript(), h = hub(file.path), first = pane("idle", "first", "claude");
+    file.create("First session");
+    file.add({ type: "assistant", timestamp: at(3), message: { role: "assistant", model: "claude-opus-5-5", content: [{ type: "text", text: "ok" }], usage: { input_tokens: 100 } } });
+    expect(h.status.contextOf("p")).toBeNull();
+    h.herdrSays(first);
+    await h.snapshot();
+    await h.status.plans.refresh([first]);
+    h.status.plans.poll();
+    expect(h.status.contextOf("p")?.used).toBe(100);
+    expect(h.status.contextOf("gone")).toBeNull();
+    handlers.onStatus("p", "working", "aider");
+    expect(h.status.contextOf("p")).toBeNull();
+  });
+
   it.each(["selection", "terminal"])("drops events from the previous %s while preserving other panes in an overlapping read", async change => {
     const h = hub();
     const first = pane("idle", "first", "aider");

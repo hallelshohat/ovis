@@ -7,14 +7,14 @@ import { fingers, middle } from "./ways.terminal.ts";
 
 const PC = { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 } };
 const menu = (page: Page): Locator => page.getByRole("menu");
-const entry = (page: Page, name: string): Locator => menu(page).getByRole("menuitem").filter({ has: page.getByText(name, { exact: true }) });
-const row = (page: Page, kind: string, id: string): Locator => page.locator(`[data-menu="${kind}:${id}"]`).first();
+export const entry = (page: Page, name: string): Locator => menu(page).getByRole("menuitem").filter({ has: page.getByText(name, { exact: true }) });
+export const row = (page: Page, kind: string, id: string): Locator => page.locator(`[data-menu="${kind}:${id}"]`).first();
 const asks = (page: Page): Locator => page.getByRole("alertdialog");
 /** What is pressed goes there. */
 const has = async (on: Locator): Promise<void> => { await see(on); await until(() => on.evaluate((on) => on.contains(document.activeElement))); };
 
 /** The menus come after the first picture. */
-const come = async (page: Page): Promise<void> => {
+export const come = async (page: Page): Promise<void> => {
   await until(() => page.evaluate<boolean>("['list-menu', 'pane-menu', 'menu'].every((part) => performance.getEntriesByType('resource').some(({ name, responseEnd }) => name.includes(`/${part}-`) && responseEnd > 0))"));
   await Bun.sleep(200);
 };
@@ -27,7 +27,7 @@ const listens = (on: Locator): Promise<boolean> => on.evaluate((on) => {
   return heard;
 });
 /** What is in the menu of `on`. */
-async function menuOf(page: Page, on: Locator): Promise<string[]> {
+export async function menuOf(page: Page, on: Locator): Promise<string[]> {
   await see(on);
   await come(page);
   await until(() => listens(on));
@@ -54,7 +54,7 @@ function without(own: ScriptedPc, id: string): void {
 const taken = (page: Page): Promise<boolean> => page.evaluate("new Promise((done) => addEventListener('contextmenu', (event) => setTimeout(() => done(event.defaultPrevented)), { capture: true, once: true }))");
 
 /** A finger that rests somewhere for so long, and is lifted. In Chromium it is one of the browser's own; WebKit has none for a script. */
-async function rest(page: Page, on: Locator, ms: number, by = 0): Promise<void> {
+export async function rest(page: Page, on: Locator, ms: number, by = 0): Promise<void> {
   const { x, y, width, height } = (await on.boundingBox())!, at = { x: x + width / 2, y: y + height / 2 }, to = { ...at, y: at.y + by };
   if (page.context().browser()!.browserType().name() === "webkit") return fingers(page, [{ 1: [at.x, at.y] }, { 1: [to.x, to.y] }], ms / 2);
   const own = await page.context().newCDPSession(page);
