@@ -7941,6 +7941,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(await box.getByRole("link", { name: "CI passes" }).getAttribute("href"), "https://badges.example/ci");
     const folded = box.getByText("One answer for each key");
     equal(await folded.isVisible(), false);
+    // its line is text of the document: a finger marks it as any other
+    ok(await box.locator("summary").first().evaluate((line) => getComputedStyle(line).webkitUserSelect !== "none"));
     await box.getByText("How it works").tap();
     await see(folded);
     await box.getByText("Sign in").tap();

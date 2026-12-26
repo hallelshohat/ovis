@@ -80,6 +80,8 @@ body {
 button { touch-action: manipulation; cursor: pointer; }
 /* a finger sees at once that it pressed something: what comes of it may take a second. The keys of a terminal say so themselves */
 @media (pointer: coarse) { :where(a[href], button, summary, label):active:where(:not(:disabled, [aria-disabled="true"], [data-key])) { opacity: .55; } }
+/* a finger that rests on one for half a second presses it, and marks no words, for which Safari would drop the press. A line that a document folds away is its text, with paths and links */
+@media (pointer: coarse) { button, [role="button"], summary:not(.meant > *) { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; } }
 [aria-disabled="true"], :disabled { cursor: default; }
 code, pre { font-family: --theme(--font-mono); font-variant-ligatures: none; }
 /* a finger that rests on a row asks for its menu, and marks or drags nothing */
