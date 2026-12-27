@@ -10,7 +10,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { stubGlobals } from "./test-helpers.ts";
 import { currentLanguage, setCurrentLanguage } from "../../../../next/bridge/lib/i18n/current.ts";
 
-const GLOBALS = ["window", "document", "navigator", "getComputedStyle", "Node", "Element", "HTMLElement", "SVGElement", "DOMRect", "requestAnimationFrame", "cancelAnimationFrame", "IS_REACT_ACT_ENVIRONMENT"] as const;
+const GLOBALS = ["window", "document", "navigator", "getComputedStyle", "Node", "NodeFilter", "Element", "HTMLElement", "SVGElement", "DOMRect", "requestAnimationFrame", "cancelAnimationFrame", "IS_REACT_ACT_ENVIRONMENT"] as const;
 
 type Snapshot = Map<object, Map<PropertyKey, PropertyDescriptor>>;
 
@@ -161,6 +161,7 @@ export function openPage(url = "http://localhost/"): Page {
     navigator: window.navigator,
     getComputedStyle: window.getComputedStyle.bind(window),
     Node: window.Node,
+    NodeFilter: window.NodeFilter,
     Element: window.Element,
     HTMLElement: window.HTMLElement,
     SVGElement: window.SVGElement,
