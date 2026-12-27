@@ -54,7 +54,7 @@ await withLiveBrowser({ tempPrefix: "ovis-new-screens-", ensureClient: () => Pro
   const { root_pane: { pane_id: pane }, workspace: { workspace_id: workspace } } = await session.createWorkspace({ cwd: root, label: "ovis-test-new-screens" });
   const name = encodeURIComponent(pane), old = `/?machine=local&ws=${workspace}-ovis-test-new-screens&pane=${name}`;
 
-  process.env["OVIS_NEW_FIRST"] = "0";
+  delete process.env["OVIS_NEW_FIRST"];
   await phone(session, true, async (page) => {
     await page.goto(`${origin}${old}&view=terminal`);
     await today(page, pane);
@@ -67,8 +67,8 @@ await withLiveBrowser({ tempPrefix: "ovis-new-screens-", ensureClient: () => Pro
     assert.equal(await page.getByText("New screens.").count(), 0, "off: the new screens say nothing of today's");
   });
 
-  // Exercise the same default as an installation, including when the lane asked for the earlier screens.
-  delete process.env["OVIS_NEW_FIRST"];
+  // Opt in the PC to exercise the new screens as its default.
+  process.env["OVIS_NEW_FIRST"] = "1";
   await phone(session, true, async (page) => {
     const sockets: string[] = [];
     page.on("websocket", (socket) => sockets.push(new URL(socket.url()).pathname));
@@ -258,7 +258,7 @@ await withLiveBrowser({ tempPrefix: "ovis-new-screens-", ensureClient: () => Pro
       await today(page, pane);
       assert.equal(new URL(page.url()).searchParams.get("view"), "terminal");
       assert.equal(await page.evaluate(() => sessionStorage.getItem("ovis:next-stay")), rollback ? null : "1");
-    } finally { delete process.env["OVIS_NEW_FIRST"]; }
+    } finally { process.env["OVIS_NEW_FIRST"] = "1"; }
     if (rollback) {
       await page.reload();
       await at(page, `/next/pane/${name}/terminal`);
