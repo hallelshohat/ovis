@@ -16,7 +16,7 @@ import "./BoardTasks.css";
 
 import { boardApproveKind, boardArchiveStopsAgent, boardTaskChildren, boardTaskRepo, groupBoardTasks, stackProgress, splitLayers, type BoardActionRequest, type BoardTask, type SplitLayer } from "../../../../packages/protocol/board-tasks.ts";
 import { ApiError } from "@ovis/sdk/host";
-import { ExternalLink, isWebLink } from "../lib/externalLink.ts";
+import { ExternalLink, isWebLink } from "../../../../next/bridge/lib/externalLink.ts";
 import { useLocale, useT } from "../lib/i18n.ts";
 import { useMachineApi, useMachineId } from "../lib/machineContext.tsx";
 import { useFocusTrap } from "../lib/useFocusTrap.ts";

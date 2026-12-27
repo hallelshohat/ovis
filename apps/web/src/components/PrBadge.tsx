@@ -3,7 +3,7 @@ import { GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft } f
 import type { WorkspaceInfo } from "../../../../packages/protocol/protocol.ts";
 import { prStatus, prStatusWord } from "../../../../packages/protocol/pr-status.ts";
 import { useMachineApi, useMachineId } from "../lib/machineContext.tsx";
-import { ExternalLink, openExternal } from "../lib/externalLink.ts";
+import { ExternalLink, openExternal } from "../../../../next/bridge/lib/externalLink.ts";
 import { useT } from "../lib/i18n.ts";
 import { StatusTip } from "./StatusTip.tsx";
 

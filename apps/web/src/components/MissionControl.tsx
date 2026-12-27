@@ -6,7 +6,7 @@ import { machinePath } from "../../../../packages/protocol/machines.ts";
 import { missionSnapshotSchema, missionUnavailableSchema, type MissionControlSnapshot, type MissionControlTask, type MissionLane } from "../../../../packages/protocol/mission-control.ts";
 import type { SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
 import { agentDisplayLabel } from "../lib/compose.ts";
-import { ExternalLink } from "../lib/externalLink.ts";
+import { ExternalLink } from "../../../../next/bridge/lib/externalLink.ts";
 import { keepEventStream } from "../lib/eventStream.ts";
 import { useLocale, useT, type Translate } from "../lib/i18n.ts";
 import { elapsedMissionTime, missionControlModel, MISSION_LANES, type MissionControlModel, type MissionRow } from "../lib/missionControl.ts";
