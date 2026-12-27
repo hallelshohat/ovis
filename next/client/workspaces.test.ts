@@ -1,4 +1,6 @@
 import { expect, it } from "bun:test";
+import type { BoardTask } from "../../packages/protocol/board-tasks.ts";
+import { stackWorktrees } from "./board-stacks.ts";
 import type { Workspace } from "../protocol/v1.ts";
 
 // it belongs to a browser: what it reads of one while it loads
@@ -30,4 +32,29 @@ it("names a worktree without what was added to its name, and its branch only whe
   expect(said("worktree-brave-valley-7fc6", "a", false, "main")).toEqual(["worktree-brave-valley-7fc6", null]);
   expect(said("Applications", "a", true, "feat/company-applications")).toEqual(["Applications", "company-applications"]);
   expect(said("retry", "a", true, "fix/retry")).toEqual(["retry", null]);
+});
+
+const task = (id: number, worktree: string | null, fields: Partial<BoardTask> = {}): BoardTask => ({
+  id: `main/${id}`, name: `MAIN-${id}`, title: `Task ${id}`, parent: null, worktree, archived: false, merged: false,
+  waitsFor: [], messages: [], state: "idle", stage: "", kind: "", pr: null, reviewedHead: null, ...fields,
+});
+
+it("uses the linked checkout to nest board tasks and preserves worktree identity", () => {
+  const parent = { ...on("work", "repo", true), checkout: "/work/parent", folder: "/work/parent/src" };
+  const child = { ...on("work", "repo", true), checkout: "/work/child", folder: "/work/child/src" };
+  const unrelated = { ...on("work", "repo", true), checkout: "/work/unrelated" };
+  const taskParent = task(447, parent.checkout), taskChild = task(563, child.checkout, { parent: taskParent.id });
+  const done = task(562, null, { parent: taskParent.id, archived: true, merged: true });
+  const queued = task(565, null, { parent: taskParent.id });
+  const tasks = [taskParent, taskChild, done, queued], workspaces = [parent, child, unrelated];
+  const rows = stackWorktrees(workspaces, tasks, workspaces);
+  expect(rows.map(({ workspace }) => workspace)).toEqual([parent, unrelated]);
+  expect(rows[0]?.workspace).toBe(parent);
+  const stack = rows[0]?.stack;
+  expect(stack?.children.find(({ task }) => task.id === taskChild.id)?.workspace).toBe(child);
+  expect(stack?.children.find(({ task }) => task.id === queued.id)?.workspace).toBeNull();
+  expect(stack?.progress).toMatchObject({ merged: 1, n: 3 });
+  expect(stackWorktrees([parent], tasks, workspaces)[0]?.stack?.children.map(({ task }) => task.id)).not.toContain(taskChild.id);
+  expect(stackWorktrees([child], tasks, workspaces)).toEqual([{ workspace: child, stack: null }]);
+  expect(stackWorktrees(workspaces, [], workspaces)).toEqual(workspaces.map((workspace) => ({ workspace, stack: null })));
 });

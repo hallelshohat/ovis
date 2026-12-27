@@ -83,6 +83,62 @@ const drawn = (within: Locator): Promise<string[]> => within.locator("i, svg[rol
 const draws = async (within: Locator, wanted: string[], why = ""): Promise<void> => { let now: string[] = []; await until(async () => { now = await drawn(within); return now.join("\n") === wanted.join("\n"); }).catch(() => deepEqual(now, wanted, why)); };
 
 export const AGENT_WAYS: Ways = {
+  "Herdr board tasks nest under their parent in the sidebar": { ...DESK, async walk({ page, pc, open }) {
+    const parent = { ...pc.entities.get("workspace:stock") as Workspace, name: "MAIN-447 Parent task", checkout: "/trees/parent", folder: "/trees/parent/src" };
+    const child = { ...pc.entities.get("workspace:refund") as Workspace, name: "MAIN-563 Child task", checkout: "/trees/child" };
+    const other = { ...child, id: "other", name: "Unrelated worktree", checkout: "/trees/other", panes: ["other-pane"], tabs: ["other-tab"] };
+    pc.put(parent, child, other, { ...pc.entities.get("pane:refund") as Pane, id: "other-pane", title: "Unrelated agent" },
+      { kind: "tab", id: "other-tab", name: null, shape: { pane: "other-pane" }, alone: null },
+      { ...pc.entities.get("pc") as Pc, workspaces: ["checkout", "stock", "refund", "other"], pins: [] });
+    const task = (id: number, fields: { parent?: null; worktree?: string | undefined; title?: string; archived?: boolean; merged?: boolean }) => ({
+      id: `main/${id}`, name: `MAIN-${id}`, title: `Task ${id}`, parent: "main/447", waitsFor: [], archived: false, merged: false,
+      messages: [], state: "idle", stage: "", kind: "", worktree: null, pr: null, reviewedHead: null, ...fields,
+    });
+    const tasks = [task(447, { parent: null, worktree: parent.checkout }), task(563, { worktree: child.checkout }),
+      task(565, { title: "Queued child" }), task(562, { archived: true, merged: true })];
+    let available = true, asked = 0;
+    await page.route("**/api/board/tasks", (route) => {
+      asked++;
+      return available ? route.fulfill({ json: { tasks, removals: [] } }) : route.fulfill({ status: 404 });
+    });
+    const list = page.getByRole("region", { name: "Workspaces", exact: true }).locator(".pc"), stack = list.locator('[data-board-stack="main/447"]');
+    const childRow = list.locator('a[href$="/pane/refund"], a[href$="/pane/refund/terminal"]'), queued = stack.getByText("MAIN-565 Queued child");
+    const fold = stack.getByRole("button", { name: "Child tasks for MAIN-447" });
+    await page.addInitScript(() => { if (localStorage.getItem("ovis:sidebar-agent-tree") === null) localStorage.setItem("ovis:sidebar-agent-tree", "false"); });
+    for (const tree of [false, true]) {
+      if (tree) await page.evaluate(() => localStorage.setItem("ovis:sidebar-agent-tree", "true"));
+      await open("/next/pane/pay");
+      await see(stack);
+      await see(stack.locator('a[href$="/pane/refund"], a[href$="/pane/refund/terminal"]'));
+      equal(await childRow.count(), 1);
+      await see(queued);
+      equal(await queued.locator("xpath=ancestor::a").count(), 0);
+      match(await fold.innerText(), /1\/3 merged/);
+      await see(list.locator('a[href$="/pane/other-pane"], a[href$="/pane/other-pane/terminal"]'));
+      equal(await stack.locator('a[href$="/pane/other-pane"], a[href$="/pane/other-pane/terminal"]').count(), 0);
+      await fold.click();
+      await gone(childRow);
+      const search = page.getByRole("searchbox", { name: "Search" });
+      await search.fill("MAIN-563");
+      await see(stack.locator('a[href$="/pane/refund"], a[href$="/pane/refund/terminal"]'));
+      await search.fill("");
+      await gone(childRow);
+      await open("/next/pane/refund");
+      await see(stack.locator('a[href$="/pane/refund"], a[href$="/pane/refund/terminal"]'));
+      await fold.click();
+    }
+    available = false;
+    const response = page.waitForResponse((answer) => answer.url().endsWith("/api/board/tasks") && answer.status() === 404);
+    await open("/next/pane/pay");
+    await response;
+    await see(childRow);
+    equal(await stack.count(), 0);
+    const before = asked;
+    pc.watch = true;
+    await open("/next/pane/pay");
+    await see(childRow);
+    equal(await asked, before);
+  } },
   "the signs of the agents are drawn as somebody chose in the list, on the tabs and in the head, at once and after a reload, and are heard as the same words": { ...DESK, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("retry", { background: true });

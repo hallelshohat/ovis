@@ -1,6 +1,7 @@
 import { ChevronDown, ChevronRight, Download, GitBranch, Monitor, PanelLeft, Pin, Plus, Settings, Smartphone, Undo2 } from "lucide-react";
 import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { COLLIE, type Pane, type Status, type Workspace } from "../../protocol/v1-first.ts";
+import { useLocalBoardTasks } from "../board-tasks.ts";
 import { Edge, useSize } from "../edge.tsx";
 import { go } from "../go.ts";
 import { composes, useKey, written } from "../keys.ts";
@@ -27,7 +28,7 @@ import { type Given, groupIn } from "./agent-row.tsx";
 import { Agents, Arrange, useOrder } from "./agents.tsx";
 import type { Written } from "./list-menu.tsx";
 import { useHold } from "./hold.ts";
-import { Asks, Behind, BUTTON, keyOf, openIn, type Place, ROW, SIGN, SMALL, State, TREE, troubleIn } from "./rows.tsx";
+import { Asks, Behind, BRANCH, BUTTON, keyOf, openIn, type Place, ROW, SIGN, SMALL, State, STEP, TREE, troubleIn } from "./rows.tsx";
 import { Naming } from "./tabs.tsx";
 import { agentKey, type Held, onTree, orderIn, treeNow, type Twig, Twigs, twigsOf, Waits, workspaceKey } from "./tree.tsx";
 
@@ -40,6 +41,7 @@ const NEW_HERE = FIRST_HERE && KNOWS_EARLIER && recall("ovis:next-told") === nul
 /** What a right click and a resting finger have for a row, what is left of the accounts, and the line at the foot; main.tsx fetches them after the list, also while that is folded: after an update they are gone, and that line says so. */
 export const useListMenu = later(() => import("./list-menu.tsx")), useUsage = later(() => import("../usage.tsx")), useNotice = later(() => import("../notice.tsx"));
 const useHeldPages = later(() => import("./held-pages.tsx"));
+const useBoardStacks = later(() => import("../board-stacks.ts"));
 
 /** The half of the list that is Collie's, where a PC has one. */
 const useCollie = later(() => import("./collie.tsx"));
@@ -85,6 +87,9 @@ export function List({ pcs: all, outbox, drafts, read, chosen, covered, hide }: 
   const [half, turnTo] = useState<{ at: string | undefined; collie: boolean } | null>(null), isCollies = collies.length > 0 && collie !== null && !word && (half && half.at === chosen ? half.collie : chosen?.endsWith(`|${COLLIE}`) === true);
   // what is found is read from the top
   useLayoutEffect(() => { if (word) for (const half of list.current?.querySelectorAll(".scrolls") ?? []) half.scrollTop = 0; }, [word, list]);
+  const boardTasks = useLocalBoardTasks(SERVED && PAGE === null && own.address === "" && own.connection === "live" && !own.watch);
+  const boardStacks = useBoardStacks(boardTasks.length > 0);
+  const stackRows = (pc: PcView, under: readonly Workspace[]) => pc === own && boardStacks ? boardStacks.stackWorktrees(under, boardTasks, workspacesOf(pc)) : [];
   const branchesOf = (pc: PcView): Branch[] => treeOf(workspacesOf(pc).filter((workspace) => panesOf(pc, workspace).length > 0));
   /** A workspace that is found by its own name or branch brings its worktrees along, and their agents. */
   const along = new Set(word ? pcs.flatMap(branchesOf).filter(({ workspace }) => [workspace.name, onOf(workspace), ...pullsOf(workspace)].some((text) => text?.toLowerCase().includes(word))).flatMap(({ under }) => under) : []);
@@ -144,8 +149,12 @@ export function List({ pcs: all, outbox, drafts, read, chosen, covered, hide }: 
     {open ? <><span className="group-hover/sign:hidden group-focus-visible/sign:hidden">{workspace.repo?.linked ? <GitBranch size={step ? 14 : 15} className="text-dim" /> : <Tag id={workspace.id} />}</span><ChevronDown size={14} strokeWidth={2.5} className="hidden group-hover/sign:block group-focus-visible/sign:block" style={{ color: tagOf(workspace.id) }} /></> : <ChevronRight size={14} strokeWidth={2.5} style={{ color: tagOf(workspace.id) }} />}</button>;
   /** What there is to show of a workspace: all of it, or what fits what is looked for, below it. */
   const fitsOf = (pc: PcView, { workspace, under }: Branch): Branch[] => {
-    const fit = (other: Workspace): boolean => placesOf(pc, other).length > 0, left = under.filter(fit);
-    return left.length > 0 || fit(workspace) ? [{ workspace, under: left }] : [];
+    const fit = (other: Workspace): boolean => placesOf(pc, other).length > 0;
+    const matching = new Set(under.filter(fit));
+    if (word) for (const { workspace: parent, stack } of stackRows(pc, under)) {
+      if (stack?.children.some(({ task, workspace: child }) => child ? matching.has(child) : `${task.name} ${task.title}`.toLowerCase().includes(word))) matching.add(parent);
+    }
+    return matching.size > 0 || fit(workspace) ? [{ workspace, under: under.filter((other) => matching.has(other)) }] : [];
   };
   /** A person has pages there still whose panes are gone. A phone shows none of any, and who looks for something looks for no page. */
   const holds = (pc: PcView): boolean => !word && !touch && !pc.watch && (pcOf(pc)?.pages?.length ?? 0) > 0, pages = useHeldPages(pcs.some(holds));
@@ -165,8 +174,8 @@ export function List({ pcs: all, outbox, drafts, read, chosen, covered, hide }: 
     const isKnown = ({ workspace }: Branch): boolean => as.known.has(workspaceKey(pc, workspace)), has = (one: Workspace): boolean => as.known.has(workspaceKey(pc, one)) || placesOf(pc, one).some((place) => keyOf(place) === chosen || as.known.has(agentKey(place)));
     return [...branches.filter(isKnown), ...branches.filter((branch) => !isKnown(branch) && [branch.workspace, ...branch.under].some(has))];
   };
-  const twigsIn = (pc: PcView, branch: Branch, as: Held | null): ReturnType<typeof twigsOf> => twigsOf(pc, branch, {
-    agentsOf: (workspace) => placesOf(pc, workspace).filter(({ pane }) => pane.agent), groupOf, order: orderIn(tree ?? "beside", order), pinned: tree === "alone" ? pinned : [], chosen, held: as,
+  const twigsIn = (pc: PcView, branch: Branch, as: Held | null, isHere?: (workspace: Workspace) => boolean): ReturnType<typeof twigsOf> => twigsOf(pc, branch, {
+    agentsOf: (workspace) => placesOf(pc, workspace).filter(({ pane }) => pane.agent), groupOf, order: orderIn(tree ?? "beside", order), pinned: tree === "alone" ? pinned : [], chosen, held: as, ...isHere && { isHere },
     isOpen: (workspace) => word !== "" || isUnfolded(pc, workspace), unfolds: (agent) => word !== "" || isOpen(`helpers:${keyOf(agent)}`),
   });
   // whoever pins one, or no more, sees it go at once. And what stood there was not all that there is: during a search, without the agents, or of a PC that answers only now
@@ -225,8 +234,44 @@ export function List({ pcs: all, outbox, drafts, read, chosen, covered, hide }: 
               {!shut && branches.length === 0 && !holds(pc) && isOn(pc) && !pcOf(pc)?.problem && <p className={`pb-1 pl-8 text-faint ${SMALL}`}>{t.nothingOpen}</p>}
               {!shut && <ul className={isOn(pc) ? "" : "opacity-60"}>{branches.map(({ workspace, under }) => {
                 const open = word !== "" || isUnfolded(pc, workspace), isHere = (other: Workspace): boolean => other.panes.some((pane) => chosen === `${pc.address}|${pane}`);
-                // the one that is open beside the list stays in sight
-                const shown = under.filter((other) => open || isHere(other)), twigs = tree && twigsIn(pc, { workspace, under }, as), place = (twigs?.keys.length ?? under.length) > 0 ? "head" : "top";
+                const stacks = new Map(stackRows(pc, under).flatMap(({ workspace: parent, stack }) => stack && stack.children.length ? [[parent, stack] as const] : []));
+                const hasSelectedChild = (parent: Workspace): boolean => stacks.get(parent)?.children.some(({ workspace: child }) => child !== null && isHere(child)) === true;
+                // The selected worktree and its board parent stay in sight when the repository is folded.
+                const shown = under.filter((other) => open || isHere(other) || hasSelectedChild(other));
+                const twigs = tree && twigsIn(pc, { workspace, under }, as, stacks.size ? hasSelectedChild : undefined);
+                const place = (twigs?.keys.length ?? under.length) > 0 ? "head" : "top";
+                const arrangeStacks = <T,>(rows: readonly T[], workspaceOf: (item: T) => Workspace | undefined, draw: (item: T, after?: ReactNode) => ReactNode): ReactNode => {
+                  if (!stacks.size) return rows.map((item) => draw(item));
+                  const rowByWorkspace = new Map(rows.flatMap((item) => {
+                    const other = workspaceOf(item);
+                    return other ? [[other, item] as const] : [];
+                  }));
+                  const nested = new Set([...stacks].flatMap(([parent, stack]) => rowByWorkspace.has(parent) ? stack.children.flatMap(({ workspace: child }) => child ? [child] : []) : []));
+                  return rows.map((item) => {
+                    const parent = workspaceOf(item);
+                    if (parent && nested.has(parent)) return null;
+                    const stack = parent && stacks.get(parent);
+                    if (!parent || !stack) return draw(item);
+                    const key = `board:${pc.address}|${stack.task.id}`, expanded = open && (word !== "" || isOpen(key));
+                    const children = stack.children.flatMap<ReactNode>(({ task, workspace: child, layer }) => {
+                      if (child) {
+                        const childRow = rowByWorkspace.get(child);
+                        return childRow !== undefined && (expanded || isHere(child)) ? [draw(childRow)] : [];
+                      }
+                      const matches = !word || `${task.name} ${task.title} ${nameOf(parent)}`.toLowerCase().includes(word);
+                      return expanded && matches ? [<li key={task.id} className={`${TREE} ${ROW} min-h-6.5 pl-8 text-dim touch:min-h-11`}><span className="truncate">{task.name} {task.title}</span><small className="text-faint">{layer}</small></li>] : [];
+                    });
+                    const { merged, n } = stack.progress;
+                    return draw(item, <div className="ml-6" data-board-stack={stack.task.id}>
+                      <button type="button" aria-label={`Child tasks for ${stack.task.name}`} aria-expanded={expanded} disabled={word !== ""}
+                        className="flex min-h-6 items-center gap-1 rounded-sm px-2 text-xs text-dim hover:bg-hover touch:min-h-11"
+                        onClick={() => { if (!open) fold(`${pc.address}|${workspace.id}`, true); fold(key, !expanded); }}>
+                        {expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}{merged}/{n} merged
+                      </button>
+                      {children.length > 0 && <ul>{children}</ul>}
+                    </div>);
+                  });
+                };
                 const isLit = (twigs: readonly Twig[]): boolean => twigs.some(({ families }) => families.some(({ agent, seen }) => [agent, ...seen].some((one) => keyOf(one) === chosen)));
                 return <li key={workspace.id} ref={joins} className="workspace">
                   <div className="group/row relative">
@@ -234,8 +279,9 @@ export function List({ pcs: all, outbox, drafts, read, chosen, covered, hide }: 
                     {place === "head" && folds(pc, workspace, open, (tree ? t.agentsOf : t.worktreesOf)(nameOf(workspace)), 0)}
                   </div>
                   {twigs ? twigs.twigs.length > 0 && <Twigs {...{ given, isPinned: (place) => tree === "alone" && pinned.includes(keyOf(place)) }} twigs={twigs.twigs} menuOf={(other) => menuOf("workspace", pc, other.id)} fold={(agent, open) => fold(`helpers:${keyOf(agent)}`, open)}
+                    {...stacks.size > 0 && { arrange: (items, draw) => arrangeStacks(items, (item) => item.workspace, draw) }}
                     head={(twig) => <div className="group/row relative">{row(pc, twig.workspace!, [], "under", { hidden: twig.hidden, here: isLit([twig]), folds: twig.several })}{twig.several && folds(pc, twig.workspace!, twig.open, t.agentsOf(nameOf(twig.workspace!)), 1)}</div>} />
-                    : shown.length > 0 && <ul>{shown.map((other) => <li key={other.id} ref={joins} className={`group/row ${TREE}`}>{row(pc, other, [], "under")}</li>)}</ul>}
+                    : shown.length > 0 && <ul>{arrangeStacks(shown, (other) => other, (other, after) => <li key={other.id} ref={joins} className={after ? `${BRANCH} ${STEP[1]}` : `group/row ${TREE}`}>{after ? <div className="group/row relative">{row(pc, other, [], "under")}</div> : row(pc, other, [], "under")}{after}</li>)}</ul>}
                 </li>;
               })}</ul>}
               {!shut && pages && holds(pc) && <pages.HeldPages {...{ pc, chosen }} look={OPENS} />}
